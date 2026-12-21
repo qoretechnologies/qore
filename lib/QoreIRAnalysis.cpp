@@ -10598,19 +10598,35 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
         return load->is_ref || load->is_closure ? nullptr : load->local;
     };
     auto get_paired_push_store = [&](const QoreIRInstruction& push,
-            LocalVar* local) -> const QoreIRLocalInstruction* {
+            LocalVar* local, bool* single_use = nullptr) -> const QoreIRLocalInstruction* {
+        if (single_use) {
+            *single_use = false;
+        }
         if (!qore_ir_is_list_push_instruction(push) || push.operands.size() != 2
                 || !push.result.isValid() || get_loaded_local(push.operands[0]) != local) {
             return nullptr;
         }
         auto use_it = uses.find(push.result.id);
-        if (use_it == uses.end() || use_it->second.size() != 1 || !use_it->second[0].inst
-                || use_it->second[0].inst->opcode != QoreIROpcode::StoreLocal) {
+        if (use_it == uses.end() || use_it->second.empty()) {
             return nullptr;
         }
-        auto* store = static_cast<const QoreIRLocalInstruction*>(use_it->second[0].inst);
-        return store->local == local && store->mode == AssignmentMode::Normal && store->operands.size() == 1
-                && store->operands[0].id == push.result.id ? store : nullptr;
+        const QoreIRLocalInstruction* matched = nullptr;
+        for (const auto& u : use_it->second) {
+            if (!u.inst || u.inst->opcode != QoreIROpcode::StoreLocal) {
+                continue;
+            }
+            auto* store = static_cast<const QoreIRLocalInstruction*>(u.inst);
+            if (store->local == local && store->mode == AssignmentMode::Normal
+                    && store->operands.size() == 1 && store->operands[0].id == push.result.id
+                    && (use_it->second.size() == 1 || store->paired_list_push_store)) {
+                matched = store;
+                break;
+            }
+        }
+        if (matched && single_use) {
+            *single_use = (use_it->second.size() == 1);
+        }
+        return matched;
     };
     auto has_uninterrupted_local_access = [&](const QoreIRInstruction& push,
             const QoreIRLocalInstruction& store) {
@@ -10766,15 +10782,18 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
             }
             if (qore_ir_is_list_push_instruction(inst) && inst.operands.size() == 2) {
                 LocalVar* local = get_loaded_local(inst.operands[0]);
+                bool single_use_push = false;
                 const QoreIRLocalInstruction* store = local
-                    ? get_paired_push_store(inst, local) : nullptr;
+                    ? get_paired_push_store(inst, local, &single_use_push) : nullptr;
                 bool local_cow = store && local_cow_candidates.count(local)
                     && has_uninterrupted_local_access(inst, *store);
                 if (mark && local_cow && !inst.list_push_local_cow) {
                     inst.list_push_local_cow = true;
                     auto* paired_store = const_cast<QoreIRLocalInstruction*>(store);
                     paired_store->list_push_local_cow = true;
-                    paired_store->redundant_store = true;
+                    if (single_use_push) {
+                        paired_store->redundant_store = true;
+                    }
                     auto load_def = definitions.find(inst.operands[0].id);
                     auto load_uses = uses.find(inst.operands[0].id);
                     if (enable_borrowed_load
@@ -10789,7 +10808,7 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
                 const QoreIRValueFacts* facts = func.getValueFacts(inst.operands[0]);
                 auto fresh_candidate = local ? candidate_index.find(local)
                     : candidate_index.end();
-                if (mark && enable_in_place && inst.opcode == QoreIROpcode::ListPush
+                if (mark && enable_in_place && single_use_push && inst.opcode == QoreIROpcode::ListPush
                         && !inst.list_push_in_place && store
                         && fresh_candidate != candidate_index.end()
                         && state.test(fresh_candidate->second) && facts

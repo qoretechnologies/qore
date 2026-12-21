@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - weak list/hash alias preservation across JIT, IR, tiered, and AOT codegen
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class WeakListPushAliasTest
+
+#! Tests that in-place push and += on a local holding a weakly-aliased container preserve the weak alias (qore#9614)
+/** When a local variable owns a weakly-aliased list or hash (for example moved out of an object member via
+    <tt>remove h.lv</tt>), <tt>push kept, v</tt> and <tt>kept += v</tt> mutate that container in place and must
+    not copy-and-destroy the original container when storing the result back into \c kept.  Explicit assignments
+    (such as <tt>kept = True ? kept : ()</tt>) must still copy and invalidate the weak alias, matching AST.
+*/
+class WeakListPushAliasTest inherits QUnit::Test {
+    public {
+        const ModuleSource = "%modern
+%allow-weak-references
+module WeakListPushChecks {
+    version = \"1.0\";
+    desc = \"weak list/hash alias preservation checks for push and +=\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace WeakListPushChecks {
+class H {
+    public {
+        list<auto> lv = (0, \"s\");
+        list<int> ilv = (10, 20);
+        hash<auto> hv = {\"a\": 1, \"b\": 2};
+    }
+}
+
+string sub c_basic_push() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    push kept, 2;
+    return sprintf(\"basic:%d:%y\", alias.size(), alias);
+}
+
+string sub c_push_result_used() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    auto r = (push kept, 2);
+    return sprintf(\"used:%d:%d\", alias.size(), r.size());
+}
+
+string sub c_push_in_try() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    try {
+        push kept, 2;
+    } catch () {
+    }
+    return sprintf(\"try:%d:%y\", alias.size(), alias);
+}
+
+string sub c_push_used_in_try() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    int res1 = -1;
+    try {
+        auto r = (push kept, 2);
+        res1 = 10 * alias.size() + r.size();
+    } catch () {
+    }
+    H h2();
+    list<int> ialias := h2.ilv;
+    list<int> ikept = remove h2.ilv;
+    int res2 = -1;
+    try {
+        auto r2 = (push ikept, 30);
+        res2 = 10 * ialias.size() + r2.size();
+    } catch () {
+    }
+    return sprintf(\"try_used:%d:%d\", res1, res2);
+}
+
+string sub c_push_obe_read() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    on_exit {
+        int x = kept.size();
+    }
+    push kept, 2;
+    return sprintf(\"obe_r:%d\", alias.size());
+}
+
+string sub c_push_obe_write() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    on_exit {
+        if (False) {
+            kept = ();
+        }
+    }
+    push kept, 2;
+    return sprintf(\"obe_w:%d:%y\", alias.size(), alias);
+}
+
+string sub c_push_typed_int() {
+    H h();
+    list<int> alias := h.ilv;
+    list<int> kept = remove h.ilv;
+    push kept, 30;
+    return sprintf(\"int:%d:%y\", alias.size(), alias);
+}
+
+string sub c_push_after_copy() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    list<auto> other = kept;
+    push kept, 2;
+    return sprintf(\"copy:%d:%d\", alias.size(), other.size());
+}
+
+string sub c_auto_list_pluseq_obe() {
+    H h();
+    list<auto> alias := h.lv;
+    auto kept = remove h.lv;
+    on_exit {
+        int x = kept.size();
+    }
+    kept += 2;
+    return sprintf(\"al_obe:%d:%y\", alias.size(), alias);
+}
+
+string sub c_auto_hash_pluseq_obe() {
+    H h();
+    hash<auto> alias := h.hv;
+    auto kept = remove h.hv;
+    on_exit {
+        int x = kept.size();
+    }
+    kept += {\"c\": 3};
+    return sprintf(\"ah_obe:%d:%y\", alias.size(), alias);
+}
+
+string sub c_other_mutations() {
+    H h1();
+    list<auto> a1 := h1.lv;
+    list<auto> k1 = remove h1.lv;
+    unshift k1, 9;
+
+    H h2();
+    list<auto> a2 := h2.lv;
+    list<auto> k2 = remove h2.lv;
+    pop k2;
+
+    H h3();
+    list<auto> a3 := h3.lv;
+    list<auto> k3 = remove h3.lv;
+    shift k3;
+
+    H h4();
+    list<auto> a4 := h4.lv;
+    list<auto> k4 = remove h4.lv;
+    splice k4, 1, 0, 7;
+
+    return sprintf(\"mut:%d:%d:%d:%d\", a1.size(), a2.size(), a3.size(), a4.size());
+}
+
+string sub c_explicit_assign_invalidates() {
+    H h();
+    list<auto> alias := h.lv;
+    list<auto> kept = remove h.lv;
+    kept = True ? kept : ();
+    return sprintf(\"assign:%d:%d\", alias.size(), kept.size());
+}
+
+string sub c_autovivify_push() {
+    *list<int> l;
+    push l, 42;
+    return sprintf(\"viv:%y\", l);
+}
+
+int sub c_hot_loop() {
+    int bad = 0;
+    for (int i = 0; i < 2000; ++i) {
+        H h();
+        list<auto> alias := h.lv;
+        list<auto> kept = remove h.lv;
+        push kept, 2;
+        if (alias.size() != 3) {
+            ++bad;
+        }
+    }
+    for (int i = 0; i < 2000; ++i) {
+        H h();
+        list<auto> alias := h.lv;
+        list<auto> kept = remove h.lv;
+        try {
+            auto r = (push kept, 2);
+            if (10 * alias.size() + r.size() != 33) {
+                ++bad;
+            }
+        } catch () {
+            ++bad;
+        }
+    }
+    return bad;
+}
+
+public string sub run_all() {
+    return (
+        c_basic_push(),
+        c_push_result_used(),
+        c_push_in_try(),
+        c_push_used_in_try(),
+        c_push_obe_read(),
+        c_push_obe_write(),
+        c_push_typed_int(),
+        c_push_after_copy(),
+        c_auto_list_pluseq_obe(),
+        c_auto_hash_pluseq_obe(),
+        c_other_mutations(),
+        c_explicit_assign_invalidates(),
+        c_autovivify_push(),
+        sprintf(\"hot_bad=%d\", c_hot_loop()),
+    ).join(\" | \");
+}
+}
+";
+
+        const Worker = "%modern
+%requires WeakListPushChecks
+for (int r = 0; r < 3; ++r) {
+    printf(\"%s\\n\", WeakListPushChecks::run_all());
+}
+";
+
+        const WorkerLoop = "
+for (int r = 0; r < 3; ++r) {
+    printf(\"%s\\n\", run_all());
+}
+";
+
+        const ExpectedLine = "basic:3:[0, \"s\", 2] | used:3:3 | try:3:[0, \"s\", 2] | try_used:33:33 | obe_r:3 | "
+            + "obe_w:3:[0, \"s\", 2] | int:3:[10, 20, 30] | copy:3:2 | al_obe:3:[0, \"s\", 2] | "
+            + "ah_obe:3:{a: 1, b: 2, c: 3} | mut:3:1:1:3 | assign:0:2 | viv:[42] | hot_bad=0";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("WeakListPushAlias", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("AOT executables", \testExecutables());
+        addTestCase("compiled module", \testCompiledModule());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        TmpDir tmp("qore-weak-list-push-src-");
+        writeSources(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", libqore_dir, tmp.path, qore_bin, mode,
+                tmp.path + DirSep + "worker.q")));
+        }
+    }
+
+    testExecutables() {
+        TmpDir tmp("qore-weak-list-push-exe-");
+        string script = tmp.path + DirSep + "case.q";
+        writeFile(script, scriptSource());
+        foreach int opt in ((0, 3)) {
+            string exe = tmp.path + DirSep + "case-O" + string(opt);
+            string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d --strip-source "
+                "-o %s %s", libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, script));
+            assertTrue(is_file(exe), sprintf("AOT compile -O%d: %s", opt, out));
+            checkOutput(sprintf("AOT -O%d", opt), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug", libqore_dir, exe)));
+        }
+    }
+
+    testCompiledModule() {
+        TmpDir tmp("qore-weak-list-push-mod-");
+        writeSources(tmp.path);
+        string mod_dir = tmp.path + DirSep + "modules";
+        mkdir(mod_dir);
+        string qmod = mod_dir + DirSep + "WeakListPushChecks.qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --compile-module --strip-source "
+            "--output %s %s 2>&1", libqore_dir, libqore_dir, qore_bin, qmod,
+            tmp.path + DirSep + "WeakListPushChecks.qm"));
+        assertTrue(is_file(qmod), "compiled the module: " + out);
+        checkOutput("aot module", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b "
+            "--enable-debug %s", libqore_dir, mod_dir, qore_bin, tmp.path + DirSep + "worker.q")));
+    }
+
+    private string scriptSource() {
+        string src = ModuleSource;
+        int start = src.find("module WeakListPushChecks {");
+        int end = src.find("}\n", start) + 2;
+        assertTrue(start > 0 && end > start, "module block");
+        src = src.substr(0, start) + src.substr(end);
+        return src + WorkerLoop;
+    }
+
+    private writeSources(string dir) {
+        writeFile(dir + DirSep + "WeakListPushChecks.qm", ModuleSource);
+        writeFile(dir + DirSep + "worker.q", Worker);
+    }
+
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = (map $1, out.split("\n"), $1.val());
+        assertEq(3, lines.size(), label + ": lines: " + out);
+        for (int i = 0; i < 3; ++i) {
+            assertEq(ExpectedLine, lines[i], sprintf("%s: round %d", label, i));
+        }
+    }
+}
