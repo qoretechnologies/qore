@@ -33,6 +33,10 @@
 #define _QORE_MODULE_LOGGER_LOGGER_H
 
 #include "qore_logger.h"
+// the appenders of a logger (AppenderInfo); included here so that the header is complete after qore/Qore.h, as a
+// build of separate units needs (qore#9040)
+#include "QoreLoggerInterface.h"
+#include "QoreLoggerAppender.h"
 
 #include <vector>
 
