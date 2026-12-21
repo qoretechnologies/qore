@@ -51,6 +51,10 @@ public class QdpInfoFixtureProvider inherits AbstractDataProvider, Observable {
     }
 
     constructor(*hash<auto> options) {
+        # A multiline constructor error for QdpErrors.qtest
+        if (options.sep == "invalid") {
+            throw "CONSTRUCTOR-ERROR", "invalid separator\r\nchoose an allowed value";
+        }
     }
 
     string getName() {

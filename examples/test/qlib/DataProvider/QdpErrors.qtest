@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - passes the parent's execution mode to qdp
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class QdpErrorsTest
+
+#! Command-line failures before and during action dispatch (qore#9627)
+public class QdpErrorsTest inherits QUnit::Test {
+    constructor() : Test("QdpErrorsTest", "1.0") {
+        addTestCase("invalid options before provider creation", sub () {
+            checkError("-J -o bad 'qoretestqdpinfo{}' info", "JSON-PARSE-ERROR");
+        });
+        addTestCase("invalid factory options", sub () {
+            checkError("'qoretestqdpinfo{bad}' info", "PROVIDER-ERROR");
+        });
+        addTestCase("multiline constructor error", sub () {
+            auto r = runQdp("'qoretestqdpinfo{sep=invalid}' info");
+            assertNeq(0, r.rc);
+            assertEq("", r.stdout);
+            assertEq("qdp: ERROR: CONSTRUCTOR-ERROR: invalid separator choose an allowed value\n", r.stderr);
+        });
+        addTestCase("unknown factory", sub () {
+            checkError("'nosuchqorefactory{}' info", "FACTORY-ERROR");
+        });
+        addTestCase("unknown child", sub () {
+            checkError("'qoretestqdpinfo{}/oops' info", "INVALID-CHILD-PROVIDER");
+        });
+        addTestCase("invalid action input", sub () {
+            checkError("-J 'qoretestqdpinfo{}' create bad", "JSON-PARSE-ERROR");
+        });
+        addTestCase("invalid JSON for action-info", sub () {
+            checkError("-m DbDataProvider -J '@Db/select-sql{bad}' action-info", "JSON-PARSE-ERROR");
+        });
+        addTestCase("invalid JSON for ai", sub () {
+            checkError("-m DbDataProvider -J '@Db/select-sql{bad}' ai", "JSON-PARSE-ERROR");
+        });
+        addTestCase("invalid JSON for ainfo", sub () {
+            checkError("-m DbDataProvider -J '@Db/select-sql{bad}' ainfo", "JSON-PARSE-ERROR");
+        });
+        addTestCase("verbose invalid action options", sub () {
+            auto r = runQdp("-v -m DbDataProvider -J '@Db/select-sql{bad}' action-info");
+            assertNeq(0, r.rc);
+            assertRegex("JSON-PARSE-ERROR:", r.stderr);
+            assertRegex("call stack:", r.stderr);
+        });
+        addTestCase("catalog metadata without provider options", sub () {
+            auto r = runQdp("-m DbDataProvider '@Db/select-sql' action-info");
+            assertEq(0, r.rc);
+            assertRegex("select-sql", r.stdout);
+            assertEq("", r.stderr);
+        });
+        addTestCase("unsupported operation", sub () {
+            checkError("'qoretestqdpinfo{}' search", "INVALID-OPERATION");
+        });
+        addTestCase("verbose stack", sub () {
+            auto r = runQdp("-v 'qoretestqdpinfo{}/oops' info");
+            assertNeq(0, r.rc);
+            assertRegex("INVALID-CHILD-PROVIDER:", r.stderr);
+            assertRegex("call stack:", r.stderr);
+        });
+        set_return_value(main());
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    private static hash<ModeRunResult> runQdp(string args) {
+        string dir = get_script_dir();
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        return ExecModeHarness::run_command(sprintf("env -u QORE_DATA_PROVIDERS %s --enable-debug %s %s -C -m %s %s"
+            " < /dev/null", quote(TestInterpreter::qore_interpreter()), mode ? quote("--exec-mode=" + mode) : "",
+            quote(dir + "/../../../../bin/qdp"), quote(realpath(dir + "/QdpInfoFixture.qm")), args));
+    }
+
+    private checkError(string args, string code) {
+        auto r = runQdp(args);
+        assertNeq(0, r.rc);
+        assertEq("", r.stdout);
+        assertRegex("\\Aqdp: ERROR: " + code + ": [^\\r\\n]+\\n\\z", r.stderr);
+    }
+}
