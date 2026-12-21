@@ -1307,6 +1307,69 @@ void qore_weak_holder(const AbstractQoreNode* n, int dt) {
     }
 }
 
+//! returns the weak_holders word of the list or hash \a n (QoreWeakSourceWord)
+static std::atomic<unsigned>& weak_source_word(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        return qore_list_private::weakHoldersWord(*static_cast<const QoreListNode*>(n));
+    }
+    assert(n->getType() == NT_HASH);
+    return qore_hash_private::weakHoldersWord(*static_cast<const QoreHashNode*>(n));
+}
+
+//! returns true if the list or hash \a n is pinned
+[[maybe_unused]] static bool weak_source_pinned(const AbstractQoreNode* n) {
+    return n->getType() == NT_LIST ? qore_list_private::isPinned(*static_cast<const QoreListNode*>(n))
+        : qore_hash_private::isPinned(*static_cast<const QoreHashNode*>(n));
+}
+
+#ifdef DEBUG
+unsigned qore_dbg_weak_source_word(const AbstractQoreNode* n) {
+    return weak_source_word(n).load(std::memory_order_seq_cst);
+}
+#endif
+
+bool qore_weak_source_hold(const AbstractQoreNode* n) {
+    // raised before the container's, as by qore_weak_holder(); sequentially consistent, as the read of the global
+    // count by a store without the share test (qore_weak_source_share()) and by the share tests (qore_weak_shared())
+    qore_weak_container_holders.fetch_add(1, std::memory_order_seq_cst);
+    return QoreWeakSourceWord::hold(weak_source_word(n));
+}
+
+bool qore_weak_source_open(const AbstractQoreNode* n) {
+    return QoreWeakSourceWord::open(weak_source_word(n));
+}
+
+bool qore_weak_source_close(const AbstractQoreNode* n, bool unique) {
+    if (unique) {
+#ifdef DEBUG
+        // the point between the test that the variable holds it alone and the mark
+        qore_dbg_weak_source_designating_point(n);
+#endif
+        // the mark is only set on a pinned container
+        assert(weak_source_pinned(n));
+    }
+    return QoreWeakSourceWord::close(weak_source_word(n), unique);
+}
+
+bool qore_weak_source_designate_copy(const AbstractQoreNode* n) {
+#ifdef DEBUG
+    // the point between the copy, which the variable holds, and the mark
+    qore_dbg_weak_source_designating_point(n);
+#endif
+    assert(weak_source_pinned(n));
+    return QoreWeakSourceWord::designateCopy(weak_source_word(n));
+}
+
+void qore_weak_source_share_container(const AbstractQoreNode* n) {
+    if (!n) {
+        return;
+    }
+    qore_type_t t = n->getType();
+    if (t == NT_LIST || t == NT_HASH) {
+        QoreWeakSourceWord::share(weak_source_word(n));
+    }
+}
+
 QoreValue qore_weak_share_copy(QoreValue v, ExceptionSink* xsink) {
     ExceptionSink local_xsink;
     if (!xsink) {

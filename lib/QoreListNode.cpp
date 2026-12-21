@@ -864,6 +864,9 @@ int QoreListNode::insert(QoreValue val, ExceptionSink* xsink) {
     if (needs_scan(priv->entry[0])) {
         priv->incScanCount(1);
     }
+    // the list is a new owner of a list or hash that it is given, as this store does not test the share (qore#7342),
+    // which is recorded (qore#9615)
+    qore_weak_source_share(priv->entry[0]);
     return 0;
 }
 
@@ -1661,6 +1664,9 @@ QoreListNode* QoreListNode::reverse() const {
     l->priv->obj_count = priv->obj_count;
     for (size_t i = 0; i < priv->length; ++i) {
         l->priv->entry[i] = priv->entry[priv->length - i - 1].refSelf();
+        // the new list is a new owner of the lists and hashes that it shares with this one, which is recorded after
+        // the reference is taken, as by qore_list_private::initEntryShared() (qore#9615)
+        qore_weak_source_share(l->priv->entry[i]);
     }
     return l.release();
 }

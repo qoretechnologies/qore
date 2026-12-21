@@ -665,6 +665,11 @@ public:
     //! the number of weak references (:=) that designate the hash: raised and released by the weak reference nodes
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a hash that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a hash is shared (David)
+    //! (raised also by the hold of a weak assignment from a variable, QoreWeakSourceHold, while it makes its weak
+    //! reference)
+    //! the marks of the designation of the hash through a variable (QoreWeakSourceWord) are in the top bits; they are
+    //! set only while the count is not zero and cleared with the release of the last one, so that the value is zero
+    //! exactly when the count is (the inline test of JIT and AOT code reads it as such; qore#9615)
     std::atomic<unsigned> weak_holders{0};
     QoreContainerWeakRefs weakRefs;
 #ifndef NDEBUG
@@ -1079,12 +1084,18 @@ public:
     QORE_HASH_ALWAYS_INLINE DLLLOCAL inline HashMember* addMemberKnownAbsentInline(HashMember* m);
 
     //! sets the value of a new member \a om, which has no value, without type checks; takes over the reference of \a v
+    //! stores a value that the hash shares with the container it is copied from in the new member \a om, without the
+    //! share check of a member store (qore#7342)
+    /** The hash is a new owner of a list or hash that it takes so, which is recorded (qore_weak_source_share(),
+        qore#9615); the caller took the reference before
+    */
     DLLLOCAL void setNewMemberValue(HashMember* om, QoreValue v) {
         assert(om->val.isNothing());
         om->val = v;
         if (needs_scan(v)) {
             incScanCount(1);
         }
+        qore_weak_source_share(v);
     }
 
     DLLLOCAL QoreValue& getValueRef(const char* key) {
@@ -1900,19 +1911,28 @@ public:
         c->deref(nullptr);
     }
 
-    //! returns true if a share of the hash gives the new holder a copy (see weak_holders)
+    //! returns true if a share of the hash gives the new holder a copy (see weak_holders); sequentially consistent
+    //! (see qore_weak_container_holders)
     DLLLOCAL static bool weakShared(const QoreHashNode& c) {
-        return c.priv->weak_holders.load(std::memory_order_relaxed);
+        return c.priv->weak_holders.load(std::memory_order_seq_cst);
     }
 
     //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the hash
+    /** The release of the last one also clears the marks of QoreWeakSourceWord in the same step, so that a mark is
+        never seen without a count (qore#9615)
+    */
     DLLLOCAL static void weakHolder(const QoreHashNode& c, int dt) {
         if (dt > 0) {
-            c.priv->weak_holders.fetch_add(1, std::memory_order_relaxed);
+            QoreWeakSourceWord::add(c.priv->weak_holders);
         } else {
-            assert(c.priv->weak_holders.load(std::memory_order_relaxed));
-            c.priv->weak_holders.fetch_sub(1, std::memory_order_relaxed);
+            QoreWeakSourceWord::release(c.priv->weak_holders);
         }
+    }
+
+    //! returns the weak_holders word of the hash, for the designation of a weak assignment (QoreWeakSourceWord,
+    //! qore#9615)
+    DLLLOCAL static std::atomic<unsigned>& weakHoldersWord(const QoreHashNode& c) {
+        return c.priv->weak_holders;
     }
 
     //! returns true if the hash needs a scan: it holds a value that needs one, or it is pinned (qore#7318)

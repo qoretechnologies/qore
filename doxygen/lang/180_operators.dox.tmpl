@@ -2645,13 +2645,34 @@ if (x || y)
     on a deleted object is, so that it never uses the members while they are deleted; a reference read from a weak
     reference then does not keep the object either.  The destructor's own calls on the object are made, and so are
     the calls that the holders of strong references make while an explicit @ref delete "delete" runs the destructor.\n<br>
-    When the rvalue is a variable (a local variable, a parameter, a global variable, a variable captured by a closure
-    or a class static variable) that holds a hash or a list shared with another owner, such as a literal of the
-    program or another variable, the variable first gets a copy of its own, so that the weak reference designates the
-    variable's own value and shows the changes later made through the variable; this is the same in every
-    @ref exec_mode_overview "execution mode".  A parameter passed by value is a variable of the call: when its hash or
-    list is also the caller's value, the parameter gets a copy of its own, which the call releases when it returns, so
-    a weak reference to the parameter (ex: <tt>gx := h</tt> in <tt>sub f(hash<string, int> h)</tt>) designates that
+    When the rvalue is a variable (a local variable, a parameter, a global variable, a variable captured by a closure or
+    a class static variable) that holds a hash or a list shared with another owner, such as a literal of the program or
+    another variable, the variable first gets a copy of its own, so that the weak reference designates the variable's
+    own value and shows the changes later made through the variable; this is the same in every @ref exec_mode_overview
+    "execution mode".  A hash or a list that weak references made from the variable designate is not copied while one of
+    them exists, as another variable that is given it then takes a copy of its own (see below): the weak reference
+    designates it as the earlier ones do, also while another holder reads it, such as a loop over it, an iterator of
+    it, the value of another weak assignment from the variable or a read through a weak reference to it or to a
+    container that holds it, in the same or in another thread.  The weak assignment from the variable that makes the
+    first such weak reference gives the variable a copy when another holder reads it then, and so does the first one
+    after a copy of a hash, a list or an object that holds it shared it (see below), also once that copy has been
+    released: from a weak assignment that finds no other holder of it on, readers no longer make the variable copy
+    it.  A holder of a container on the path to it is not such a reader: the path is made unique as for any change,
+    so that a weak assignment from it while another holder holds that container gives the variable a copy; an
+    operation on a value read through a weak reference to that container can hold the container for as long as it
+    runs, such as a call that takes it as an argument, @ref map "map", @ref select "select", @ref foldl "foldl" or
+    \c sort() with a callback.  When the variable gets a copy so, the weak references made from it before stay with
+    the container that the other holder keeps, and are empty once it releases it.  An iterator of a designated hash or
+    list (ex: <tt>l.iterator()</tt>, <tt>h.keyIterator()</tt>) therefore shows the changes made through a later weak
+    reference to it as well.  A copy of a hash, a list or an object that holds it (ex: <tt>h2 = h; w2 := h2.l</tt>,
+    \c copy(), <tt>+</tt>, \c sort(), \c reverse(), a change of a hash or a list that two variables share) shares it
+    with the copy, which is another owner of it: a weak assignment from either of them then gives that variable a copy
+    of its own while the other one shares it, as for any shared value.  Once the last weak reference
+    made from the variable is released, the hash or list is shared as any other value, and the next weak assignment
+    from a variable that shares it gives the variable a copy again, also while weak references to the value of a call
+    or of a member gate designate it.  A parameter passed by value is a variable of the call: when its hash or list is
+    also the caller's value, the parameter gets a copy of its own, which the call releases when it returns, so a weak
+    reference to the parameter (ex: <tt>gx := h</tt> in <tt>sub f(hash<string, int> h)</tt>) designates that
     copy and is empty once the call has returned; to designate the caller's container, the caller passes a reference
     (<tt>f(\\th)</tt> to <tt>sub f(reference<hash<string, int>> h)</tt>), and the weak assignment designates the
     variable that the reference refers to.  The same holds for an lvalue path from a variable, the object or a class

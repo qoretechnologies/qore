@@ -190,15 +190,25 @@ int64_t qore_rt_is_null_or_nothing(uint64_t val);
 
 //! Returns the value of a local with IR storage as a unique container (qore#5847)
 /** A hash or list that is shared is copied: the copy is returned, the value passed is not released.  The value
-    itself is returned in every other case.
+    itself is returned in every other case.  A container that weak references made from a variable that held it alone
+    designate continuously is not copied (qore_ir_unique_container(), qore#9615).
+
+    @param val the value of the local
+    @param held 1 if the weak assignment source step follows (qore_rt_weak_assignment_source()), which releases the
+    count of the weak references of the hash or list returned that this step takes; 0 if no step follows, and the
+    count is released here
 */
-uint64_t qore_rt_unique_container(uint64_t val);
+uint64_t qore_rt_unique_container(uint64_t val, int32_t held);
 
 //! Makes the hash or list that an AOT body local holds unique (qore#5847)
 /** The unique step of a weak assignment from an AOT body local, which the program publishes to the runtime stack: a
-    shared container is replaced by a copy in the variable of the slot; a value of another type is left as it is
+    shared container is replaced by a copy in the variable of the slot; a value of another type is left as it is.
+
+    @param held 1 if the weak assignment source step follows at once (qore_rt_weak_assignment_source_local_aot(), also
+    after an exception raised here), which releases the count of the weak references of the hash or list that the
+    local holds that this step takes; 0 if no step follows, and the count is released here
 */
-void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
+void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, int32_t held, ExceptionSink* xsink);
 
 //! Removes the value of a local variable on the runtime stack, as the remove operator on the variable (qore#7791)
 uint64_t qore_rt_remove_local(LocalVar* var, ExceptionSink* xsink);
@@ -209,11 +219,14 @@ uint64_t qore_rt_remove_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSin
 /** The value passed is borrowed; the value returned has a reference of its own: a weak reference to a list or a hash,
     which the assignment does not keep (see qore_weak_assignment_source()), the target of a weak reference to an
     object, the operand read through a reference that the local holds, or the value itself; NOTHING if an exception
-    was raised
+    was raised.  Follows qore_rt_unique_container() with \a held = 1 only: the count of the weak references of a hash
+    or list that it took is released once the weak reference is made (qore#9615).
 */
 uint64_t qore_rt_weak_assignment_source(uint64_t val, ExceptionSink* xsink);
 
 //! qore_rt_weak_assignment_source() for the value of an AOT body local (qore#7405)
+/** Follows qore_rt_unique_local_aot() with \a held = 1 only, and releases the count that it took (qore#9615)
+*/
 uint64_t qore_rt_weak_assignment_source_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
 
 //! Increment reference count if value is a pointer type

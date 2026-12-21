@@ -4644,6 +4644,9 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
                 need_scan = true;
             }
         }
+        // the object is a new owner of a list or hash that the member's initializer gives it, which this store does
+        // not test (qore#7342); it is recorded (qore#9615)
+        qore_weak_source_share(v);
         // NOTHING is only ever stored as VAL_NOTHING, so the inline bool conversion is the check, without the call of
         // the exported QoreValue::isNothing()
         if (old) {

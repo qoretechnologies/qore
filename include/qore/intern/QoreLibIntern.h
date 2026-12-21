@@ -726,9 +726,11 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
 //! the number of the weak references to lists and hashes in the process (qore#7419)
 /** A list or hash that a weak reference designates counts it (its weak holders), and this count is raised before and
     released after each container's (qore_weak_holder()); while it is zero, no container is weakly designated, and the
-    share tests (qore_weak_shared(), qore_weak_shared_local()) are false without reading the container.  Relaxed
-    ordering is enough: a thread that gets a container from another gets it through something that orders the
-    creation of a weak reference to it before (a lock of an lvalue, a queue)
+    share tests (qore_weak_shared(), qore_weak_shared_local()) are false without reading the container.  The share
+    tests read it, and the count of the container, sequentially consistent, after the reference to the container that
+    they test was taken: a weak assignment raises both, sequentially consistent, before it reads the reference count of
+    the container in the window of its designation (QoreWeakSourceWord, qore#9615), which a reader that takes its
+    reference without the lock of the variable is not ordered with otherwise
 */
 //! set, once, by the first pin of a list or a hash as the target of a weak reference, and never cleared: a store into a
 //! registered member or captured variable marks the pinned containers of the value that it stores only if it is set
@@ -747,7 +749,7 @@ DLLLOCAL int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink);
 //! tag and the type are tested inline
 static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared(const QoreValue& v) {
     // QoreValue::getType() is not inline
-    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_relaxed)) {
+    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_seq_cst)) {
         return false;
     }
     const AbstractQoreNode* n = v.getPtr();
@@ -759,7 +761,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared(const QoreValue& v) {
 //! weak reference designates it and another strong holder holds it; one that nothing else holds is moved, and the
 //! weak references follow it (David, qore#7342)
 static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared_local(const QoreValue& v) {
-    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_relaxed)) {
+    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_seq_cst)) {
         return false;
     }
     const AbstractQoreNode* n = v.getPtr();
@@ -771,14 +773,22 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared_local(const QoreValue& v)
 DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreValue qore_weak_share_copy(QoreValue v, ExceptionSink* xsink);
 //! the value that a new holder stores: a list or hash that qore_weak_shared() is true for is replaced by a copy of its
 //! own (qore#7342); returns true if the value stored needs a scan
-/** A container that qore_weak_shared() is true for needs a scan (a weak reference pins it), so the test is made only
-    for such a value
+/** A container that a weak reference designates needs a scan (a weak reference pins it); a container that a weak
+    assignment holds a count of in the window of its designation is pinned only after the reference count is read
+    (QoreWeakSourceWord, qore#9615), so the share is tested also for a node that does not need a scan, with the global
+    count tested first inline
 */
 static QORE_INTERN_ALWAYS_INLINE bool qore_store_needs_scan(QoreValue& v) {
     // needs_scan() with the tags tested inline: only a node held as an ordinary reference, or an enum value, whose
     // member's value can be a node, can need a scan; an opaque reference and every other inline value cannot
     if (v.isPlainPointer()) {
         if (!needs_scan(v.getPtr())) {
+            // a list or hash that a weak assignment is designating, not pinned yet: the store takes a copy, so that it
+            // is not a new owner that the designation cannot see (qore#9615)
+            if (qore_weak_shared(v)) [[unlikely]] {
+                v = qore_weak_share_copy(v, nullptr);
+                return needs_scan(v);
+            }
             return false;
         }
     } else if (!v.isEnum() || !needs_scan(v)) {
@@ -790,9 +800,338 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_store_needs_scan(QoreValue& v) {
     }
     return true;
 }
+//! the weak_holders word of a list or hash (qore_list_private::weak_holders, qore_hash_private::weak_holders): the
+//! count of the weak references that designate the container in the low bits, and the marks of the designation of
+//! the container through a variable in the top three (qore#9615)
+/** The marks are set only while the count is not zero, and the release of the last count clears them in the same
+    step, so that the word is zero exactly when the count is: the share tests (qore_weak_shared(), and the inline test
+    of JIT and AOT code) read it as the count.
+
+    A container that weak references made from a variable that held it alone designate continuously is marked
+    #Designated: a weak assignment from that variable designates it as it is, as the other references to it are held
+    by its readers (the value of another weak assignment from the variable, a read through a weak reference to it or
+    to a container that holds it, an iterator, a foreach loop, a function argument), also in other threads; a copy for
+    the variable would leave every weak reference already made to it with the container that a reader holds, which is
+    freed when the reader releases it.
+
+    The designation runs in a window that the weak assignment opens (open()) while it holds a count (hold()), before
+    it reads the reference count of the container, and closes (close()) once it has decided:
+    - a reader takes a reference without touching the word, so it never keeps a container that the window finds
+      held by the variable alone from being designated;
+    - a new owner does: a share of the container itself (an assignment, an argument, a return, a store in a
+      container) gives the new owner a copy while the count is not zero (qore_weak_shared(), qore#7342), also for a
+      container that is not pinned yet; every store that does not test the share (the stores of a shallow copy of a
+      container that holds it, see qore_weak_source_share()) sets #Copied after it took its reference (share()),
+      which clears #Designated and keeps an open window from designating the container.
+    The reference count increment of a new owner and its read of the word, and the hold and the read of the reference
+    count of the designation, are sequentially consistent: either the designation sees the reference of the new owner
+    and does not designate the container (the variable gets a copy, as when it was not designated), or the new owner
+    sees the count and copies the container or sets #Copied, which keeps the window from designating it.  Opening the
+    window clears #Copied, as an owner that set it before is seen by the reference count that the designation reads
+    after, if it still holds the container.  A window is open for one weak assignment at a time (#Window): two of them
+    are made only from two variables that hold the container, so neither can designate it, and the one that closes
+    without designating the container sets #Copied, so that the clear of another window cannot hide an owner.
+
+    A container that is not #Designated (the first weak assignment from the variable, and the first after a new owner
+    set #Copied, also once that owner has released it) is designated only by a window that finds the variable its only
+    holder: the reference count cannot tell a reader from an owner, so a reader then gives the variable a copy, and the
+    weak references made before stay with the container that the reader holds.  Neither readers nor the owners that
+    take a reference without the share test are tracked; making the weak references of a container follow the copy
+    that the variable takes would remove this case.
+*/
+struct QoreWeakSourceWord {
+    //! the container has had a single owner, the variable that a weak assignment made a weak reference from, since
+    //! the weak assignment found it so, besides its readers
+    static constexpr unsigned Designated = 1u << 31;
+    //! a new owner took a reference to the container without the share test since the window was opened (share())
+    static constexpr unsigned Copied = 1u << 30;
+    //! a weak assignment is deciding whether the container is designated (open(), close())
+    static constexpr unsigned Window = 1u << 29;
+    //! all marks
+    static constexpr unsigned Marks = Designated | Copied | Window;
+
+    //! raises the count for a weak reference
+    DLLLOCAL static void add(std::atomic<unsigned>& w) {
+#ifndef NDEBUG
+        unsigned old =
+#endif
+        w.fetch_add(1, std::memory_order_relaxed);
+        // the count never reaches the marks
+        assert((old & ~Marks) < Window - 1);
+    }
+
+    //! releases a count; the release of the last one clears the marks in the same step
+    DLLLOCAL static void release(std::atomic<unsigned>& w) {
+        unsigned old = w.load(std::memory_order_relaxed);
+        unsigned nv;
+        do {
+            assert(old & ~Marks);
+            // the weak assignment that opened a window holds a count until it has closed it: the release of the last
+            // count, which clears the marks, never finds a window open, so the word is zero exactly when the count is
+            // also while a window is open
+            assert((old & ~Marks) != 1 || !(old & Window));
+            nv = (old & ~Marks) == 1 ? 0 : old - 1;
+        } while (!w.compare_exchange_weak(old, nv, std::memory_order_relaxed));
+    }
+
+    //! raises the count for a weak assignment from a variable; returns true if the container is #Designated
+    DLLLOCAL static bool hold(std::atomic<unsigned>& w) {
+        unsigned old = w.fetch_add(1, std::memory_order_seq_cst);
+        // the count never reaches the marks
+        assert((old & ~Marks) < Window - 1);
+        return old & Designated;
+    }
+
+    //! opens the window of a designation, before the reference count of the container is read; clears #Copied
+    /** @return false if another window is open or the container is designated, in which case none is opened
+    */
+    DLLLOCAL static bool open(std::atomic<unsigned>& w) {
+        unsigned old = w.load(std::memory_order_relaxed);
+        do {
+            assert(old & ~Marks);
+            if (old & (Window | Designated)) {
+                return false;
+            }
+        } while (!w.compare_exchange_weak(old, (old | Window) & ~Copied, std::memory_order_seq_cst,
+            std::memory_order_relaxed));
+        return true;
+    }
+
+    //! closes the window that open() opened
+    /** @param unique true if the variable held the container alone when the reference count was read in the window:
+        the container is then marked #Designated unless a new owner set #Copied meanwhile; false if it did not: #Copied
+        is set, as another owner can hold it
+
+        @return true if the container is designated
+    */
+    DLLLOCAL static bool close(std::atomic<unsigned>& w, bool unique) {
+        unsigned old = w.load(std::memory_order_relaxed);
+        unsigned nv;
+        do {
+            assert(old & Window);
+            nv = old & ~Window;
+            if (!unique) {
+                nv |= Copied;
+            } else if (!(old & Copied)) {
+                nv |= Designated;
+            }
+        } while (!w.compare_exchange_weak(old, nv, std::memory_order_seq_cst, std::memory_order_relaxed));
+        return nv & Designated;
+    }
+
+    //! marks a copy that a weak assignment made for the variable as #Designated, unless a new owner set #Copied or a
+    //! window is open; the count of the copy was held before the copy was stored in the variable
+    DLLLOCAL static bool designateCopy(std::atomic<unsigned>& w) {
+        unsigned old = w.load(std::memory_order_relaxed);
+        do {
+            assert(old & ~Marks);
+            if (old & (Window | Copied)) {
+                return false;
+            }
+        } while (!w.compare_exchange_weak(old, old | Designated, std::memory_order_seq_cst,
+            std::memory_order_relaxed));
+        return true;
+    }
+
+    //! records a new owner that took a reference to the container without the share test (#Copied), after it took
+    //! the reference: clears #Designated and keeps an open window from designating the container; nothing is done
+    //! when the count is zero
+    DLLLOCAL static void share(std::atomic<unsigned>& w) {
+        unsigned old = w.load(std::memory_order_seq_cst);
+        while (old & ~Marks) {
+            unsigned nv = (old | Copied) & ~Designated;
+            if (nv == old || w.compare_exchange_weak(old, nv, std::memory_order_seq_cst)) {
+                return;
+            }
+        }
+    }
+};
+
 //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the list or hash
 //! \a n (qore#7342)
 DLLLOCAL void qore_weak_holder(const AbstractQoreNode* n, int dt);
+//! raises the count of the weak references that designate the list or hash \a n for a weak assignment from the
+//! variable that holds it, and returns true if it is designated through the variable (QoreWeakSourceWord::Designated,
+//! qore#9615)
+/** The count is raised in the same step as the mark is read, before the reference count of the container is read,
+    and it is released only after the weak reference of the assignment is made (QoreWeakSourceHold), so that the
+    release of the last weak reference to it in another thread meanwhile, after which another owner can share it as
+    any other value, cannot clear the mark before the weak reference is made.  The global count
+    (qore_weak_container_holders) is raised first.  Released with qore_weak_holder(\a n, -1).
+*/
+DLLLOCAL bool qore_weak_source_hold(const AbstractQoreNode* n);
+//! opens the window of the designation of the list or hash \a n, which the caller holds a count of (see
+//! QoreWeakSourceWord::open(), qore#9615)
+DLLLOCAL bool qore_weak_source_open(const AbstractQoreNode* n);
+//! closes the window of the designation of the list or hash \a n (see QoreWeakSourceWord::close(), qore#9615)
+/** With \a unique = true, the caller found the variable its only holder in the window, under the variable's lock or
+    in a local variable of its own thread, and it is pinned (qore_weak_target_pin()).
+
+    @return true if the container is designated
+*/
+DLLLOCAL bool qore_weak_source_close(const AbstractQoreNode* n, bool unique);
+//! marks the list or hash \a n, a copy that a weak assignment made for the variable and held a count of before it
+//! stored it there, as designated (see QoreWeakSourceWord::designateCopy(), qore#9615); it is pinned
+DLLLOCAL bool qore_weak_source_designate_copy(const AbstractQoreNode* n);
+//! records the new owner of the list or hash \a n that a store without the share test gives it, after the reference
+//! of the new owner was taken (QoreWeakSourceWord::share(), qore#9615); a value of another type is ignored
+/** These stores are:
+    - the stores of a shallow copy of a container that holds it (the copy-on-write of a path through a parent that
+      two owners share, an object's copy(), the copies of a list or hash made by +, sort and other operators and
+      functions): qore_list_private::initEntryShared(), qore_hash_private::setNewMemberValue(),
+      QoreListNode::reverse();
+    - the initialization of a hashdecl hash from a hash (a cast, a constructor argument) and the default values of
+      hashdecl and class members: typed_hash_decl_private::initHashInternImpl(), the member initialization of
+      QoreClass.cpp;
+    - QoreListNode::insert() and qore_list_private::swap() of the C++ API;
+    a move of an entry from one container to another (qore_list_private::pushInternShared()) records it as well, which
+    is only conservative.
+*/
+DLLLOCAL void qore_weak_source_share_container(const AbstractQoreNode* n);
+//! qore_weak_source_share_container() for any value that a store without the share test stores, with the global
+//! count of weak references tested first, inline (qore#9615)
+/** Called for every value, not only for one that needs a scan: the container of a designation is pinned only after
+    the reference count is read.  The global count (qore_weak_container_holders) is raised before the count of a
+    container by a weak assignment and read here after the reference of the new owner was taken, both sequentially
+    consistent: while it is zero, no window is open that the new owner could hide from.
+*/
+DLLLOCAL inline void qore_weak_source_share(const QoreValue& v) {
+    // the global count first: it is zero unless a weak reference to a container exists, and the store then costs a
+    // load and a branch
+    if (!qore_weak_container_holders.load(std::memory_order_seq_cst)) [[likely]] {
+        return;
+    }
+    // the tag and the type are tested inline (QoreValue::getType() is not inline); an opaque reference to a hash
+    // (QoreValue::makeOpaqueHash()) owns it as a pointer does
+    if (!v.isPointer()) {
+        return;
+    }
+    const AbstractQoreNode* n = v.getPtr();
+    qore_type_t t = n->getType();
+    if (t == NT_LIST || t == NT_HASH) {
+        qore_weak_source_share_container(n);
+    }
+}
+
+#ifdef DEBUG
+//! the point of a weak assignment that found its source designated, before its weak reference is made; runs the hook
+//! of dbg_hold_weak_source_copy() ("designated list" or "designated hash", qore#9615)
+DLLLOCAL void qore_dbg_weak_source_designated_point(const AbstractQoreNode* n);
+//! the point of a weak assignment that found its source held by the variable alone in the window of its designation,
+//! before it pins it; runs the hook of dbg_hold_weak_source_copy() ("unique list" or "unique hash", qore#9615)
+DLLLOCAL void qore_dbg_weak_source_unique_point(const AbstractQoreNode* n);
+//! the point of a weak assignment that found its source held by the variable alone in the window of its designation
+//! (or made it as a copy), after it pinned it and before it marks it (qore_weak_source_close(),
+//! qore_weak_source_designate_copy()); runs the hook of dbg_hold_weak_source_copy() ("designating list" or
+//! "designating hash", qore#9615)
+DLLLOCAL void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n);
+//! returns the weak_holders word of the list or hash \a n (QoreWeakSourceWord): the count of the weak references that
+//! designate it and the marks; for dbg_weak_source_word() (qore#9615)
+DLLLOCAL unsigned qore_dbg_weak_source_word(const AbstractQoreNode* n);
+#endif
+
+//! a count of the weak references that designate the source of a weak assignment, held until the weak reference of
+//! the assignment is made, and the window of its designation (qore#9615)
+/** The count is taken before the decision whether the container that the variable holds is designated as it is or
+    copied, and it is released after the weak reference is made, which keeps the count from zero meanwhile: another
+    owner cannot share the container without a copy before the weak reference designates it.  Destroyed while the
+    container is held (by the variable, under the lock of the lvalue helper that made the decision, or by a local
+    variable of the thread); a window that is still open then is closed without a designation.
+*/
+class QoreWeakSourceHold {
+public:
+    DLLLOCAL QoreWeakSourceHold() = default;
+
+    DLLLOCAL QoreWeakSourceHold(QoreWeakSourceHold&& old) noexcept : n(old.n), window(old.window) {
+        old.n = nullptr;
+        old.window = false;
+    }
+
+    DLLLOCAL QoreWeakSourceHold& operator=(QoreWeakSourceHold&& old) noexcept {
+        if (this != &old) {
+            release();
+            n = old.n;
+            window = old.window;
+            old.n = nullptr;
+            old.window = false;
+        }
+        return *this;
+    }
+
+    QoreWeakSourceHold(const QoreWeakSourceHold&) = delete;
+    QoreWeakSourceHold& operator=(const QoreWeakSourceHold&) = delete;
+
+    DLLLOCAL ~QoreWeakSourceHold() {
+        release();
+    }
+
+    //! takes the count for the list or hash \a c; returns true if it is designated (see qore_weak_source_hold())
+    DLLLOCAL bool take(const AbstractQoreNode* c) {
+        assert(!n);
+        n = c;
+        return qore_weak_source_hold(c);
+    }
+
+    //! takes over the count for the list or hash \a c that another hold gave up (leave())
+    DLLLOCAL void adopt(const AbstractQoreNode* c) noexcept {
+        assert(!n);
+        n = c;
+    }
+
+    //! opens the window of the designation of the container (qore_weak_source_open()), before the reference count of
+    //! the container is read
+    DLLLOCAL void open() {
+        assert(n && !window);
+        window = qore_weak_source_open(n);
+    }
+
+    //! closes the window of the designation, if one is open (qore_weak_source_close()); returns true if the
+    //! container is designated
+    DLLLOCAL bool close(bool unique) {
+        if (!window) {
+            return false;
+        }
+        window = false;
+        return qore_weak_source_close(n, unique);
+    }
+
+    //! marks the copy that the count is held for as designated (qore_weak_source_designate_copy())
+    DLLLOCAL bool designateCopy() {
+        assert(n && !window);
+        return qore_weak_source_designate_copy(n);
+    }
+
+    //! releases the count, if one is held, after it closed an open window without a designation
+    DLLLOCAL void release() noexcept {
+        if (n) {
+            if (window) {
+                window = false;
+                qore_weak_source_close(n, false);
+            }
+            qore_weak_holder(n, -1);
+            n = nullptr;
+        }
+    }
+
+    //! returns the container that the count is held for, and gives up the count (the caller releases it); no window
+    //! is open
+    DLLLOCAL const AbstractQoreNode* leave() noexcept {
+        assert(!window);
+        const AbstractQoreNode* rv = n;
+        n = nullptr;
+        return rv;
+    }
+
+    //! returns the container that the count is held for, if any
+    DLLLOCAL const AbstractQoreNode* get() const noexcept {
+        return n;
+    }
+
+private:
+    const AbstractQoreNode* n = nullptr;
+    //! true while the window of the designation of the container is open (open())
+    bool window = false;
+};
 //! pins a list or hash that a weak reference designates (qore#7318); another value is left as it is
 /** The caller makes sure that the holders of the container count it as needing a scan: the container is held by
     nothing but a variable, or the lvalue helper whose path holds it writes the change up the path

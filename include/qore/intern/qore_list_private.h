@@ -102,6 +102,11 @@ struct qore_list_private {
     //! the number of weak references (:=) that designate the list: raised and released by the weak reference nodes
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a list that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a list is shared (David)
+    //! (raised also by the hold of a weak assignment from a variable, QoreWeakSourceHold, while it makes its weak
+    //! reference)
+    //! the marks of the designation of the list through a variable (QoreWeakSourceWord) are in the top bits; they are
+    //! set only while the count is not zero and cleared with the release of the last one, so that the value is zero
+    //! exactly when the count is (the inline test of JIT and AOT code reads it as such; qore#9615)
     std::atomic<unsigned> weak_holders{0};
     //! the type of the container; holds a reference to a mortal derived type (issue #6419)
     QoreTypeRefSlot complexTypeInfo;
@@ -852,6 +857,9 @@ struct qore_list_private {
 
     //! Initializes a new slot with a value that the list shares with the container it is copied from, without the
     //! share check of initEntry() (qore#7342)
+    /** The list is a new owner of a list or hash that it takes so, which is recorded (qore_weak_source_share(),
+        qore#9615); the caller took the reference before
+    */
     DLLLOCAL void initEntryShared(size_t index, QoreValue val) {
         QoreValue& slot = getEntryReference(index);
         assert(slot.isNothing());
@@ -859,6 +867,7 @@ struct qore_list_private {
         if (needs_scan(val)) {
             incScanCount(1);
         }
+        qore_weak_source_share(val);
     }
 
     //! Initialize a new slot, possibly out of order when binding named arguments.
@@ -1344,6 +1353,9 @@ struct qore_list_private {
 
         QoreValue rv = p;
         p = val;
+        // the list is a new owner of a list or hash that it is given, as this store does not test the share
+        // (qore#7342), which is recorded (qore#9615)
+        qore_weak_source_share(val);
 
         return rv;
     }
@@ -1806,19 +1818,28 @@ public:
         c->deref(nullptr);
     }
 
-    //! returns true if a share of the list gives the new holder a copy (see weak_holders)
+    //! returns true if a share of the list gives the new holder a copy (see weak_holders); sequentially consistent
+    //! (see qore_weak_container_holders)
     DLLLOCAL static bool weakShared(const QoreListNode& c) {
-        return c.priv->weak_holders.load(std::memory_order_relaxed);
+        return c.priv->weak_holders.load(std::memory_order_seq_cst);
     }
 
     //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the list
+    /** The release of the last one also clears the marks of QoreWeakSourceWord in the same step, so that a mark is
+        never seen without a count (qore#9615)
+    */
     DLLLOCAL static void weakHolder(const QoreListNode& c, int dt) {
         if (dt > 0) {
-            c.priv->weak_holders.fetch_add(1, std::memory_order_relaxed);
+            QoreWeakSourceWord::add(c.priv->weak_holders);
         } else {
-            assert(c.priv->weak_holders.load(std::memory_order_relaxed));
-            c.priv->weak_holders.fetch_sub(1, std::memory_order_relaxed);
+            QoreWeakSourceWord::release(c.priv->weak_holders);
         }
+    }
+
+    //! returns the weak_holders word of the list, for the designation of a weak assignment (QoreWeakSourceWord,
+    //! qore#9615)
+    DLLLOCAL static std::atomic<unsigned>& weakHoldersWord(const QoreListNode& c) {
+        return c.priv->weak_holders;
     }
 
     //! returns true if the list needs a scan: it holds a value that needs one, or it is pinned (qore#7318)
