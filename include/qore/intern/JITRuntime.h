@@ -3279,6 +3279,58 @@ uint64_t qore_rt_call_closure_fast_consume_args(uint64_t ref_bits, uint64_t* arg
 
 } // extern "C"
 
+class LocalFunctionCallReferenceNode;
+
+//! A call through a reference to a user function whose IR the IR interpreter may run as a direct call (qore#9524)
+/** Set by qore_rt_try_call_function_reference_ir() for a call that the runtime's fast call of a function reference
+    admitted (see qore_rt_try_call_function_reference_t() in JITRuntime.cpp)
+*/
+struct QoreIRFunctionRefInlineCall {
+    //! the reference
+    const LocalFunctionCallReferenceNode* ref = nullptr;
+    //! the explicit Program of the call (the reference's Program, which is the caller's), or nullptr
+    QoreProgram* ref_pgm = nullptr;
+    //! the function called
+    const QoreFunction* func = nullptr;
+    //! the function's single variant
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    //! the user variant of \a variant, of the caller's Program, with IR and no native code
+    const UserVariantBase* uvb = nullptr;
+};
+
+//! the outcome of qore_rt_try_call_function_reference_ir()
+enum class QoreIRFunctionRefCallOutcome {
+    //! nothing was done (QORE_DISABLE_IR_FUNCREF_INLINE): the caller makes the call as without that function
+    //! (qore_rt_call_closure_fast() etc.)
+    Miss,
+    //! the call was made (or refused with an exception) as qore_rt_call_closure_fast() makes it: by the runtime's fast
+    //! call of a function reference, or, if that declined it, by the generic call path; with its value in the result
+    Called,
+    //! the call is admitted and not made: the caller runs it as a direct call of the function in the caller's Program,
+    //! or calls qore_rt_call_admitted_function_reference_ir()
+    Admitted,
+};
+
+//! Makes a call of the IR interpreter through a reference to a user function as qore_rt_call_closure_fast() makes it,
+//! except that an admitted call of a function of the caller's Program that has IR and no native code is left to the
+//! caller (qore#9524)
+/** The stack check of qore_rt_call_closure_fast(), then the runtime's fast call of a function reference
+    (qore_rt_try_call_function_reference_t()) with its admission unchanged: each outcome of the admission is handled as
+    there, except the one above, which is QoreIRFunctionRefCallOutcome::Admitted, with the call in \a call; a call that
+    the fast call declines is made by the generic call path of qore_rt_call_closure_fast() here, so that the caller
+    makes none of the checks again.  QORE_DISABLE_IR_FUNCREF_INLINE makes every call a miss, which leaves no trace.
+
+    @param node a reference to a function (NT_FUNCREF)
+    @param result the value of a call that was made (QoreIRFunctionRefCallOutcome::Called)
+*/
+DLLLOCAL QoreIRFunctionRefCallOutcome qore_rt_try_call_function_reference_ir(const AbstractQoreNode* node,
+        uint64_t* args, int nargs, QoreIRFunctionRefInlineCall& call, uint64_t& result, ExceptionSink* xsink);
+
+//! Makes a call admitted by qore_rt_try_call_function_reference_ir() as the runtime's fast call of a function
+//! reference makes an admitted call (qore_rt_call_fast() with the reference's Program)
+DLLLOCAL uint64_t qore_rt_call_admitted_function_reference_ir(const QoreIRFunctionRefInlineCall& call,
+        uint64_t* args, int nargs, ExceptionSink* xsink);
+
 //! Returns the current object, as a call through self takes it (QoreIROpcode::CheckCallTarget with no operand)
 /** C++ linkage: it returns a C++ type, and only the runtime calls it; native code calls qore_rt_current_self_bits()
 */

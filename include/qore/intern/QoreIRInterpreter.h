@@ -375,6 +375,11 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_fast_evals;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_node_evals;
 //! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_direct_param_calls;
+//! the descriptors of calls through function references that the IR interpreter filled (qore#9524)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_fills;
+//! the descriptors of calls through function references whose call state the IR interpreter derived from the callee's
+//! IR rather than copied from its template (qore#9524)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_derivations;
 #endif
 
 #endif

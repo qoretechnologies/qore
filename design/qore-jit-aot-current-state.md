@@ -255,6 +255,45 @@ context (qore#7394) and the callee's promotion are those of a direct fast call
 with the AST interpreter in every execution mode, on the IR tier and in AOT code, and
 checks which cases take it.
 
+The IR interpreter makes the call through a reference (`CallClosureDirect` with a
+function reference, unless the call gives its temporaries to the callee) through
+`qore_rt_try_call_function_reference_ir()`: the stack check of
+`qore_rt_call_closure_fast()`, then the fast call above with its admission unchanged
+(an `IR_INLINE` instantiation of `qore_rt_try_call_function_reference_t()`); a call that
+it declines takes the generic path at once, without the checks again (qore#9524). An
+admitted call of a function of the caller's Program that has IR and no native code is
+not made there: the interpreter runs it as it runs a direct call of the function
+(`executeInterpreterInlineIRFunctionRef()`: the callee's native leaf or its IR
+inline, as `irCallDirect()`), with a per-thread descriptor of the call that stands for
+the `CallDirect` instruction (`QoreIRFunctionRefInlineCache`: 4 entries keyed by the
+variant's serial, which is never reused, and the argument count; an entry that a running
+call uses is never replaced, as the call reads it again when the callee's body returns;
+entries are replaced as in the clock algorithm, and a call that finds every entry marked
+or in use is made without one), and through `qore_rt_call_fast()` if the callee cannot
+run so. The state of a descriptor (the inline call state with the context switch that
+`qore_ir_body_is_context_free()` decides, and the native leaf state) depends only on the
+variant, its IR and the argument count, not on the caller: the first descriptor that
+derives a state with which the call can be inlined publishes a copy of it with the
+callee's IR (`QoreIRRefCallTemplate` in `QoreIRFunction::interpreter_ref_call_template`,
+set once with a compare-and-swap; a thread that loses the race frees its copy, and the
+template is immutable and freed with the IR), and a descriptor filled later for the
+variant, in any thread, copies it (`copyInterpreterRefCallTemplate()`) instead of
+deriving it again. Calls through references to more functions in turn than there are
+entries therefore still fill a descriptor for most calls, but each fill after the
+callee's first is a copy (a template published while the native-leaf analysis was
+skipped holds no leaf state, so a copy of it repeats that analysis only).
+`QORE_DISABLE_IR_FUNCREF_INLINE` disables the inline step (testing only), which leaves
+the calls to `qore_rt_call_closure_*()`; debug builds count the inline calls with the
+fast calls, their parameters bound in the callee's slots
+(`dbg_ir_direct_param_calls()`), the descriptors filled
+(`dbg_ir_funcref_descriptor_fills()`) and the fills that derived their state from the
+callee's IR rather than copying it (`dbg_ir_funcref_descriptor_derivations()`).
+`IRFunctionReferenceInlineCall.qtest` compares the results, exceptions, call stacks,
+recursion, threads, the class context of a function called through a reference from a
+method and the refused cases with the AST interpreter in every execution mode and with
+each switch, and checks which calls run inline and that refilled descriptors copy the
+template.
+
 The runtime's fast calls of a user function (`qore_rt_call_fast()`,
 `qore_rt_call_fast_with_target()` and the call through a function reference) keep the
 function on the stack through the check of its return value and make the check before
