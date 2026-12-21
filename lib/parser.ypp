@@ -6302,6 +6302,10 @@ exp_c:
             @1.first_line, @4.last_line, @1.first_col, @4.last_col);
         $$ = qore_make_function_call<StaticMethodCallNode>(@2.semantic_policy, loc, ns, $3);
         ParseNode::bindSemanticPolicy($$, @2.semantic_policy);
+        // the call is one level of nesting, as in the postfix call "exp '(' call_args ')'" that parsed it before
+        // (qore#9537): the exp_c and exp rules that hold it add a level of their own, so the rule does not add
+        // another, or each nested static method call would use three levels instead of two
+        @$.depth = @3.depth;
     }
     | SCOPED_REF
     {

@@ -86,6 +86,7 @@ namespace N {
         addTestCase("postfix member, assignment, subscript, callable, and hash deref", \postfixFormsTest());
         addTestCase("out-of-line method and constructor definitions still parse", \outOfLineMethodDefTest());
         addTestCase("bare static method call statement and call reference", \bareCallAndCallRefTest());
+        addTestCase("a nested static method call uses the parser depth of a function call", \nestedCallDepthTest());
         set_return_value(main());
     }
 
@@ -195,5 +196,26 @@ code ref = \\C::make();
 ref().v();
 ", "bare-and-ref");
         assertEq(3, p.getGlobalVariable("calls"), "bare C::make() statement and \\C::make() call ref work");
+    }
+
+    #! a static method call nests as deeply as a function call: two parser levels for each (qore#9537)
+    nestedCallDepthTest() {
+        # 450 levels parse (the limit of 1000 parser levels allows 497 of two levels)
+        string code = "%modern\nclass D { static auto sid(auto a) { return a; } }\nauto sub f(auto x) { return "
+            + strmul("D::sid(", 450) + "x" + strmul(")", 450) + "; }\n";
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "nested-static-450");
+        assertEq(1, p.callFunction("f", 1), "450 nested static method calls");
+        # 450 nested function calls are as deep, so the limit applies equally
+        string fcode = "%modern\nauto sub id(auto a) { return a; }\nauto sub f(auto x) { return "
+            + strmul("id(", 450) + "x" + strmul(")", 450) + "; }\n";
+        Program p2(PO_NEW_STYLE);
+        p2.parse(fcode, "nested-function-450");
+        assertEq(1, p2.callFunction("f", 1), "450 nested function calls");
+        # beyond the limit, the parse is refused with the nesting error
+        string big = "%modern\nclass D { static auto sid(auto a) { return a; } }\nauto sub f(auto x) { return "
+            + strmul("D::sid(", 600) + "x" + strmul(")", 600) + "; }\n";
+        Program p3(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", "nested too deeply", \p3.parse(), (big, "nested-static-600"));
     }
 }

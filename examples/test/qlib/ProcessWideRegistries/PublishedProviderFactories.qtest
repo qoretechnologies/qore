@@ -655,9 +655,9 @@ public class F inherits %s {
         return p.callFunction("load_it", path);
     }
 
-    #! A module that is not library code takes the restrictions of the code that loads it first: if restricted code
-    #! loads it first, its classes are declared by restricted code, and its factory is not published; the refusal names
-    #! the module, its file and the remedy (qore#8245)
+    #! A module that is not library code takes the restrictions of the code that loads it first: if sandboxed code
+    #! loads it first, its classes are declared by sandboxed code, and its factory is not published; the refusal names
+    #! the module, its file and the remedy; code that a parse option alone restricts is not refused (qore#8245)
     outOfLibraryTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
@@ -669,16 +669,24 @@ public class F inherits %s {
                 string key = new_key(kind);
                 string path = writeFactoryModule(dir, mod, kind, key);
                 Program p(PO_NEW_STYLE | (loader == "parse option" ? PO_NO_TERMINAL_IO : 0));
+                string what = kind + ": " + loader;
                 if (loader == "sandbox") {
                     p.setSandboxManager(manager("restricting"));
+                    string result = loadIn(p, path);
+                    assertRegex("^SANDBOX-REGISTRATION-ERROR: ", result, what);
+                    assertTrue(result.find(sprintf("factory's class is declared by module %y (%s)", mod, path)) >= 0,
+                        what + ": the module and its file: " + result);
+                    assertRegex("install the module in a directory of library code", result, what + ": the remedy");
+                    assertEq(NOTHING, get_factory(kind, key), what + ": nothing is registered");
+                } else {
+                    # only a sandboxed Program is protected (qore#8245): a parse option restriction alone does not
+                    # refuse the module, whose factory is registered, published and usable
+                    assertEq("loaded", loadIn(p, path), what);
+                    on_exit deregister_factory(kind, key);
+                    *object f = get_factory(kind, key);
+                    assertTrue(exists f, what + ": registered");
+                    assertTrue(SandboxManager::isSharedObject(f), what + ": published");
                 }
-                string result = loadIn(p, path);
-                string what = kind + ": " + loader;
-                assertRegex("^SANDBOX-REGISTRATION-ERROR: ", result, what);
-                assertTrue(result.find(sprintf("factory's class is declared by module %y (%s)", mod, path)) >= 0,
-                    what + ": the module and its file: " + result);
-                assertRegex("install the module in a directory of library code", result, what + ": the remedy");
-                assertEq(NOTHING, get_factory(kind, key), what + ": nothing is registered");
             }
 
             # code that is not restricted registers the factory of such a module, which is published
