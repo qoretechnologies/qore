@@ -1733,7 +1733,10 @@ public class DataProviderActionCatalog {
         static Condition listener_cond();
 
         #! Applications currently being published outside the catalog mutex
-        /** Each entry holds \c pid and \c done (a Counter) so concurrent writers wait until the native walk ends. */
+        /** Each entry holds \c fork_gen (see Qore::get_fork_generation()) and \c done (a Counter) so concurrent
+            writers wait until the native walk ends; not the PID, which is external information that the code calling
+            the module may not read (qore#9153)
+        */
         static hash<string, hash<auto>> publishing;
 
         #! Catalog change listeners by handle
@@ -1956,8 +1959,10 @@ public class DataProviderActionCatalog {
         #! One-shot trusted deferred init jobs keyed by the spawned host thread's TID (qore#6947)
         static hash<string, hash<auto>> trusted_deferred_host_jobs = {};
 
-        #! Process ID owning @ref trusted_deferred_host_jobs (reset after fork())
-        static int trusted_deferred_host_pid = getpid();
+        #! The process owning @ref trusted_deferred_host_jobs, as its fork generation (reset after fork())
+        /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
+        */
+        static int trusted_deferred_host_fork_gen = get_fork_generation();
 
         #! Capability that runs one job from @ref trusted_deferred_host_jobs on a host thread with no sandbox on stack
         static *code trusted_deferred_host_start = DataProviderActionCatalog::initTrustedDeferredHost();
@@ -5405,7 +5410,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Waits for the writer that reserved this application. The catalog mutex is held on entry and return.
     private:internal static waitForPublication(string app, bool can_unlock = True) {
         while (*hash<auto> pending = publishing{app}) {
-            if (pending.pid != getpid()) {
+            if (pending.fork_gen != get_fork_generation()) {
                 remove publishing{app};
                 return;
             }
@@ -5479,7 +5484,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             map remove publishing{$1}, apps;
             done.dec();
         });
-        hash<auto> reservation = {"pid": getpid(), "done": done};
+        hash<auto> reservation = {"fork_gen": get_fork_generation(), "done": done};
         map publishing{$1} = reservation, apps;
         Priv::_publishing_catalog_entry = True;
         lck.unlock();
@@ -10088,14 +10093,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             };
             {
                 AutoLock al(trusted_deferred_host_lck);
-                int pid = getpid();
-                if (trusted_deferred_host_pid != pid) {
+                int fork_gen = get_fork_generation();
+                if (trusted_deferred_host_fork_gen != fork_gen) {
                     trusted_deferred_host_jobs = {};
                     # replaced, not reused: host threads of the parent may have been waiting on it when the process
                     # was copied, and a condition variable whose waiters do not exist in the child can lose its
                     # wakeups (see resetLazyWorkerAfterFork())
                     trusted_deferred_host_cond = new Condition();
-                    trusted_deferred_host_pid = pid;
+                    trusted_deferred_host_fork_gen = fork_gen;
                 }
                 code start = trusted_deferred_host_start;
 %ifdef QoreDebug
