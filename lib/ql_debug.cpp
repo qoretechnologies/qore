@@ -35606,7 +35606,8 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
 */
 static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    return qore_dbg_wait_sync_releases();
+    int64 timeout_ms = params && params->size() ? get_param_value(params, 0).getAsBigInt() : 30000;
+    return qore_dbg_wait_sync_releases(timeout_ms, xsink);
 }
 
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
@@ -63001,6 +63002,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

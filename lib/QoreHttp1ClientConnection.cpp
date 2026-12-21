@@ -585,8 +585,9 @@ QoreHashNode* Http1ClientConnection::submitRequest(const char* method, const cha
     // caller (this fn) still holds a ref via promise_holder.  Ownership
     // of promise_holder's ref stays with us and gets released at scope
     // exit — the action keeps its own ref.
-    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
-        event_sink ? *future_obj : nullptr);
+    ReferenceHolder<HttpClientPromiseAction> action(
+        new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+            event_sink ? *future_obj : nullptr), xsink);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
     if (event_sink) {
@@ -597,7 +598,7 @@ QoreHashNode* Http1ClientConnection::submitRequest(const char* method, const cha
     // failure; on success it stores the action internally.  max_streams=1
     // for HTTP/1.1.
     int64_t stream_id = poll_op_priv->submitRequest(method, path, headers,
-        body, body_len, /* streaming */ false, action, /* max_streams */ 1,
+        body, body_len, /* streaming */ false, action.release(), /* max_streams */ 1,
         /* streaming_send */ false, xsink);
     if (*xsink || stream_id < 0) {
         // Action was deref'd by submitRequest on failure.  The caller
@@ -666,13 +667,13 @@ int64_t Http1ClientConnection::submitRequestStreaming(const char* method, const 
     ch->markSendStart(q_get_monotonic_us());
 
     // Create ChannelAction — poll op takes ownership via submitRequest.
-    ChannelAction* action = new ChannelAction(ch);
+    ReferenceHolder<ChannelAction> action(new ChannelAction(ch), xsink);
     action->setEventSink(event_sink);
 
     // Submit with streaming=true so the poll op uses
     // dispatchStreamingHeaders/Data/End instead of dispatchResponse.
     int64_t stream_id = poll_op_priv->submitRequest(method, path, headers,
-        body, body_len, /* streaming */ true, action, /* max_streams */ 1,
+        body, body_len, /* streaming */ true, action.release(), /* max_streams */ 1,
         /* streaming_send */ false, xsink);
     if (*xsink || stream_id < 0) {
         return -1;
@@ -734,7 +735,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
     }
     StreamingSendSetupGuard setup_guard(this);
 
-    AbstractAsyncAction* action = nullptr;
+    ReferenceHolder<AbstractAsyncAction> action(xsink);
     ReferenceHolder<QoreObject> future_obj(xsink);
     ReferenceHolder<QoreChannel> ch_holder(xsink);
 
@@ -756,19 +757,19 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
-            event_sink ? *future_obj : nullptr);
+        ReferenceHolder<HttpClientPromiseAction> pa(new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr), xsink);
         if (event_sink) {
             event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
         }
-        action = pa;
+        action = pa.release();
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);
 
     // Submit with streaming_send=true
     int64_t stream_id = poll_op_priv->submitRequest(method, path, headers,
-        nullptr, 0, /* streaming */ streaming_recv, action, /* max_streams */ 1,
+        nullptr, 0, /* streaming */ streaming_recv, action.release(), /* max_streams */ 1,
         /* streaming_send */ true, xsink);
     if (*xsink || stream_id < 0) {
         return nullptr;
