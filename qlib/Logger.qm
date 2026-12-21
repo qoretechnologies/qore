@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.4";
+    version = "1.5";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -311,6 +311,14 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_5 v1.5
+    - @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" also takes names that join a stem with \c key or
+      \c pw (such as \c clientkey, \c authkey and \c userpw) and a single sensitive word in any mix of case (such
+      as \c KeY) as sensitive, and @ref Logger::log_mask_url() "log_mask_url()" masks a Qore datasource connection
+      string without a scheme; \c http_is_sensitive_key(), \c http_mask_value() and \c http_mask_url() of the
+      \c HttpServerUtil module, which they implement, follow them
+      (<a href="https://github.com/qoretechnologies/qore/issues/9193">issue 9193</a>)
 
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
@@ -5234,10 +5242,17 @@ public string sub log_mask_request_path(string target, *code mask_data) {
       \c sess_id, \c session_key, \c session_token, \c access_token, \c refresh_token, \c id_token,
       \c auth_token, \c api_token, \c bearer_token, \c client_token, \c personal_token, \c security_token,
       \c otp_seed, \c totp_seed, \c hotp_seed, \c mfa_seed, \c wallet_seed, \c recovery_seed, \c seed_phrase,
-      \c conn_str, \c connection_string, \c database_url, \c db_url, \c jdbc_url or \c odbc_url with or without a
-      \c "-", \c "_", \c "." or space between their words, such as \c clientSecretValue, \c SecretAccessKey,
-      \c accessKey, \c x-api-key, \c client_assertion, \c code_verifier, \c jsessionid, \c Set-Cookie,
-      \c pass_phrase, \c privkey, \c connstr and \c SAMLResponse
+      \c conn_str, \c connection_string, \c database_url, \c db_url, \c jdbc_url or \c odbc_url, or one of
+      \c client, \c auth, \c shared, \c license, \c licence, \c service, \c sas, \c storage, \c account,
+      \c user, \c ssh, \c gpg, \c pgp, \c hmac or \c bucket followed by \c key (also plural), or one of
+      \c user, \c usr, \c db, \c admin, \c root, \c login, \c account, \c client, \c app, \c api, \c svc or
+      \c service followed by \c pw, with or without a \c "-", \c "_", \c "." or space between their words, such
+      as \c clientSecretValue, \c SecretAccessKey, \c accessKey, \c x-api-key, \c client_assertion,
+      \c code_verifier, \c jsessionid, \c Set-Cookie, \c pass_phrase, \c privkey, \c connstr, \c SAMLResponse,
+      \c clientkey, \c AuthKey, \c CLIENTKEY and \c userpw; a name of the last two lists (whose stems, such as
+      \c client and \c user, are only a prefix of a word) is sensitive only where its \c key or \c pw is followed
+      by no letter or by a capitalized word (\c clientkeyValue), so that \c clientkeyboard, \c CLIENTKEYBOARD,
+      \c monkey, \c userpwned and \c USERPWNED are not
     - one of its words (split at \c "-", \c "_", \c ".", spaces and the case changes of camel case, with any final
       \c "s" and digits removed) is \c pass, \c pwd, \c pw, \c token, \c auth, \c key, \c sig, \c otp, \c totp,
       \c hotp, \c hmac, \c pin, \c cred, \c creds, \c dsn, \c session or \c sid, and every word after it, if
@@ -5256,6 +5271,9 @@ public string sub log_mask_request_path(string target, *code mask_data) {
       \c auth_code; with the same words of the form of a value after it
     - its last word ends in \c pass, \c pwd, \c token or \c auth, also with a final \c "s" or digits, such as
       \c mytoken, \c oauth2 and \c dbpass, except a count of tokens as above
+    - it is one of the words \c key, \c pw, \c pwd, \c pass, \c sig, \c pin, \c sid, \c otp, \c totp,
+      \c hotp, \c hmac, \c dsn, \c cred, \c creds, \c session, \c token or \c auth, also with a final \c "s",
+      digits or separators, in any mix of case, such as \c KeY, \c pW and \c TOKEN2
     - it ends in \c pass, \c password, \c passwd, \c passphrase, \c pwd, \c secret, \c token, \c apikey,
       \c api_key, \c api-key, \c authorization, \c cookie, \c credential, \c credentials, \c privatekey,
       \c private_key, \c private-key, \c bearer, \c jwt, \c auth, \c sensitive or \c sensitive_data in any mix
@@ -5276,7 +5294,10 @@ public string sub log_mask_request_path(string target, *code mask_data) {
 
     @note this function does not throw exceptions for any value of \a key
 
-    @since Logger 1.3, as the implementation of \c http_is_sensitive_key() of the \c HttpServerUtil module
+    @since
+    - Logger 1.3, as the implementation of \c http_is_sensitive_key() of the \c HttpServerUtil module
+    - Logger 1.5 added the names that join a stem with \c key or \c pw, such as \c clientkey, \c authkey and
+      \c userpw, and a single sensitive word in any mix of case, such as \c KeY (qore#9193)
 */
 public bool sub log_is_sensitive_key(string key) {
     try {
@@ -5341,7 +5362,17 @@ bool sub log_is_sensitive_key_intern(string key) {
             |sess(?:ion)?[-_. ]?(?:id|key|token)
             |(?:access|refresh|id|auth|api|bearer|client|personal|security)[-_. ]?token
             |(?:otp|totp|hotp|mfa|wallet|recovery)[-_. ]?seed|seed[-_. ]?phrase
-            |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]/ix) {
+            |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]
+            |(?:client|auth|shared|license|licence|service|sas|storage|account|user|ssh|gpg|pgp|hmac|bucket)[-_. ]?key
+                s?(?-i:(?=[A-Z][a-z])|(?![A-Za-z]))
+            |(?:user|usr|db|admin|root|login|account|client|app|api|svc|service)[-_. ]?pw
+                (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
+        return True;
+    }
+    # a name that is one sensitive word, in any mix of case ("KeY", "pW"), which the words below cannot find as the
+    # case changes of an irregular mix split it (qore#9193)
+    if (key =~ /^[-_. ]*(?:key|pw|pwd|pass|sig|pin|sid|otp|totp|hotp|hmac|dsn|cred|creds|session|token|auth)
+            s?[0-9]*[-_. ]*$/ix) {
         return True;
     }
     # a name that ends in a stem that HttpServerUtil 1.6 took as sensitive, without regard to case: the words below are
@@ -5729,6 +5760,22 @@ public string sub log_get_value_summary(auto value) {
     query parameters, as any of them can be a credential (the signature of a presigned URL, an OAuth authorization
     code or state, a session ID).
 
+    A Qore datasource connection string without a scheme (see @ref Qore::SQL::parse_datasource()
+    "parse_datasource()") in the string is masked with @ref Qore::SQL::mask_datasource() "mask_datasource()": the
+    user name, password and database name become \c "****" and the encoding and the options are left out, so that
+    only the driver, the host and the port are kept (an IPv6 host loses its brackets).  A connection string is found
+    as a token of the form
+    <tt><em>driver</em>:<em>user</em>/<em>pass</em>\@<em>db</em>[(<em>encoding</em>)][%<em>host</em>[:<em>port</em>]]
+    [{<em>options</em>}]</tt> with a driver name (at most 32 letters, digits, \c "_" and \c "-", the first a letter)
+    after any character, as in <tt>error:pgsql:...</tt>, or of the same form without the driver if it starts at the
+    start of the string or after white space, a quote, a bracket, \c "," or \c "=" and has an encoding, a host or
+    options, or is the whole string.  A token ends where its last part ends, whatever follows
+    it, as in <tt>pgsql:user/pass\@db: connection refused</tt>.  So <tt>scott/tiger\@orcl</tt> is masked only if it is
+    the whole string, text of this form is masked also where it is not a connection string (such as a URL path
+    <tt>/x:y/z\@w</tt>), and text that is not of this form is not changed.  The user name, password and
+    database name have a bounded length (64, 512 and 128 characters); a longer one is not found.  A string with more
+    than 32 connection strings is replaced by the size message, as a string that cannot be masked is.
+
     @par Example:
     @code{.py}
 # "https://x.invalid/inv.pdf?X-Amz-Signature=<masked>&page=<masked>"
@@ -5745,7 +5792,9 @@ string str = log_mask_url("https://x.invalid/inv.pdf?X-Amz-Signature=SIG&page=2"
 
     @see log_mask_value()
 
-    @since Logger 1.3, as the implementation of \c http_mask_url() of the \c HttpServerUtil module
+    @since
+    - Logger 1.3, as the implementation of \c http_mask_url() of the \c HttpServerUtil module
+    - Logger 1.5 masks a connection string without a scheme (qore#9193)
 */
 public string sub log_mask_url(string str) {
     # a string that is not valid in its encoding cannot be matched, so it cannot be masked; it is not given
@@ -5762,6 +5811,8 @@ public string sub log_mask_url(string str) {
         # space, a double quote or an angle bracket (as in a Link header); this runs first, as a parameter would start
         # inside user information with "&" or ";"
         str =~ s/(\/\/)[^\/?#\s<>"]*@/$1<masked>@/g;
+        # a connection string without a scheme; before the parameters, as a password can have "&", "#" or ";"
+        str = log_mask_connection_strings(str);
         # every value of a query, a fragment or a path parameter (;jsessionid=...), keeping its name; a name cannot
         # contain a character that starts a parameter, so a match cannot scan past the start of another one; an empty
         # value and a value already masked are kept; a value continues over the ">" of the "<masked>" of user
@@ -5771,6 +5822,51 @@ public string sub log_mask_url(string str) {
         str =~ s/([?&#;])((?:[^=?&#;\s<>"]*+=)?+)(?!<masked>(?:[&#;\s">]|$))(?=[^&#;\s">])[^&#;\s">]*+(?:(?<=<masked)>[^&#;\s">]*+)*+/$1$2<masked>/g;
     } catch () {
         return sprintf("<masked: string of %d bytes>", size);
+    }
+    return str;
+}
+
+# the parts of a Qore datasource connection string (see parse_datasource()): driver, user name, password, database,
+# encoding, host and port, and options; every part has a bounded length, so that each start scans a bounded number of
+# characters and the time taken is linear in the size of the string
+const LogConnStrRest = "@[A-Za-z0-9_.$-]{1,128}(?:\\([A-Za-z0-9_.-]{1,64}\\))?(?:%(?:\\[[0-9A-Fa-f:.]{2,45}\\]|"
+    "[A-Za-z0-9_.-]{1,255})(?::[0-9]{1,5})?)?(?:\\{[^{}\"'<>]{0,512}\\})?";
+# where a token without a driver starts: not after a character that continues a word, a path or a URL
+const LogConnStrStart = "(?<![A-Za-z0-9_.:/@%\\\\$-])";
+const LogConnStrUser = "[^\\s:/@\"'<>{}()%,;=\\\\]{1,64}/[^\\s\"'<>]{0,512}";
+# with a driver: any such token, wherever it starts (as in "error:pgsql:..."), as the driver name has a bounded
+# length; a token ends where its last part ends, whatever follows it, as in "pgsql:user/pass@db: connection refused",
+# so that the text around it cannot keep it from being masked (qore#9193)
+const LogConnStrWithDriver = "[A-Za-z][A-Za-z0-9_-]{0,31}:" + LogConnStrUser + LogConnStrRest;
+# without a driver: only with an encoding, a host or options, or if it is the whole string
+const LogConnStrNoDriver = LogConnStrStart + LogConnStrUser + LogConnStrRest;
+# the most connection strings that a string can have to be masked
+const LogConnStrMax = 32;
+
+# returns a copy of a string with the connection strings in it masked with mask_datasource(); see log_mask_url()
+string sub log_mask_connection_strings(string str) {
+    # nothing can be a connection string without the "/" and "@" of its credentials
+    if (str.find("/") < 0 || str.find("@") < 0) {
+        return str;
+    }
+    list<string> found = regex_extract(str, "(" + LogConnStrWithDriver + ")", RE_Global) ?? ();
+    # a token without a driver must have an encoding, a host or options, or be the whole string
+    foreach string token in (regex_extract(str, "(" + LogConnStrNoDriver + ")", RE_Global) ?? ()) {
+        if (token =~ /[(%{]/ || token == str) {
+            found += token;
+        }
+    }
+    if (!found) {
+        return str;
+    }
+    # a token is replaced whole, longest first, so that a token that is a part of another is not replaced inside it
+    hash<string, bool> tokens = map {$1: True}, found;
+    if (tokens.size() > LogConnStrMax) {
+        throw "CONN-STRING-LIMIT", "too many connection strings";
+    }
+    foreach string token in (sort_descending_stable(tokens.keys(),
+            int sub (string a, string b) { return a.size() <=> b.size(); })) {
+        str = replace(str, token, mask_datasource(token));
     }
     return str;
 }
