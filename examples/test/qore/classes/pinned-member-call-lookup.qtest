@@ -182,6 +182,10 @@ class PinnedMemberCallLookupTest inherits QUnit::Test {
         addTestCase("weak receiver: member, static, container, global, and ternary", \weakContainerAndMemberDropTest());
         addTestCase("weak receiver: release at call return before next sub-expression in same statement",
             \weakMidStmtReleaseTest());
+        addTestCase("weak receiver: warm method-cache pin-skip preserves mid-statement destructor order",
+            \weakWarmCacheDestructorOrderTest());
+        addTestCase("polymorphic warm pin-skip loop releases pinned callable member before next hit",
+            \polymorphicWarmPinCleanupTest());
         addTestCase("direct-write and closure-reassigned receiver lifetime", \directWriteAndClosureReassignTest());
         set_return_value(main());
     }
@@ -650,6 +654,160 @@ class PinnedMemberCallLookupTest inherits QUnit::Test {
             push log, "after";
             assertEq("DTOR-FAIL", caught);
             assertEq(("dropped", "m:mid-dtor", "destroyed:mid-dtor", "after"), log);
+        }
+    }
+
+    #! Verifies that warmed QoreCallTargetCheckCache pin-skip hits consume the skipped PinMemberCallTarget use of
+    #! weak-assigned receivers (killing X1 in qore_ir_consume_skipped_pin_use) across fused LoadLocal, unfused
+    #! LoadClosure, foreach element, and try-block throwing-destructor loops (qore#8536)
+    weakWarmCacheDestructorOrderTest() {
+        # 1. Fused LoadLocal + CheckCallTarget warm loop (iter 0 cold, iters 1..3 cache hits)
+        for (int iter = 0; iter < 4; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("warm" + iter, \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            auto w := store.a;
+            int r = w.m(drop()) + mid(1);
+            push log, "after";
+            assertEq(18, r);
+            assertEq(("dropped", "m:warm" + iter, "destroyed:warm" + iter, "mid", "after"), log,
+                sprintf("warm fused LoadLocal iter %d", iter));
+        }
+
+        # 2. Unfused CheckCallTarget via LoadClosure warm loop (iter 0 cold, iters 1..3 cache hits)
+        {
+            list<string> log = ();
+            hash<auto> store;
+            auto w;
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            code<int()> call_warm = int sub () {
+                return w.m(drop()) + mid(1);
+            };
+            for (int iter = 0; iter < 4; ++iter) {
+                log = ();
+                store.a = new TrackedReceiver("warm-clos" + iter, \log);
+                w := store.a;
+                int r = call_warm();
+                push log, "after";
+                assertEq(18, r);
+                assertEq(("dropped", "m:warm-clos" + iter, "destroyed:warm-clos" + iter, "mid", "after"), log,
+                    sprintf("warm unfused LoadClosure iter %d", iter));
+            }
+        }
+
+        # 3. Foreach weak element warm loop
+        for (int iter = 0; iter < 4; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("warm-fe" + iter, \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            list<auto> wl;
+            wl[0] := store.a;
+            int r;
+            foreach auto w in (wl) {
+                r = w.m(drop()) + mid(1);
+                push log, "after";
+            }
+            assertEq(18, r);
+            assertEq(("dropped", "m:warm-fe" + iter, "destroyed:warm-fe" + iter, "mid", "after"), log,
+                sprintf("warm foreach iter %d", iter));
+        }
+
+        # 4. Try-block warm loop with throwing destructor on receiver release (before mid() runs)
+        for (int iter = 0; iter < 4; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("warm-dtor" + iter, \log, False, True);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            auto w := store.a;
+            string caught;
+            try {
+                int r = w.m(drop()) + mid(1);
+                push log, "after-call:" + r;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err;
+            }
+            push log, "after";
+            assertEq("DTOR-FAIL", caught, sprintf("warm try throwing dtor iter %d", iter));
+            assertEq(("dropped", "m:warm-dtor" + iter, "destroyed:warm-dtor" + iter, "after"), log,
+                sprintf("warm try throwing dtor log iter %d", iter));
+        }
+    }
+
+    #! Verifies polymorphic warm pin-skip loops alternating MethodCb (cache hit) and TrackedMemberCb (pinned member)
+    #! release pinned member references promptly across both for-loop and map expressions (qore#8536)
+    polymorphicWarmPinCleanupTest() {
+        # 1. Plain for-loop alternating MethodCb -> TrackedMemberCb -> MethodCb -> TrackedMemberCb -> MethodCb
+        {
+            list<string> log = ();
+            list<int> results = ();
+            for (int iter = 0; iter < 5; ++iter) {
+                auto obj = (iter % 2 == 0)
+                    ? new MethodCb()
+                    : new TrackedMemberCb("poly" + iter, \log);
+                push results, obj.cb(side(7));
+                remove obj;
+                push log, "end:" + iter;
+            }
+            assertEq((27, 207, 27, 207, 27), results);
+            assertEq((
+                "end:0",
+                "cb:poly1", "destroyed:poly1", "end:1",
+                "end:2",
+                "cb:poly3", "destroyed:poly3", "end:3",
+                "end:4",
+            ), log);
+        }
+
+        # 2. Single-expression map alternating MethodCb and TrackedMemberCb (all pinned members destroyed on exit)
+        {
+            list<string> log = ();
+            list<int> results;
+            {
+                list<auto> objs = (
+                    new MethodCb(),
+                    new TrackedMemberCb("m1", \log),
+                    new MethodCb(),
+                    new TrackedMemberCb("m3", \log),
+                    new MethodCb(),
+                );
+                results = map $1.cb(side(7)), objs;
+            }
+            assertEq((27, 207, 27, 207, 27), results);
+            assertEq(("cb:m1", "cb:m3", "destroyed:m1", "destroyed:m3"), log);
         }
     }
 
