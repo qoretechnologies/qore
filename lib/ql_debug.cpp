@@ -60817,6 +60817,33 @@ static QoreValue f_dbg_mutation_guard_hook(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+//! Returns the number of objects recorded in the own mutation context of a Datasource or DatasourcePool as ones whose
+//! registration walk read it, 0 if it has none (tests of the removal of deleted objects, qore#6948)
+static QoreValue f_dbg_mutation_guard_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<ManagedDatasource> mds(o->tryGetReferencedPrivateData<ManagedDatasource>(CID_DATASOURCE, xsink),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (mds) {
+        const SqlMutationContext* ctx = qore_datasource_ops(mds).getMutationContext();
+        return ctx ? (int64)ctx->getGuardCount() : 0;
+    }
+    ReferenceHolder<DatasourcePool> dsp(o->tryGetReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (dsp) {
+        const SqlMutationContext* ctx = dsp->getMutationContextForCheck();
+        return ctx ? (int64)ctx->getGuardCount() : 0;
+    }
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_mutation_guard_count() requires a Datasource or "
+        "DatasourcePool argument; got an object of class '%s'", o->getClassName());
+    return QoreValue();
+}
+
 //! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
 //! it checked them and before it stores them (tests, qore#6948)
 static QoreValue f_dbg_registered_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -62736,6 +62763,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_mutation_guard_hook", f_dbg_mutation_guard_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_mutation_guard_count", f_dbg_mutation_guard_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "ds");
     qns.addBuiltinVariant("dbg_registered_store_hook", f_dbg_registered_store_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registered_store_pin_waiters", f_dbg_registered_store_pin_waiters, QCF_NO_FLAGS,

@@ -5477,14 +5477,28 @@ int private_data_rule(qore_classid_t cid, q_private_data_values_t& visitor) {
     return private_data_registrable.find(cid) != private_data_registrable.end() ? 2 : 3;
 }
 
-//! returns true if the marking walk reads the private data of the class with ID \a cid: it has a visitor, and is not a
-//! queue, whose contents are channel data (qore#7882)
+//! returns true if the marking walk of code that no sandbox governs reads the private data of the class with ID
+//! \a cid although its visitor is not registrable: a Datasource or a DatasourcePool
+/** The check of a registration of such code reads the observers of their mutation contexts, and records the object in
+    each context that it reads, so that a change made through another object that shares the context or is the
+    original of one is checked against it.  An object that such code registers by storing it in a registered object
+    is marked by this walk only, which reads them as that check does: an observer that runs the code of a sandboxed
+    Program refuses the store, and the object is recorded in the contexts (qore#6948)
+*/
+bool private_data_host_mark_reads(qore_classid_t cid) {
+    return cid == CID_DATASOURCE || cid == CID_DATASOURCEPOOL;
+}
+
+//! returns true if the marking walk of code that no sandbox governs reads the private data of the class with ID
+//! \a cid: it has a registrable visitor (or private_data_host_mark_reads()), and is not a queue, whose contents are
+//! channel data (qore#7882)
 bool private_data_needs_read(qore_classid_t cid) {
     if (cid == CID_QUEUE) {
         return false;
     }
     q_private_data_values_t visitor = nullptr;
-    return private_data_rule(cid, visitor) == 2;
+    int rule = private_data_rule(cid, visitor);
+    return rule == 2 || (rule == 3 && private_data_host_mark_reads(cid));
 }
 }
 
@@ -6666,8 +6680,12 @@ private:
             QoreListNode* values;
             {
                 QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
-                // a publication does not record the object: it does not register it
-                QoreVisitObjectScope vo(publication ? nullptr : obj);
+                // the object is recorded as one that reads the state of its private data (a mutation context, for
+                // example), also by a publication, which registers the objects that it reaches as a registration
+                // does: a change made to that state through another object is checked against it (qore#6948); a
+                // check that registers nothing (checkPublication()) records an object that a change then checks only
+                // if it is registered
+                QoreVisitObjectScope vo(obj);
                 values = qore_call_private_data_visitor(visitor, i.second, held.values);
             }
             // the values that declarations hold are checked, but not collected for the mark: they stay reachable
@@ -8489,9 +8507,10 @@ private:
             q_private_data_values_t visitor = nullptr;
             int rule = private_data_rule(i.first, visitor);
             // the walk reads only the private data of a registrable class: a class whose visitor is not registrable
-            // has no rule here (qore#6948)
+            // has no rule here (qore#6948), but for the mutation contexts of a datasource or a pool, which the walk of
+            // code that no sandbox governs reads as the check of its registration does (private_data_host_mark_reads())
             if (rule == 3) {
-                rule = 0;
+                rule = !checked && private_data_host_mark_reads(i.first) ? 2 : 0;
             }
             // the contents of a queue are channel data, not part of the graph; a checked walk checks them as a
             // governed registration does (qore#7882)

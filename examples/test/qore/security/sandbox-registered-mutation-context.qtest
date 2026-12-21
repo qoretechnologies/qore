@@ -28,6 +28,13 @@ our *object lent;
     return lent;
 }
 
+#! a container that the host registers, and into which it stores an object later
+class MutationContextHolder {
+    public {
+        auto v;
+    }
+}
+
 class SandboxRegisteredMutationContextTest inherits QUnit::Test {
     private {
         hash<string, bool> reg_keys;
@@ -85,6 +92,15 @@ string sub push_decl_own() {
 object sub copy_lent() {
     return host_lent().copy();
 }
+
+#! the tenant pushes a declaration whose tags hold a closure of its own on its own object
+string sub push_tags_own() {
+    return run(sub () {
+        mine.pushMutationDeclaration(<SqlMutationInfo>{'op_id': 'o', 'path_id': 'p', 'tags': {'c': tenant_code()}});
+        mine.popMutationDeclaration();
+        return 'pushed';
+    });
+}
 ";
     }
 
@@ -104,6 +120,15 @@ object sub copy_lent() {
                 \registeredMeanwhileTest(), cls);
             addTestCase(cls + ": (f) an object registered before it has a context is copied after its registration",
                 \contextAfterRegistrationTest(), cls);
+            addTestCase(cls + ": (g) chains of inherited contexts and copies of the original made after a registration",
+                \chainAndLaterCopyTest(), cls);
+            addTestCase(cls + ": (h) declarations whose tags hold code", \declarationCodeTest(), cls);
+            addTestCase(cls + ": (i) an object registered by a store into a registered object", \storedIntoRegisteredTest(),
+                cls);
+            addTestCase(cls + ": (j) a published object", \publishedTest(), cls);
+            addTestCase(cls + ": a declaration while an object that shares the context is registered",
+                \registeredMeanwhileClearPushTest(), cls);
+            addTestCase(cls + ": the objects deleted after their registration are not kept", \deletedGuardTest(), cls);
         }
         set_return_value(main());
     }
@@ -309,14 +334,20 @@ object sub copy_lent() {
         code tcode = t.callFunction("tenant_code");
         {
             hash<auto> i = classSpec(cls);
-            foreach string m in ("copy", "newDatasource", "newPool") {
+            foreach string m in ("copy", "newDatasource", "newPool", "copy-in-hook") {
                 string label = sprintf("%s %s()", i.key, m);
                 # the host stores a closure of the tenant in an unregistered object
                 object a = newObject(i.key, i.value);
-                object b = m == "copy" ? a.copy() : (m == "newDatasource" ? a.newDatasource() : a.newPool(1, 2));
+                # copy-in-hook: the copy is made and registered between the check and the change, so it shares a
+                # context that the check did not see it in
+                *object b = m == "copy-in-hook" ? NOTHING
+                    : (m == "copy" ? a.copy() : (m == "newDatasource" ? a.newDatasource() : a.newPool(1, 2)));
                 bool ran;
                 call_function("dbg_mutation_guard_hook", sub () {
                     ran = True;
+                    if (!b) {
+                        b = a.copy();
+                    }
                     register(sprintf("%s-m-%s", i.key, m), b);
                 });
                 assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { a.setMutationObserver(tcode); }),
@@ -328,10 +359,14 @@ object sub copy_lent() {
 
                 # a tenant that owns the original
                 a = t.callFunction("make", i.key, i.value);
-                b = m == "copy" ? a.copy() : (m == "newDatasource" ? a.newDatasource() : a.newPool(1, 2));
+                b = m == "copy-in-hook" ? NOTHING
+                    : (m == "copy" ? a.copy() : (m == "newDatasource" ? a.newDatasource() : a.newPool(1, 2)));
                 ran = False;
                 call_function("dbg_mutation_guard_hook", sub () {
                     ran = True;
+                    if (!b) {
+                        b = a.copy();
+                    }
                     register(sprintf("%s-mt-%s", i.key, m), b);
                 });
                 assertEq("error: SANDBOX-REGISTRATION-ERROR", t.callFunction("set_observer"),
@@ -407,6 +442,217 @@ object sub copy_lent() {
                 i.key + ": tenant closure on an inheriting object of the host");
             assertFalse(r.hasMutationObserver(), i.key + ": registered object unchanged (inheriting)");
             n.clearMutationObserver();
+        }
+    }
+
+    #! (g) a chain of inherited contexts longer than one, and a copy of the original made after an object derived from
+    #! it was registered
+    chainAndLaterCopyTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            # a -> b = a.newDatasource() -> c = b.newDatasource(): c follows the observers of both
+            object a = newObject(i.key, i.value);
+            object b = a.newDatasource();
+            object c = b.newDatasource();
+            assertEq(NOTHING, tryRegister(i.key + "-g", c), i.key + ": end of the chain registered");
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { a.setMutationObserver(tcode); }),
+                i.key + ": tenant closure on the start of the chain refused");
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { b.setMutationObserver(tcode); }),
+                i.key + ": tenant closure on the middle of the chain refused");
+            assertFalse(c.hasMutationObserver(), i.key + ": registered end of the chain unchanged");
+            # the host's own observer on the start of the chain: accepted, and followed
+            assertEq(NOTHING, tryCall(sub () { a.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {}); }),
+                i.key + ": host closure on the start of the chain");
+            assertTrue(c.hasMutationObserver(), i.key + ": followed through the chain");
+            a.clearMutationObserver();
+
+            # a copy of the original made after an object derived from it was registered shares the context in which
+            # the registration recorded it
+            object o = newObject(i.key, i.value);
+            object d = o.newDatasource();
+            assertEq(NOTHING, tryRegister(i.key + "-g2", d), i.key + ": derived object registered");
+            object o2 = o.copy();
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { o2.setMutationObserver(tcode); }),
+                i.key + ": tenant closure on a later copy of the original refused");
+            assertFalse(d.hasMutationObserver(), i.key + ": registered derived object unchanged");
+        }
+    }
+
+    #! (h) a declaration whose tags hold code: through the original of a registered copy it is checked as one pushed on
+    #! the copy; through the original of a registered object made with newDatasource() it is not, as declarations are
+    #! not inherited
+    declarationCodeTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            object a = newObject(i.key, i.value);
+            object c = a.copy();
+            assertEq(NOTHING, tryRegister(i.key + "-h", c), i.key + ": copy registered");
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () {
+                a.pushMutationDeclaration(<SqlMutationInfo>{"op_id": "o", "path_id": "p", "tags": {"c": tcode}});
+                a.popMutationDeclaration();
+            }), i.key + ": tenant closure in the tags through the original refused");
+            # control: the same declaration pushed on the registered copy
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () {
+                c.pushMutationDeclaration(<SqlMutationInfo>{"op_id": "o", "path_id": "p", "tags": {"c": tcode}});
+                c.popMutationDeclaration();
+            }), i.key + ": control");
+            # the host's own closure in the tags: accepted
+            assertEq(NOTHING, tryCall(sub () {
+                a.pushMutationDeclaration(<SqlMutationInfo>{"op_id": "o", "path_id": "p",
+                    "tags": {"c": sub (hash<SqlMutationEventInfo> e) {}}});
+                a.popMutationDeclaration();
+            }), i.key + ": host closure in the tags through the original");
+
+            # the original of a registered object made with newDatasource(): the declaration does not reach it
+            object o = newObject(i.key, i.value);
+            object n = o.newDatasource();
+            assertEq(NOTHING, tryRegister(i.key + "-h2", n), i.key + ": inheriting object registered");
+            assertEq(NOTHING, tryCall(sub () {
+                o.pushMutationDeclaration(<SqlMutationInfo>{"op_id": "o", "path_id": "p", "tags": {"c": tcode}});
+                n.exec("insert into t values (1)");
+                n.rollback();
+                o.popMutationDeclaration();
+            }), i.key + ": tenant closure in the tags through the original of an inheriting object accepted");
+        }
+    }
+
+    #! (i) an object that the host stores into a registered object is registered by the marking walk of the store,
+    #! which records it in the contexts that it reads as a registration does
+    storedIntoRegisteredTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            MutationContextHolder h();
+            assertEq(NOTHING, tryRegister(i.key + "-i", h), i.key + ": container registered");
+            foreach string m in ("copy", "newDatasource") {
+                string label = sprintf("%s %s()", i.key, m);
+                object a = newObject(i.key, i.value);
+                object b = m == "copy" ? a.copy() : a.newDatasource();
+                h.v = b;
+                assertTrue(SandboxManager::isRegisteredObject(b), label + ": registered by the store");
+                assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { a.setMutationObserver(tcode); }),
+                    label + ": tenant closure through the original refused");
+                assertFalse(b.hasMutationObserver(), label + ": registered object unchanged");
+
+                # an object that shares or inherits a tenant observer: the store is refused, as its registration is
+                object a2 = newObject(i.key, i.value);
+                a2.setMutationObserver(tcode);
+                object b2 = m == "copy" ? a2.copy() : a2.newDatasource();
+                assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { h.v = b2; }),
+                    label + ": store of an object that follows a tenant observer refused");
+                assertEq(NOTHING, h.v === b2 ? "stored" : NOTHING, label + ": not stored");
+                a2.clearMutationObserver();
+            }
+            h.v = NOTHING;
+        }
+    }
+
+    #! (j) a published object is registered: a change made through another object that shares or is the original of
+    #! its context is checked against it
+    publishedTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            foreach string m in ("copy-after", "copy-before", "newDatasource") {
+                string label = sprintf("%s %s", i.key, m);
+                object a = newObject(i.key, i.value);
+                object via;
+                object pub;
+                switch (m) {
+                    case "copy-after":
+                        pub = a;
+                        break;
+                    case "copy-before":
+                        via = a.copy();
+                        pub = a;
+                        break;
+                    case "newDatasource":
+                        via = a;
+                        pub = a.newDatasource();
+                        break;
+                }
+                SandboxManager::freezePublishedObjects(pub, ());
+                assertTrue(SandboxManager::isRegisteredObject(pub), label + ": registered");
+                if (!via) {
+                    via = pub.copy();
+                }
+                assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { via.setMutationObserver(tcode); }),
+                    label + ": tenant closure through another object refused");
+                assertFalse(pub.hasMutationObserver(), label + ": published object unchanged");
+                assertEq(NOTHING, tryCall(sub () { via.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {}); }),
+                    label + ": host closure");
+                via.clearMutationObserver();
+            }
+        }
+    }
+
+    #! a declaration whose tags hold a closure of the tenant, pushed by the host on its own object while a copy that
+    #! shares its context is registered between the check and the change: the declaration is checked again and refused
+    #! (the stale check of SqlMutationContext::pushDeclaration()).  A removal of the observer has no such case: code
+    #! that a sandbox governs removes only the observer of an object that its sandbox created, which no registration
+    #! accepts (nor a copy of it), and a removal of the host stores no value that a registration would check
+    registeredMeanwhileClearPushTest(string cls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook between the check and the change requires a debug build");
+        }
+        Program t = tenant();
+        hash<auto> i = classSpec(cls);
+        code tc = t.callFunction("tenant_code");
+        hash<SqlMutationInfo> decl = <SqlMutationInfo>{"op_id": "o", "path_id": "p", "tags": {"c": tc}};
+        object a = newObject(i.key, i.value);
+        a.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {});
+        object c = a.copy();
+        # control: with the copy not registered, the declaration is made
+        assertEq(NOTHING, tryCall(sub () { a.pushMutationDeclaration(decl); a.popMutationDeclaration(); }),
+            i.key + ": declaration with nothing registered");
+        *string reg_err;
+        bool ran;
+        call_function("dbg_mutation_guard_hook", sub () {
+            ran = True;
+            reg_err = tryRegister(i.key + "-mp", c);
+        });
+        *string err = tryCall(sub () { a.pushMutationDeclaration(decl); a.popMutationDeclaration(); });
+        call_function("dbg_mutation_guard_hook");
+        assertTrue(ran, i.key + ": declaration hook ran");
+        # the registration in the hook is accepted: the refusal is the check made again after it
+        assertEq(NOTHING, reg_err, i.key + ": copy registered between the check and the declaration");
+        assertEq("SANDBOX-REGISTRATION-ERROR", err, i.key + ": declaration refused");
+        # the host's removal of the observer stores no value: accepted with the copy registered
+        assertEq(NOTHING, tryCall(sub () { a.clearMutationObserver(); }), i.key + ": host removes its observer");
+    }
+
+    #! a long-lived object whose context the registrations of many short-lived objects read keeps only the objects that
+    #! exist
+    deletedGuardTest(string cls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the count of the recorded objects requires a debug build");
+        }
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            object a = newObject(i.key, i.value);
+            for (int n = 0; n < 200; ++n) {
+                object b = a.newDatasource();
+                string k = register(sprintf("%s-del-%d", i.key, n), b);
+                set_app_registry(k, NOTHING);
+                remove reg_keys{k};
+                delete b;
+            }
+            int count = call_function("dbg_mutation_guard_count", a);
+            assertLt(40, count, i.key + ": recorded objects after 200 deleted registrations");
+            # the objects that exist are still checked
+            object b = a.newDatasource();
+            assertEq(NOTHING, tryRegister(i.key + "-del-kept", b), i.key + ": registered");
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { a.setMutationObserver(tcode); }),
+                i.key + ": tenant closure through the original refused");
+            assertFalse(b.hasMutationObserver(), i.key + ": registered object unchanged");
         }
     }
 }

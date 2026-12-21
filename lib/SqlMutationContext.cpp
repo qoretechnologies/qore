@@ -181,13 +181,46 @@ int qore_dbg_run_mutation_guard_hook(ExceptionSink* xsink) {
 }
 #endif
 
-bool SqlMutationContext::addGuardLocked(QoreObject* guard, bool own) const {
+bool SqlMutationContext::addGuardLocked(QoreObject* guard, bool own, std::vector<QoreObject*>& dead) const {
     for (Guard& g : guards) {
         if (g.obj == guard) {
             // an object recorded as one that inherits the context that shares it now cannot be: a context is the own
             // context of the objects that it was made for only; kept as recorded
             return true;
         }
+    }
+    if (guards.size() >= guard_prune_at) {
+        // the objects that were deleted are removed first: a long-lived context that the walks of many short-lived
+        // objects read would otherwise keep them all, and every change of it would check them all (qore#6948); a
+        // change checked before keeps its own references to the objects that it checks (SqlMutationGuardedChange)
+        size_t n = 0;
+        for (const Guard& g : guards) {
+            if (!g.obj->isValid()) {
+                ++n;
+            }
+        }
+        if (n) {
+            try {
+                dead.reserve(dead.size() + n);
+            } catch (const std::bad_alloc&) {
+                return false;
+            }
+            // no allocation below: an object deleted since it was counted is kept for the next pass
+            size_t j = 0;
+            for (size_t i = 0, e = guards.size(); i < e; ++i) {
+                if (dead.size() < dead.capacity() && !guards[i].obj->isValid()) {
+                    dead.push_back(guards[i].obj);
+                    continue;
+                }
+                if (i != j) {
+                    guards[j] = guards[i];
+                }
+                ++j;
+            }
+            guards.resize(j);
+        }
+        // the next pass runs when the list has doubled: the cost of the passes stays linear in the additions
+        guard_prune_at = std::max<size_t>(16, guards.size() * 2);
     }
     try {
         guards.push_back(Guard{guard, own});
@@ -200,14 +233,18 @@ bool SqlMutationContext::addGuardLocked(QoreObject* guard, bool own) const {
 }
 
 bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guard) const {
+    // the references of the deleted objects that the contexts drop, released after their locks
+    std::vector<QoreObject*> dead;
+    bool rc = true;
     // the chain of inherited contexts is walked in a loop: it can be of any length (qore#9040)
     for (const SqlMutationContext* c = this; c; c = c->inherited) {
         // Leaf lock, never held while invoking observer callbacks; wait on it so concurrent queries do not refuse.
         AutoLocker al(c->m);
         // the object is recorded before the values are read, with the lock held: a change that is made after the
         // read is checked against it (SqlMutationGuardedChange)
-        if (guard && !c->addGuardLocked(guard, c == this)) {
-            return false;
+        if (guard && !c->addGuardLocked(guard, c == this, dead)) {
+            rc = false;
+            break;
         }
         if (c->observer) {
             rv.push(c->observer->refRefSelf(), nullptr);
@@ -216,7 +253,10 @@ bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guar
             rv.push(c->observer_arg.refSelf(), nullptr);
         }
     }
-    return true;
+    for (QoreObject* o : dead) {
+        o->tDeref();
+    }
+    return rc;
 }
 
 //! the guarded change of the mutation context of an object that the thread makes now, if any (qore#6948)

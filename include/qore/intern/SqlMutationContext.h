@@ -493,6 +493,12 @@ public:
     //! dereferences the object and deletes it when the last reference is removed
     DLLLOCAL void deref(ExceptionSink* xsink);
 
+    //! returns the number of objects recorded as ones whose registration walk read the context (tests, qore#6948)
+    DLLLOCAL size_t getGuardCount() const {
+        AutoLocker al(m);
+        return guards.size();
+    }
+
     //! returns true if an observer is currently registered, also an inherited one (see SqlMutationContext(SqlMutationContext*))
     /** this is the fast-path check; it performs a single relaxed atomic load for a context that inherits no observer
     */
@@ -680,11 +686,18 @@ private:
     mutable std::vector<Guard> guards;
     //! incremented with the lock held when an object is added to \a guards
     mutable unsigned guard_gen = 0;
+    //! the size of \a guards at which the next addition removes the objects that were deleted first (see
+    //! addGuardLocked())
+    mutable size_t guard_prune_at = 16;
 
     friend class SqlMutationGuardedChange;
 
     //! records \a guard with the lock held; returns false if it could not be recorded (out of memory)
-    DLLLOCAL bool addGuardLocked(QoreObject* guard, bool own) const;
+    /** Before the list grows past \a guard_prune_at, the objects in it that were deleted are removed from it: a deleted
+        object is never registered again, so no change needs to be checked against it.  Their references are moved
+        to \a dead, which the caller releases after the lock (qore#6948).
+    */
+    DLLLOCAL bool addGuardLocked(QoreObject* guard, bool own, std::vector<QoreObject*>& dead) const;
 
     //! removes the own observer of the context, if any, with no check of a guarded change (see
     //! SqlMutationGuardedChange)
