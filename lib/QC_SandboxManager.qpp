@@ -1625,11 +1625,12 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addFilesystemAllowedPath()", xsink)) {
         return QoreValue();
     }
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().addAllowedPath(path->c_str(), access_modes, xsink);
+    sm->filesystem().addAllowedPath(npath->c_str(), access_modes, xsink);
 }
 
 //! Adds a denied filesystem path (takes precedence over allowed paths)
@@ -1649,11 +1650,12 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
 */
 nothing SandboxManager::addFilesystemDeniedPath(string path) [flags=NAMED_ARGS] {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().addDeniedPath(path->c_str(), xsink);
+    sm->filesystem().addDeniedPath(npath->c_str(), xsink);
 }
 
 //! Sets a sandbox root directory (chroot-like restriction)
@@ -1687,10 +1689,11 @@ nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS]
         return QoreValue();
     }
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().setSandboxRoot(path->c_str(), xsink);
+    sm->filesystem().setSandboxRoot(npath->c_str(), xsink);
 }
 
 //! Clears the sandbox root directory
@@ -2500,13 +2503,14 @@ string data = SandboxManager::callWithFilesystemRoot("/srv/data", QSEC_READ,
 */
 static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes, code call,
         *softlist<auto> call_args) [flags=NAMED_ARGS] {
+    TempEncodingHelper nroot(root, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the confinement would cover more than given
-    if (q_check_path(*root, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**nroot, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    if (!q_absolute_path(root->c_str())) {
+    if (!q_absolute_path(nroot->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", qore_msg_path(*root).c_str());
+            "got '%s'", qore_msg_path(**nroot).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
@@ -2516,12 +2520,12 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     // trusted code inside a confinement keeps raw datasources (qore#8320)
     confinement->setRawDatasourcePolicy(true);
     confinement->filesystem().setDefaultPolicy(false);
-    if (confinement->filesystem().addAllowedPath(root->c_str(), access_modes, xsink)) {
+    if (confinement->filesystem().addAllowedPath(nroot->c_str(), access_modes, xsink)) {
         return QoreValue();
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            qore_msg_path(*root).c_str());
+            qore_msg_path(**nroot).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
@@ -2627,7 +2631,8 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
             "modes " QLLD, access_modes);
         return QoreValue();
     }
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -2636,7 +2641,7 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
         return true;
     }
     ExceptionSink xsink2;
-    if (smh->checkFilesystemAccess(path->c_str(), (int)access_modes, &xsink2)) {
+    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes, &xsink2)) {
         return true;
     }
     // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation

@@ -49,19 +49,21 @@ class FileOutputStream : public OutputStream {
 
 public:
    DLLLOCAL FileOutputStream(const QoreStringNode *fileName, bool append, int mode, const QoreEncoding* encoding, ExceptionSink *xsink) {
+      TempEncodingHelper npath(fileName, QCS_DEFAULT, xsink);
       // a path with a NUL character would be cut at the NUL character by the operating system
-      if (q_check_path(*fileName, "FILE-OPEN2-ERROR", xsink)) {
+      if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
          return;
       }
-      f.open2(xsink, fileName->getBuffer(), O_WRONLY | (append ? O_APPEND : O_TRUNC) | O_CREAT, mode, encoding);
+      f.open2(xsink, npath->getBuffer(), O_WRONLY | (append ? O_APPEND : O_TRUNC) | O_CREAT, mode, encoding);
    }
 
    DLLLOCAL FileOutputStream(const QoreStringNode *fileName, int flags, int mode, const QoreEncoding* encoding,
          ExceptionSink *xsink) {
-      if (q_check_path(*fileName, "FILE-OPEN2-ERROR", xsink)) {
+      TempEncodingHelper npath(fileName, QCS_DEFAULT, xsink);
+      if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
          return;
       }
-      f.open2(xsink, fileName->getBuffer(), flags, mode, encoding);
+      f.open2(xsink, npath->getBuffer(), flags, mode, encoding);
    }
 
    DLLLOCAL FileOutputStream(int fd) : standard_fd(fd) {

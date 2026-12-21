@@ -91,6 +91,12 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
 
+    @par File APIs Convert Path Strings to the Default Encoding
+    Path-taking filesystem APIs (@ref Qore::ReadOnlyFile "ReadOnlyFile", @ref Qore::File "File",
+    @ref Qore::FileInputStream "FileInputStream", @ref Qore::FileOutputStream "FileOutputStream", @ref Qore::Dir "Dir",
+    and @ref filesystem_functions "filesystem functions") now convert paths to the @ref default_encoding "default encoding"
+    before sandbox checks and syscalls; callers using a non-default tag for raw bytes may open a different file (<a href="https://github.com/qoretechnologies/qore/issues/9474">issue 9474</a>).
+
     @par SQLStatement Executions Start a Server Transaction
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
     transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of

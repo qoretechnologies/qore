@@ -84,6 +84,12 @@ module FsUtil {
 
     @subsection fsutil_v1_5 Version 1.5
     - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
+    - @ref FsUtil::walk() normalizes the root path to the default encoding and returns valid callback paths and entry
+      names in the default encoding (falling back to ISO-8859-1 only for invalid filesystem byte sequences);
+      path-deriving helpers (@ref FsUtil::create_file_no_replace(), @ref FsUtil::copy_tree(),
+      @ref FsUtil::copy_file(), @ref FsUtil::move_path(), @ref FsUtil::copy_dir_structure()) normalize input paths to
+      the default encoding before path checks and joins
+      (<a href="https://github.com/qoretechnologies/qore/issues/9474">issue 9474</a>)
 
     @subsection fsutil_v1_4 Version 1.4
     - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()",
@@ -416,6 +422,12 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         return make_tmp_dir_intern(prefix, suffix, path);
     }
 
+    #! Normalizes a path string to the default (filesystem) character encoding once at entry
+    string sub normalize_fs_path(string path) {
+        string def_enc = get_default_encoding();
+        return path.encoding() == def_enc ? path : convert_encoding(path, def_enc);
+    }
+
     #! The implementation of make_tmp_dir() for the code of the module, without the caller check
     string sub make_tmp_dir_intern(*string prefix, *string suffix, *string path) {
         if (exists path) {
@@ -425,6 +437,16 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         } else {
             # get standard tmp location (and check that it's writable)
             path = tmp_location();
+        }
+        if ((exists prefix && prefix.encoding() != path.encoding())
+                || (exists suffix && suffix.encoding() != path.encoding())) {
+            path = normalize_fs_path(path);
+            if (exists prefix) {
+                prefix = normalize_fs_path(prefix);
+            }
+            if (exists suffix) {
+                suffix = normalize_fs_path(suffix);
+            }
         }
 
         for (int i = 0; i < TMP_MAX_ATTEMPTS; i++) {
@@ -489,6 +511,16 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         } else {
             # get standard tmp location (and check that it's writable)
             path = tmp_location();
+        }
+        if ((exists prefix && prefix.encoding() != path.encoding())
+                || (exists suffix && suffix.encoding() != path.encoding())) {
+            path = normalize_fs_path(path);
+            if (exists prefix) {
+                prefix = normalize_fs_path(prefix);
+            }
+            if (exists suffix) {
+                suffix = normalize_fs_path(suffix);
+            }
         }
 
         # O_CREAT and O_EXCL are important to ensure that we only open a new file
@@ -663,16 +695,22 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
     #! The implementation of remove_tree() for the code of the module, without the caller check
     sub remove_tree_intern(string path, bool fail_immediately = True) {
-        # Use a single-byte view of both path components. Directory entries are filesystem bytes
-        # and may not be valid text in the process encoding or the caller's path encoding.
-        Dir dir("ISO-8859-1");
-        dir.chdir(path);
-        string parent = binary_to_string(binary(path), "ISO-8859-1");
+        # Keep the default (filesystem) encoding so filesystem bytes (including non-UTF-8 entries)
+        # are passed unchanged to filesystem APIs without re-encoding (qore#6862, qore#9474).
+        string def_enc = get_default_encoding();
+        string parent = normalize_fs_path(path);
+        Dir dir(def_enc);
+        dir.chdir(parent);
 
         # remove the directory's contents
         list errors = ();
+        binary sep_bin = binary(DirSep);
+        binary parent_bin = binary(parent);
+        if (parent_bin.size() && parent_bin[parent_bin.size() - 1] == sep_bin[0]) {
+            sep_bin = binary();
+        }
         foreach string name in (dir.listNames()) {
-            string sub_path = join_paths(parent, name);
+            string sub_path = binary_to_string(parent_bin + sep_bin + binary(name), def_enc);
             try {
                 # Check for symlink first since is_dir follows symlinks
                 if (is_link(sub_path)) {
@@ -700,8 +738,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         }
 
         # directory specified by path should be empty now
-        if (rmdir(path)) {
-            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", path, strerror());
+        if (rmdir(parent)) {
+            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", parent, strerror());
         }
     }
 
@@ -732,9 +770,10 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     /** @param root the directory to start from; a link given as the root is followed
         @param visit called as <tt>visit(path, directories, files)</tt>, once even for an empty directory.
         The two lists contain entry names in filesystem order. A link to a directory is listed with the
-        directories, a dangling link with the files. The lists are snapshots. Paths and names use the root's
-        encoding. If a name is invalid in that encoding, the directory and its subtree use ISO-8859-1
-        so that joining the returned paths and names preserves the filesystem bytes.
+        directories, a dangling link with the files. The lists are snapshots. Paths and names use the default
+        character encoding (see @ref Qore::get_default_encoding()). If an entry contains bytes that are invalid in
+        the default encoding, that directory and its subtree use ISO-8859-1 so that joining the returned paths and
+        names preserves the filesystem bytes.
         @param topdown visits the directory before its descendants if @ref True, and after them otherwise
         @param follow_links descends into links to directories if @ref True. A link to an ancestor is listed
         but never revisited. Two independent paths to the same directory can both be visited.
@@ -755,8 +794,13 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
     public sub walk(string root, code visit, bool topdown = True, bool follow_links = False, *code onerror)
             [dom=FILESYSTEM] {
         check_caller_file_access("the root directory given to FsUtil::walk()");
-        list<hash<WalkDirectory>> pending = (new hash<WalkDirectory>({"path": root}),);
+        string def_enc = get_default_encoding();
+        string fs_root = normalize_fs_path(root);
+        list<hash<WalkDirectory>> pending = (
+            new hash<WalkDirectory>({"path": fs_root, "fs_path": fs_root}),
+        );
         hash<string, bool> ancestors;
+        binary sep_bin = binary(DirSep);
         while (pending) {
             hash<WalkDirectory> dir = pop pending;
             if (exists dir.key) {
@@ -767,27 +811,29 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 continue;
             }
 
-            list<string> names;
+            list<string> fs_names;
+            bool raw_bytes = dir.raw_bytes;
+            string fs_dir_path = dir.fs_path;
             try {
-                hash<StatInfo> info = ReadOnlyFile::hlstat(dir.path);
+                hash<StatInfo> info = ReadOnlyFile::hlstat(fs_dir_path);
                 if (info.type == "SYMBOLIC-LINK") {
-                    if (!follow_links && dir.path != root) {
+                    if (!follow_links && dir.fs_path != fs_root) {
                         continue;
                     }
-                    info = ReadOnlyFile::hstat(dir.path);
+                    info = ReadOnlyFile::hstat(fs_dir_path);
                 }
                 # Filesystems without inode numbers still need distinct identities for descendants.
                 if (info.inode) {
                     dir.key = sprintf("%d:%d", info.dev, info.inode);
                 } else {
-                    dir.key = follow_links ? realpath(dir.path) : dir.path;
+                    dir.key = follow_links ? realpath(fs_dir_path) : fs_dir_path;
                 }
                 if (ancestors{dir.key}) {
                     continue;
                 }
-                Dir reader(dir.path.encoding());
-                reader.chdir(dir.path);
-                names = reader.listNames();
+                Dir reader(def_enc);
+                reader.chdir(fs_dir_path);
+                fs_names = reader.listNames();
             } catch (hash<ExceptionInfo> ex) {
                 if (!onerror || (ex.err !~ /^(FILE-HL?STAT-ERROR|REALPATH-ERROR|DIR-(CHDIR-ERROR|READ-ERROR|READ-FAILURE))$/)) {
                     rethrow;
@@ -796,25 +842,42 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 continue;
             }
 
-            # A directory can contain names that use different encodings. Give the callback compatible
-            # byte-preserving strings for the path and every entry when one of those names is invalid.
-            foreach string name in (names) {
-                if (!name.isEncodingValid()) {
-                    dir.path = binary_to_string(binary(dir.path), "ISO-8859-1");
-                    names = map binary_to_string(binary($1), "ISO-8859-1"), names;
-                    break;
+            # Keep valid filesystem paths and names in def_enc so callers can pass them directly
+            # back to filesystem APIs without double conversion; only fall back to byte-preserving
+            # ISO-8859-1 when an entry contains raw bytes that are invalid in def_enc.
+            list<string> cb_names;
+            if (!raw_bytes) {
+                foreach string fs_name in (fs_names) {
+                    if (!fs_name.isEncodingValid()) {
+                        raw_bytes = True;
+                        break;
+                    }
                 }
             }
+            if (raw_bytes) {
+                dir.path = binary_to_string(binary(fs_dir_path), "ISO-8859-1");
+                cb_names = map binary_to_string(binary($1), "ISO-8859-1"), fs_names;
+            } else {
+                cb_names = fs_names;
+            }
 
-            list<string> children = ();
-            foreach string name in (names) {
-                string path = join_paths(dir.path, name);
+            binary fs_dir_bin = binary(fs_dir_path);
+            binary child_sep_bin = (fs_dir_bin.size() && fs_dir_bin[fs_dir_bin.size() - 1] == sep_bin[0])
+                ? binary()
+                : sep_bin;
+
+            list<hash<WalkDirectory>> children = ();
+            for (int i = 0; i < fs_names.size(); ++i) {
+                string fs_name = fs_names[i];
+                string cb_name = cb_names[i];
+                string cb_path = join_paths(dir.path, cb_name);
+                string child_fs_path = binary_to_string(fs_dir_bin + child_sep_bin + binary(fs_name), def_enc);
                 try {
-                    hash<StatInfo> info = ReadOnlyFile::hlstat(path);
+                    hash<StatInfo> info = ReadOnlyFile::hlstat(child_fs_path);
                     bool link = info.type == "SYMBOLIC-LINK";
                     if (link) {
                         try {
-                            info = ReadOnlyFile::hstat(path);
+                            info = ReadOnlyFile::hstat(child_fs_path);
                         } catch (hash<ExceptionInfo> ex) {
                             # A dangling or self-referential link is a file entry.
                             if (ex.err != "FILE-HSTAT-ERROR"
@@ -824,18 +887,22 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                         }
                     }
                     if (info.type == "DIRECTORY") {
-                        push dir.dirs, name;
+                        push dir.dirs, cb_name;
                         if (!link || follow_links) {
-                            push children, path;
+                            push children, new hash<WalkDirectory>({
+                                "path": cb_path,
+                                "fs_path": child_fs_path,
+                                "raw_bytes": raw_bytes,
+                            });
                         }
                     } else {
-                        push dir.files, name;
+                        push dir.files, cb_name;
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     if (!onerror || ex.err !~ /^FILE-HL?STAT-ERROR$/) {
                         rethrow;
                     }
-                    onerror(path, ex);
+                    onerror(cb_path, ex);
                 }
             }
             if (topdown) {
@@ -843,8 +910,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
             }
             ancestors{dir.key} = True;
             push pending, dir;
-            foreach string path in (reverse(children)) {
-                push pending, new hash<WalkDirectory>({"path": path});
+            foreach hash<WalkDirectory> child in (reverse(children)) {
+                push pending, child;
             }
         }
     }
@@ -852,7 +919,9 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
     #! A directory to enter, or one whose descendants are being visited if key is set
     hashdecl WalkDirectory {
         string path;
+        string fs_path;
         *string key;
+        bool raw_bytes = False;
         list<string> dirs = ();
         list<string> files = ();
     }
@@ -982,6 +1051,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
     */
     string sub copy_tree_internal(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool merge = False, bool fail_immediately = True, *int depth) {
+        source = normalize_fs_path(source);
+        destination = normalize_fs_path(destination);
 
         if (same_file_intern(source, destination, follow_symlinks, True)) {
             throw "SAME-DIR-ERROR", sprintf("%y and %y point to the same directory", source, destination);
@@ -1147,6 +1218,9 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
     #! The implementation of copy_file() for the code of the module, without the caller check
     string sub copy_file_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False) {
+        source = normalize_fs_path(source);
+        destination = normalize_fs_path(destination);
+
         if (same_file_intern(source, destination, follow_symlinks, True)) {
             throw "SAME-FILE-ERROR", sprintf("%y and %y point to the same file", source, destination);
         }
@@ -1315,6 +1389,7 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 
     #! The implementation of create_file_no_replace() for the code of the module, without the caller check
     sub create_file_no_replace_intern(string path, code<nothing(File)> write, int mode, bool exact_mode) {
+        path = normalize_fs_path(path);
         # an existing target is reported before anything is written, where the file-system policy in force for the
         # caller allows reading the path; the rename or the link checks it again atomically, also where the policy
         # allows creating but not reading files there (qore#8259)
@@ -1632,6 +1707,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 
     #! The implementation of move_path() for the code of the module, without the caller check
     string sub move_path_intern(string source, string destination, bool overwrite = False) {
+        source = normalize_fs_path(source);
+        destination = normalize_fs_path(destination);
+
         if (same_file_intern(source, destination, True, True)) {
             throw "SAME-PATH-ERROR", sprintf("%y and %y point to the same file", source, destination);
         }
@@ -1738,6 +1816,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 
     #! The implementation of copy_dir_structure() for the code of the module, without the caller check
     string sub copy_dir_structure_intern(string source, string destination, *int depth) {
+        source = normalize_fs_path(source);
+        destination = normalize_fs_path(destination);
+
         # prepare the source
         Dir src_dir();
         if (!src_dir.chdir(source)) {
