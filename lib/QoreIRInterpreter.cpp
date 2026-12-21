@@ -916,7 +916,7 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
             }
             QoreStringNodeValueHelper lstr(left);
             QoreStringNodeValueHelper rstr(right);
-            return QoreValue(lstr && rstr && lstr->equalSoft(**rstr, xsink));
+            return QoreValue(lstr && rstr && QoreLogicalEqualsOperatorNode::softEqualStrings(**lstr, **rstr, xsink));
         }
         case QoreIROpcode::EqAny:
             if (qore_buffer_binary_op_applies(left, right)) {
@@ -933,7 +933,7 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
             }
             QoreStringNodeValueHelper lstr(left);
             QoreStringNodeValueHelper rstr(right);
-            return QoreValue(!lstr || !rstr || !lstr->equalSoft(**rstr, xsink));
+            return QoreValue(!lstr || !rstr || !QoreLogicalEqualsOperatorNode::softEqualStrings(**lstr, **rstr, xsink));
         }
         case QoreIROpcode::NeAny:
             if (qore_buffer_binary_op_applies(left, right)) {

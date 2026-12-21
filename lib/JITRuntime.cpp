@@ -14840,7 +14840,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_string_eq_typed_native_impl(
     }
     QoreStringNodeValueHelper ls(lv);
     QoreStringNodeValueHelper rs(rv);
-    return ls->equalSoft(**rs, xsink) ? 1 : 0;
+    return QoreLogicalEqualsOperatorNode::softEqualStrings(**ls, **rs, xsink) ? 1 : 0;
 }
 
 // Typed string equality - both operands are known to be strings at compile time
@@ -14897,8 +14897,8 @@ static int64_t qore_rt_string_case_equal_work(
     QoreValue other_value = fromBits(other);
     QoreStringNodeValueHelper other_string(other_value);
     bool result = transform_left
-        ? transformed.equalSoft(**other_string, xsink)
-        : other_string->equalSoft(transformed, xsink);
+        ? QoreLogicalEqualsOperatorNode::softEqualStrings(transformed, **other_string, xsink)
+        : QoreLogicalEqualsOperatorNode::softEqualStrings(**other_string, transformed, xsink);
     return xsink && *xsink ? 0 : result ? 1 : 0;
 }
 

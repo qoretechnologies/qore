@@ -360,6 +360,24 @@ static QORE_INTERN_ALWAYS_INLINE bool soft_equal_same_scalar(const QoreValue& l,
     return false;
 }
 
+bool QoreLogicalEqualsOperatorNode::softEqualStringsSlow(const QoreString& ls, const QoreString& rs,
+        ExceptionSink* xsink) {
+    const qore_string_private* lp = qore_string_private::get(ls);
+    const qore_string_private* rp = qore_string_private::get(rs);
+    const QoreEncoding* lenc = lp->getEncoding();
+    const QoreEncoding* renc = rp->getEncoding();
+    const QoreEncoding* common = (lenc == QCS_USASCII) ? renc : lenc;
+    TempEncodingHelper rhs(rs, common, xsink);
+    if (*xsink) {
+        return false;
+    }
+    if (lenc == QCS_UTF8 && common == QCS_UTF8) {
+        const qore_string_private* rhp = qore_string_private::get(**rhs);
+        return lp->len == rhp->len && (!lp->len || !memcmp(lp->effective_buf(), rhp->effective_buf(), lp->len));
+    }
+    return ls.equalSoft(**rhs, xsink);
+}
+
 template <bool Lexical, bool Native>
 bool QoreLogicalEqualsOperatorNode::softEqualImpl(const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink, LexicalSemanticPolicy policy) {
