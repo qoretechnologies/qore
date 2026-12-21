@@ -103,8 +103,12 @@ public:
     DLLLOCAL QoreStringNode* format(const QoreValue data, const QoreLoggerLayoutPattern* llp, ExceptionSink* xsink)
             const;
 
+    //! Formats the pattern
+    /** @param appender_view see QoreLoggerLayoutPattern::resolveField(); nullptr if Qore code formats
+    */
     DLLLOCAL QoreStringNode* format(ExceptionSink* xsink, const QoreLoggerLayoutPattern* llp, const QoreValue data,
-            const QoreObject* event, QoreLoggerEvent* e) const;
+            const QoreObject* event, QoreLoggerEvent* e, const QoreLocationReceiverView* appender_view = nullptr)
+            const;
 
 protected:
     //! parsed pattern; list elements may be strings or hashes
@@ -133,7 +137,7 @@ protected:
 
     DLLLOCAL QoreValue callResolveField(const QoreLoggerLayoutPattern* llp, const QoreObject* event,
             QoreLoggerEvent* ev, const QoreValue& data, const QoreStringNode* key, const QoreStringNode* option,
-            ExceptionSink* xsink) const;
+            const QoreLocationReceiverView* appender_view, ExceptionSink* xsink) const;
 
 private:
     //! pattern

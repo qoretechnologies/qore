@@ -3934,7 +3934,7 @@
       - @ref Qore::Logger::RestrictedLogger "RestrictedLogger" gives code that may not change a logger only its logging
         methods (see @ref sandbox_logger_restricted; <a href="https://github.com/qoretechnologies/qore/issues/9040">issue
         9040</a>)
-      - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
+      - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3 and @ref logger_v1_4 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -4983,6 +4983,7 @@
     - the @ref extract "extract" operator with only an offset gave the part of a string in an encoding whose
       characters have NUL bytes (ex: \c "UTF-16LE") only up to its first NUL byte
       (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
+
 
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
       @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are

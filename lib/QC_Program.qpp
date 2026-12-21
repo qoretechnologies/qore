@@ -5178,6 +5178,10 @@ pgm.unsubscribeThreadEvents(sub.id);
       @ref Qore::Program::unsubscribeThreadEvents() "unsubscribeThreadEvents()" or the Program is destroyed; remove
       it when the events are no longer read, as they are added to the queue until then
     - events refer to no objects or code, so they never keep the values of the Program's threads alive
+    - the \c error and \c cleanup_error of a \c "FINISHED" event give the locations of their call stacks as the
+      subscribing code would see them in an exception that it caught; a subscription made after the thread's error
+      was converted for the subscriptions (while the thread finishes) gets them with every location redacted, also a
+      subscription of the host
 
     @see @ref Qore::Program::unsubscribeThreadEvents() "unsubscribeThreadEvents()"
 

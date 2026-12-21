@@ -228,7 +228,10 @@ QoreStringNode* QoreLoggerPattern::format(const QoreValue data, const QoreLogger
 }
 
 QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLoggerLayoutPattern* llp,
-        const QoreValue data, const QoreObject* event, QoreLoggerEvent* ev) const {
+        const QoreValue data, const QoreObject* event, QoreLoggerEvent* ev,
+        const QoreLocationReceiverView* appender_view) const {
+    // the appender's view alone only for the builtin formatting of a layout pattern's own event (qore#9613)
+    assert(!appender_view || (llp && event && ev));
     SimpleRefHolder<QoreStringNode> res(new QoreStringNode);
     // the pattern is referenced: the code that formats a field (a resolveField() override) can set a new pattern,
     // which applies to the next call (qore#8061)
@@ -258,7 +261,8 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
         const QoreValue option = ah->getKeyValue("option");
         assert(!option || option.getType() == NT_STRING);
         QoreStringNodeValueHelper optstr(option);
-        ValueHolder val(callResolveField(llp, event, ev, data, *keystr, option ? *optstr : nullptr, xsink), xsink);
+        ValueHolder val(callResolveField(llp, event, ev, data, *keystr, option ? *optstr : nullptr, appender_view,
+            xsink), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -272,7 +276,7 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
                 }
                 assert(k->getType() == NT_STRING);
                 QoreStringNodeValueHelper kstr(*k);
-                val = callResolveField(llp, event, ev, data, *kstr, nullptr, xsink);
+                val = callResolveField(llp, event, ev, data, *kstr, nullptr, appender_view, xsink);
                 if (*xsink) {
                     return nullptr;
                 }
@@ -319,11 +323,12 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
 
 QoreValue QoreLoggerPattern::callResolveField(const QoreLoggerLayoutPattern* llp, const QoreObject* event,
         QoreLoggerEvent* ev, const QoreValue& data, const QoreStringNode* key, const QoreStringNode* option,
-        ExceptionSink* xsink) const {
+        const QoreLocationReceiverView* appender_view, ExceptionSink* xsink) const {
     assert(key);
     if (llp && event && ev) {
-        return llp->resolveField(const_cast<QoreObject*>(event), ev, key, option, xsink);
+        return llp->resolveField(const_cast<QoreObject*>(event), ev, key, option, appender_view, xsink);
     }
+    // a resolveField() override: Qore code formats the field, and reads the location as it sees it (qore#9613)
 
     // call resolveField(data, a.key, a.option);
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);

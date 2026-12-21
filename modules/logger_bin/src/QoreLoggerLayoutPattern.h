@@ -79,12 +79,21 @@ public:
     DLLLOCAL virtual ~QoreLoggerLayoutPattern() {
     }
 
+    //! Formats the field \a key
+    /** @param appender_view the view of the code that set the layout of the appender that formats the event, only for
+        the appender's builtin formatting (QoreLoggerAppenderWithLayout::serializeImpl() called by
+        QoreLoggerAppender::post()), whose result the appender gets: the location fields are given as that code sees
+        them (qore#9255); nullptr: Qore code formats (the public format methods, the builtin serializeImpl() method
+        called by an override), and gets them as it sees them (see QoreLoggerEvent::getLocationInfo(), qore#9613)
+    */
     DLLLOCAL QoreValue resolveField(QoreObject* event, QoreLoggerEvent* ev, const QoreStringNode* key,
-            const QoreStringNode* option, ExceptionSink* xsink) const;
+            const QoreStringNode* option, const QoreLocationReceiverView* appender_view, ExceptionSink* xsink) const;
 
     //! Format event record
+    /** @param appender_view see resolveField()
+    */
     DLLLOCAL virtual QoreStringNode* format(ExceptionSink* xsink, const QoreValue data, const QoreObject* event,
-            QoreLoggerEvent* e) const;
+            QoreLoggerEvent* e, const QoreLocationReceiverView* appender_view = nullptr) const;
 
 private:
     //! if the hostname, the PID and the values of environment variables are formatted (\c %h, \c %P, \c %E)
@@ -119,15 +128,43 @@ private:
 */
 class QoreLoggerAppenderFormatHelper {
 public:
-    DLLLOCAL QoreLoggerAppenderFormatHelper(bool host_info);
+    /** @param host_info if the appender may format the host's values
+        @param view the view of the call-site locations of the code that set the appender's layout, for which the
+        code that runs while it formats reads the locations of events (qore#9255, qore#9613; see
+        QoreLoggerEvent::getLocationInfo()); nullptr: the view of the code running
+    */
+    DLLLOCAL QoreLoggerAppenderFormatHelper(bool host_info, const QoreLocationReceiverView* view);
     DLLLOCAL ~QoreLoggerAppenderFormatHelper();
 
     //! returns true if an appender that may format the host's values formats in this thread
     DLLLOCAL static bool active();
 
+    //! returns the view of the locations for the appender that formats in this thread, if any (qore#9255)
+    /** Only ever narrows the view of the code that runs (see QoreLoggerEvent::getLocationInfo(), qore#9613)
+    */
+    DLLLOCAL static const QoreLocationReceiverView* locationView();
+
 private:
     bool prev;
     bool suppressing;
+    const QoreLocationReceiverView* prev_view;
+};
+
+//! Sets the view of the locations for the appender that processes an event in this thread, for its scope (qore#9613)
+/** An appender that an appender's formatting logs to (ex: from a message parameter's callback) processes the event
+    for itself, not for the appender that formats: QoreLoggerAppender::post() sets no view, and an appender with a
+    layout sets its own in its formatting
+*/
+class QoreLoggerAppenderLocationViewHelper {
+public:
+    DLLLOCAL QoreLoggerAppenderLocationViewHelper(const QoreLocationReceiverView* view);
+    DLLLOCAL ~QoreLoggerAppenderLocationViewHelper();
+
+    QoreLoggerAppenderLocationViewHelper(const QoreLoggerAppenderLocationViewHelper&) = delete;
+    QoreLoggerAppenderLocationViewHelper& operator=(const QoreLoggerAppenderLocationViewHelper&) = delete;
+
+private:
+    const QoreLocationReceiverView* prev_view;
 };
 
 #endif

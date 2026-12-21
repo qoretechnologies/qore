@@ -206,13 +206,35 @@ view of the code that reads it.  The `Logger` module (`modules/logger_bin`) does
 event: `LoggerEvent::getLocationInfo()` and the `%F`, `%L` and `%M` fields of `LoggerLayoutPattern` give it as the
 reading code (an appender, a layout) would get it from the call stack, so a restricted appender on a host's logger
 does not get the host's locations; a location that Qore code gives to the `LoggerEvent` constructor is its own
-choice and given as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
+choice and given as it is.  Code restricted from external information gets the file name of a location that it sees,
+as in its call stack (qore#7507).
+
+A module that formats a location for Qore code while other code runs on the thread captures the view of that code
+when it registers, with `qore_location_receiver_view_capture()`, and gives the location with
+`qore_get_location_for_receiver()` (`_QORE_HAS_CALLER_LOCATION_VIEWS`).  The builtin formatting of an appender's layout
+(`LoggerAppenderWithLayout`) runs in the thread of the code that logs: the appender captures the view of the code that
+sets its layout, as it decides the host's values of `%h`, `%P` and `%E` for that code (qore#7586), and the location
+fields of a `LoggerLayoutPattern` that the appender's formatting formats itself give
+the location with that view, for the appender that gets the result: the appender passes it down to
+`QoreLoggerLayoutPattern::resolveField()`.  Qore code that runs in the formatting (a layout's `format()`, a
+`LoggerEventParameter` that `%m` formats, code that calls `LoggerLayoutPattern::format()` itself, a `serializeImpl()`
+override that calls the builtin one) reads the location for the appender: it gets it
+only as both it and the code that set the layout see it (`qore_get_location_for_caller_and_receiver()`, qore#9613), so
+the appender's view never widens the view of the code that runs (sandboxed code in the formatting of a host's
+appender gets its own view) and a host layout that formats for a restricted appender gives that appender only what
+it sees.  The appender's view is thread-local for the scope of the formatting (`QoreLoggerAppenderFormatHelper`), and
+`QoreLoggerAppender::post()` clears it for an appender that the formatting logs to, which processes the event for
+itself.  An
+event made again from another event keeps the Programs of its location only through `LoggerEvent::copyWithMessage()`
+(as `MaskingLoggerWrapper::logEvent()` does); one made with the constructor from the location that
+`getLocationInfo()` gave has a location that every reader gets as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
 uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
 
 A debug build of the library records where Qore code took a smart lock (`Mutex`, `RWLock`; `lib/AbstractSmartLock.cpp`)
 with the Programs of that frame, and the `LOCK-ERROR` raised when another thread deletes the lock while it is held
 names that location (`taken at <file>:<line>`) only to a deleting thread whose view sees it, as it would see that
-frame in a call stack; restricted code that deletes a lock that host code holds gets the error without it.
+frame in a call stack (the file name only for code restricted from external information); restricted code that
+deletes a lock that host code holds gets the error without it.
 
 ## Regression coverage
 
@@ -226,6 +248,9 @@ frame in a call stack; restricted code that deletes a lock that host code holds 
   restricted callers.
 - `modules/logger_bin/test/logger-location-redaction.qtest` - the locations of logging events that restricted
   appenders get, and the host's appenders.
+- `modules/logger_bin/test/logger-location-view-follows-code.qtest` - the locations that Qore code reads while an
+  appender's layout formats (restricted layouts and message parameters in a host's appender, host code in a restricted
+  appender's formatting, nested and queued formatting), in sandboxed, tenant and `PO_NO_EXTERNAL_INFO` Programs.
 - `examples/test/qore/threads/lock-deleted-while-held.qtest` - the lock site that a `LOCK-ERROR` names to the host and
   to restricted code that deletes the lock.
 - `examples/test/qore/threads/exception-receiver-location-view.qtest` - the exceptions that restricted code receives
