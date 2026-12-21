@@ -17027,8 +17027,13 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
     the code that created the Program or parsed code in it was sandboxed code that no manager governed itself.  Unlike
     thread_stack_has_sandboxed_program(), the walk stops at a module initialization barrier as the lookups do: the code
     of a library module that sandboxed code loads does not create for it (its objects are the process's)
+
+    @param caller_call_pgm if non-null, the call Program context that counts in place of the thread's, as in
+    visit_thread_sandbox_stack(): that of the code that called a builtin method that creates an object for it, which
+    the call replaced with its receiver's Program (see QoreProvenanceFrameSkip::callProgramContext(); qore#9581)
 */
-static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(ThreadData* td) {
+static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(ThreadData* td,
+        QoreProgram* const* caller_call_pgm = nullptr) {
     const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
         || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
     // the code compiled in another Program than the one it runs in, where it counts, and such code of a sandboxed
@@ -17054,10 +17059,11 @@ static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(Th
         }
     }
     // the call program context, as getProgram() falls back to it; not under a barrier
-    return !mib && qore_program_private::isSandboxed(td->call_program_context);
+    return !mib && qore_program_private::isSandboxed(caller_call_pgm ? *caller_call_pgm : td->call_program_context);
 }
 
-static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty);
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty,
+    std::optional<QoreProgram*>* caller_call_pgm = nullptr);
 
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
         QoreSandboxContext** undetached, bool builtin_class, bool* lent_state, bool* unmanaged_sandboxed) {
@@ -17072,6 +17078,19 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     const bool sandbox_seen = !qore_no_sandbox_manager_seen();
     ReferenceHolder<QoreSandboxManager> manager(sandbox_seen ? find_thread_sandbox_manager_ref_intern() : nullptr,
         nullptr);
+    // the code of a sandboxed Program that no manager governs: what it creates is still not the host's (qore#9328);
+    // recorded apart from the provenance, which governs nothing without a manager, wherever the creation records no
+    // manager of the calling code: also when it records nothing, or only restrictions, and for an object that a
+    // builtin method creates for its caller, whose stack is walked without the receiver's call Program context, as
+    // the lookup of its managers walks it (qore#9581)
+    auto mark_unmanaged_sandboxed = [unmanaged_sandboxed, sandbox_seen](QoreProgram* const* caller_call_pgm) {
+        if (unmanaged_sandboxed && sandbox_seen) {
+            ThreadData* td = thread_data.get();
+            if (td && thread_stack_has_unmanaged_sandboxed_program(td, caller_call_pgm)) {
+                *unmanaged_sandboxed = true;
+            }
+        }
+    };
     // the restrictions of the code that creates an object whose code runs where that code is not on the stack
     // (qore#6520, qore#6844): also an object of a builtin class, whose methods run builtin code that is not the
     // creating code's: a builtin method that checks its caller when it runs, called later by other code (trusted code
@@ -17128,14 +17147,7 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
         && (code_pgm ? (spans || qore_program_is_module_inline(code_pgm)) : builtin_class)
         && qore_thread_carries_program_creation_seen();
     if (!manager && !origin && !carried) {
-        // the code of a sandboxed Program that no manager governs: what it creates is still not the host's (qore#9328);
-        // recorded apart from the provenance, which governs nothing without a manager
-        if (unmanaged_sandboxed && sandbox_seen) {
-            ThreadData* td = thread_data.get();
-            if (td && thread_stack_has_unmanaged_sandboxed_program(td)) {
-                *unmanaged_sandboxed = true;
-            }
-        }
+        mark_unmanaged_sandboxed(nullptr);
         return nullptr;
     }
     // an object that a builtin method creates for its caller (QoreReceiverCallerCreationScope): the provenance of the
@@ -17145,14 +17157,22 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // and the object is given an owner that matches no sandboxed caller (see qore_creation_receiver_lost())
     const QoreObject* creation_receiver = qore_creation_receiver();
     std::unique_ptr<QoreSandboxContext> ctx;
+    // the call Program context of the calling code, if the receiver's replaced the thread's (see above)
+    std::optional<QoreProgram*> caller_call_pgm;
     if (creation_receiver) {
-        ctx.reset(qore_receiver_caller_context(creation_receiver, false));
+        ctx.reset(qore_receiver_caller_context(creation_receiver, false, &caller_call_pgm));
         // the manager found above was only that of the receiver's frames: the calling code records nothing, as for
-        // any creation of code that no sandbox governs
-        if (!origin && !carried && !ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
-                && !ctx->provenance_policy_manager) {
-            return nullptr;
+        // any creation of code that no sandbox governs, also the code of a sandboxed Program that no manager governs
+        // (qore#9581)
+        if (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager && !ctx->provenance_policy_manager) {
+            mark_unmanaged_sandboxed(caller_call_pgm ? &*caller_call_pgm : nullptr);
+            if (!origin && !carried) {
+                return nullptr;
+            }
         }
+    } else if (!manager) {
+        // only the restrictions of the creating code are recorded (qore#9581)
+        mark_unmanaged_sandboxed(nullptr);
     }
     // in a detached call, the trusting managers that governed its caller are left out (qore#7745), also those of the
     // calling code of a builtin method that creates the object for it (from its context, without the receiver's
@@ -17774,10 +17794,15 @@ static bool qore_host_code_sandboxed_app_id_intern(qore_program_id_t& app_id, co
     declaration, which describes the code that it governs), false for every frame to count (for a context that is
     compared with a record, and for the provenance of a new object, which every sandbox of the thread then governs,
     whose owner is set apart: see qore_creation_receiver_lost()); each fails closed
+    @param caller_call_pgm if not nullptr, set to the call Program context that counted in place of the thread's
+    when the managers were looked up without the receiver's frames (QoreProvenanceFrameSkip::callProgramContext()),
+    else left unchanged (the thread's counted), so that a further lookup of the calling code walks the same stack
+    (qore#9581)
 
     @throw std::bad_alloc
 */
-static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty) {
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty,
+        std::optional<QoreProgram*>* caller_call_pgm) {
     std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
     ThreadData* td = thread_data.get();
     // no frame was applied for a receiver: the context of the current code (a frame whose record could not be made
@@ -17791,6 +17816,9 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
     ReferenceHolder<QoreSandboxManager> provenance_policy(nullptr, nullptr);
     if (!td->receiver_elision_lost) {
         QoreProvenanceFrameSkip skip(td, receiver);
+        if (caller_call_pgm && skip.callProgramContext()) {
+            *caller_call_pgm = *skip.callProgramContext();
+        }
         // as the constructor of QoreSandboxContext looks them up, without the frames that do not count, also the
         // Program that the manager was found on
         qore_program_id_t pgm_id = 0;
