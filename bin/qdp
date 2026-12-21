@@ -241,12 +241,26 @@ class QdpCmd {
     }
 
     constructor() {
+        our hash<auto> opts = {};
+        try {
+            run();
+        } catch (hash<ExceptionInfo> ex) {
+            if (opts.verbose) {
+                rethrow;
+            }
+            # run() has already unwound its shutdown and HTTP cleanup guards.
+            printError(sprintf("%s: %s", ex.err, ex.desc));
+            set_return_value(1);
+        }
+    }
+
+    private run() {
         # must be called before any data provider operations are performed to allow for automatic configuration from
         # environment variables by supported data provider modules (ex: SalesforceRestDataProvider)
         DataProvider::setAutoConfig();
 
         GetOpt g(Opts);
-        our hash<auto> opts = g.parse3(\ARGV);
+        opts = g.parse3(\ARGV);
 
         # Initialize color output early (enabled by default if terminal supports it)
         color = new Util::TerminalColor(!opts.nocolor);
@@ -325,35 +339,35 @@ class QdpCmd {
                 ? ": " + $1.arg.getCause().toString()
                 : NOTHING);
 
-        AbstractDataProvider provider;
+        *AbstractDataProvider provider;
         DataProviderContextHelper pctx;
-        try {
-            # first extract any data provider options
-            string name = shift ARGV;
-            # get expression in curly brackets, if any, respecting balanced brackets
-            *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
-            if (dp_opts) {
-                name = replace(name, dp_opts, "");
-            } else {
-                # remove empty options; the above regex does not catch them :(
-                name =~ s/{}//;
+        # first extract any data provider options
+        string name = shift ARGV;
+        # get expression in curly brackets, if any, respecting balanced brackets
+        *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
+        if (dp_opts) {
+            name = replace(name, dp_opts, "");
+        } else {
+            # remove empty options; the above regex does not catch them :(
+            name =~ s/{}//;
+        }
+        if (name =~ /^@/) {
+            splice name, 0, 1;
+            # ignore any trailing "/"
+            name =~ s/\/+$//;
+            list<string> path = name.split("/");
+            if (path.size() == 1) {
+                showActions(name);
             }
-            if (name =~ /^@/) {
-                splice name, 0, 1;
-                # ignore any trailing "/"
-                name =~ s/\/+$//;
-                list<string> path = name.split("/");
-                if (path.size() == 1) {
-                    showActions(name);
-                }
-                app = path[0];
-                action = path[1];
-                provider = getDataProviderForAppAction(app, action, dp_opts);
-            } else {
-                list<string> path = name.split("/");
-                provider = getDataProvider((shift path) + dp_opts);
-                map provider = provider.getChildProviderEx($1), path;
-            }
+            app = path[0];
+            action = path[1];
+            provider = getDataProviderForAppAction(app, action, dp_opts);
+        } else {
+            list<string> path = name.split("/");
+            provider = getDataProvider((shift path) + dp_opts);
+            map provider = provider.getChildProviderEx($1), path;
+        }
+        if (provider) {
             provider.setLogger(logger);
             # Set debug collector if verbose mode is enabled
             if (opts.verbose) {
@@ -362,10 +376,6 @@ class QdpCmd {
                     \maskDebugInfo()));
             }
             pctx = new DataProviderContextHelper(provider);
-        } catch (hash<ExceptionInfo> ex) {
-            if (!NoProviderCmds{ARGV[0]}) {
-                rethrow;
-            }
         }
 
         # Set up fake webhook interface for the TypeScriptActionInterface module if possible
@@ -418,15 +428,7 @@ class QdpCmd {
                 error("unknown action %y; known actions: %y", cmd, keys Cmds);
             }
         }
-        try {
-            qdp_action(provider);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "INVALID-OPERATION") {
-                error("%s: %s", ex.err, ex.desc);
-            } else {
-                rethrow;
-            }
-        }
+        qdp_action(provider);
     }
 
     hash<auto> getWebhook(hash<auto> h) {
@@ -1485,14 +1487,14 @@ class QdpCmd {
             }
             pipeline.waitDone();
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "PIPELINE-FAILED") {
-                stderr.printf("%s pipeline failed: %s\n", color.error("ERROR:"), ex.desc);
+            if (ex.err == "PIPELINE-FAILED" && !opts.verbose) {
+                string message = sprintf("%s: pipeline failed: %s", ex.err, ex.desc);
                 if (ex.arg) {
                     foreach auto err in (ex.arg) {
-                        stderr.printf("  %s %s: %s\n", color.error("-"), err.err, err.desc);
+                        message += sprintf("; %s: %s", err.err, err.desc);
                     }
                 }
-                QdpCmd::exitProgram(1);
+                error("%s", message);
             }
             rethrow;
         }
@@ -2266,7 +2268,7 @@ class QdpCmd {
         return value;
     }
 
-    private AbstractDataProvider getDataProviderForAppAction(string app_name, string action_name, *string opts) {
+    private *AbstractDataProvider getDataProviderForAppAction(string app_name, string action_name, *string opts) {
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app_name);
         if (!actions && !ProviderIndexUtil::hasConfiguredIndexDir()) {
             DataProvider::registerKnownFactories();
@@ -2279,6 +2281,11 @@ class QdpCmd {
         if (!action) {
             error("Application %y does not provide action %y; available actions: %y", app_name, action_name,
                 keys actions);
+        }
+        # After registering and validating the action, a metadata query without provider
+        # options can use the catalog directly. Never discard errors from explicit options.
+        if (!opts && NoProviderCmds{ARGV[0]}) {
+            return;
         }
         *hash<auto> options;
         if (opts) {
@@ -2360,17 +2367,9 @@ class QdpCmd {
 
     private AbstractDataProvider getDataProvider(string name) {
         if (name =~ /{([^}]*)}/) {
-            try {
-                AbstractDataProvider dp = DataProvider::getFactoryObjectFromStringUseEnv(name);
-                # set logger on data provider
-                dp.setLogger(logger);
-                return dp;
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "FACTORY-ERROR") {
-                    error("%s", ex.desc);
-                }
-                rethrow;
-            }
+            AbstractDataProvider dp = DataProvider::getFactoryObjectFromStringUseEnv(name);
+            dp.setLogger(logger);
+            return dp;
         }
 
         # load providers from environment and try to load a connection
@@ -2747,7 +2746,7 @@ class QdpCmd {
         printHelpLine(color.key("-J, --json"), "Use JSON for input and output", key_width);
         printHelpLine(color.key("-Y, --yaml"), "Use YAML for input and output", key_width);
         printHelpLine(color.key("-C, --no-color"), "Disable colored output", key_width);
-        printHelpLine(color.key("-v, --verbose"), "Increase verbosity (can repeat)", key_width);
+        printHelpLine(color.key("-v, --verbose"), "Show exception stacks and increase verbosity (can repeat)", key_width);
         printHelpLine(color.key("COLUMNS=N"), "Shorten descriptions to N columns (default: the terminal width; "
             "not shortened without a terminal)", key_width);
         printf("\n");
@@ -3003,8 +3002,13 @@ class QdpCmd {
         QdpCmd::exitProgram(0);
     }
 
+    private static printError(string message) {
+        message =~ s/[\r\n]+/ /g;
+        stderr.printf("%s: %s %s\n", get_script_name(), color ? color.error("ERROR:") : "ERROR:", message);
+    }
+
     static error(string fmt) {
-        stderr.printf("%s: %s %s\n", get_script_name(), color.error("ERROR:"), vsprintf(fmt, argv));
+        printError(vsprintf(fmt, argv));
         exitProgram(1);
     }
 
@@ -3021,8 +3025,8 @@ class QdpCmd {
         try {
             DataProvider::shutdown();
         } catch (hash<ExceptionInfo> ex) {
-            stderr.printf("%s: %s error shutting down data provider services: %s\n", get_script_name(),
-                color.error("ERROR:"), get_exception_string(ex));
+            printError(sprintf("%s: error shutting down data provider services: %s", ex.err, ex.desc));
+            rc = 1;
         }
         exit(rc);
     }
