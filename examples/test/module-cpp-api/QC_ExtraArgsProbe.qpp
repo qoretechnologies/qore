@@ -1,0 +1,77 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/** @file QC_ExtraArgsProbe.qpp a builtin class whose constructor and methods read extra arguments only (qore#9594) */
+/*
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#include "cppapiuser-module.h"
+#include "QC_ExtraArgsProbe.h"
+
+// the private data of an ExtraArgsProbe: the number of arguments that its constructor got
+class ExtraArgsProbeData : public AbstractPrivateData {
+public:
+    DLLLOCAL ExtraArgsProbeData(int64 args) : args(args) {
+    }
+
+    // the number of arguments of the constructor's call
+    int64 args;
+};
+
+//! a builtin class whose constructor and methods declare no parameter and read extra arguments only
+/** The constructor and the methods read the size of their argument list without checking that there is one: a call
+    with no argument gives them an empty argument list, also when a child class constructs the class as its base class
+    without arguments (qore#9594)
+*/
+qclass ExtraArgsProbe [arg=ExtraArgsProbeData* pd; ns=Qore::CppApiTest];
+
+//! creates the object
+/** @param ... any arguments
+*/
+ExtraArgsProbe::constructor(...) {
+    self->setPrivate(CID_EXTRAARGSPROBE, new ExtraArgsProbeData(args->size()));
+}
+
+//! returns the number of arguments of the constructor's call
+/** @return the number of arguments of the constructor's call
+*/
+int ExtraArgsProbe::getConstructorArgs() [flags=RET_VALUE_ONLY] {
+    return pd->args;
+}
+
+//! returns the number of arguments of the call
+/** @param ... any arguments
+
+    @return the number of arguments of the call
+*/
+int ExtraArgsProbe::method(...) {
+    return args->size();
+}
+
+//! returns the number of arguments of the call
+/** @param ... any arguments
+
+    @return the number of arguments of the call
+*/
+static int ExtraArgsProbe::staticMethod(...) {
+    return args->size();
+}

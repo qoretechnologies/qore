@@ -37,9 +37,9 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
-%requires DataProvider
+%requires DataProvider >= 3.9
 %requires QoreLlmTypes
 %requires QoreRagTypes
 

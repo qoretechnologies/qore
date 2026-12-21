@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires Util
 %requires QUnit
@@ -29,6 +30,9 @@ class RecordingConverseHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (cx.raw_path !~ /\/converse$/) {
             return makeResponse(404, "unknown path: " + cx.raw_path);
         }

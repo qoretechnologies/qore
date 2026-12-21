@@ -7,6 +7,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -35,6 +36,9 @@ class FakeRerankHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         m.lock();
         on_exit m.unlock();
         hash<auto> body_parsed = body.val() ? parse_json(body) : {};

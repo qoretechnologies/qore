@@ -391,6 +391,17 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
+    //! true if the path is equal to or below an allowed path, with any mode (qore#9181)
+    bool isListedAllowed(const std::string& canon_path) const {
+        readCheck();
+        for (const auto& rule : allowed_paths) {
+            if (pathStartsWith(canon_path, rule.path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Check sandbox root containment
     bool isInSandboxRoot(const std::string& canon_path) const {
         readCheck();
@@ -4649,6 +4660,25 @@ const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const Qo
     return manager.fs_mgr.priv->composition ? &manager.fs_mgr.priv->composition->managers : nullptr;
 }
 
+bool QoreSandboxComposition::ownsPathLexically(const QoreSandboxManager& manager, const std::string& path) {
+    // an intersection declares a path only if every member does (fails closed)
+    if (const std::vector<QoreSandboxManager*>* m = members(manager)) {
+        for (const QoreSandboxManager* member : *m) {
+            if (!ownsPathLexically(*member, path)) {
+                return false;
+            }
+        }
+        return !m->empty();
+    }
+    auto rules = manager.fs_mgr.priv->read();
+    if (rules->isDenied(path) || !rules->isInSandboxRoot(path)) {
+        return false;
+    }
+    // the root itself is allowed with QSEC_ALL (setSandboxRoot() adds the rule), so the allowed paths with any mode
+    // decide
+    return rules->isListedAllowed(path);
+}
+
 int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,
         HeldRuleReadInfo& info) {
     auto fs = sm.fs_mgr.priv->read();
@@ -5716,7 +5746,7 @@ public:
     //! Makes the check the check of a registration or publication of code that a sandbox governs (qore#8245)
     /** A callback is then accepted only if it is of a kind that the check knows to be bound to no object (a function
         or a static method), a closure built by code that no sandbox governs, a pseudo-method reference whose value
-        passes, or a bound callback or capability whose callback passes (qore_call_reference_registration_kind()): a
+        passes, or a bound callback or capability whose callback passes and which enters no sandboxed Program (qore#9037): a
         method reference bound to an object (also to a pseudo-method of an object) and a call reference of a class
         that the check does not know are refused (see boundCallback()), also as the callback of a bound callback or
         capability; fails closed
@@ -5725,8 +5755,7 @@ public:
         governed_registration = true;
     }
 
-    //! true if the check failed for a callback bound to an object, or of a kind that it does not know (see
-    //! setGovernedRegistration())
+    //! true if the registration rule for a callback or capability failed (see setGovernedRegistration())
     bool boundCallback() const {
         return bound_callback_found;
     }
@@ -6416,8 +6445,12 @@ private:
                         != NT_OBJECT);
                     break;
                 case QCRK_HOLDER:
-                    // a holder is accepted only through its callback, which is checked below: one whose callback
-                    // the check cannot see is refused (fails closed)
+                    // A capability can enter a different Program from the one that owns the callback's code.
+                    // Its sandbox would govern every later caller, even for a host callback (qore#9037).
+                    if (qore_program_is_sandboxed(qore_call_reference_entered_program(ref))) {
+                        return failBoundCallback("a capability that enters a sandboxed Program");
+                    }
+                    // A holder must also expose its callback to the walk below.
                     if (!qore_get_call_reference_held_callback(ref)) {
                         return failBoundCallback("a bound callback or capability whose callback the check cannot "
                             "see");
@@ -10684,7 +10717,9 @@ public:
             // the code of a library module trusted with uncontrolled APIs is trusted with the classes that it takes
             // from its own Program, as for the checks of the builtins (see qore_uncontrolled_api_implied_denied())
             if (code) {
-                code &= ~qore_uncontrolled_api_library_relief(getProgram());
+                // (not the relief that a capability declared: the snapshot is for an operation that runs later, which
+                // the capability does not relieve (qore#8624))
+                code &= ~qore_uncontrolled_api_library_relief(getProgram(), false);
             }
             caller = qore_caller_restricted_classes(false);
             lent_to = qore_caller_restricted_classes(true);

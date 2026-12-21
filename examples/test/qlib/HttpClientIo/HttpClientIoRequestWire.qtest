@@ -30,6 +30,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestForeignHttp.qm
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires HttpClientIo
@@ -72,6 +74,9 @@ class RawCaptureServer {
             Socket s = listener.accept();
             if (stopping) {
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             try {
                 serve(s);
@@ -174,6 +179,7 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
     }
 
     testHost() {
+        assertEq(0, TestForeignHttp::request(server.port), "foreign client connected");
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
         # RFC 9112 section 3.2: more than one Host field makes the request ambiguous, as servers and proxies that take

@@ -58,9 +58,11 @@ Both halves share one refcounted `SqlMutationContext` per datasource or pool
 - a per-thread re-entrancy flag;
 - the transaction identity counter for the datasource or pool.
 
-`qore_ds_private::mutation_ctx` is `nullptr` until something is registered; the context is created
-lazily.  This is the fast path: an unmonitored datasource performs one null test per operation and
-does no further work.
+`qore_ds_private::mutation_ctx` is `nullptr` until something is registered, or until the object is
+copied (`copy()`, `newDatasource()`, `newPool()`, which create the context of the original first);
+the context is created lazily.  This is the fast path: an unmonitored datasource performs one null
+test per operation and does no further work; one with a context and no observer performs one or two
+relaxed atomic loads.
 
 A `DatasourcePool` owns one context and hands a reference to every pooled `Datasource`, and stores it
 in `DatasourceConfig` so that lazily-created connections inherit it.  This mirrors the existing
@@ -68,8 +70,66 @@ in `DatasourceConfig` so that lazily-created connections inherit it.  This mirro
 per-thread declaration survive the `getDS()`/`freeDS()` churn that occurs inside a transaction, and
 it is what keeps two pools in the same process completely independent.
 
-A `Datasource` copy shares the context by reference, consistent with how the DBI event queue is
-copied.
+A `copy()` (`Datasource::copy()`, `DatasourcePool::copy()`) shares the context of the original: it
+keeps the owner of the original, as every object copy does, so the code that controls the
+original's observer controls the copy's, and a trusted copy (a schema-alignment connection, for
+example) stays observed; setting or clearing the observer on either changes it for both.  The
+context of the original is created when it is copied, so this holds whether the observer is
+registered before or after the copy is made.  A pool copy also keeps the warning callback of the
+original.  `newDatasource()` and `newPool()` (and the snapshot-based `Datasource::newPool()`) give
+an object that the calling code owns, with no warning callback, and with a context of its own that
+inherits the original's (`SqlMutationContext::inherited`, set at construction and never changed):
+the original's observer observes every operation of the new object as well, with the declarations
+pushed on the new object, and it is called first (an admission that it rejects is not offered to
+the new object's own observer); `setMutationObserver()` and `clearMutationObserver()` on the new
+object change only its own observer, so its owner cannot remove or replace the original's
+(qore#9040); `hasMutationObserver()` reports both.  "The calling code owns" means the calling code
+only: the call of a method of the original applies the original's provenance frame, which names the
+code that created the original, so these factories (and the datasources, pools and snapshots of
+`DatasourceCreatorSnapshot` and `DatasourceCreatorProof`) create the object in a
+`QoreReceiverCallerCreationScope`, in which `qore_capture_sandbox_provenance()` captures the calling
+code without the receiver's frames (`qore_receiver_caller_context()`, also for the Program IDs that
+a cancellation scope matches) and `qore_creator_is_sandbox_owner()` decides the owner by the calling
+code's object instead of the receiver; otherwise a tenant that created the original would co-own
+what another tenant or the host makes from it, and could replace that object's observer.  The
+inherited dispatch increments the
+re-entrancy depth of the inherited context, so an observer that queries its own datasource from
+the callback is not called again for that query.  A new object can be made from a new object again,
+so the chain of inherited contexts has no bound; every walk of it is a loop (`hasObserver()` and
+`observes()` per operation, `dispatch()`, which collects the observed contexts of the chain and
+delivers to them from the original's on, and `deref()`, which releases the contexts that its count
+reaches zero for one after another).  Flattening the chain at construction (referring to the nearest
+context that has an observer) was not taken: it would not bound the depth, as code can register an
+observer at every level of its own chain, and an observer that the original registers after the new
+object is made would not observe it, which would make the result depend on the order of the calls.
+The cost of a long chain is borne by the operations on the objects of that chain only.  No copy
+keeps the DBI event queue (qore#9059).
+So holding a lent object does not give unobserved operations through the copy methods; the observer
+is still not an admission boundary against the target itself: code that has the connection values
+and the network access can connect to the target without the object.
+
+Under tenant isolation only the code that owns the object sets or clears its observer
+(`setMutationObserver()` and `clearMutationObserver()` make the owner check of
+`qore_check_caller_owns_object()`): the observer is the owner's admission control over every user of
+the object, which a wrapper cannot protect, as code that is given a connection or a table reaches
+its datasource.  The other settings of a datasource or pool are not restricted (qore#9040).  Declarations are not restricted: they only describe the
+operations that the calling thread issues on the object, which any code that may use the object
+issues (for example, host library code that serves sandboxed code on a lent pool), and the owner's
+observer decides what it admits.  A declaration that code pushes on an object that it does not own
+is scoped to its sandbox (`SqlMutationDeclarationScope`; qore#9040): it carries that sandbox (when
+the record of the receiver's frame cannot be allocated, the frames cannot be told apart and the
+thread enters the lost state until the frame ends: the declaration then carries no sandbox, which no
+code matches, and the owner checks count every frame, so it fails closed), the
+operations of other code on the thread do not see it (`getDeclaration()` and the dispatch report the
+innermost declaration visible to the calling code), only that sandbox's code pops it (and it never
+pops a declaration of the owner), and the owner's pop of its enclosing declaration removes it as
+well.  So a declaration that a tenant leaves pushed on a thread does not describe the later
+operations of trusted code on that thread, and a tenant cannot remove the trusted code's
+declaration.  A `SqlMutationDeclaration` object removes the entry that it pushed, by identity
+(`SqlMutationDeclarationTicket`), whatever code destroys it, from the declaration stack of the
+thread that pushed it (the ticket records the thread); if it is destroyed in another thread, the
+entry is removed from the pushing thread's stack, so that it does not describe that thread's later
+operations, and `SQL-MUTATION-DECLARATION-ERROR` is raised in the destroying thread.
 
 ### Producer: declarations
 

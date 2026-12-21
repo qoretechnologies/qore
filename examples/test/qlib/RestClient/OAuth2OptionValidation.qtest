@@ -25,6 +25,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../TestInterpreter.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -45,6 +47,9 @@ class StandInHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         {
             m.lock();
             on_exit m.unlock();
@@ -184,6 +189,12 @@ public class OAuth2OptionValidationTest inherits QUnit::Test {
 
     #! A missing or empty required option of each grant raises OAUTH2-ERROR at creation, also without connecting
     missingOptionTest() {
+        # A request from a separate process must not enter this test's history.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'HTTPClient c({\"url\": \"%s\", "
+            "\"error_passthru\": True}); c.get(\"/foreign\");'", interpreter, base));
+        assertEq(0, rc, "foreign client completed its request");
+
         foreach string grant_type in (keys RestClient::OAuth2GrantOptions) {
             hash<auto> valid = getGrantOptions(grant_type);
             foreach string opt in (getRequired(grant_type)) {

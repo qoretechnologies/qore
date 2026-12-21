@@ -5,8 +5,10 @@
 # Verifies that the HTTP server keys its tables by the engine's identity of a handler (qore#9099): a handler of a class
 # that declares uniqueHash(), className() or hasCallableMethod() (a method of the class wins over the pseudo-method of
 # the same name) cannot change which handler a request reaches, cannot make another handler's registration go away,
-# cannot hide a method that the server calls, and none of its methods is called by the server's bookkeeping.  Also
-# checks the new builtin functions get_object_unique_hash() and has_callable_method().
+# cannot hide a method that the server calls or claim one that it does not have, and none of its methods is called by
+# the server's bookkeeping or by the text of its errors.  The tables of the dedicated socket handlers of a listener,
+# the owner ID of the server and the class of a target in the log of the end of a persistent request are checked the
+# same way.  Also checks the new builtin functions get_object_unique_hash() and has_callable_method().
 
 %modern
 
@@ -27,6 +29,18 @@ class IdentityCalls {
         Mutex m();
         int count = 0;
         list<string> names;
+        *HttpListenerInterface listener;
+    }
+
+    #! keeps the listener that a request came in on
+    setListener(HttpListenerInterface listener) {
+        AutoLock al(m);
+        self.listener = listener;
+    }
+
+    *HttpListenerInterface getListener() {
+        AutoLock al(m);
+        return listener;
     }
 
     note(string name) {
@@ -103,6 +117,7 @@ class HostileHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data request_body) {
+        calls.setListener(listener);
         if (hdr.path =~ /start$/) {
             setPersistent(True);
         }
@@ -179,10 +194,214 @@ class IdentityWsHandler inherits WebSocketHandler {
     }
 }
 
+#! keeps the messages that the server logs, and does not print them
+class RecordingAppender inherits StdoutAppender {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.typeCode() == NT_STRING) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! a handler of the hostile class that answers with the given response, whatever the request is
+class ReplyingHostileHandler inherits HostileHandler {
+    private {
+        hash<HttpResponseInfo> reply;
+    }
+
+    constructor(IdentityCalls calls, hash<HttpResponseInfo> reply) : HostileHandler(calls, "replying") {
+        self.reply = reply;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return reply;
+    }
+}
+
+#! a socket handler of the request's socket (see AbstractHttpRequestHandler::setHandlerSocketView()) that cannot set up
+#! a connection of its own: it has none of the methods that the server looks for, and its hasCallableMethod() says
+#! what the test wants the server to believe
+class LyingSocketHandler inherits AbstractHttpSocketHandler {
+    private {
+        IdentityCalls calls;
+        bool claim;
+        hash<HttpResponseInfo> reply;
+    }
+
+    constructor(IdentityCalls calls, bool claim, hash<HttpResponseInfo> reply) {
+        self.calls = calls;
+        self.claim = claim;
+        self.reply = reply;
+        setHandlerSocketView();
+    }
+
+    bool hasCallableMethod(string name) {
+        calls.note("hasCallableMethod");
+        return claim;
+    }
+
+    string className() {
+        calls.note("className");
+        return "NotTheRealClass";
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return reply;
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        calls.note("startImpl");
+        return False;
+    }
+}
+
+#! a dedicated socket handler of a class with a uniqueHash() that is the same for all of its objects: its connection
+#! stays open until the handler is stopped; the handler counts what the server asks of it
+class DedicatedHostileHandler inherits AbstractHttpSocketHandler {
+    private {
+        IdentityCalls calls;
+        string tag;
+        #! zero when the connection of the handler has started
+        Counter started(1);
+        #! zero when the server has stopped the handler's connection
+        Counter release(1);
+        Mutex sm();
+        bool stop_seen = False;
+    }
+
+    constructor(IdentityCalls calls, string tag) {
+        self.calls = calls;
+        self.tag = tag;
+    }
+
+    string uniqueHash() {
+        calls.note("uniqueHash");
+        return "the-same-for-every-dedicated-handler";
+    }
+
+    #! waits for the handler's connection to start; returns True if it did within the time
+    bool waitStarted(timeout t) {
+        return !started.waitForZero(t);
+    }
+
+    #! waits for the server to stop the handler's connection; returns True if it did within the time
+    bool waitReleased(timeout t) {
+        return !release.waitForZero(t);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "identity-test", "Connection": "Upgrade"}};
+    }
+
+    *date startClosingConnections(*softstring lid) {
+        calls.note("startClosing:" + tag);
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        started.dec();
+        release.waitForZero();
+        return False;
+    }
+
+    private stopImpl(string lid) {
+        stopped();
+    }
+
+    private stopImpl() {
+        stopped();
+    }
+
+    #! records the stop of the handler once, and releases its connection
+    private stopped() {
+        AutoLock al(sm);
+        if (stop_seen) {
+            return;
+        }
+        stop_seen = True;
+        calls.note("stop:" + tag);
+        release.dec();
+    }
+
+    #! releases the connection of the handler, for a test that failed before the server stopped it
+    forceRelease() {
+        AutoLock al(sm);
+        if (!stop_seen) {
+            stop_seen = True;
+            release.dec();
+        }
+    }
+}
+
+#! a server of a class with a uniqueHash() that is the same for all of its objects
+class HostileIdentityServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    string uniqueHash() {
+        return "the-same-for-every-server";
+    }
+}
+
+#! a target whose class declares className(), and which raises an exception when the persistent request ends
+class HostileTarget inherits HttpAsyncTarget {
+    private {
+        IdentityCalls calls;
+    }
+
+    constructor(IdentityCalls calls) {
+        self.calls = calls;
+    }
+
+    string className() {
+        calls.note("className");
+        return "NotTheRealClass";
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onPersistentRequestEnd(hash<HttpConnectionInfo> info) {
+        throw "TEST-RAISE", "the target raises";
+    }
+}
+
 class HttpServerHandlerIdentityTest inherits QUnit::Test {
     private {
         IdentityCalls calls();
         HttpServer server;
+        Logger logger;
         int port;
     }
 
@@ -193,11 +412,23 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
         addTestCase("a throwing override is not called by the server", \throwingTest());
         addTestCase("persistent sessions of colliding handlers", \persistentTest());
         addTestCase("the owner ID of a WebSocket connection is its engine identity", \webSocketOwnerIdTest());
+        addTestCase("the owner ID of a server is its engine identity", \serverOwnerIdTest());
+        addTestCase("a handler that claims a method that it does not have is refused before the 101",
+            \lyingWebSocketTest());
+        addTestCase("a handler that claims a method that it does not have is refused before the event stream",
+            \lyingSseTest());
+        addTestCase("the class of a handler in an error text is not its className()", \classNameTextTest());
+        addTestCase("the class of a target in the log of the end of a persistent request is not its className()",
+            \targetClassNameTest());
+        addTestCase("dedicated socket handlers of colliding classes are all stopped with a stopping server",
+            \dedicatedStopTest());
+        addTestCase("dedicated socket handlers of colliding classes are all stopped with a deleted listener",
+            \dedicatedListenerDeleteTest());
         set_return_value(main());
     }
 
     globalSetUp() {
-        Logger logger("identity-test", LoggerLevel::getLevelInfo());
+        logger = new Logger("identity-test", LoggerLevel::getLevelInfo());
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
     }
@@ -206,8 +437,15 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
         server.stop();
     }
 
+    #! a client that waits for the response whatever the load: the response is the event that the test waits for, and
+    #! the bound only ends a request that is never answered, with an error that names it (it is far above what a
+    #! slow run, such as valgrind with the IR lowering of the first request, takes)
+    private HTTPClient getClient() {
+        return new HTTPClient({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 120s});
+    }
+
     private string get(string path) {
-        HTTPClient c({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
+        HTTPClient c = getClient();
         on_exit c.disconnect();
         hash<auto> info;
         auto rv = c.get(path, {}, \info);
@@ -287,8 +525,8 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
             server.removeHandler("ps-b");
         }
         # both handlers start a persistent session on connections of their own; the sessions end independently
-        HTTPClient ca({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
-        HTTPClient cb({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
+        HTTPClient ca = getClient();
+        HTTPClient cb = getClient();
         on_exit {
             ca.disconnect();
             cb.disconnect();
@@ -315,6 +553,176 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
         assertNeq(a.getOwnerId(), b.getOwnerId());
         assertEq(get_object_unique_hash(a), a.getOwnerId());
         assertEq(get_object_unique_hash(b), b.getOwnerId());
+    }
+
+    #! sends a request to the path and returns the status code of the response (also an error response)
+    private *int statusOf(string path, *hash<auto> headers) {
+        HTTPClient c = getClient();
+        on_exit c.disconnect();
+        hash<auto> info;
+        try {
+            c.get(path, headers ?? {}, \info);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP-CLIENT-RECEIVE-ERROR") {
+                rethrow;
+            }
+        }
+        return info."response-headers".status_code;
+    }
+
+    serverOwnerIdTest() {
+        HostileIdentityServer s(<HttpServerOptionInfo>{});
+        on_exit s.stop();
+        assertEq("the-same-for-every-server", s.uniqueHash());
+        assertNeq(s.uniqueHash(), s.getOwnerId());
+        assertEq(get_object_unique_hash(s), s.getOwnerId());
+        HostileIdentityServer t(<HttpServerOptionInfo>{});
+        on_exit t.stop();
+        assertNeq(s.getOwnerId(), t.getOwnerId());
+    }
+
+    #! a handler of the request's socket that returns 101 says that it has the method that sets up the connection, and
+    #! has not: the server does not ask the handler, finds that the method is missing, and refuses the request before
+    #! it sends the 101
+    lyingWebSocketTest() {
+        calls.reset();
+        LyingSocketHandler h(calls, True, <HttpResponseInfo>{"code": 101,
+            "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"}});
+        server.setHandler("lie-ws", "/lie/ws", NOTHING, h, NOTHING, False);
+        on_exit server.removeHandler("lie-ws");
+        assertEq(500, statusOf("/lie/ws", {"Upgrade": "websocket", "Connection": "Upgrade"}));
+        assertEq(0, calls.getCount(), "the server called a method of the handler's class: " + calls.getNames().join(","));
+    }
+
+    #! the same for the event stream of a handler of the request's socket, which has no method that sets it up
+    lyingSseTest() {
+        calls.reset();
+        LyingSocketHandler h(calls, True, <HttpResponseInfo>{"code": 200,
+            "hdr": {"Content-Type": "text/event-stream"}});
+        server.setHandler("lie-sse", "/lie/sse", NOTHING, h, NOTHING, False);
+        on_exit server.removeHandler("lie-sse");
+        assertEq(500, statusOf("/lie/sse", {"Accept": "text/event-stream"}));
+        assertEq(0, calls.getCount(), "the server called a method of the handler's class: " + calls.getNames().join(","));
+    }
+
+    #! the text of the error for a handler that cannot upgrade, or stream events, names its class as the engine does
+    classNameTextTest() {
+        calls.reset();
+        RecordingAppender app();
+        logger.addAppender(app);
+        on_exit logger.removeAppender(app);
+        ReplyingHostileHandler up(calls, <HttpResponseInfo>{"code": 101,
+            "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"}});
+        ReplyingHostileHandler ev(calls, <HttpResponseInfo>{"code": 200,
+            "hdr": {"Content-Type": "text/event-stream"}});
+        server.setHandler("cn-up", "/cn/up", NOTHING, up, NOTHING, False);
+        server.setHandler("cn-ev", "/cn/ev", NOTHING, ev, NOTHING, False);
+        on_exit {
+            server.removeHandler("cn-up");
+            server.removeHandler("cn-ev");
+        }
+        assertEq(500, statusOf("/cn/up", {"Upgrade": "websocket", "Connection": "Upgrade"}));
+        assertEq(500, statusOf("/cn/ev", {"Accept": "text/event-stream"}));
+        assertEq(0, calls.getCount(), "the server called a method of the handler's class: " + calls.getNames().join(","));
+        list<string> msgs = app.getMessages();
+        assertTrue((select msgs, $1 =~ /ReplyingHostileHandler/).size() > 0, "the class is named by the engine");
+        assertEq(0, (select msgs, $1 =~ /NotTheRealClass/).size(), "the class is not named by the handler");
+    }
+
+    #! the end of a persistent request whose target raises an exception is logged with the target's class, which the
+    #! engine names
+    targetClassNameTest() {
+        calls.reset();
+        RecordingAppender app();
+        logger.addAppender(app);
+        on_exit logger.removeAppender(app);
+        # a request, to have the listener that it came in on
+        HostileHandler h(calls, "listener");
+        server.setHandler("tc", "/tc", NOTHING, h, NOTHING, False);
+        on_exit server.removeHandler("tc");
+        assertEq("listener", get("/tc"));
+        *HttpListenerInterface listener = calls.getListener();
+        assertTrue(exists listener);
+        calls.reset();
+        HostileTarget t(calls);
+        HttpServerAsyncIo::HttpPersistentRequestEnd pend();
+        hash<HttpConnectionInfo> info = <HttpConnectionInfo>{
+            "sock": new Socket(),
+            "hdr": {},
+            "header_info": {},
+            "cx": {},
+            "keep_alive": True,
+            "ssl": False,
+            "listener": listener,
+        };
+        pend.requestReturned(t, info, sub (code<nothing()> c) { c(); });
+        pend.setEnded();
+        assertTrue(pend.isNotified());
+        assertEq(0, calls.getCount(), "the server called a method of the target's class");
+        list<string> msgs = app.getMessages();
+        assertTrue((select msgs, $1 =~ /onPersistentRequestEnd\(\) of HostileTarget raised/).size() > 0,
+            "the class of the target is named by the engine: " + msgs.join("|"));
+    }
+
+    #! connects a client to the given port as the client of a dedicated socket handler's path
+    private Socket connectDedicated(int p, string path) {
+        Socket c();
+        c.connect("127.0.0.1:" + p);
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\nUpgrade: identity-test\r\nConnection: Upgrade\r\n\r\n", path));
+        return c;
+    }
+
+    #! with a stopping server, the connections of all of its dedicated socket handlers are closed and the handlers
+    #! stopped, whatever their classes answer to uniqueHash()
+    dedicatedStopTest() {
+        IdentityCalls dc();
+        HttpServer s(<HttpServerOptionInfo>{});
+        int p = s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DedicatedHostileHandler a(dc, "a");
+        DedicatedHostileHandler b(dc, "b");
+        on_exit {
+            a.forceRelease();
+            b.forceRelease();
+            s.stop();
+        }
+        s.setHandler("da", "/da", NOTHING, a, NOTHING, False);
+        s.setHandler("db", "/db", NOTHING, b, NOTHING, False);
+        Socket ca = connectDedicated(p, "/da");
+        Socket cb = connectDedicated(p, "/db");
+        assertTrue(a.waitStarted(120s), "the first handler started");
+        assertTrue(b.waitStarted(120s), "the second handler started");
+        s.stop();
+        assertTrue(a.waitReleased(30s), "the connection of the first handler was stopped");
+        assertTrue(b.waitReleased(30s), "the connection of the second handler was stopped");
+        list<string> names = dc.getNames();
+        assertEq(("startClosing:a", "startClosing:b", "stop:a", "stop:b"), sort(names));
+        assertFalse(names.contains("uniqueHash"), "the server did not call uniqueHash()");
+    }
+
+    #! the same with a listener that is deleted while the connections of the dedicated socket handlers are open
+    dedicatedListenerDeleteTest() {
+        IdentityCalls dc();
+        HttpServer s(<HttpServerOptionInfo>{});
+        hash<auto> li = s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        DedicatedHostileHandler a(dc, "a");
+        DedicatedHostileHandler b(dc, "b");
+        on_exit {
+            a.forceRelease();
+            b.forceRelease();
+            s.stop();
+        }
+        s.setHandler("da", "/da", NOTHING, a, NOTHING, False);
+        s.setHandler("db", "/db", NOTHING, b, NOTHING, False);
+        Socket ca = connectDedicated(li.port, "/da");
+        Socket cb = connectDedicated(li.port, "/db");
+        assertTrue(a.waitStarted(120s), "the first handler started");
+        assertTrue(b.waitStarted(120s), "the second handler started");
+        s.stopListenerID(li.id);
+        assertTrue(a.waitReleased(30s), "the connection of the first handler was stopped");
+        assertTrue(b.waitReleased(30s), "the connection of the second handler was stopped");
+        list<string> names = dc.getNames();
+        assertEq(("startClosing:a", "startClosing:b", "stop:a", "stop:b"), sort(names));
+        assertFalse(names.contains("uniqueHash"), "the server did not call uniqueHash()");
     }
 
     throwingTest() {

@@ -695,6 +695,52 @@ string cpp_api_reverse(string str) [flags=RET_VALUE_ONLY] {
     return api->reverse(*str, xsink);
 }
 
+//! returns the arguments of a builtin of a module whose first parameter has no type and whose others accept no value
+/** The parameters after the first are read with the hard-typed parameter accessors of qore/params.h; the variant does
+    not opt in to named arguments: a call with no argument gives it an empty argument list as it does any other
+    builtin variant with parameters (qore#9594)
+
+    @param value any value
+    @param i an optional integer
+    @param f an optional float
+    @param b an optional boolean
+
+    @return a hash of the number of arguments of the call and of the values of the parameters
+*/
+hash<auto> cpp_api_unlisted_shape(auto value, *int i, *float f, *bool b) [flags=RET_VALUE_ONLY] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("args", (int64)num_args(args), xsink);
+    rv->setKeyValue("value", value.refSelf(), xsink);
+    rv->setKeyValue("int_value", i, xsink);
+    rv->setKeyValue("float_value", f, xsink);
+    rv->setKeyValue("bool_value", b, xsink);
+    return rv.release();
+}
+
+//! returns the number of arguments of a builtin of a module that declares no parameter and reads extra arguments only
+/** The variant reads the size of its argument list without checking that there is one: a call with no argument gives
+    it an empty argument list (qore#9594)
+
+    @param ... any arguments
+
+    @return the number of arguments of the call
+*/
+int cpp_api_extra_args(...) [flags=RET_VALUE_ONLY] {
+    return args->size();
+}
+
+//! returns whether the argument list of a builtin of a module that reads extra arguments only is unique
+/** A call with no argument gives the builtin the shared empty list, which is never unique, so that no code takes it
+    for a list that it can edit in place (qore#9594)
+
+    @param ... any arguments
+
+    @return whether the argument list of the call is unique (QoreListNode::is_unique())
+*/
+bool cpp_api_extra_args_unique(...) [flags=RET_VALUE_ONLY] {
+    return args->is_unique();
+}
+
 //! loads a module into the current Program as a binary module's code does, with ModuleManager::parseLoadModule()
 /** The load is a parse-time module load without a directive location; a parse stack error that it raises is
     located at the directive of the enclosing module load, if any (issue #6047)

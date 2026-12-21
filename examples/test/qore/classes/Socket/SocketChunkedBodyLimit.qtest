@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -30,6 +31,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 
@@ -152,7 +154,7 @@ class SocketChunkedBodyLimitTest inherits QUnit::Test {
         list<int> chunks = (Limit, Limit, Limit + 1);
         hash<auto> client = startClient(chunks);
         on_exit client.done.dec();
-        Socket conn = client.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
         conn.setMaxChunkedBodySize(Limit);
         assertEq(Limit, conn.readHTTPChunk(5s).body.size());
         assertEq(Limit, conn.readHTTPChunk(5s).body.size());
@@ -228,7 +230,7 @@ class SocketChunkedBodyLimitTest inherits QUnit::Test {
     private hash<ChunkedReadResult> readBody(Reader reader, list<int> chunks, int limit) {
         hash<auto> client = startClient(chunks);
         on_exit client.done.dec();
-        Socket conn = client.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
         conn.setMaxChunkedBodySize(limit);
 
         hash<ChunkedReadResult> res();

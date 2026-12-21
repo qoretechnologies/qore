@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -30,6 +31,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires HttpClientIo
@@ -74,6 +76,9 @@ class CannedServer {
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(peer)) {
+                continue;
             }
             background answer(peer);
         }

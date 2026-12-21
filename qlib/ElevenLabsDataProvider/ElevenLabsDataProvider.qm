@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) ElevenLabsRestClient
 %requires RestClientIo
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)

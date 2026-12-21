@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# runs upload-program.qr in a restricted Program in a process of its own, as the playground of qore.org runs code: a
+# Program restricted with PO_NO_EXTERNAL_INFO, PO_NO_FILESYSTEM and other options under a sandbox that allows only the
+# loopback network and binding listeners (qore#9584); with "first-load" as the second argument, the restricted
+# Program loads the HttpServer module and the other modules first, with "preload" the trusted code of this script
+# loads them before; prints the result of the program's run(); run by ../HttpServerSandboxDataStream.qtest with the
+# path of upload-program.qr as the first argument
+
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+const RestrictedOptions = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS
+    | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO | PO_STRICT_ARGS;
+
+if (ARGV[1] == "preload" || ARGV[1] == "lent") {
+    foreach string mod in (("HttpServer", "RestHandler", "DataStreamRequestHandler", "DataStreamClient", "Logger")) {
+        load_module(mod);
+    }
+} else if (ARGV[1] != "first-load") {
+    stderr.printf("usage: %s <program> first-load|preload|lent\n", get_script_name());
+    exit(2);
+}
+
+SandboxManager sm();
+sm.setWallTimeLimit(60000);
+sm.setFilesystemDefaultPolicy(False);
+sm.setRawDatasourcePolicy(True);
+sm.setNetworkDefaultPolicy(False);
+map sm.addNetworkAllowedIPRange($1), ("127.0.0.0/8", "::1/128");
+sm.setNetworkBindDefaultPolicy(True);
+Program pgm(RestrictedOptions, True);
+pgm.setSandboxManager(sm);
+# each line of the result starts with "result: ", as the modules print debugging output with --enable-debug
+sub print_result(hash<auto> rv) {
+    printf("result: status: %y\nresult: body: %y\nresult: error: %y\nresult: logged: %y\n"
+        "result: module_path_visible: %y\n", rv.status, rv.body, rv.error,
+        rv.logged, rv.module_path_visible);
+}
+
+string src = ReadOnlyFile::readTextFile(ARGV[0]);
+if (ARGV[1] != "lent") {
+    pgm.parse(src, "upload-program");
+    print_result(pgm.callFunction("run"));
+} else {
+    # the upload program in a host Program that is not restricted, which the restricted Program borrows first: the
+    # code of the host answers the requests of external information as the borrower would (qore#7678), and its
+    # server's dispatch capability passes its check, which its system-policy call makes; the host's own run then
+    # streams its upload too
+    Program host(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+    host.parse(src, "upload-program");
+    pgm.parse("hash<auto> sub borrow(Program p) { return p.callFunction('run', 2000, True); }", "borrower");
+    print_result(pgm.callFunction("borrow", host));
+    print_result(host.callFunction("run", 2000, True));
+}

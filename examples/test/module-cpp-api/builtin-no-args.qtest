@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+# a test module of the build tree, which run_tests.sh puts on the module path
+%requires cppapiuser
+
+%exec-class BuiltinNoArgsModuleTest
+
+#! constructs the builtin base class with no base class constructor argument
+class ImplicitBaseProbe inherits Qore::CppApiTest::UnlistedShapeProbe {
+}
+
+#! constructs the builtin base class with an empty list of base class constructor arguments
+class ExplicitBaseProbe inherits Qore::CppApiTest::UnlistedShapeProbe {
+    constructor() : Qore::CppApiTest::UnlistedShapeProbe() {
+    }
+}
+
+#! constructs the builtin base class that reads extra arguments with no base class constructor argument
+class ImplicitExtraArgsBaseProbe inherits Qore::CppApiTest::ExtraArgsProbe {
+}
+
+#! constructs the builtin base class that reads extra arguments with an empty list of base class constructor arguments
+class ExplicitExtraArgsBaseProbe inherits Qore::CppApiTest::ExtraArgsProbe {
+    constructor() : Qore::CppApiTest::ExtraArgsProbe() {
+    }
+}
+
+/** A call with no argument of a builtin function, method, static method or constructor of a binary module whose
+    first parameter has no type and whose other parameters accept no value, read with the hard-typed parameter
+    accessors of qore/params.h, gives the builtin an empty argument list in every call path, also for a builtin class
+    constructed as the base class of a user class, and from a sandboxed Program: the builtin got no list and crashed
+    (qore#9594).  The variants do not opt in to named arguments: the argument list of every builtin variant with
+    parameters is created by the call.
+
+    The same holds for a builtin function, method, static method or constructor that declares no parameter and reads
+    extra arguments only (\c "(...)", QCF_USES_EXTRA_ARGS), which reads its argument list without a check.
+*/
+class BuiltinNoArgsModuleTest inherits QUnit::Test {
+    public {
+        #! the result of a call with no argument
+        const Expected = {
+            "args": 0,
+            "value": NOTHING,
+            "int_value": 0,
+            "float_value": 0.0,
+            "bool_value": False,
+        };
+
+        #! the code of the sandboxed Program
+        const SandboxedSource = "
+hash<auto> sub direct() { return cpp_api_unlisted_shape(); }
+auto sub dynamic() { return call_function(\"cpp_api_unlisted_shape\"); }
+auto sub dynamic_args() { return call_function_args(\"cpp_api_unlisted_shape\"); }
+auto sub call_ref() { code c = \\cpp_api_unlisted_shape(); return c(); }
+auto sub probe_new() { return (new Qore::CppApiTest::UnlistedShapeProbe()).getConstructorArgs(); }
+auto sub probe_method() { return (new Qore::CppApiTest::UnlistedShapeProbe()).method(); }
+auto sub probe_static() { return Qore::CppApiTest::UnlistedShapeProbe::staticMethod(); }
+int sub extra_direct() { return cpp_api_extra_args(); }
+auto sub extra_dynamic() { return call_function(\"cpp_api_extra_args\"); }
+auto sub extra_call_ref() { code c = \\cpp_api_extra_args(); return c(); }
+int sub extra_new() { return (new Qore::CppApiTest::ExtraArgsProbe()).getConstructorArgs(); }
+int sub extra_method() { return (new Qore::CppApiTest::ExtraArgsProbe()).method(); }
+int sub extra_static() { return Qore::CppApiTest::ExtraArgsProbe::staticMethod(); }
+";
+
+        #! the result of a call with no argument of a method of UnlistedShapeProbe
+        const ExpectedMethod = {
+            "args": 0,
+            "value": NOTHING,
+            "int_value": 0,
+            "bool_value": False,
+        };
+
+        #! the arguments of a call of the constructor of UnlistedShapeProbe with no argument
+        const ExpectedConstructor = {
+            "args": 0,
+            "int_value": 0,
+        };
+    }
+
+    constructor() : Test("BuiltinNoArgsModuleTest", "1.0", \ARGV) {
+        addTestCase("call paths", \callPathTest());
+        addTestCase("class", \classTest());
+        addTestCase("extra arguments", \extraArgsTest());
+        addTestCase("sandboxed", \sandboxTest());
+        set_return_value(main());
+    }
+
+    callPathTest() {
+        assertEq(Expected, cpp_api_unlisted_shape());
+        assertEq(Expected, call_function("cpp_api_unlisted_shape"));
+        assertEq(Expected, call_function_args("cpp_api_unlisted_shape"));
+        assertEq(Expected, call_function_args("cpp_api_unlisted_shape", ()));
+        assertEq(Expected, call_builtin_function("cpp_api_unlisted_shape"));
+        code c = \cpp_api_unlisted_shape();
+        assertEq(Expected, c());
+        assertEq(Expected, call_function(c));
+        # a call with arguments gets them as before
+        assertEq(Expected - "args" + {"value": "x", "int_value": 2}, cpp_api_unlisted_shape("x", 2) - "args");
+    }
+
+    classTest() {
+        assertEq(ExpectedConstructor, (new Qore::CppApiTest::UnlistedShapeProbe()).getConstructorArgs());
+        assertEq(ExpectedConstructor,
+            create_object("Qore::CppApiTest::UnlistedShapeProbe").getConstructorArgs());
+        assertEq(ExpectedConstructor,
+            create_object_args("Qore::CppApiTest::UnlistedShapeProbe").getConstructorArgs());
+        # the builtin class constructed as the base class of a user class
+        assertEq(ExpectedConstructor, (new ImplicitBaseProbe()).getConstructorArgs());
+        assertEq(ExpectedConstructor, (new ExplicitBaseProbe()).getConstructorArgs());
+        assertEq(ExpectedConstructor + {"args": 2, "int_value": 3},
+            (new Qore::CppApiTest::UnlistedShapeProbe("x", 3)).getConstructorArgs());
+
+        Qore::CppApiTest::UnlistedShapeProbe probe();
+        assertEq(ExpectedMethod, probe.method());
+        assertEq(ExpectedMethod, call_object_method(probe, "method"));
+        assertEq(ExpectedMethod, call_object_method_args(probe, "method"));
+        code c = \probe.method();
+        assertEq(ExpectedMethod, c());
+        assertEq(ExpectedMethod, Qore::CppApiTest::UnlistedShapeProbe::staticMethod());
+        assertEq(ExpectedMethod, call_static_method("Qore::CppApiTest::UnlistedShapeProbe", "staticMethod"));
+        assertEq(ExpectedMethod, call_static_method_args("Qore::CppApiTest::UnlistedShapeProbe", "staticMethod"));
+        c = \Qore::CppApiTest::UnlistedShapeProbe::staticMethod();
+        assertEq(ExpectedMethod, c());
+    }
+
+    extraArgsTest() {
+        assertEq(0, cpp_api_extra_args());
+        assertEq(0, call_function("cpp_api_extra_args"));
+        assertEq(0, call_function_args("cpp_api_extra_args"));
+        assertEq(0, call_function_args("cpp_api_extra_args", ()));
+        assertEq(0, call_builtin_function("cpp_api_extra_args"));
+        code c = \cpp_api_extra_args();
+        assertEq(0, c());
+        assertEq(0, call_function(c));
+        assertEq(2, cpp_api_extra_args("x", 2));
+        # the shared empty list that a call with no argument gives the builtin is never unique
+        assertFalse(cpp_api_extra_args_unique());
+        assertFalse(call_function("cpp_api_extra_args_unique"));
+
+        assertEq(0, (new Qore::CppApiTest::ExtraArgsProbe()).getConstructorArgs());
+        assertEq(0, create_object("Qore::CppApiTest::ExtraArgsProbe").getConstructorArgs());
+        assertEq(0, create_object_args("Qore::CppApiTest::ExtraArgsProbe").getConstructorArgs());
+        # the builtin class constructed as the base class of a user class
+        assertEq(0, (new ImplicitExtraArgsBaseProbe()).getConstructorArgs());
+        assertEq(0, (new ExplicitExtraArgsBaseProbe()).getConstructorArgs());
+        assertEq(2, (new Qore::CppApiTest::ExtraArgsProbe("x", 3)).getConstructorArgs());
+
+        Qore::CppApiTest::ExtraArgsProbe probe();
+        assertEq(0, probe.method());
+        assertEq(0, call_object_method(probe, "method"));
+        assertEq(0, call_object_method_args(probe, "method"));
+        c = \probe.method();
+        assertEq(0, c());
+        assertEq(1, probe.method(1));
+        assertEq(0, Qore::CppApiTest::ExtraArgsProbe::staticMethod());
+        assertEq(0, call_static_method("Qore::CppApiTest::ExtraArgsProbe", "staticMethod"));
+        assertEq(0, call_static_method_args("Qore::CppApiTest::ExtraArgsProbe", "staticMethod"));
+        c = \Qore::CppApiTest::ExtraArgsProbe::staticMethod();
+        assertEq(0, c());
+    }
+
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS | PO_LOCKDOWN);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("cppapiuser");
+        p.parse(SandboxedSource, "sandboxed");
+        foreach string f in (("direct", "dynamic", "dynamic_args", "call_ref")) {
+            assertEq(Expected, p.callFunction(f), f);
+        }
+        assertEq(ExpectedConstructor, p.callFunction("probe_new"));
+        assertEq(ExpectedMethod, p.callFunction("probe_method"));
+        assertEq(ExpectedMethod, p.callFunction("probe_static"));
+        foreach string f in (("extra_direct", "extra_dynamic", "extra_call_ref", "extra_new", "extra_method",
+                "extra_static")) {
+            assertEq(0, p.callFunction(f), f);
+        }
+    }
+}

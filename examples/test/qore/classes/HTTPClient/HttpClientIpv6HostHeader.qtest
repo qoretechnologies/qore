@@ -12,6 +12,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires ConnectionProvider
@@ -71,11 +72,12 @@ class RawHttpServer {
     #! stops the server: a connection that sends "STOP" ends its thread (the thread holds a reference to the server,
     #! so this is not done in the destructor)
     stop() {
+        # Keep the wake-up client alive while the accept loop verifies its peer.
+        Socket c();
+        on_exit c.close();
         try {
-            Socket c();
             c.connect(sprintf("[::1]:%d", port), Timeout);
             c.send("STOP\r\n\r\n");
-            c.close();
         } catch (hash<ExceptionInfo> ex) {
             # the server thread has already ended
         }
@@ -92,6 +94,9 @@ class RawHttpServer {
         on_exit running.dec();
         while (True) {
             Socket c = s.accept();
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
+            }
             on_exit c.close();
             string head;
             while (head !~ /\r\n\r\n/) {
@@ -130,6 +135,9 @@ class AuthorityHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         authorities.push(hdr.":authority" ?? hdr.host);
         return <HttpResponseInfo>{"code": 200, "body": "ok"};
     }

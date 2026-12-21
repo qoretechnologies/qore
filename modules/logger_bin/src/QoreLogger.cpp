@@ -405,8 +405,10 @@ QoreListNode* QoreLogger::getAppenders(ExceptionSink* xsink) {
 //! Logs a message using the provided logging level
 void QoreLogger::log(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
         const QoreListNode* args, size_t offset) {
-    ReferenceHolder<QoreHashNode> loc(qore_get_parent_caller_location(0), xsink);
-    logIntern(xsink, level, message, args, offset, *loc, true);
+    // the Programs of the call site decide which appenders' code sees the location (qore#9255)
+    QoreCallStackFramePids loc_pids;
+    ReferenceHolder<QoreHashNode> loc(qore_get_parent_caller_location_pids(0, loc_pids), xsink);
+    logIntern(xsink, level, message, args, offset, *loc, &loc_pids, true);
 }
 
 //! Logs an already prepared logging event object.
@@ -454,8 +456,11 @@ bool QoreLogger::isEnabledFor(ExceptionSink* xsink, const QoreLoggerLevel* level
 }
 
 //! Returns the call location where the log function was called from
-QoreHashNode* QoreLogger::getLocation() {
-    return qore_get_parent_caller_location(0);
+QoreHashNode* QoreLogger::getLocation(ExceptionSink* xsink) {
+    // as get_parent_caller_location() gives it to the calling code (qore#9255)
+    QoreCallStackFramePids pids;
+    ReferenceHolder<QoreHashNode> loc(qore_get_parent_caller_location_pids(0, pids), xsink);
+    return qore_get_location_for_caller(*loc, pids, xsink);
 }
 
 // private methods
@@ -548,14 +553,15 @@ QoreObject* QoreLogger::newEventObject(QoreLoggerEvent* ev, ExceptionSink* xsink
 }
 
 void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-        const QoreListNode* args, size_t offset, const QoreHashNode* location, bool check_throwable) {
+        const QoreListNode* args, size_t offset, const QoreHashNode* location,
+        const QoreCallStackFramePids* location_pids, bool check_throwable) {
     SimpleRefHolder<DateTimeNode> ts(DateTimeNode::makeNow());
-    logIntern(xsink, level, message, args, offset, location, check_throwable, *ts);
+    logIntern(xsink, level, message, args, offset, location, location_pids, check_throwable, *ts);
 }
 
 void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-        const QoreListNode* args, size_t offset, const QoreHashNode* location, bool check_throwable,
-        const DateTimeNode* timestamp) {
+        const QoreListNode* args, size_t offset, const QoreHashNode* location,
+        const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp) {
     printd(5, "QoreLogger::logIntern() level: %p msg: '%s' args: %p loc: %p c: %d t: %p", level, message->c_str(),
         args, location, check_throwable, timestamp);
 
@@ -570,7 +576,7 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
         }
         {
             ReferenceHolder<QoreLoggerEvent> ev(new QoreLoggerEvent(self, *name, nullptr, level, message, args,
-                offset, location, q_gettid(), timestamp, *throwable), xsink);
+                offset, location, location_pids, q_gettid(), timestamp, *throwable), xsink);
             ev->ref();
             ReferenceHolder<QoreObject> event(newEventObject(*ev, xsink), xsink);
             if (*xsink) {
@@ -591,7 +597,7 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
         }
         // Forward the event upstream if additivity is turned on
         if (p) {
-            p->logIntern(xsink, level, message, args, offset, location, *throwable, timestamp);
+            p->logIntern(xsink, level, message, args, offset, location, location_pids, *throwable, timestamp);
         }
     } else {
         ReferenceHolder<QoreLogger> p(xsink);
@@ -604,17 +610,17 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
         }
         // Forward the event upstream if additivity is turned on
         if (p) {
-            p->logIntern(xsink, level, message, args, offset, location, check_throwable, timestamp);
+            p->logIntern(xsink, level, message, args, offset, location, location_pids, check_throwable, timestamp);
         }
     }
 }
 
 void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-        const QoreListNode* args, size_t offset, const QoreHashNode* location, const QoreHashNode* throwable,
-        const DateTimeNode* timestamp) {
+        const QoreListNode* args, size_t offset, const QoreHashNode* location,
+        const QoreCallStackFramePids* location_pids, const QoreHashNode* throwable, const DateTimeNode* timestamp) {
     if (isEnabledFor(xsink, level)) {
         ReferenceHolder<QoreLoggerEvent> ev(new QoreLoggerEvent(self, *name, nullptr, level, message, args, offset,
-            location, q_gettid(), timestamp, throwable), xsink);
+            location, location_pids, q_gettid(), timestamp, throwable), xsink);
         ev->ref();
         ReferenceHolder<QoreObject> event(newEventObject(*ev, xsink), xsink);
         if (*xsink) {
@@ -635,7 +641,7 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
     }
     // Forward the event upstream if additivity is turned on
     if (p) {
-        p->logIntern(xsink, level, message, args, offset, location, throwable, timestamp);
+        p->logIntern(xsink, level, message, args, offset, location, location_pids, throwable, timestamp);
     }
 }
 

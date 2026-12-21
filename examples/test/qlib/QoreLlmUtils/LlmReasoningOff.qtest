@@ -7,6 +7,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires HttpServerUtil
@@ -28,6 +29,9 @@ class LlmReasoningOffHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> parsed = body.val() ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : {};
         {
             AutoLock al(m);

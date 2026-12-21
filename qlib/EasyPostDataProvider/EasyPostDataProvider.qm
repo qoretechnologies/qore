@@ -36,7 +36,7 @@
 # do not require child data providers to be present
 %no-child-restrictions
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.15
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires EasyPostRestClient

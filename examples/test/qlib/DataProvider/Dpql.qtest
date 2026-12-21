@@ -154,6 +154,7 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("serialization is a fixed point over the expressions of the DPQL tests",
             \serializationFixedPointTests());
         addTestCase("a list literal operand is one operand", \listLiteralOperandTests());
+        addTestCase("list and hash literals are read as they look", \structuredLiteralReadingTests());
         addTestCase("exists: parsing and precedence", \existsParseTests());
         addTestCase("exists: operands that are not accepted", \existsNegativeTests());
         addTestCase("exists: evaluation", \existsEvalTests());
@@ -172,6 +173,10 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("a parse error gives the position before the message", \parseErrorDescriptionTests());
         addTestCase("template completion details are in plain words", \templateCompletionDetailTests());
         addTestCase("an empty document offers what can start a value", \emptyDocumentCompletionTests());
+        addTestCase("regex patterns with slashes round-trip from DPQL",
+            \regexSlashParseRoundTripTests());
+        addTestCase("hand-built regex ASTs with slashes round-trip through DpqlSerializer",
+            \regexSlashAstRoundTripTests());
 
         # Return for compatibility with test harnesses that check the return value.
         set_return_value(main());
@@ -9363,6 +9368,88 @@ public class DpqlTest inherits QUnit::Test {
         assertGt(10, members);
     }
 
+    #! List and hash literals are read as they look, and those that would be read as something else are errors
+    /** A ':' between a key and its value, an entry between braces without '=' and two values without a ',' between
+        them would silently be read as other values (qore#9596); the diagnostics are checked in
+        plainWordDiagnosticsTests()
+    */
+    structuredLiteralReadingTests() {
+        # a hash with '=' is a hash, and compares equal to the same hash
+        {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('@customer == {id=1, name="Ada"}');
+            assertEq({"id": 1, "name": "Ada"}, exp.args[1]);
+            assertTrue(AbstractDataProvider::evalGenericExpression({"customer": {"id": 1, "name": "Ada"}}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"customer": {"id": 2, "name": "Ada"}}, exp));
+        }
+        hash<string, auto> cases = {
+            # nested hashes and lists
+            '@c == {a={b=1}, c=(1, 2)}': {"a": {"b": 1}, "c": (1, 2)},
+            '@c == ({a=1}, {b=2})': ({"a": 1}, {"b": 2}),
+            # a ':' in quotes is text, in a key and in a value
+            '@c == {"a:b"=1}': {"a:b": 1},
+            '@c == {a="x: y"}': {"a": "x: y"},
+            '@c == ("id: 1", "name: Ada")': ("id: 1", "name: Ada"),
+            # a ':' in a value without a space is text, such as a time or an address
+            '@c == (10:30, 11:00)': ("10:30", "11:00"),
+            '@c == {url=http://example.com:8080/x}': {"url": "http://example.com:8080/x"},
+            # a date with a time after a space is one value
+            '@c == {a=2026-01-02 10:30:00}': {"a": 2026-01-02T10:30:00},
+            '@c == (2026-01-02 10:30:00, 2026-01-03)': (2026-01-02T10:30:00, 2026-01-03),
+            # spaces around values and a comma at the end
+            '@c == { a = 1 , b = "x y" , }': {"a": 1, "b": "x y"},
+            '@c == {}': {},
+            # a placeholder is one value
+            '@c == {a=$hexdata<0a1b>}': {"a": <0a1b>},
+            # the text after %STR= is taken as it is
+            '@c == (%STR=a: b c)': "a: b c",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(i.key);
+            assertTrue(r.success, i.key);
+            assertEq((), r.diagnostics, i.key);
+            assertEq(i.value, r.expression.args[1], i.key);
+        }
+        # the values of 'in' and the arguments of a function
+        {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('@c in ({id=1}, {id=2})');
+            assertEq(({"id": 1}, {"id": 2}), (exp.args[1], exp.args[2]));
+            assertTrue(AbstractDataProvider::evalGenericExpression({"c": {"id": 2}}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"c": {"id": 3}}, exp));
+            exp = DataProvider::parseDpqlExpression('coalesce(@c, {a=1}) == {a=1}');
+            assertTrue(AbstractDataProvider::evalGenericExpression({"c": NOTHING}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"c": {"a": 2}}, exp));
+        }
+        # a ':' between a key and its value is an error wherever the literal is, never another value
+        foreach string dpql in ('@c == {id: 1, name: "Ada"}', '@c != {id: 1}', '@c in ({id: 1}, 2)',
+                '@c == (id: 1, name: "Ada")', 'coalesce(@c, {a: 1}) == 1', '@c == {a={b: 1}}', '@c == ({a: 1},)',
+                '@c not in ({a: 1}, 2)') {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertFalse(r.success, dpql);
+            assertEq(("DPQL-E014",), (map $1.code, r.diagnostics), dpql);
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), dpql);
+        }
+        # two values without a ',' between them are an error, never one or two values
+        foreach string dpql in ('@c == (a "b", c)', '@c == (a (1, 2), c)', '@c == {a=x "y"}', '@c == ("a" b, c)',
+                '@c in (1 2, 3)', '@c == {a=1 2}') {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertFalse(r.success, dpql);
+            assertEq(1, r.diagnostics.size(), dpql);
+            assertEq((), (select r.diagnostics, $1.message =~ /Internal parser error/), dpql);
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), dpql);
+        }
+        # the serializer writes literals that are read back as they are
+        foreach auto v in ({"a:b": "x: y", "c d": (1, "e f", {"g": "10:30"})}, ("a: 1", "b c", {"x y": 1})) {
+            hash<DataProviderExpression> exp = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "c"}, v),
+            };
+            string dpql = DataProvider::serializeDpqlExpression(exp);
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertTrue(r.success, dpql);
+            assertEq(v, r.expression.args[1], dpql);
+        }
+    }
+
     listLiteralOperandTests() {
         hash<DataProviderFieldReference> a = <DataProviderFieldReference>{"field": "a"};
         hash<DataProviderFieldReference> b = <DataProviderFieldReference>{"field": "b"};
@@ -9794,6 +9881,14 @@ public class DpqlTest inherits QUnit::Test {
         const string NextLine = "A field name can't go on to the next line: add the closing '\"' before the line ends.";
         const string InParens = "Something follows a complete value here: separate the values with ',', or close the "
             "'(' with ')'.";
+        const string InBraces = "Something follows a complete value here: separate the values with ',', or close the "
+            "'{' with '}'.";
+        const string ColonSeparator = "Use '=' between a key and its value, such as {id=1, name=\"Ada\"}: a ':' "
+            "doesn't separate them.";
+        const string ColonKey = "Put a key that has a ':' in quotes, such as {\"a:b\"=1}, and use '=' between a key "
+            "and its value.";
+        const string HashEntryNeedsEq = "This entry has no '=': write each key and its value as key=value, such as "
+            "{a=1, b=2}.";
         list<list<auto>> cases = (
             ("$", (("DPQL-E030", 1, 1, 1, 2, LoneTemplate),)),
             ("$ ", (("DPQL-E031", 1, 1, 1, 2, LoneTemplate),)),
@@ -9910,6 +10005,35 @@ public class DpqlTest inherits QUnit::Test {
             ("map @a, @b,", (("DPQL-E001", 1, 1, 1, 4, "Something is missing at the end: a value after ','."),)),
             ("lower(@a @b)", (("DPQL-E001", 1, 10, 1, 12, InParens),)),
             ("@a in (1 2)", (("DPQL-E001", 1, 10, 1, 11, InParens),)),
+            # a list or hash literal that would be read as something other than it looks is an error (qore#9596)
+            ("@c == {id: 1, name: \"Ada\"}", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == {id:1}", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == {\"id\": 1}", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == {id=1, name: \"Ada\"}", (("DPQL-E014", 1, 18, 1, 19, ColonSeparator),)),
+            ("@c == {a={b: 1}}", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == {a=(1, {b: 1})}", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == {a=b: 1}", (("DPQL-E014", 1, 11, 1, 12, ColonSeparator),)),
+            ("@c in ({id: 1}, 2)", (("DPQL-E014", 1, 11, 1, 12, ColonSeparator),)),
+            ("@c == (id: 1, name: \"Ada\")", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == (\"id\": 1, 2)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == (\"id\" :1, 2)", (("DPQL-E014", 1, 13, 1, 14, ColonSeparator),)),
+            ("@c == (name:\"Ada\", 1)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("coalesce(@c, {a: 1})", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == {\n  id: 1}", (("DPQL-E014", 2, 5, 2, 6, ColonSeparator),)),
+            ("@c == {a:b=1}", (("DPQL-E014", 1, 9, 1, 10, ColonKey),)),
+            # a ':' between a key and its value is reported before the other issues of the literal
+            ("@c == {a b=1, c: 2}", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == (1 2, {a, b: 1})", (("DPQL-E014", 1, 18, 1, 19, ColonSeparator),)),
+            ("@c == {a, b=1}", (("DPQL-E013", 1, 8, 1, 9, HashEntryNeedsEq),)),
+            ("@c == {a}", (("DPQL-E013", 1, 8, 1, 9, HashEntryNeedsEq),)),
+            ("@c == {a=1, b c}", (("DPQL-E013", 1, 13, 1, 16, HashEntryNeedsEq),)),
+            ("@c == {,}", (("DPQL-E013", 1, 7, 1, 10,
+                "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."),)),
+            ("@c in (1 2, 3)", (("DPQL-E001", 1, 10, 1, 11, InParens),)),
+            ("@c == ((1) (2), 3)", (("DPQL-E001", 1, 12, 1, 15, InParens),)),
+            ("@c == {a=1 2}", (("DPQL-E001", 1, 12, 1, 13, InBraces),)),
+            ("@c == {a=(1) (2)}", (("DPQL-E001", 1, 14, 1, 17, InBraces),)),
+            ("@c == {a b=1}", (("DPQL-E001", 1, 10, 1, 11, InBraces),)),
             ("(@a @b)", (("DPQL-E001", 1, 5, 1, 7,
                 "Something follows a complete value here: join them with an operator, or close the '(' with ')'."),)),
             ("@a == (1, 2", (("DPQL-E001", 1, 9, 1, 10, "A ',' here separates the values of a list: close the list "
@@ -10212,5 +10336,287 @@ public class DpqlTest inherits QUnit::Test {
         DpqlActionSession session();
         hash<auto> rv = session.handleAction("dpql-get-completions", {"text": "", "position": 0, "fields": fields});
         assertEq(after_op, sort(map $1.kind + ":" + $1.label, rv.completions));
+    }
+
+    #! Regex patterns with '/', '\/', '\\/' and options round-trip with AST equality and a fixed point
+    regexSlashParseRoundTripTests() {
+        # 1. Parse -> AST -> serialize -> re-parse (AST equality) -> re-serialize (fixed point) + eval
+        list<hash<auto>> parse_cases = (
+            {
+                "label": "text literal with escaped slash",
+                "dpql": '"a/b" =~ /a\/b/',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "a/b",
+                "expected_dpql": '"a/b" =~ /a\/b/',
+                "eval_match": True,
+            },
+            {
+                "label": "field with escaped slash",
+                "dpql": '@path =~ /a\/b/',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "a/b",
+                "expected_dpql": '@path =~ /a\/b/',
+                "match_rec": {"path": "a/b"},
+                "nomatch_rec": {"path": 'a\/b'},
+            },
+            {
+                "label": "field with escaped slash and i option",
+                "dpql": '@path =~ /a\/b/i',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "a/b",
+                "flags": ("i",),
+                "expected_dpql": '@path =~ /a\/b/i',
+                "match_rec": {"path": "A/B"},
+                "nomatch_rec": {"path": "a-b"},
+            },
+            {
+                "label": "non-match with escaped slash and combined options",
+                "dpql": '@path !~ /a\/b/imsu',
+                "exp": DP_OP_REGEX_NMATCH,
+                "pattern": "a/b",
+                "flags": ("i", "m", "s", "u"),
+                "expected_dpql": '@path !~ /a\/b/imsu',
+                "match_rec": {"path": "c/d"},
+                "nomatch_rec": {"path": "A/B"},
+            },
+            {
+                "label": "single slash pattern",
+                "dpql": '@path =~ /\//',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "/",
+                "expected_dpql": '@path =~ /\//',
+                "match_rec": {"path": "/"},
+                "nomatch_rec": {"path": "x"},
+            },
+            {
+                "label": "consecutive slashes",
+                "dpql": '@path =~ /\/\/\//',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "///",
+                "expected_dpql": '@path =~ /\/\/\//',
+                "match_rec": {"path": "///"},
+                "nomatch_rec": {"path": "//"},
+            },
+            {
+                "label": "URL pattern with character class containing slash",
+                "dpql": '@path =~ /https?:\/\/[^\/]+\/api\/v1/i',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "https?://[^/]+/api/v1",
+                "flags": ("i",),
+                "expected_dpql": '@path =~ /https?:\/\/[^\/]+\/api\/v1/i',
+                "match_rec": {"path": "HTTPS://example.com/api/v1"},
+                "nomatch_rec": {"path": "https://a/b/api/v1"},
+            },
+            {
+                "label": "literal backslash followed by slash (PCRE a\\\\/b)",
+                "dpql": '@path =~ /a\\\/b/',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": 'a\\/b',
+                "expected_dpql": '@path =~ /a\\\/b/',
+                "match_rec": {"path": 'a\/b'},
+                "nomatch_rec": {"path": "a/b"},
+            },
+            {
+                "label": "two literal backslashes followed by slash (PCRE a\\\\\\\\/b)",
+                "dpql": '@path =~ /a\\\\\/b/',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": 'a\\\\/b',
+                "expected_dpql": '@path =~ /a\\\\\/b/',
+                "match_rec": {"path": 'a\\/b'},
+                "nomatch_rec": {"path": 'a\/b'},
+            },
+            {
+                "label": "mixed regex escapes with slash and options",
+                "dpql": '@path =~ /\d+\/\w+\.txt$/ix',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": '\d+/\w+\.txt$',
+                "flags": ("i", "x"),
+                "expected_dpql": '@path =~ /\d+\/\w+\.txt$/ix',
+                "match_rec": {"path": "42/report.TXT"},
+                "nomatch_rec": {"path": "42/report_txt"},
+            },
+            {
+                "label": "multibyte UTF-8 characters with slash and u option",
+                "dpql": '@path =~ /café\/naïve/u',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": "café/naïve",
+                "flags": ("u",),
+                "expected_dpql": '@path =~ /café\/naïve/u',
+                "match_rec": {"path": "café/naïve"},
+                "nomatch_rec": {"path": "cafe/naive"},
+            },
+            {
+                "label": "trailing literal backslash without slash",
+                "dpql": '@path =~ /a\\/',
+                "exp": DP_OP_REGEX_MATCH,
+                "pattern": 'a\\',
+                "expected_dpql": '@path =~ /a\\/',
+                "match_rec": {"path": 'a\'},
+                "nomatch_rec": {"path": "a"},
+            },
+        );
+
+        foreach hash<auto> c in (parse_cases) {
+            hash<DataProviderExpression> parsed = DataProvider::parseDpqlExpression(c.dpql);
+            assertEq(c.exp, parsed.exp, c.label + ": exp");
+            assertEq(c.pattern, parsed.args[1], c.label + ": parsed pattern");
+            if (exists c.flags) {
+                assertEq(c.flags, parsed.args[2], c.label + ": parsed flags");
+            } else {
+                assertEq(2, parsed.args.size(), c.label + ": no flags");
+            }
+
+            string serialized = DataProvider::serializeDpqlExpression(parsed);
+            assertEq(c.expected_dpql, serialized, c.label + ": serialized");
+
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            assertEq(parsed, reparsed, c.label + ": parse->serialize->parse AST equality");
+            assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                c.label + ": serialized text is a fixed point");
+
+            if (exists c.eval_match) {
+                assertEq(c.eval_match, AbstractDataProvider::evalGenericExpressionValue({}, parsed),
+                    c.label + ": eval parsed");
+                assertEq(c.eval_match, AbstractDataProvider::evalGenericExpressionValue({}, reparsed),
+                    c.label + ": eval reparsed");
+            }
+            if (exists c.match_rec) {
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(c.match_rec, parsed),
+                    c.label + ": match parsed");
+                assertTrue(AbstractDataProvider::evalGenericExpressionValue(c.match_rec, reparsed),
+                    c.label + ": match reparsed");
+            }
+            if (exists c.nomatch_rec) {
+                assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, parsed),
+                    c.label + ": nomatch parsed");
+                assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, reparsed),
+                    c.label + ": nomatch reparsed");
+            }
+        }
+
+        # Negative controls: unescaped '/' (including after an even number of backslashes) closes the regex early
+        foreach string bad in ('@path =~ /a/b/', '@path =~ /a\\/b/', '"a/b" =~ /a\\/b/') {
+            *hash<ExceptionInfo> err;
+            try {
+                DataProvider::parseDpqlExpression(bad);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq("DPQL-PARSE-ERROR", err.err, sprintf("unescaped slash must fail: %s", bad));
+        }
+    }
+
+    #! Hand-built regex ASTs with '/', '\/', '\\/' and options round-trip cleanly through DpqlSerializer
+    regexSlashAstRoundTripTests() {
+        # Hand-built ASTs -> serialize -> parse -> re-serialize (equality + fixed point)
+        hash<DataProviderFieldReference> path_ref = <DataProviderFieldReference>{"field": "path"};
+
+        # 2a. Canonical unescaped patterns: serialize -> parse yields exact equal AST
+        list<hash<auto>> exact_ast_cases = (
+            {
+                "label": "AST with /",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, "a/b")},
+                "expected_dpql": '@path =~ /a\/b/',
+                "match_rec": {"path": "a/b"},
+                "nomatch_rec": {"path": 'a\/b'},
+            },
+            {
+                "label": "AST !~ with / and options",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_NMATCH, "args": (path_ref, "a/b", ("i", "m"))},
+                "expected_dpql": '@path !~ /a\/b/im',
+                "match_rec": {"path": "x/y"},
+                "nomatch_rec": {"path": "A/B"},
+            },
+            {
+                "label": "AST with \\\\/ (literal backslash + slash)",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a\\/b')},
+                "expected_dpql": '@path =~ /a\\\/b/',
+                "match_rec": {"path": 'a\/b'},
+                "nomatch_rec": {"path": "a/b"},
+            },
+            {
+                "label": "AST with multiple slashes and options",
+                "ast": <DataProviderExpression>{
+                    "exp": DP_OP_REGEX_MATCH,
+                    "args": (path_ref, "/usr/local/bin", ("i", "s", "u")),
+                },
+                "expected_dpql": '@path =~ /\/usr\/local\/bin/isu',
+                "match_rec": {"path": "/USR/local/bin"},
+                "nomatch_rec": {"path": "/opt/bin"},
+            },
+        );
+
+        foreach hash<auto> c in (exact_ast_cases) {
+            string serialized = DataProvider::serializeDpqlExpression(c.ast);
+            assertEq(c.expected_dpql, serialized, c.label + ": serialized");
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            assertEq(c.ast, reparsed, c.label + ": serialize->parse AST equality");
+            assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                c.label + ": serialized text is a fixed point");
+            assertTrue(AbstractDataProvider::evalGenericExpressionValue(c.match_rec, reparsed),
+                c.label + ": eval match");
+            assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, reparsed),
+                c.label + ": eval nomatch");
+        }
+
+        # 2b. Hand-built ASTs with already-escaped \/ or \\\/ or legacy DP_SEARCH_OP_REGEX / flag constants:
+        # serializer must not double-escape into unparseable /a\\/b/, and re-serialization is a fixed point
+        list<hash<auto>> normalizing_ast_cases = (
+            {
+                "label": "AST with already-escaped \\/",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a\/b')},
+                "expected_dpql": '@path =~ /a\/b/',
+                "expected_pattern": "a/b",
+                "match_rec": {"path": "a/b"},
+                "nomatch_rec": {"path": 'a\/b'},
+            },
+            {
+                "label": "AST with already-escaped \\/ and option",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a\/b', ("i",))},
+                "expected_dpql": '@path =~ /a\/b/i',
+                "expected_pattern": "a/b",
+                "expected_flags": ("i",),
+                "match_rec": {"path": "A/B"},
+                "nomatch_rec": {"path": "c/d"},
+            },
+            {
+                "label": "AST with already-escaped \\\\\\/ (literal backslash + escaped slash)",
+                "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a\\\/b')},
+                "expected_dpql": '@path =~ /a\\\/b/',
+                "expected_pattern": 'a\\/b',
+                "match_rec": {"path": 'a\/b'},
+                "nomatch_rec": {"path": "a/b"},
+            },
+            {
+                "label": "legacy DP_SEARCH_OP_REGEX with / and RE_Caseless int flag",
+                "ast": <DataProviderExpression>{"exp": DP_SEARCH_OP_REGEX, "args": (path_ref, "a/b", RE_Caseless)},
+                "expected_dpql": '@path =~ /a\/b/i',
+                "expected_pattern": "a/b",
+                "expected_flags": ("i",),
+                "match_rec": {"path": "A/B"},
+                "nomatch_rec": {"path": "c/d"},
+            },
+        );
+
+        foreach hash<auto> c in (normalizing_ast_cases) {
+            string serialized = DataProvider::serializeDpqlExpression(c.ast);
+            assertEq(c.expected_dpql, serialized, c.label + ": serialized");
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            assertEq(DP_OP_REGEX_MATCH, reparsed.exp, c.label + ": canonical exp");
+            assertEq(c.expected_pattern, reparsed.args[1], c.label + ": canonical pattern");
+            if (exists c.expected_flags) {
+                assertEq(c.expected_flags, reparsed.args[2], c.label + ": canonical flags");
+            } else {
+                assertEq(2, reparsed.args.size(), c.label + ": no flags");
+            }
+            assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                c.label + ": serialized text is a fixed point");
+            assertEq(reparsed, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(reparsed)),
+                c.label + ": second round-trip AST equality");
+            assertTrue(AbstractDataProvider::evalGenericExpressionValue(c.match_rec, reparsed),
+                c.label + ": eval match");
+            assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, reparsed),
+                c.label + ": eval nomatch");
+        }
     }
 }

@@ -167,6 +167,58 @@ DLLEXPORT int remove_thread_resource(const ResolvedCallReferenceNode* rcr, Excep
 */
 DLLEXPORT QoreHashNode* qore_get_parent_caller_location(size_t offset = 1);
 
+//! The Programs of a call stack entry that decide which code sees its call-site location (qore#9219, qore#9255)
+/** Code with a restricted view of the process (sandboxed code, code acting for a tenant, code restricted with
+    \c PO_NO_THREAD_INFO or \c PO_NO_EXTERNAL_INFO) sees the location only if both \a loc_caller_pid and
+    \a loc_next_pid are visible to it; a redacted entry reports \a callee_pid as its \c programid only if that
+    Program is visible.  0 is an unknown Program, which no restricted code sees (fails closed).
+
+    A module that keeps a location from qore_get_parent_caller_location_pids() and gives it to Qore code later (ex:
+    in a logging event that other code reads) gives it with qore_get_location_for_caller(), so that the code that
+    reads it gets what it would get from get_thread_call_stack().
+
+    @since %Qore 3.0
+*/
+struct QoreCallStackFramePids {
+    //! the Program that compiled the code of the frame
+    qore_program_id_t callee_pid = 0;
+    //! the recorded Program of the call site
+    qore_program_id_t loc_caller_pid = 0;
+    //! the Program that compiled the code of the next outer frame, in which the call site is (or \a callee_pid for
+    //! the outermost frame)
+    qore_program_id_t loc_next_pid = 0;
+};
+
+//! Returns a CallStackInfo hash for an entry of the current thread's call stack and the Programs of the entry
+/** As qore_get_parent_caller_location(), with the full location, which is for the module's own use: Qore code gets
+    the location only through qore_get_location_for_caller() with \a pids
+
+    @param offset the offset of the entry in the call stack, as in the list that get_thread_call_stack() returns:
+    \c 0 is the location of the current call, \c 1 that of the caller of the current function, and so on
+    @param pids set to the Programs of the entry; all 0 if there is no entry
+
+    @return a CallStackInfo hash for the entry at \a offset, or nullptr if the call stack has no entry at that offset
+    or if the current thread has no %Qore thread data; the caller owns the reference
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, QoreCallStackFramePids& pids);
+
+//! Returns a call-site location as the code running on the current thread sees it (qore#9255)
+/** @param loc a CallStackInfo hash from qore_get_parent_caller_location_pids()
+    @param pids the Programs that qore_get_parent_caller_location_pids() gave with \a loc
+
+    @return a new reference to \a loc if the calling code sees the location, else a new CallStackInfo hash with the
+    location redacted to \c <builtin>:-1 (keeping the function name and call type), as get_thread_call_stack() gives
+    such an entry; nullptr if \a loc is nullptr or an exception was raised in \a xsink
+
+    @throw ALLOCATION-ERROR memory could not be allocated
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
+        ExceptionSink* xsink);
+
 //! Gets the ID of the Program of the entry of the current thread's call stack at the given offset, if any
 /** Gives only the Program ID of the entry that get_thread_call_stack() lists at \a offset (\c 0 is the location of
     the current call, \c 1 that of the caller of the current function, and so on), without building a CallStackInfo

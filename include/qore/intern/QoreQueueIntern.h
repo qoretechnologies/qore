@@ -106,6 +106,8 @@ private:
     qore_program_id_t err_pgm_id = 0;
     //! true if code that is sandboxed or acts for sandboxed code set the error: its exception is raised marked
     bool err_sandboxed = false;
+    //! true if trusted code set the error: it is raised with that origin (qore#9181)
+    bool err_host_origin = false;
     // len, read_waiting and write_waiting are only written with the lock held, but size(), empty(),
     // getReadWaiting() and getWriteWaiting() read them without the lock, so they are atomic; these readers only
     // report a snapshot of the counter and no other data is published through it, so relaxed ordering is
@@ -237,7 +239,7 @@ public:
     }
 
     DLLLOCAL qore_queue_private(const qore_queue_private &orig) : head(0), tail(0), err(orig.err), desc(orig.desc ? orig.desc->stringRefSelf() : 0), err_pgm_id(orig.err_pgm_id),
-        err_sandboxed(orig.err_sandboxed), len(0), max(orig.max), read_waiting(0), write_waiting(0) {
+        err_sandboxed(orig.err_sandboxed), err_host_origin(orig.err_host_origin), len(0), max(orig.max), read_waiting(0), write_waiting(0) {
         AutoLocker al(orig.l);
         if (orig.getLenIntern() == Queue_Deleted) {
             return;

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  SseRestClientIo.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -25,6 +26,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires ServerSentEventHandler
@@ -290,7 +292,7 @@ class SseRestClientIoTest inherits Test {
         int lport = listener.getSocketInfo().port;
 
         background sub () {
-            Socket conn = listener.accept(30s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 30s);
             on_exit conn.close();
 
             hash<auto> req = conn.readHTTPHeader(5s);
@@ -372,7 +374,7 @@ class SseRestClientIoTest inherits Test {
         lport = listener.getSocketInfo().port;
         background sub () {
             try {
-                Socket conn = listener.accept(30s);
+                Socket conn = TestConnectionCount::acceptOwn(listener, 30s);
                 on_exit conn.close();
                 hash<auto> req = conn.readHTTPHeader(5s);
                 if (req."content-length") {
@@ -539,7 +541,7 @@ class SseRestClientIoTest inherits Test {
         client.connect("127.0.0.1:" + lport, 5s);
         on_exit client.close();
 
-        Socket server_sock = listener.accept(30s);
+        Socket server_sock = TestConnectionCount::acceptOwn(listener, 30s);
         on_exit server_sock.close();
 
         # the operation starts its heartbeat interval when it is created, and continuePoll() arms the poll with the

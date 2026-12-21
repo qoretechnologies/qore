@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -25,6 +26,9 @@ class TextractWireHandler inherits AbstractHttpRequestHandler {
         bool malformed = False;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         path = cx.raw_path;
         headers = hdr;
         headers."content-type" = hdr."_qore_orig_content_type" ?? hdr."content-type";

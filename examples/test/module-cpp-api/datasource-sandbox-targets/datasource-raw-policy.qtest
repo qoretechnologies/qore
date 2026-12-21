@@ -52,6 +52,15 @@ Datasource sub copy_ds(Datasource ds) {
     return ds.copy();
 }
 
+nothing sub open_copy(Datasource ds) {
+    Datasource c = ds.copy();
+    c.open();
+}
+
+DatasourcePool sub copy_pool(DatasourcePool pool) {
+    return pool.copy();
+}
+
 nothing sub set_host(Datasource ds, string host) {
     ds.setHostName(host);
 }
@@ -429,6 +438,21 @@ bool sub confined_creation_allowed(string root) {
         assertEq("PROBE-CLOSE-WARNING", run(sub () { delete np; }), "the new pool's close error");
         assertEq(1000, pool.getUsageInfo().timeout, "the source pool keeps its warning callback");
 
+        # a copy of the pool keeps the owner of the original and its warning callback, whether the owner or a sandbox
+        # that it is lent to makes it (qore#9040)
+        Program t = sandboxed(open());
+        foreach hash<auto> c in ({"label": "a copy", "pool": pool.copy()},
+            {"label": "a sandboxed copy", "pool": call(t, "copy_pool", pool)}) {
+            assertEq("DatasourcePool", c.pool.className(), c.label);
+            info = c.pool.getUsageInfo();
+            assertTrue(exists info.callback, "the warning callback is kept on " + c.label);
+            assertEq(1000, info.timeout, "the warning timeout is kept on " + c.label);
+            assertEq("owner", info.arg, "the warning argument is kept on " + c.label);
+            assertEq("PROBE-CLOSE-WARNING", run(sub () { delete c.pool; }), c.label + "'s close error");
+        }
+        assertEq(1000, pool.getUsageInfo().timeout, "the source pool keeps its warning callback after the copies");
+        assertEq(0, q.size(), "no event of the copies' connections");
+
         DbiTargetProbe::setFailOptions(True);
         on_exit DbiTargetProbe::setFailOptions(False);
         # the datasources and pools that newDatasource() and newPool() make are the caller's own: the events of their
@@ -439,21 +463,23 @@ bool sub confined_creation_allowed(string root) {
         assertEq("PROBE-OPTION-ERROR", run(sub () { pool.newPool(1, 1); }), "DatasourcePool::newPool()");
         assertEq(0, q.size(), "no event of the new datasources and pools");
 
-        # a copy keeps them (documented): the positive control of the event
+        # nor do the copies (qore#9059): a copy is the copying code's own
         failOpen(ds.copy(), "Datasource::copy()");
-        assertEq(1, q.size(), "the event of a copy");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.copy(); }), "DatasourcePool::copy()");
+        assertEq(0, q.size(), "no event of the copies");
+        # nor do the copies that sandboxed code makes of the lent datasource and pool (qore#9059)
+        assertEq("PROBE-OPTION-ERROR", call(t, "open_copy", ds), "a sandboxed copy of the datasource");
+        assertEq("PROBE-OPTION-ERROR", call(t, "copy_pool", pool), "a sandboxed copy of the pool");
+        assertEq(0, q.size(), "no event of the sandboxed copies");
+
+        # the positive control of the event: the original datasource's own connection reports to its queue
+        failOpen(ds, "the original datasource");
+        assertEq(1, q.size(), "the event of the original");
         hash<auto> ev = q.get();
         # 1: QDBI_EVENT_WARNING
         assertEq(1, ev.eventtype, "a warning event");
         assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error");
         assertEq("owner", ev.arg, "the owner's argument");
-        # as does a copy of the pool, whose constructor opens its first connection: the control of the pools
-        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.copy(); }), "DatasourcePool::copy()");
-        assertEq(1, q.size(), "the event of a pool's copy");
-        ev = q.get();
-        assertEq(1, ev.eventtype, "a warning event of the pool's copy");
-        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error of the pool's copy");
-        assertEq("owner", ev.arg, "the owner's argument of the pool's copy");
         assertEq("PROBE-CLOSE-WARNING", run(sub () { delete pool; }), "the source pool's close error");
     }
 

@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A RestrictedLogger logs through a Logger and reports its name and level, but it gives no access to the logger's
+# configuration: no method changes the logger or returns its appenders or parent, the logger is not reachable with the
+# reflection API, the object cannot be copied or serialized, and the location of a logged event is the caller's
+# (qore#9040).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class RestrictedLoggerTest
+
+#! records the messages that it is given, formatted with the given pattern
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor(string pattern = "%p %m") : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern(pattern)) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, trim(params.toString());
+        }
+    }
+}
+
+#! an appender whose member holds an object whose private data cannot be walked by the registration check
+class SocketHolder inherits LoggerAppenderWithLayout {
+    public {
+        Socket sock();
+    }
+
+    constructor() : LoggerAppenderWithLayout("sock", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+#! the code of a governed (trusted) sandbox that registers a logger in a process-wide registry
+const GovernedSource = "%modern
+%requires Logger
+
+#! returns \"ok\" if the registration check accepts the logger, otherwise the exception code
+string sub check(LoggerInterface l) {
+    try {
+        SandboxManager::checkProcessWideRegistrationOf(\"register a logger\", l);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! the code of a tenant that is given a RestrictedLogger
+const TenantSource = "%modern
+%requires Logger
+%requires reflection
+
+#! logs through the logger; the location of the event is this line
+sub log_msg(RestrictedLogger l, string msg) {
+    l.info(\"%s\", msg);
+}
+
+#! tries every way to reach or change the logger; returns the result of each: \"ok\" or the exception code
+hash<auto> sub reach(RestrictedLogger l) {
+    hash<auto> rv;
+    code try_it = sub (string key, code c) {
+        try {
+            c();
+            rv{key} = \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{key} = ex.err;
+        }
+    };
+    try_it(\"set-level\", sub () { l.setLevel(\"TRACE\"); });
+    try_it(\"inc-level\", sub () { l.incLevel(); });
+    try_it(\"dec-level\", sub () { l.decLevel(); });
+    try_it(\"add-appender\", sub () { call_object_method(l, \"addAppender\", NOTHING); });
+    try_it(\"get-appenders\", sub () { call_object_method(l, \"getAppenders\"); });
+    try_it(\"get-parent\", sub () { call_object_method(l, \"getParent\"); });
+    try_it(\"set-additivity\", sub () { call_object_method(l, \"setAdditivity\", False); });
+    try_it(\"reflection-get\", sub () {
+        (Reflection::Class::forName(\"RestrictedLogger\")).getMember(\"logger\").getValue(l);
+    });
+    try_it(\"reflection-set\", sub () {
+        (Reflection::Class::forName(\"RestrictedLogger\")).getMember(\"logger\").setValue(l, new Logger(\"tenant\"));
+    });
+    try_it(\"copy\", sub () { l.copy(); });
+    try_it(\"serialize\", sub () { Serializable::serialize(l); });
+    return rv;
+}
+";
+
+class RestrictedLoggerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestrictedLogger", "1.0", \ARGV) {
+        addTestCase("logging", \loggingTest());
+        addTestCase("the logger's name and level", \readTest());
+        addTestCase("the configuration cannot be changed", \noChangeTest());
+        addTestCase("the logger cannot be reached", \noReachTest());
+        addTestCase("the location is the caller's", \locationTest());
+        addTestCase("a tenant", \tenantTest());
+        addTestCase("a deleted logger", \deletedLoggerTest());
+        addTestCase("the process-wide registration of governed code", \registrationTest());
+        set_return_value(main());
+    }
+
+    #! the registration check walks the private data of a RestrictedLogger as that of its logger (qore#9040)
+    registrationTest() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(GovernedSource, "governed");
+
+        Logger logger("host");
+        logger.addAppender(new Recorder());
+        assertEq("ok", p.callFunction("check", logger), "a logger is accepted");
+        assertEq("ok", p.callFunction("check", new RestrictedLogger(logger)), "its RestrictedLogger is accepted");
+
+        # the values of the logger are walked through its RestrictedLogger
+        Logger sock_logger("sock");
+        sock_logger.addAppender(new SocketHolder());
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check", sock_logger),
+            "a logger that holds an object that cannot be walked is refused");
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check", new RestrictedLogger(sock_logger)),
+            "its RestrictedLogger is refused");
+    }
+
+    loggingTest() {
+        Recorder rec();
+        Logger logger("host", LoggerLevel::getLevelDebug());
+        logger.addAppender(rec);
+        RestrictedLogger l(logger);
+
+        l.trace("trace %d", 1);
+        l.debug("debug %d", 2);
+        l.detail("detail %d", 3);
+        l.info("info %d", 4);
+        l.warn("warn %d", 5);
+        l.error("error %d", 6);
+        l.fatal("fatal %d", 7);
+        assertEq(("DEBUG debug 2", "DETAIL detail 3", "INFO info 4", "WARN warn 5", "ERROR error 6", "FATAL fatal 7"),
+            rec.msgs, "messages below the logger's level are not logged");
+
+        rec.msgs = ();
+        l.log(LoggerLevel::getLevelInfo(), "a %s", "b");
+        l.log(LoggerLevel::INFO, "c %s", "d");
+        l.log("INFO", "e %s", "f");
+        l.log("TRACE", "not logged");
+        l.logArgs(LoggerLevel::getLevelWarn(), "g %s %s", ("h", "i"));
+        l.logArgs(LoggerLevel::WARN, "j %s", "k");
+        l.logArgs("WARN", "l %s", ("m",));
+        l.logPreformatted(LoggerLevel::getLevelError(), "100% %s");
+        l.logPreformatted(LoggerLevel::ERROR, "%d");
+        l.logPreformatted("ERROR", "%%");
+        assertEq(("INFO a b", "INFO c d", "INFO e f", "WARN g h i", "WARN j k", "WARN l m", "ERROR 100% %s",
+            "ERROR %d", "ERROR %%"), rec.msgs);
+
+        rec.msgs = ();
+        l.assertLog(True, "not logged");
+        l.assertLog(False, "assert %s", "failed");
+        l.traceVar("x", 1);
+        l.debugVar("y", {"a": 1});
+        l.logEvent(new LoggerEvent("host", "host", LoggerLevel::getLevelInfo(), "event"));
+        assertEq(("ERROR assert failed", "DEBUG y: {a: 1}", "INFO event"), rec.msgs);
+
+        # invalid levels raise the logger's exceptions
+        assertThrows("LOGGER-ERROR", \l.log(), (-12345, "x"));
+        assertThrows("LOGGER-ERROR", \l.log(), ("NO-SUCH-LEVEL", "x"));
+        assertThrows("LOGGER-ERROR", \l.logArgs(), (-12345, "x"));
+        assertThrows("LOGGER-ERROR", \l.logPreformatted(), ("NO-SUCH-LEVEL", "x"));
+        assertThrows("LOGGER-ERROR", \l.isEnabledFor(), "NO-SUCH-LEVEL");
+    }
+
+    readTest() {
+        Logger parent("parent", LoggerLevel::getLevelWarn());
+        Logger logger("host");
+        logger.setParent(parent);
+        RestrictedLogger l(logger);
+        assertEq("host", l.getName());
+        assertEq("WARN", l.getLevel().getStr(), "the effective level is the parent's");
+        assertNothing(l.getLevel(False), "the logger has no level of its own");
+        assertFalse(l.isInfoEnabled());
+        assertTrue(l.isWarnEnabled());
+        assertTrue(l.isErrorEnabled());
+        assertTrue(l.isFatalEnabled());
+        assertFalse(l.isTraceEnabled());
+        assertFalse(l.isDebugEnabled());
+        assertFalse(l.isDetailEnabled());
+        assertTrue(l.isEnabledFor(LoggerLevel::getLevelWarn()));
+        assertFalse(l.isEnabledFor(LoggerLevel::INFO));
+        assertTrue(l.isEnabledFor("ERROR"));
+
+        # the holder of the logger changes it, and the RestrictedLogger follows
+        logger.setLevel("TRACE");
+        assertEq("TRACE", l.getLevel(False).getStr());
+        assertTrue(l.isTraceEnabled());
+        assertTrue(l.isEnabledFor("TRACE"));
+    }
+
+    noChangeTest() {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        RestrictedLogger l(logger);
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), LoggerLevel::getLevelTrace());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), "TRACE");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), LoggerLevel::TRACE);
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), NOTHING);
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.incLevel());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.decLevel());
+        assertEq("INFO", logger.getLevel(False).getStr(), "the level of the logger is unchanged");
+
+        # the configuration methods of a Logger do not exist on a RestrictedLogger
+        foreach string m in ("addAppender", "removeAppender", "removeAllAppenders", "getAppenders", "getParent",
+                "setParent", "setAdditivity", "getAdditivity") {
+            assertThrows("METHOD-DOES-NOT-EXIST", sub () { call_object_method(l, m); }, NOTHING, m);
+        }
+    }
+
+    noReachTest() {
+        Logger logger("host");
+        RestrictedLogger l(logger);
+        assertThrows("RESTRICTED-LOGGER-ERROR", auto sub () { return l.copy(); });
+        assertThrows("SERIALIZATION-ERROR", \Serializable::serialize(), l);
+        assertThrows("SERIALIZATION-ERROR", \Serializable::serialize(), {"l": l});
+        # it is not a Logger
+        assertFalse(l instanceof Logger);
+        assertTrue(l instanceof LoggerInterface);
+        assertThrows("RUNTIME-CAST-ERROR", auto sub () { return cast<Logger>(l); });
+    }
+
+    locationTest() {
+        Recorder rec("%F:%L %m");
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        RestrictedLogger l(logger);
+        # both calls on one line: the location of each is this line
+        l.info("restricted"); logger.info("logger");
+        l.logPreformatted("INFO", "pre"); l.log("INFO", "log"); l.logArgs("INFO", "args"); l.assertLog(False, "a");
+        assertEq(6, rec.msgs.size());
+        list<string> locs = map $1.split(" ")[0], rec.msgs;
+        assertEq(locs[0], locs[1], "the location of the RestrictedLogger's event is the caller's");
+        assertRegex("RestrictedLogger\\.qtest:[0-9]+$", locs[0]);
+        assertEq(locs[2], locs[3]);
+        assertEq(locs[2], locs[4]);
+        assertEq(locs[2], locs[5]);
+        assertNeq(locs[0], locs[2]);
+    }
+
+    tenantTest() {
+        Recorder rec("%F %m");
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        RestrictedLogger l(logger);
+
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant-source");
+        p.run();
+
+        p.callFunction("log_msg", l, "from the tenant");
+        assertEq(("tenant-source from the tenant",), rec.msgs, "the tenant logs through the host's logger");
+
+        hash<auto> rv = p.callFunction("reach", l);
+        assertEq({
+            "set-level": "RESTRICTED-LOGGER-ERROR",
+            "inc-level": "RESTRICTED-LOGGER-ERROR",
+            "dec-level": "RESTRICTED-LOGGER-ERROR",
+            "add-appender": "METHOD-DOES-NOT-EXIST",
+            "get-appenders": "METHOD-DOES-NOT-EXIST",
+            "get-parent": "METHOD-DOES-NOT-EXIST",
+            "set-additivity": "METHOD-DOES-NOT-EXIST",
+            "reflection-get": rv."reflection-get",
+            "reflection-set": rv."reflection-set",
+            "copy": "RESTRICTED-LOGGER-ERROR",
+            "serialize": "SERIALIZATION-ERROR",
+        }, rv);
+        assertNeq("ok", rv."reflection-get", "the tenant cannot read the logger with the reflection API");
+        assertNeq("ok", rv."reflection-set", "the tenant cannot write the logger with the reflection API");
+        assertEq("INFO", logger.getLevel(False).getStr(), "the level of the host's logger is unchanged");
+        assertEq(1, rec.msgs.size(), "the host's logger logs to its appender only");
+    }
+
+    deletedLoggerTest() {
+        Recorder rec();
+        RestrictedLogger l;
+        {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            logger.addAppender(rec);
+            l = new RestrictedLogger(logger);
+        }
+        # the RestrictedLogger keeps the logger
+        l.info("kept");
+        assertEq(("INFO kept",), rec.msgs);
+        assertEq("host", l.getName());
+    }
+}

@@ -82,8 +82,15 @@ QoreStringNode* QoreLoggerEvent::getFullQualifiedClassname() const {
 }
 
 //! Returns the location information for this logging event
-QoreHashNode* QoreLoggerEvent::getLocationInfo() const {
-    return locationInfo ? locationInfo->hashRefSelf() : nullptr;
+QoreHashNode* QoreLoggerEvent::getLocationInfo(ExceptionSink* xsink) const {
+    if (!locationInfo) {
+        return nullptr;
+    }
+    // a location taken from the call stack is given as the reading code would get it from the call stack (qore#9255)
+    if (hasLocationPids) {
+        return qore_get_location_for_caller(locationInfo, locationPids, xsink);
+    }
+    return locationInfo->hashRefSelf();
 }
 
 //! Returns the level of this event

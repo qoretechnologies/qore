@@ -1,0 +1,22 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%requires ./TestInterpreter.qm
+
+module TestForeignHttp {
+    version = "1.0";
+    desc = "exercises raw HTTP test peers with a client from another process";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace TestForeignHttp {
+    #! A connect must succeed. A peer filtering at accept can close before the write or reset the read.
+    public int sub request(int port) {
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        return system(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 10s); "
+            "try { s.send(\"GET /foreign HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\"); "
+            "s.recv(1, 10s); } catch (hash<ExceptionInfo> ex) { if (ex.err =~ /TIMEOUT/) { rethrow; } }'",
+            interpreter, port));
+    }
+}

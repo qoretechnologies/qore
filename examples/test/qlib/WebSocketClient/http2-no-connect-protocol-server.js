@@ -6,7 +6,7 @@
 // "READY <port>" when it listens (on a port that the system chooses).  For each "COUNT" line on its standard input, it
 // prints "CONNECTIONS <n>": the number of TLS connections that completed their handshake so far; as the server
 // handles its input after the events that precede it, a count asked for after a client finished is final.
-// Usage: http2-no-connect-protocol-server.js <cert.pem> <key.pem>
+// Usage: http2-no-connect-protocol-server.js <cert.pem> <key.pem> [client.pem]
 
 'use strict';
 
@@ -14,19 +14,26 @@ const fs = require('fs');
 const http2 = require('http2');
 
 if (process.argv.length < 4) {
-  console.error('Usage: http2-no-connect-protocol-server.js <cert.pem> <key.pem>');
+  console.error('Usage: http2-no-connect-protocol-server.js <cert.pem> <key.pem> [client.pem]');
   process.exit(2);
 }
 
+// With an expected client certificate, still serve other connections but leave them out of COUNT.
+const expected = process.argv[4] && new (require('crypto').X509Certificate)(fs.readFileSync(process.argv[4]));
 const server = http2.createSecureServer({
+  requestCert: !!expected,
+  rejectUnauthorized: false,
   cert: fs.readFileSync(process.argv[2]),
   key: fs.readFileSync(process.argv[3]),
   allowHTTP1: true,
 });
 
 let connections = 0;
-server.on('secureConnection', () => {
-  ++connections;
+server.on('secureConnection', (socket) => {
+  const peer = expected && socket.getPeerCertificate();
+  if (!expected || (peer && peer.raw && peer.raw.equals(expected.raw))) {
+    ++connections;
+  }
 });
 
 let input = '';

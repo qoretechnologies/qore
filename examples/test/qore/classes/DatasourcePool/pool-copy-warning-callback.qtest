@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class DatasourcePoolCopyWarningCallbackTest
+
+#! a copy of a DatasourcePool keeps the warning callback; a new pool of the caller's own does not (qore#9059, qore#9040)
+/** DatasourcePool::copy() keeps the owner of the original (as every object copy does), so it keeps the warning
+    callback of the original and its argument; DatasourcePool::newPool() gives a pool of the calling code's own, which
+    keeps neither, so the waits of such a pool do not call the original owner's callback.
+
+    The waits are made deterministic with dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait(), which exist only in
+    debug builds; the "dbitest" mock driver needs no server.
+*/
+class DatasourcePoolCopyWarningCallbackTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db{min=1,max=1}";
+        #! the warning threshold of the original, in milliseconds
+        const ThresholdMs = 1;
+        #! the time that is added to a forced wait, in microseconds: well above the threshold
+        const ForcedWaitUs = 50000;
+    }
+
+    constructor() : QUnit::Test("DatasourcePoolCopyWarningCallbackTest", "1.0", \ARGV) {
+        addTestCase("a copy keeps the warning callback; newPool() does not", \testUsageInfo());
+        addTestCase("the waits of a copy call the original's warning callback", \testCopyWait());
+        addTestCase("the waits of a new pool do not call the original's warning callback", \testNewPoolWait());
+        addTestCase("the copy's owner replaces the warning callback of the copy only", \testCopyOwnCallback());
+        set_return_value(main());
+    }
+
+    testUsageInfo() {
+        list<auto> calls = ();
+        DatasourcePool orig = newPool();
+        orig.setWarningCallback(ThresholdMs, sub (string desc, int time, int thresh, auto arg) {
+            calls += arg;
+        }, "owner");
+        on_exit orig.clearWarningCallback();
+        assertEq(ThresholdMs, orig.getUsageInfo().timeout, "the original's warning timeout");
+        assertEq("owner", orig.getUsageInfo().arg, "the original's warning argument");
+
+        DatasourcePool copy = orig.copy();
+        on_exit copy.clearWarningCallback();
+        hash<auto> info = copy.getUsageInfo();
+        assertTrue(info.callback instanceof code, "the copy keeps the warning callback");
+        assertEq(ThresholdMs, info.timeout, "the copy keeps the warning timeout");
+        assertEq("owner", info.arg, "the copy keeps the warning argument");
+
+        DatasourcePool own = cast<DatasourcePool>(orig.newPool(1, 1));
+        info = own.getUsageInfo();
+        assertFalse(exists info.callback, "no warning callback on a new pool");
+        assertFalse(exists info.timeout, "no warning timeout on a new pool");
+        assertFalse(exists info.arg, "no warning argument on a new pool");
+
+        # the original keeps its own
+        info = orig.getUsageInfo();
+        assertEq(ThresholdMs, info.timeout, "the original keeps its warning timeout");
+        assertEq("owner", info.arg, "the original keeps its warning argument");
+        assertEq((), calls, "no warning was given");
+    }
+
+    testCopyWait() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait()");
+        }
+        list<auto> calls = ();
+        DatasourcePool orig = newPool();
+        orig.setWarningCallback(ThresholdMs, sub (string desc, int time, int thresh, auto arg) {
+            calls += arg;
+        }, "owner");
+        on_exit orig.clearWarningCallback();
+
+        DatasourcePool copy = orig.copy();
+        on_exit copy.clearWarningCallback();
+        forceWait(copy);
+        assertEq(("owner",), calls, "the wait of the copy calls the warning callback that it kept");
+    }
+
+    testNewPoolWait() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait()");
+        }
+        list<auto> calls = ();
+        DatasourcePool orig = newPool();
+        orig.setWarningCallback(ThresholdMs, sub (string desc, int time, int thresh, auto arg) {
+            calls += arg;
+        }, "owner");
+        on_exit orig.clearWarningCallback();
+
+        DatasourcePool own = cast<DatasourcePool>(orig.newPool(1, 1));
+        forceWait(own);
+        assertEq((), calls, "the wait of a new pool does not call the original's warning callback");
+
+        # the positive control: the same wait of the original calls its callback with its argument
+        forceWait(orig);
+        assertEq(("owner",), calls, "the wait of the original calls its warning callback");
+    }
+
+    testCopyOwnCallback() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait()");
+        }
+        list<auto> orig_calls = ();
+        list<auto> copy_calls = ();
+        DatasourcePool orig = newPool();
+        orig.setWarningCallback(ThresholdMs, sub (string desc, int time, int thresh, auto arg) {
+            orig_calls += arg;
+        }, "owner");
+        on_exit orig.clearWarningCallback();
+
+        DatasourcePool copy = orig.copy();
+        copy.setWarningCallback(ThresholdMs, sub (string desc, int time, int thresh, auto arg) {
+            copy_calls += arg;
+        }, "copier");
+        on_exit copy.clearWarningCallback();
+        assertEq("copier", copy.getUsageInfo().arg, "the copy's own warning argument");
+        assertEq("owner", orig.getUsageInfo().arg, "the original keeps its warning argument");
+
+        forceWait(copy);
+        assertEq(("copier",), copy_calls, "the wait of the copy calls the copy's own warning callback");
+        assertEq((), orig_calls, "and not the original's");
+    }
+
+    #! returns a pool of the mock driver with one connection, or skips the test
+    private DatasourcePool newPool() {
+        Qore::DbiTest::fail_next_open(False);
+        try {
+            DatasourcePool pool(ConnStr);
+            pool.getServerVersion();
+            return pool;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+    }
+
+    #! makes a thread wait for the only connection of the pool, for longer than the warning threshold
+    private forceWait(DatasourcePool pool) {
+        Counter holder_ready(1);
+        Counter release_holder(1);
+        Counter holder_done(1);
+        Counter waiter_done(1);
+        on_exit {
+            if (release_holder.getCount() > 0) {
+                release_holder.dec();
+            }
+            waiter_done.waitForZero(30000);
+            holder_done.waitForZero(30000);
+        }
+        background sub () {
+            on_exit holder_done.dec();
+            pool.beginTransaction();
+            holder_ready.dec();
+            release_holder.waitForZero(30000);
+            pool.rollback();
+        }();
+        assertEq(0, holder_ready.waitForZero(30000), "the holder has the connection");
+
+        *string waiter_err;
+        background sub () {
+            on_exit waiter_done.dec();
+            try {
+                pool.beginTransaction();
+                pool.rollback();
+            } catch (hash<ExceptionInfo> ex) {
+                waiter_err = ex.err;
+            }
+        }();
+        assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000), "a thread waits for the connection");
+        call_function("dbg_dsp_add_next_wait", pool, ForcedWaitUs);
+        release_holder.dec();
+        assertEq(0, waiter_done.waitForZero(30000), "the waiter is done");
+        assertEq(0, holder_done.waitForZero(30000), "the holder is done");
+        assertNothing(waiter_err, "the waiter got the connection");
+    }
+}

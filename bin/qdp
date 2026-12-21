@@ -1382,8 +1382,9 @@ class QdpCmd {
             search_options.offset = opts.offset;
         }
 
-        # Resolve output provider
-        AbstractDataProvider output_provider;
+        # Resolve the output provider for the pre-flight checks; the pipeline writes with a provider of its own,
+        # created in the pipeline's thread (see DataProviderOutputProcessor)
+        *AbstractDataProvider output_provider;
         try {
             output_provider = resolveProvider(output_spec);
         } catch (hash<ExceptionInfo> ex) {
@@ -1435,10 +1436,16 @@ class QdpCmd {
             return;
         }
 
+        # the pre-flight provider is released before the pipeline writes: a writer that writes its output when it is
+        # destroyed (such as a spreadsheet writer, which writes an empty workbook) would otherwise overwrite the
+        # output of the pipeline's provider when it is released after it (qore#9611)
+        string output_name = output_provider.getName();
+        delete output_provider;
+
         # Build pipeline with logging + metrics
         Logger plogger = getStaticLogger("pipeline");
         hash<PipelineOptionInfo> pl_opts = <PipelineOptionInfo>{
-            "name": sprintf("%s -> %s", provider.getName(), output_provider.getName()),
+            "name": sprintf("%s -> %s", provider.getName(), output_name),
             "info_log": sub (string fmt) { plogger.info(vsprintf(fmt, argv)); },
             "error_log": sub (string fmt) { plogger.error(vsprintf(fmt, argv)); },
             "debug_log": sub (string fmt) { plogger.debug(vsprintf(fmt, argv)); },
@@ -1657,6 +1664,9 @@ class QdpCmd {
         }
 
         *hash<auto> rv = provider.createRecordsBulk(rec);
+        # a writer that buffers its output (such as a spreadsheet writer) writes it when it is finished; an error in
+        # it is reported here, not lost when the provider is released (qore#9611)
+        provider.finishCreate();
         if (opts.verbose) {
             printf("new record(s): ");
             output((map $1, rv.contextIterator()));
@@ -1680,6 +1690,8 @@ class QdpCmd {
         }
 
         *list<string> result = provider.upsertRecordsBulk(rec, upsert_options);
+        # see create()
+        provider.finishCreate();
         printf("%s upsert result: ", color.success("SUCCESS:"));
         output(result);
     }
@@ -3087,6 +3099,11 @@ class DataProviderOutputProcessor inherits DataProvider::AbstractDataProcessor {
         bool supports_bulk;
     }
 
+    #! Creates the output processor
+    /** @param output_spec the output provider's spec, resolved in the pipeline's thread on the first submit
+        @param supports_bulk whether the output provider supports bulk create
+    */
+
     constructor(string output_spec, bool supports_bulk) {
         self.output_spec = output_spec;
         self.supports_bulk = supports_bulk;
@@ -3105,6 +3122,18 @@ class DataProviderOutputProcessor inherits DataProvider::AbstractDataProcessor {
             }
         }
         enqueue(_data);
+    }
+
+    #! Finishes the output provider at the end of the pipeline's input, in the pipeline's thread
+    /** A writer that buffers its output (such as a spreadsheet writer) writes it only when it is finished; an error
+        in it fails the pipeline.  When no record was submitted, the provider is created here, so that the output is
+        written as for any other number of records (qore#9611)
+    */
+    private flushImpl(code enqueue) {
+        if (!output_provider) {
+            output_provider = QdpCmd::resolveProvider(output_spec);
+        }
+        output_provider.finishCreate();
     }
 
     private bool supportsBulkApiImpl() {

@@ -39,8 +39,71 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreThreadList.h"
+#include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <cstdio>
+
+constinit thread_local SqlMutationDeclarationTicket* sql_mutation_declaration_ticket = nullptr;
+
+SqlMutationDeclarationScope::SqlMutationDeclarationScope(const QoreObject& obj) : receiver(&obj) {
+    if (qore_caller_owns_object(obj)) {
+        return;
+    }
+    // the sandbox of the calling code, as an object that it created now would record it, without the provenance of
+    // the object, which names the code that created it, not the code that calls it: a declaration that other code
+    // pushes on an object of a tenant would otherwise describe the operations of that tenant's code; a context
+    // without a sandbox, which describes the operations of no sandboxed code, if the frames cannot be told apart:
+    // fails closed (qore#9040)
+    sandbox = qore_capture_receiver_caller_sandbox(obj);
+}
+
+SqlMutationDeclarationScope::~SqlMutationDeclarationScope() {
+    if (sandbox) {
+        sandbox->deref();
+    }
+}
+
+QoreSandboxContext* SqlMutationDeclarationScope::refSandbox() const {
+    if (sandbox) {
+        sandbox->ref();
+    }
+    return sandbox;
+}
+
+bool SqlMutationContext::visibleToCaller(const DeclEntry& e) {
+    // a declaration of the owner describes the operations of every code on the thread; one of other code only those
+    // of the code of its sandbox, compared without the provenance of the datasource or pool whose builtin method
+    // runs, which names the code that created it (qore#9040)
+    return !e.sandbox || qore_receiver_caller_created(e.sandbox, nullptr);
+}
+
+void SqlMutationContext::releaseEntries(std::vector<DeclEntry>& v, ExceptionSink* xsink) {
+    for (DeclEntry& e : v) {
+        e.decl->deref(xsink);
+        if (e.sandbox) {
+            e.sandbox->deref();
+        }
+    }
+    v.clear();
+}
+
+QoreHashNode* SqlMutationContext::selectVisible(std::vector<DeclEntry>& v) {
+    QoreHashNode* rv = nullptr;
+    for (std::vector<DeclEntry>::reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (visibleToCaller(*i)) {
+            rv = i->decl->hashRefSelf();
+            break;
+        }
+    }
+    ExceptionSink xsink;
+    releaseEntries(v, &xsink);
+    // hashes of declarations hold no objects
+    assert(!xsink);
+    return rv;
+}
 
 int64 SqlMutationEvent::getMaskBit() const {
     switch (event) {
@@ -76,22 +139,24 @@ SqlMutationContext::~SqlMutationContext() {
 }
 
 void SqlMutationContext::deref(ExceptionSink* xsink) {
-    if (refs.ROdereference()) {
+    // the contexts that this one inherits from are released in a loop, not recursively: a chain of inherited contexts
+    // can be as long as the code that makes new objects from new objects wants (qore#9040)
+    SqlMutationContext* ctx = this;
+    while (ctx && ctx->refs.ROdereference()) {
         // clear any observer and any remaining declarations before deleting
-        clearObserver(xsink);
+        ctx->clearObserver(xsink);
         {
-            AutoLocker al(m);
-            for (auto& i : tmap) {
-                for (auto& d : i.second.decls) {
-                    d->deref(xsink);
-                }
-                i.second.decls.clear();
+            AutoLocker al(ctx->m);
+            for (auto& i : ctx->tmap) {
+                releaseEntries(i.second.decls, xsink);
                 i.second.depth = 0;
             }
-            tmap.clear();
-            decl_active.store(false, std::memory_order_relaxed);
+            ctx->tmap.clear();
+            ctx->decl_active.store(false, std::memory_order_relaxed);
         }
-        delete this;
+        SqlMutationContext* next = ctx->inherited;
+        delete ctx;
+        ctx = next;
     }
 }
 
@@ -100,12 +165,27 @@ void SqlMutationContext::setObserver(ResolvedCallReferenceNode* cb, int64 mask, 
     assert(cb);
     ReferenceHolder<ResolvedCallReferenceNode> old_cb(xsink);
     ValueHolder old_arg(xsink);
+    // the view of the code that registers the observer, which receives the driver exceptions (qore#9255)
+    std::shared_ptr<const QoreReceiverLocationView> view;
+    try {
+        auto v = std::make_shared<QoreReceiverLocationView>();
+        v->capture();
+        view = std::move(v);
+    } catch (const std::bad_alloc&) {
+        // the callback and the argument were handed over: they are released
+        old_cb = cb;
+        old_arg = arg;
+        qore_raise_allocation_failure(xsink, "Datasource::setMutationObserver()");
+        return;
+    }
     {
         AutoLocker al(m);
         old_cb = observer;
         old_arg = observer_arg;
         observer = cb;
         observer_arg = arg;
+        // the view that it replaces is released after the lock
+        observer_view.swap(view);
         event_mask.store(mask, std::memory_order_relaxed);
         observer_active.store(true, std::memory_order_relaxed);
     }
@@ -123,6 +203,7 @@ void SqlMutationContext::clearObserver(ExceptionSink* xsink) {
         old_arg = observer_arg;
         observer = nullptr;
         observer_arg = QoreValue();
+        observer_view.reset();
         event_mask.store(0, std::memory_order_relaxed);
         observer_active.store(false, std::memory_order_relaxed);
     }
@@ -205,7 +286,8 @@ int SqlMutationContext::checkDeclaration(const QoreHashNode* info, ExceptionSink
     return 0;
 }
 
-int SqlMutationContext::pushDeclaration(const QoreHashNode* info, ExceptionSink* xsink) {
+int SqlMutationContext::pushDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+        SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink) {
     assert(info);
     assert(xsink);
 
@@ -226,30 +308,147 @@ int SqlMutationContext::pushDeclaration(const QoreHashNode* info, ExceptionSink*
     }
 
     int tid = q_gettid();
-    AutoLocker al(m);
-    tmap[tid].decls.push_back(decl.release());
-    decl_active.store(true, std::memory_order_relaxed);
+    ThreadState* ts;
+    {
+        AutoLocker al(m);
+        ts = &tmap[tid];
+        // room is made before the sandbox reference is taken, so that the entry cannot leak it
+        if (ts->decls.size() == ts->decls.capacity()) {
+            ts->decls.reserve(ts->decls.empty() ? 4 : ts->decls.size() * 2);
+        }
+        int64 id = ++decl_counter;
+        ts->decls.push_back(DeclEntry{decl.release(), id, scope.refSandbox()});
+        decl_active.store(true, std::memory_order_relaxed);
+        if (ticket) {
+            ticket->id = id;
+            ticket->tid = tid;
+        }
+    }
     return 0;
 }
 
-int SqlMutationContext::popDeclaration(ExceptionSink* xsink) {
+int SqlMutationContext::popDeclaration(const SqlMutationDeclarationScope& scope, SqlMutationDeclarationTicket* ticket,
+        ExceptionSink* xsink) {
     assert(xsink);
 
-    QoreHashNode* decl = nullptr;
+    // the entries removed, released without the lock held: usually one, which needs no allocation
+    DeclEntry removed_one{nullptr, 0, nullptr};
+    std::vector<DeclEntry> removed;
+    bool sandbox_match = false;
+    // the innermost declaration of the sandbox of the calling code is looked for among copies of the entries, without
+    // the lock held, as the sandboxes are compared (qore#9040)
+    int64 id = 0;
+    int tid = q_gettid();
+    // the thread whose declaration stack the entry is on, if the object that pushed it is destroyed in another thread
+    int foreign_tid = 0;
+    if (ticket) {
+        id = ticket->id;
+        // the entry is not pushed any more: removed with the declaration of the owner that it was left pushed in
+        if (!id) {
+            return 0;
+        }
+        // the entry is on the stack of the thread that pushed it, which it is removed from, also if the object that
+        // pushed it is destroyed in another thread, which is an error (qore#9040)
+        if (ticket->tid != tid) {
+            foreign_tid = ticket->tid;
+            tid = foreign_tid;
+        }
+    } else if (!scope.isOwner()) {
+        std::vector<DeclEntry> copies;
+        {
+            AutoLocker al(m);
+            tmap_t::iterator i = tmap.find(tid);
+            if (i != tmap.end()) {
+                copies.reserve(i->second.decls.size());
+                for (DeclEntry& e : i->second.decls) {
+                    if (e.sandbox) {
+                        e.decl->ref();
+                        e.sandbox->ref();
+                        copies.push_back(e);
+                    }
+                }
+            }
+        }
+        for (std::vector<DeclEntry>::reverse_iterator i = copies.rbegin(), e = copies.rend(); i != e; ++i) {
+            // compared without the provenance of the object, as it was recorded (qore#9040)
+            if (qore_receiver_caller_created(i->sandbox, scope.getReceiver())) {
+                id = i->id;
+                break;
+            }
+        }
+        releaseEntries(copies, xsink);
+        sandbox_match = true;
+    }
+
     {
-        int tid = q_gettid();
         AutoLocker al(m);
         tmap_t::iterator i = tmap.find(tid);
-        if (i == tmap.end() || i->second.decls.empty()) {
-            xsink->raiseException(SQL_MUTATION_DECLARATION_ERR, "there is no active mutation declaration in this "
-                "thread to remove");
-            return -1;
+        if (i != tmap.end()) {
+            ThreadState::decl_stack_t& decls = i->second.decls;
+            ThreadState::decl_stack_t::iterator pos = decls.end();
+            if (id) {
+                for (ThreadState::decl_stack_t::iterator di = decls.begin(), de = decls.end(); di != de; ++di) {
+                    if (di->id == id) {
+                        pos = di;
+                        break;
+                    }
+                }
+            } else if (!sandbox_match) {
+                // the owner removes its innermost declaration
+                for (ThreadState::decl_stack_t::reverse_iterator di = decls.rbegin(), de = decls.rend(); di != de;
+                        ++di) {
+                    if (!di->sandbox) {
+                        pos = (di + 1).base();
+                        break;
+                    }
+                }
+            }
+            if (pos != decls.end()) {
+                // the declarations of other code that were left pushed after a declaration of the owner end with it:
+                // they were pushed in its scope (qore#9040)
+                ThreadState::decl_stack_t::iterator end = pos + 1;
+                if (!pos->sandbox) {
+                    while (end != decls.end() && end->sandbox) {
+                        ++end;
+                    }
+                }
+                if (end - pos == 1) {
+                    removed_one = *pos;
+                } else {
+                    removed.assign(pos, end);
+                }
+                decls.erase(pos, end);
+                pruneThreadIntern(i);
+            }
         }
-        decl = i->second.decls.back();
-        i->second.decls.pop_back();
-        pruneThreadIntern(i);
     }
-    decl->deref(xsink);
+    if (ticket) {
+        ticket->id = 0;
+        // a declaration left pushed by other code and removed with the declaration of the owner
+        if (!removed_one.decl && removed.empty()) {
+            return 0;
+        }
+        // the declaration was removed from the stack of the thread that pushed it, so that it does not describe the
+        // later operations of that thread; the object that pushed it was destroyed in another thread (qore#9040)
+        if (foreign_tid) {
+            xsink->raiseException(SQL_MUTATION_DECLARATION_ERR, "the SqlMutationDeclaration object that pushed the "
+                "mutation declaration in thread %d was destroyed in thread %d; a declaration is removed in the thread "
+                "that pushed it: the declaration was removed from the declarations of thread %d", foreign_tid,
+                q_gettid(), foreign_tid);
+        }
+    }
+    if (!removed_one.decl && removed.empty()) {
+        xsink->raiseException(SQL_MUTATION_DECLARATION_ERR, "there is no active mutation declaration in this "
+            "thread to remove");
+        return -1;
+    }
+    if (removed_one.decl) {
+        removed_one.decl->deref(xsink);
+        if (removed_one.sandbox) {
+            removed_one.sandbox->deref();
+        }
+    }
+    releaseEntries(removed, xsink);
     return 0;
 }
 
@@ -258,12 +457,29 @@ QoreHashNode* SqlMutationContext::getDeclaration() const {
         return nullptr;
     }
     int tid = q_gettid();
-    AutoLocker al(m);
-    tmap_t::const_iterator i = tmap.find(tid);
-    if (i == tmap.end() || i->second.decls.empty()) {
-        return nullptr;
+    std::vector<DeclEntry> copies;
+    {
+        AutoLocker al(m);
+        tmap_t::const_iterator i = tmap.find(tid);
+        if (i == tmap.end() || i->second.decls.empty()) {
+            return nullptr;
+        }
+        const DeclEntry& top = i->second.decls.back();
+        if (!top.sandbox) {
+            return top.decl->hashRefSelf();
+        }
+        // the innermost declaration is one of code that does not own the object: the entries are copied, and the
+        // sandboxes compared without the lock held (qore#9040)
+        copies.reserve(i->second.decls.size());
+        for (const DeclEntry& e : i->second.decls) {
+            e.decl->ref();
+            if (e.sandbox) {
+                e.sandbox->ref();
+            }
+            copies.push_back(e);
+        }
     }
-    return i->second.decls.back()->hashRefSelf();
+    return selectVisible(copies);
 }
 
 //! process-wide counter used to give each context a stable, non-reused identity
@@ -339,12 +555,44 @@ bool SqlMutationContext::dbgTakeArmedFault(const char* op_id, int when) {
 #endif
 
 int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& ds, ExceptionSink* xsink) {
+    if (inherited) {
+        // the observers of the contexts that this one inherits from observe its operations first, the one of the
+        // object that the chain was made from first; an admission that one rejects is not offered to the next
+        // (qore#9040).  The chain is walked in a loop, not recursively, as it can be of any length; the contexts are
+        // kept alive by this one, which the caller holds
+        std::vector<SqlMutationContext*> chain;
+        try {
+            for (SqlMutationContext* c = inherited; c; c = c->inherited) {
+                // a context without an observer has nothing to deliver; one that is registered while the event is
+                // delivered observes the next one
+                if (c->observer_active.load(std::memory_order_relaxed)) {
+                    chain.push_back(c);
+                }
+            }
+        } catch (const std::bad_alloc&) {
+            // fails closed: the operation is not admitted
+            qore_raise_allocation_failure(xsink, "the inherited mutation observers of a datasource");
+            return -1;
+        }
+        for (auto i = chain.rbegin(), e = chain.rend(); i != e; ++i) {
+            if ((*i)->dispatchOwn(ev, ds, *this, xsink)) {
+                return -1;
+            }
+        }
+    }
+    return dispatchOwn(ev, ds, *this, xsink);
+}
+
+int SqlMutationContext::dispatchOwn(const SqlMutationEvent& ev, const Datasource& ds,
+        const SqlMutationContext& decls, ExceptionSink* xsink) {
     assert(xsink);
 
     ReferenceHolder<ResolvedCallReferenceNode> cb(xsink);
     ReferenceHolder<QoreHashNode> decl(xsink);
     ValueHolder arg(xsink);
     const int tid = q_gettid();
+    std::shared_ptr<const QoreReceiverLocationView> view;
+    bool select_decl = false;
 
     {
         AutoLocker al(m);
@@ -358,16 +606,34 @@ int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& d
             // cannot be pruned here: a non-zero depth is what keeps it alive.
             return 0;
         }
-        if (!ts.decls.empty()) {
-            decl = ts.decls.back()->hashRefSelf();
+        if (&decls != this) {
+            // the declarations of the object that inherits the observer of this context describe its operations:
+            // selected below, without the lock held, which is not held while the lock of another context is taken
+            // (qore#9040)
+            select_decl = true;
+        } else if (!ts.decls.empty()) {
+            if (!ts.decls.back().sandbox) {
+                decl = ts.decls.back().decl->hashRefSelf();
+            } else {
+                // the innermost declaration is one of code that does not own the object: selected below, without
+                // the lock held (qore#9040)
+                select_decl = true;
+            }
         }
         ++ts.depth;
         cb = observer->refRefSelf();
         arg = observer_arg.refSelf();
+        view = observer_view;
     }
+    // set with the observer, always
+    assert(view);
 
     // ensure the re-entrancy depth is always restored
     ON_BLOCK_EXIT_OBJ(*this, &SqlMutationContext::endDispatch, tid);
+
+    if (select_decl) {
+        decl = decls.getDeclaration();
+    }
 
     ExceptionSink cb_xsink;
 
@@ -414,7 +680,14 @@ int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& d
         // the exception is read without being consumed; the driver outcome is not affected
         QoreException* e = qore_exception_sink_ops(ev.driver_xsink).getException();
         if (e) {
-            ph->setKeyValueIntern("ex", e->makeExceptionObject());
+            // as the code that registered the observer sees it, not as the code that runs the SQL (qore#9255)
+            try {
+                ph->setKeyValueIntern("ex", e->makeExceptionObjectForReceiver(*view));
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(&cb_xsink, "SQL mutation observer event");
+                xsink->assimilate(cb_xsink);
+                return ev.isAdmission() ? -1 : 0;
+            }
         }
     }
     ph->setKeyValueIntern("arg", arg.release());

@@ -23,6 +23,8 @@ class SocketSyncReleaseTest inherits QUnit::Test {
         addTestCase("a waiting receive ended by the cancellation of its thread", \testCancelledWait());
         addTestCase("the references that the caller refused are released before a wait for them returns",
             \testWaitSyncReleases());
+        addTestCase("wait for sync releases raises on timeout when releases are held",
+            \testWaitSyncReleasesTimeoutAndHeldReleases());
         set_return_value(main());
     }
 
@@ -194,5 +196,34 @@ class SocketSyncReleaseTest inherits QUnit::Test {
         assertEq(1, end.refused - start.refused, "the caller refused the result Queue's object");
         assertEq(0, call_function("dbg_async_io_wait_sync_releases"), "no operation of the thread is pending after "
             "the wait");
+    }
+
+    #! dbg_async_io_wait_sync_releases() tracks releases held by dbg_async_io_hold_releases() and raises on deadline
+    #! instead of hanging forever (qore#9588)
+    testWaitSyncReleasesTimeoutAndHeldReleases() {
+        checkDebug();
+        list<Socket> pair = getPair();
+        Socket client = pair[0];
+        Socket server = pair[1];
+        on_exit {
+            client.close();
+            server.close();
+        }
+        client.getSocketInfo();
+        call_function("dbg_async_io_wait_sync_releases");
+        int hashes = call_function("dbg_live_hash_count");
+
+        call_function("dbg_async_io_hold_releases", True);
+        on_exit call_function("dbg_async_io_hold_releases", False);
+        client.getSocketInfo();
+        # the controller's deferred release is held, so dbg_sync_pending stays alive and the wait hits its deadline
+        assertThrows("ASYNC-IO-SYNC-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_sync_releases", 50ms),
+            "wait raises on timeout while releases are held");
+
+        # releasing the held references lets the wait finish and frees the call's hashes
+        call_function("dbg_async_io_hold_releases", False);
+        call_function("dbg_async_io_wait_sync_releases");
+        assertEq(hashes, call_function("dbg_live_hash_count"), "hashes are freed once held releases are dispatched");
+        assertEq(0, call_function("dbg_async_io_wait_sync_releases"), "no operation of the thread is pending");
     }
 }

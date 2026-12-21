@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) VoyageRestClient
 %requires RestClientIo
 %requires QoreRagTypes

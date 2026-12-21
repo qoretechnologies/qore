@@ -10,6 +10,7 @@
 
 %modern
 
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires json
 %requires DbDataProvider
@@ -317,7 +318,7 @@ sub redis_server(Socket server, Counter done) {
 #! a fake HTTP server for one request: it answers with a YAML body that has the fake credential
 sub http_server(Socket server, Counter done) {
     on_exit done.dec();
-    Socket s = server.accept(30s);
+    Socket s = TestConnectionCount::acceptOwn(server, 30s);
     hash<auto> hdr = s.readHTTPHeader(30s);
     if (int len = hdr."content-length".toInt()) {
         s.recv(len, 30s);

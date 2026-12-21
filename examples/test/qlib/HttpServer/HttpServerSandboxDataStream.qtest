@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A restricted Program that runs both an HTTP server with a DataStream handler and a DataStream client of it streams
+    its upload to its own server (qore#9584): the dispatch capability of the HTTP server is checked against the record
+    of the loaded HttpServer module in its system-policy call, which lends the external information that the code of a
+    caller restricted with PO_NO_EXTERNAL_INFO does not get (the path of the module), so the check passes on the
+    thread of the restricted Program's listener as on any other; the path of the module stays withheld from the
+    restricted code, and the capability keeps working for the other servers of the process.
+*/
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires RestHandler
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires Logger
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerSandboxDataStreamTest
+
+#! a listener for the direct calls of a handler
+class TestListener inherits HttpListenerInterface {
+    log(string fmt, ...) {
+    }
+
+    logError(string fmt, ...) {
+    }
+
+    addUserThreadContext(hash<auto> uctx) {
+    }
+
+    auto removeUserThreadContext(*string k) {
+    }
+}
+
+#! a stream request handler of trusted code that records whether its trusted code gets the raw request
+class ProbeStreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! what getRawRequest() gave in the last request: the request ID, or the error
+        auto raw;
+    }
+
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        try {
+            raw = getRawRequest().cx.id;
+        } catch (hash<ExceptionInfo> ex) {
+            raw = ex.err;
+        }
+        return new ProbeStreamRequest(listener, self, s, cx, hdr, body);
+    }
+}
+
+#! a stream request that answers 200
+class ProbeStreamRequest inherits AbstractStreamRequest {
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        return {"code": 200, "body": "ok"};
+    }
+}
+
+#! the code of a foreign restricted Program, which tries to make a request current itself
+const ForeignCode = "%requires HttpServer
+string sub attempt(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub forge(AbstractHttpRequestHandler h, HttpListenerInterface l) {
+    hash<auto> cx = {'id': 1, 'orig_path': '/stream', 'method': 'POST', 'user': 'admin',
+        'header-info': {'body_streaming': False}};
+    return {
+        'server': attempt(sub () { AbstractHttpRequestHandler::claimServerDispatch(); }),
+        'host': attempt(sub () { AbstractHttpRequestHandler::claimHostDispatch(); }),
+        'direct': attempt(sub () { h.handleRequest(l, new Socket(), cx, {'method': 'POST'}, NOTHING); }),
+    };
+}
+";
+
+class HttpServerSandboxDataStreamTest inherits QUnit::Test {
+    public {
+        #! the options of the restricted Program, as the playground of qore.org restricts its code
+        const RestrictedOptions = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS
+            | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO | PO_STRICT_ARGS;
+
+        #! the reply of the server to the upload of the default number of records (2000, in batches of 500): the
+        #! total is the sum of the amounts (each record's ID modulo 10)
+        const Reply = {"records": 2000, "batches": 4, "total": 9000};
+    }
+
+    private {
+        #! the source of the restricted Program
+        string program_src;
+        #! the path of the program's source
+        string program_path;
+    }
+
+    constructor() : QUnit::Test("HttpServerSandboxDataStream", "1.0") {
+        program_path = get_script_dir() + "/HttpServerSandboxDataStream/upload-program.qr";
+        program_src = ReadOnlyFile::readTextFile(program_path);
+        addTestCase("a restricted Program that loads the modules first", \testFirstLoad());
+        addTestCase("a restricted Program with the modules loaded by trusted code", \testPreloaded());
+        addTestCase("a restricted Program and a trusted one in the same process", \testInProcess());
+        addTestCase("a foreign restricted Program cannot make a request current", \testForeign());
+        addTestCase("a host Program lent to a restricted Program", \testLent());
+        set_return_value(main());
+    }
+
+    #! returns the result that run-restricted.qr prints for an upload of the restricted Program that succeeded
+    static string expectedOutput() {
+        return sprintf("status: 200\nbody: %y\nerror: null\nlogged: null\nmodule_path_visible: False", Reply);
+    }
+
+    #! runs the restricted Program in a process of its own; returns the lines of the result that it prints, without
+    #! their "result: " prefix (the other lines are the debugging output of the modules with --enable-debug)
+    string runChild(string mode) {
+        int rc;
+        string out = backquote(sprintf("%s %s %s/HttpServerSandboxDataStream/run-restricted.qr %s %s",
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)), get_script_dir(),
+            program_path, mode), \rc);
+        assertEq(0, rc, out);
+        return (map $1.substr(8), out.split("\n"), $1 =~ /^result: /).join("\n");
+    }
+
+    testFirstLoad() {
+        # the restricted Program loads the HttpServer module, so the module's initialization claims the capability
+        # under its sandbox; the check of the capability is made on the thread of its listener
+        assertEq(expectedOutput(), runChild("first-load"));
+    }
+
+    testPreloaded() {
+        assertEq(expectedOutput(), runChild("preload"));
+    }
+
+    testLent() {
+        # a host Program that is not restricted, lent to a restricted Program, streams its upload for it first: the
+        # host's code gets no path of a module for the borrower, and the server's capability passes its check
+        assertEq(sprintf("status: 200\nbody: %y\nerror: null\nlogged: []\nmodule_path_visible: False\n"
+            "status: 200\nbody: %y\nerror: null\nlogged: []\nmodule_path_visible: True", Reply, Reply),
+            runChild("lent"));
+    }
+
+    #! creates a restricted Program with the given code (the upload program by default), under a sandbox that
+    #! allows only the loopback network
+    Program restrictedProgram(*string src) {
+        SandboxManager sm();
+        sm.setWallTimeLimit(60000);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setRawDatasourcePolicy(True);
+        sm.setNetworkDefaultPolicy(False);
+        map sm.addNetworkAllowedIPRange($1), ("127.0.0.0/8", "::1/128");
+        sm.setNetworkBindDefaultPolicy(True);
+        Program pgm(RestrictedOptions, True);
+        pgm.setSandboxManager(sm);
+        pgm.parse(src ?? program_src, src ? "foreign" : "upload-program");
+        return pgm;
+    }
+
+    testInProcess() {
+        # the restricted Program first, so that the capability of the process's HttpServer module is checked first on
+        # the thread of its listener
+        Program restricted = restrictedProgram();
+        hash<auto> rv = restricted.callFunction("run");
+        assertEq(200, rv.status, rv.error);
+        assertEq(Reply, rv.body);
+        # the path of the module stays withheld from the restricted code
+        assertFalse(rv.module_path_visible);
+        # the check is made once: a second upload and an empty one are served as well
+        rv = restricted.callFunction("run", 1200);
+        assertEq(200, rv.status, rv.error);
+        assertEq({"records": 1200, "batches": 3, "total": 5400}, rv.body);
+        rv = restricted.callFunction("run", 0);
+        assertEq(200, rv.status, rv.error);
+        assertEq({"records": 0, "batches": 0, "total": 0}, rv.body);
+
+        # a Program that is not restricted, in the same process, after the restricted one: the capability works for
+        # its server too, and its code gets the path of the module
+        Program trusted(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        trusted.parse(program_src, "upload-program");
+        rv = trusted.callFunction("run", 2000, True);
+        assertEq(200, rv.status, rv.error);
+        assertEq(Reply, rv.body);
+        # the server logged no failed check of its capability
+        assertEq((), rv.logged);
+        assertTrue(rv.module_path_visible);
+    }
+
+    testForeign() {
+        # the capability of the server passes its check for a restricted Program's server first
+        Program restricted = restrictedProgram();
+        hash<auto> rv = restricted.callFunction("run", 500);
+        assertEq(200, rv.status, rv.error);
+        # another restricted Program, which has no server, cannot claim a capability, and a stream request that it
+        # dispatches itself to a handler, with a request that it forged, is refused: its trusted code gets no raw
+        # request
+        Program foreign = restrictedProgram(ForeignCode);
+        ProbeStreamHandler handler();
+        assertEq({"server": "HTTP-SERVER-ERROR", "host": "HTTP-SERVER-ERROR", "direct": "HTTP-SERVER-ERROR"},
+            foreign.callFunction("forge", handler, new TestListener()));
+        assertEq("REQUEST-ERROR", handler.raw);
+    }
+}

@@ -15,6 +15,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires HttpClientIo
@@ -258,7 +259,7 @@ class ServerAbortDuringStreamTest inherits QUnit::Test {
         Queue setup();
         background sub () {
             try {
-                Socket s = ls.accept(30s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 30s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(30s);
                 HttpServerAsyncIo::Http2PollOperation h2op(s);

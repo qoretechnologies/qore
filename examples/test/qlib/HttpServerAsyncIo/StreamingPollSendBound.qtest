@@ -12,6 +12,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires HttpClientIo
@@ -91,7 +92,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         Counter client_done(1);
         background sub () {
             try {
-                Socket s = ls.accept(30s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 30s);
                 on_exit s.close();
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(30s);
@@ -199,7 +200,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         Queue result();
         background sub () {
             try {
-                Socket s = ls.accept(30s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 30s);
                 on_exit s.close();
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(30s);
@@ -455,7 +456,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         Queue result();
         background sub () {
             try {
-                Socket s = ls.accept(30s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 30s);
                 on_exit s.close();
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(30s);

@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires HttpServer
 %requires ConnectionProvider
 %requires RestClient
@@ -25,6 +26,9 @@ class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         {
             AutoLock al(m);
             push requests, {

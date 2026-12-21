@@ -31,6 +31,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../.."
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Logger
@@ -133,7 +134,7 @@ class RawHttpPeer {
 
     private run() {
         on_exit running.dec();
-        *Socket conn = listener.accept(30s);
+        *Socket conn = TestConnectionCount::acceptOwn(listener, 30s);
         if (!conn) {
             return;
         }

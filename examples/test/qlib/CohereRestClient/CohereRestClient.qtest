@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -32,6 +33,9 @@ class FakeCohereChatHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         {
             m.lock();
             on_exit m.unlock();
@@ -76,6 +80,9 @@ class FakeCohereKeyHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(m);
         request = hdr;
         return makeResponse(status, response, {"Content-Type": MimeTypeJson});

@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpServer
 %requires RestClient
@@ -44,6 +45,9 @@ class CapturePathHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         {
             AutoLock al(m);
             push paths, hdr.path;

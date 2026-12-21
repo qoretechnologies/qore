@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) GoogleDataProvider
 %requires(reexport) GoogleRestClient
 

@@ -31,8 +31,8 @@
 # enable all warnings
 
 %requires Util >= 3.1
-%requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider
+%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) DataProvider >= 3.3
 %requires mongodb
 %requires QoreRagTypes
 

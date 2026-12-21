@@ -2261,10 +2261,13 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         const QoreHashNode* user_headers, const void* body, size_t body_len,
         bool streaming, AbstractAsyncAction* action, int max_streams,
         ExceptionSink* xsink) {
+    // the action is this operation's: it is released on every way out, also when memory cannot be allocated
+    // (std::bad_alloc, qore#9588), and after stream_lock and submission_lock
+    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
+
     // State check
     H2State cur_state = h2_state.load(std::memory_order_acquire);
     if (cur_state != H2State::READING && cur_state != H2State::WAIT_READ) {
-        action->deref(xsink);
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot submit request in state: %s", getStateImpl());
         return -1;
@@ -2334,7 +2337,6 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
 
     // Check for errors from header construction before acquiring lock
     if (*xsink) {
-        action->deref(xsink);
         return -1;
     }
 
@@ -2393,16 +2395,24 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     } refused(xsink);
     AutoLocker submission_al(submission_lock);
 
-    bool reserved_stream_slot = false;
-    auto release_reserved_stream_slot = [&]() {
-        if (reserved_stream_slot) {
-            AutoLocker al(stream_lock);
-            if (active_stream_count > 0) {
-                --active_stream_count;
-            }
-            reserved_stream_slot = false;
+    struct ReservedStreamSlotGuard {
+        Http2ClientPollOperationPriv* priv;
+        bool active = false;
+
+        ~ReservedStreamSlotGuard() {
+            release();
         }
-    };
+
+        void release() {
+            if (active) {
+                AutoLocker al(priv->stream_lock);
+                if (priv->active_stream_count > 0) {
+                    --priv->active_stream_count;
+                }
+                active = false;
+            }
+        }
+    } reserved_stream_slot{this};
 
     {
         AutoLocker al(stream_lock);
@@ -2430,14 +2440,14 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
                     desc_str = dv_str->c_str();
                 }
             }
-            refused.action = action;
+            refused.action = action_holder.release();
             xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
             return -1;
         }
 
         // Capacity check
         if (max_streams && active_stream_count >= max_streams) {
-            refused.action = action;
+            refused.action = action_holder.release();
             xsink->raiseException("HTTP2-CAPACITY-ERROR",
                 "connection at capacity: %d/%d streams",
                 active_stream_count, max_streams);
@@ -2445,7 +2455,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
 
         ++active_stream_count;
-        reserved_stream_slot = true;
+        reserved_stream_slot.active = true;
     }
 
     // a request that reports events needs the response header of its stream recorded when it arrives,
@@ -2469,8 +2479,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
             int64_t sdt = (now_us > submit_start_us) ? (now_us - submit_start_us) : 0;
             sink->recordTransfer(true, 0, sdt, qore_async_action_send_warning_flag(action));
         }
-        release_reserved_stream_slot();
-        action->deref(xsink);
+        reserved_stream_slot.release();
         return -1;
     }
     int64_t submit_done_us = q_get_monotonic_us();
@@ -2498,7 +2507,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     {
         AutoLocker al(stream_lock);
         if (h2_state.load(std::memory_order_acquire) == H2State::CLOSED) {
-            reserved_stream_slot = false;
+            reserved_stream_slot.active = false;
             if (active_stream_count > 0) {
                 --active_stream_count;
             }
@@ -2516,13 +2525,12 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
                     desc_str = dv_str->c_str();
                 }
             }
-            refused.action = action;
+            refused.action = action_holder.release();
             refused.err = err_str;
             refused.desc = desc_str;
             xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
             return -1;
         }
-        stream_actions[sid] = action;
         StreamTiming st;
         st.send_start_us = submit_start_us;
         st.send_done_us = 0;
@@ -2533,8 +2541,15 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         st.is_connect = is_connect;
         st.recv_start_us = submit_done_us;
         st.recv_last_us = submit_done_us;
-        stream_timings[sid] = st;
-        reserved_stream_slot = false;
+        auto timing_it = stream_timings.emplace(sid, st).first;
+        try {
+            stream_actions[sid] = action;
+        } catch (...) {
+            stream_timings.erase(timing_it);
+            throw;
+        }
+        action_holder.release();
+        reserved_stream_slot.active = false;
     }
 
     // a read pass that this wake starts while the lock is still held is skipped and run again by the wake when the

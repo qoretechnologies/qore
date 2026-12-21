@@ -4,6 +4,7 @@
 
 %modern
 
+%requires ../../../TestConnectionCount.qm
 %include ../FtpServer.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"

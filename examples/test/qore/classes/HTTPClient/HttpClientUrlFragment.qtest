@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP client ownership and raw HTTP request capture
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -10,6 +11,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestForeignHttp.qm
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientUrlFragmentTest
@@ -40,15 +43,15 @@ class LineServer {
 
     #! stops the server: a connection that sends "STOP" ends its thread
     stop() {
+        Socket c();
         try {
-            Socket c();
             c.connect(sprintf("127.0.0.1:%d", port), Timeout);
             c.send("STOP\r\n\r\n");
-            c.close();
         } catch (hash<ExceptionInfo> ex) {
             # the server thread has already ended
         }
         running.waitForZero();
+        c.close();
         s.close();
     }
 
@@ -61,6 +64,9 @@ class LineServer {
         on_exit running.dec();
         while (True) {
             Socket c = s.accept();
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
+            }
             on_exit c.close();
             string head;
             while (head !~ /\r\n\r\n/) {
@@ -84,6 +90,7 @@ class HttpClientUrlFragmentTest inherits QUnit::Test {
     fragmentTest() {
         LineServer server();
         on_exit server.stop();
+        assertEq(0, TestForeignHttp::request(server.port), "foreign client connected");
 
         # a fragment with an "@" that release 2.2.1 read as the end of the user information, which made another host,
         # is refused, and the URL that was set is kept

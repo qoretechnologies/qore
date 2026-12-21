@@ -1440,13 +1440,15 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         const QoreHashNode* headers, const void* body, size_t body_len,
         bool streaming, AbstractAsyncAction* action, int max_streams,
         ExceptionSink* xsink) {
+    // the action is this operation's: it is released on every way out, also when memory cannot be allocated
+    // (std::bad_alloc, qore#9588)
+    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
+
     if (!inner_op || isClosed()) {
-        action->deref(xsink);
         xsink->raiseException("HTTP3-STATE-ERROR", "cannot submit request: connection is closed");
         return -1;
     }
     if (!isReady()) {
-        action->deref(xsink);
         xsink->raiseException("HTTP3-STATE-ERROR", "cannot submit request: connection is not ready");
         return -1;
     }
@@ -1456,7 +1458,6 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         // the value can be an inline short string, which has no node (issue #7038)
         if (!QoreStringDataHelper(headers->getKeyValue(":protocol")).empty()
                 && waitForExtendedConnectSettings(xsink)) {
-            action->deref(xsink);
             return -1;
         }
     }
@@ -1464,7 +1465,6 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     // Phase 1: capacity check
     checkCapacity(max_streams, xsink);
     if (*xsink) {
-        action->deref(xsink);
         return -1;
     }
 
@@ -1475,8 +1475,18 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         qore_socket_object_private(sock_obj).setQuicTrackClientSendProgress(true);
     }
 
-    // Phase 2: begin submit
+    // Phase 2: begin submit (guard ensures endSubmitFail() runs if a C++ exception leaves before endSubmitOk())
     beginSubmit();
+    struct SubmitGuard {
+        Http3ClientPollOperationPriv* priv;
+        bool active = true;
+
+        ~SubmitGuard() {
+            if (active) {
+                priv->endSubmitFail();
+            }
+        }
+    } submit_guard{this};
 
     // Submit to the QUIC layer through the socket object's controller-backed
     // path.  This keeps ngtcp2/nghttp3 session mutation on the async I/O thread.
@@ -1497,6 +1507,7 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
             int64_t sdt = (now_us > submit_start_us) ? (now_us - submit_start_us) : 0;
             sink->recordTransfer(true, 0, sdt, qore_async_action_send_warning_flag(action));
         }
+        submit_guard.active = false;
         endSubmitFail();
         // a request refused because the QUIC connection is closed (by its idle timer, for lack of a response from
         // the peer, locally, by the peer or with a stateless reset) was not sent: the connection is closed now, so
@@ -1510,7 +1521,6 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
                 setSubmitError(err.c_str(), desc ? desc.c_str() : "");
             }
         }
-        action->deref(xsink);
         return -1;
     }
 
@@ -1535,17 +1545,26 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         stream_timings[sid] = st;
     }
 
+    struct StreamTimingGuard {
+        Http3ClientPollOperationPriv* priv;
+        const std::string& sid;
+        bool active = true;
+
+        ~StreamTimingGuard() {
+            if (active) {
+                AutoLocker al(priv->stream_lock);
+                priv->stream_timings.erase(sid);
+            }
+        }
+    } timing_guard{this, sid};
+
+    submit_guard.active = false;
     endSubmitOk(stream_id);
 
-    // Phase 3: register stream with action (guard action ref across registerStream so std::bad_alloc leaks nothing)
-    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
+    // Phase 3: register stream with action (action_holder already guards action from entry)
     bool need_cancel = false;
     AbstractAsyncAction* dispatch_action = registerStream(stream_id, action, need_cancel, xsink);
     if (need_cancel || *xsink) {
-        {
-            AutoLocker al(stream_lock);
-            stream_timings.erase(sid);
-        }
         if (dispatch_action) {
             ExceptionSink clean_xsink;
             dispatch_action->deref(&clean_xsink);
@@ -1575,6 +1594,7 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
         return -1;
     }
+    timing_guard.active = false;
     action_holder.release();  // ownership transferred to stream_actions
 
     // Dispatch any buffered responses (race: response arrived before register);
@@ -2976,6 +2996,8 @@ int Http3ClientPollOperationPriv::waitForMigration(int64_t id, int64_t timeout_m
     int rv = 0;
     if (!req.err.empty()) {
         xsink->raiseExceptionArg(req.err.c_str(), req.arg.refSelf(), "%s", req.desc.c_str());
+        // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+        qore_set_last_exception_host_origin(*xsink, req.host_origin);
         rv = -1;
     }
     migration_requests.erase(i);
@@ -2984,7 +3006,9 @@ int Http3ClientPollOperationPriv::waitForMigration(int64_t id, int64_t timeout_m
 
 void Http3ClientPollOperationPriv::MigrationRequest::takeError(ExceptionSink& xs) {
     ExceptionSink dxsink;
-    ReferenceHolder<QoreHashNode> ex(xs.getExceptionInfo(), &dxsink);
+    // the text is kept as it was raised and scrubbed for the requester that gets it (qore#9181)
+    host_origin = qore_exception_host_origin(xs);
+    ReferenceHolder<QoreHashNode> ex(qore_exception_take_raw_info(xs), &dxsink);
     xs.clear();
     if (!ex) {
         return;

@@ -30,6 +30,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -847,7 +848,7 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
 
         # the background race fails: its server goes away; the HTTP/2 candidate's connection, which is in the
         # listener's backlog, is accepted and closed, so that its TLS handshake fails at once
-        *Socket h2_leg = tcp_hold.accept(30s);
+        *Socket h2_leg = TestConnectionCount::acceptOwn(tcp_hold, 30s);
         assertTrue(exists h2_leg, "the HTTP/2 candidate's connection is accepted");
         if (h2_leg) {
             h2_leg.close();

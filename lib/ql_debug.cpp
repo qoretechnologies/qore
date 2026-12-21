@@ -8038,6 +8038,41 @@ static void ut_uncontrolled_api_relief_uses_decided_code(UnitTestCounters& c) {
     }
 }
 
+// a capability's relief is the declared classes without those that its creating Program is restricted from when the
+// call is made, not when the capability was created: the options of a Program can be restricted after its commit
+// (QoreProgram::setParseOptions()), which C++ code can do for a module's Program (qore#8624)
+static void ut_capability_relief_reads_creator_options_at_call(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    {
+        ProgramThreadCountContextHelper tch(&xsink, pgm, true);
+        const bool entered = !xsink;
+        UT_ASSERT(c, entered, "capability relief: the creating Program is entered");
+        xsink.clear();
+        if (entered) {
+            const int64 declared = QDOM_UNCONTROLLED_API | QDOM_FILESYSTEM;
+            QoreCapabilityReliefHelper relief(pgm, declared, &xsink);
+            UT_ASSERT(c, !xsink, "capability relief: the frame is pushed");
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == declared, "capability relief: the declared classes are "
+                "relieved while the creating Program has no restriction from them");
+            // the creating Program restricts itself from one declared class after the capability was created
+            pgm->setParseOptions(QoreParseOptions(PO_NO_FILESYSTEM), &xsink);
+            UT_ASSERT(c, !xsink, "capability relief: the creating Program is restricted");
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == QDOM_UNCONTROLLED_API, "capability relief: a class that the "
+                "creating Program is restricted from later is not relieved");
+            pgm->setParseOptions(QoreParseOptions(PO_NO_UNCONTROLLED_APIS), &xsink);
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == 0, "capability relief: no declared class is relieved once "
+                "the creating Program is restricted from all of them");
+        }
+    }
+    pgm->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "capability relief: the Program's teardown raises no exception");
+    xsink.clear();
+}
+
 //! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
 static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
 //! the Program whose decisions the hook of ut_module_trust_relief_uses_decided_domains() counts
@@ -35571,7 +35606,8 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
 */
 static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    return qore_dbg_wait_sync_releases();
+    int64 timeout_ms = params && params->size() ? get_param_value(params, 0).getAsBigInt() : 30000;
+    return qore_dbg_wait_sync_releases(timeout_ms, xsink);
 }
 
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
@@ -47248,6 +47284,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_module_trust_relieves_own_code_only(c);
     ut_module_trust_fixed_call_entered_uses_decided_code(c);
     ut_uncontrolled_api_relief_uses_decided_code(c);
+    ut_capability_relief_reads_creator_options_at_call(c);
     ut_module_trust_relief_uses_decided_domains(c);
     ut_builtin_call_ref_relief_uses_creator_decision(c);
     ut_call_ref_fast_path_requires_creator_decision(c);
@@ -59945,6 +59982,11 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_rt_helper_creation(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -10 makes the push of a lent-state method frame fail instead (qore#8774)
+    if (min_size == -10) {
+        qore_dbg_fail_lent_state_frame(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
@@ -60605,6 +60647,16 @@ static QoreValue f_dbg_fail_next_call_site_records(const QoreListNode* params, R
 static QoreValue f_dbg_fail_next_elided_receiver_records(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_elided_receiver_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Makes the next count records of the provenance frames that method calls apply for their receivers fail as if no
+//! memory could be allocated
+/** Tests that the owner checks count every frame and that a capture of the calling code records no manager while such
+    a call runs (qore#9040)
+*/
+static QoreValue f_dbg_fail_next_receiver_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_receiver_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
 //! Makes the next count owner contexts of objects that trusted class code creates in a method of an object that a
@@ -62708,6 +62760,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_next_elided_receiver_records", f_dbg_fail_next_elided_receiver_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_receiver_records", f_dbg_fail_next_receiver_records,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,
@@ -62965,6 +63020,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

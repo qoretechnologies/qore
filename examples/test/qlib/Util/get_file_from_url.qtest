@@ -19,6 +19,7 @@
 %requires json
 %requires ../../RefusedQuicPort.qm
 
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/FtpServer.qc
 
 %modern

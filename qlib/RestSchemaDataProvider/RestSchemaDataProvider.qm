@@ -32,11 +32,11 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) RestSchemaValidator
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.5
 %requires(reexport) Swagger
-%requires(reexport) OpenApi3
+%requires(reexport) OpenApi3 >= 1.4
 
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

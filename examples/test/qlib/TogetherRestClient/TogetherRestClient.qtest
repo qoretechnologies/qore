@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -26,6 +27,9 @@ class TogetherPingHandler inherits AbstractHttpRequestHandler {
         hash<auto> request;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lock);
         request = hdr;
         return makeResponse(hdr.authorization == "Bearer test-key" ? 200 : 401,

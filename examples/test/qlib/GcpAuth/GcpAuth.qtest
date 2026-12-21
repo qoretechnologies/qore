@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires FsUtil
@@ -42,6 +43,9 @@ class FakeGcpTokenHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ++call_count;
         # parse form-encoded body
         string body_str = body ? body.toString("UTF-8") : "";
@@ -75,6 +79,9 @@ class FakeGcpMetadataHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ++call_count;
         last_header_metadata_flavor = hdr."metadata-flavor" ?? "";
         return makeResponse({"Content-Type": MimeTypeJson}, 200,

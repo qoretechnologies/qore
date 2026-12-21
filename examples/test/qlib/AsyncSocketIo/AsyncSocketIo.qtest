@@ -7,6 +7,7 @@
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires Logger
@@ -1182,7 +1183,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
 
     private closeOnAccept(Socket server) {
         on_exit server.close();
-        *Socket client = server.accept(60s);
+        *Socket client = TestConnectionCount::acceptOwn(server, 60s);
         if (client) {
             try {
                 client.readHTTPHeader(60s);

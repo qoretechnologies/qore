@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.0
 
 module GeneratorDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

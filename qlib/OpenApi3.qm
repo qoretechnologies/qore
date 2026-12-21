@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,16 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_4 OpenApi3 v1.4
+    - the media types of the responses of an operation are those of the content of its responses
+      (@ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()"), which the
+      requests of the OpenAPI 3 data providers and the example requests send in their \c Accept header; before, only a
+      Swagger 2 style \c produces field gave them, which OpenAPI 3 does not have; they are ordered by preference:
+      the types of the successful responses first, each group with JSON first, then the other JSON types
+      (<a href="https://github.com/qoretechnologies/qore/issues/9587">issue 9587</a>)
+    - @ref OpenApi3::OpenApi3Schema::addFieldsFromParameters() "OpenApi3Schema::addFieldsFromParameters()" can add
+      path parameters to a request type (<a href="https://github.com/qoretechnologies/qore/issues/9587">issue 9587</a>)
 
     @section openapi3_1_3 OpenApi3 v1.3
     - the type caches of a schema are keyed by the engine's identity of a schema object or type
@@ -2493,9 +2503,21 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     #! Adds field definitions to a hash type from OpenAPI 3.0 parameters
+    /** Query and header parameters are added in the \c query and \c header fields, and the path parameters named in
+        \a path_params in the \c path field; body parameters are not handled here
+
+        @param rv the type to add the fields to
+        @param parameters the parameters
+        @param required set to @ref True if a field added makes the request required
+        @param path_params the names of the path parameters whose values a request can give (in its \c path field),
+        as its URI path leaves them open; other path parameters are not added.  The \c path field is not required, as
+        the values can be given in another way, but each parameter in it is
+
+        @since OpenApi3 1.4 \a path_params
+    */
     addFieldsFromParameters(HashDataType rv, hash<string, ParameterBase> parameters,
-            reference<bool> required) {
-        addFieldsFromParametersIntern(rv, parameters, \required);
+            reference<bool> required, *hash<string, bool> path_params) {
+        addFieldsFromParametersIntern(rv, parameters, \required, path_params);
     }
 
     #! Returns a field of header fields
@@ -2507,7 +2529,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
     #! Adds field definitions from OpenAPI 3.0 parameters
     private addFieldsFromParametersIntern(HashDataType rv, hash<string, ParameterBase> parameters,
-            reference<bool> required) {
+            reference<bool> required, *hash<string, bool> path_params) {
         # temporary hash for fields: loc -> name -> field
         hash<string, hash<string, AbstractDataField>> params;
         # required flag map for type: loc -> bool
@@ -2536,6 +2558,17 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                         if (!required) {
                             required = True;
                         }
+                    }
+                    break;
+                }
+
+                # only the path parameters that the request can give are added; a path parameter is required, but
+                # the field itself is not, as a caller can also give the value in another way (for example the
+                # "path_vars" option of a data provider request)
+                case "path": {
+                    if (path_params{i.value.name}) {
+                        params{i.value.inLoc}{i.value.name} =
+                            i.value.schema.getField(i.value.name, i.value.desc, True);
                     }
                     break;
                 }
@@ -2592,9 +2625,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             "uri_path": h.method,
         ));
 
-        if (op.produces) {
-            rv.response_content = keys op.produces;
-        }
+        # the types of the operation's responses: OpenAPI 3 declares them in the content of each response
+        rv.response_content = op.getResponseContentTypes();
 
         # add the basePath to the request
         if (exists basePath) {
@@ -4325,6 +4357,76 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         # set default parameter values
         doDefaultParams(\h, \headers, \body, parameters);
         doDefaultParams(\h, \headers, \body, pio.parameters, parameters);
+    }
+
+    #! Returns the media types of the responses of the operation, in order of preference
+    /** These are the types that a client can accept in a response to the operation, for example in its \c Accept
+        header: the operation's \c produces types if it has any (a Swagger 2 style document), otherwise the media types
+        of the \c content of all of its responses, including the default response (OpenAPI 3).
+
+        The types are ordered by preference:
+        - the types of the successful responses (\c 2XX codes) come before the types that only other responses
+          (errors and the default response) declare, so that a JSON error response does not make JSON the preferred
+          type of an operation whose successful response is another type
+        - in each of these groups, \c "application/json" comes first, then the other JSON types
+          (\c "application/<i>xxx</i>+json", such as \c "application/problem+json"), then the other types, each in
+          the order of the document
+
+        All \c produces types are given, also when one of them is JSON: the response validation accepts each of them
+        (and the example requests of OpenApi3 1.3 already accepted all of them); a server that chooses the first
+        type of an \c Accept header that it can produce, as a @ref RestHandler::RestHandler "RestHandler" does,
+        answers in JSON when it can.
+
+        @return the media types of the responses of the operation, in order of preference; @ref nothing if no
+        response declares any content
+
+        @since OpenApi3 1.4
+    */
+    *list<string> getResponseContentTypes() {
+        if (produces) {
+            return OperationObject::rankContentTypes(keys produces);
+        }
+        list<string> success = ();
+        list<string> other = ();
+        foreach hash<auto> i in (responses.responses.pairIterator()) {
+            if (!i.value.contentTypes) {
+                continue;
+            }
+            if (i.key =~ /^2/) {
+                success += keys i.value.contentTypes;
+            } else {
+                other += keys i.value.contentTypes;
+            }
+        }
+        if (responses.defaultResp.contentTypes) {
+            other += keys responses.defaultResp.contentTypes;
+        }
+        list<string> rv = OperationObject::rankContentTypes(success);
+        hash<string, bool> seen = map {$1: True}, rv;
+        rv += OperationObject::rankContentTypes(select other, !seen{$1});
+        return rv ? rv : NOTHING;
+    }
+
+    #! Returns the given media types without duplicates, JSON first, then the other JSON types, then the others
+    private static list<string> rankContentTypes(*list<string> types) {
+        list<string> json = ();
+        list<string> json_like = ();
+        list<string> rest = ();
+        hash<string, bool> seen;
+        foreach string type in (types) {
+            if (seen{type}) {
+                continue;
+            }
+            seen{type} = True;
+            if (type == MimeTypeJson) {
+                json += type;
+            } else if (type =~ /^application\/[^\/;]+\+json$/i) {
+                json_like += type;
+            } else {
+                rest += type;
+            }
+        }
+        return json + json_like + rest;
     }
 
     #! validates a response against the response definition, if any

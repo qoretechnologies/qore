@@ -841,6 +841,6 @@ bool Logger::isFatalEnabled() {
 //! Returns the call location where the log function was called from
 /**
 */
-private static hash<CallStackInfo> Logger::getLocation() {
-    return QoreLogger::getLocation();
+private static *hash<CallStackInfo> Logger::getLocation() {
+    return QoreLogger::getLocation(xsink);
 }

@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -49,7 +51,7 @@ class OneShotServer {
     private serve(string mode) {
         on_exit done.dec();
         try {
-            Socket conn = listener.accept();
+            Socket conn = TestConnectionCount::acceptOwn(listener, HangGuard);
             if (mode == "close") {
                 conn.close();
                 return;
@@ -200,7 +202,7 @@ class HttpClientPollGoalTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", port), HangGuard);
-        *Socket server_end = listener.accept(HangGuard);
+        *Socket server_end = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists server_end, "the connection that holds the port is accepted");
         listener.close();
 

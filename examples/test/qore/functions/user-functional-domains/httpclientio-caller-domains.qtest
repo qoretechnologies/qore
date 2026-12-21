@@ -6,6 +6,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires FsUtil
@@ -160,7 +161,7 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
             assertEq("CREATE-OBJECT-ERROR", p.callFunction(cls, port, conns{cls}), sprintf("%s, %s", cls, mode));
         }
         # no connection was made
-        assertEq(NOTHING, listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
 
         # unrestricted code still creates them (to a port where nothing listens)
         Program u(PO_NEW_STYLE);
@@ -211,7 +212,7 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
             assertEq("PERMISSION-DENIED", p.callFunction("make", how, port), sprintf("network, %s, %s", how, mode));
         }
         # no connection was made
-        assertEq(NOTHING, listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
 
         Program f(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         f.setExecMode(Modes{mode});
@@ -279,7 +280,7 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
                 "c.getPollOperation().continuePoll(); return \"created\"; } catch (hash<ExceptionInfo> ex) { "
                 "return ex.err; } }\n", Connections.Http1ClientConnection), "look-alike");
         assertEq("PERMISSION-DENIED", p.callFunction("t", port), "look-alike, " + mode);
-        assertEq(NOTHING, listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
     }
 
     #! a thread that gets the TID of a thread whose lent manager created a connection is not exempt
@@ -321,7 +322,7 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
         }
         assertEq("PERMISSION-DENIED", reused, sprintf("the thread with the reused TID %d (after %d threads), %s",
             exempt_tid, started, mode));
-        assertEq(NOTHING, listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
     }
 
     #! code that runs while a lent manager creates a connection cannot use its exemption, and none is left after it
@@ -369,7 +370,7 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
             assertEq(denied, attempts, sprintf("callbacks, fail: %y, %s", fail, mode));
             # no exemption is left on the thread
             assertEq("PERMISSION-DENIED", p.callFunction("connect"), sprintf("after, fail: %y, %s", fail, mode));
-            assertEq(NOTHING, listener.accept(0), sprintf("no connection, fail: %y, %s", fail, mode));
+            assertFalse(TestConnectionCount::hasOwnPending(listener), sprintf("no connection, fail: %y, %s", fail, mode));
         }
     }
 }

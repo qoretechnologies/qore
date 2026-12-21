@@ -1992,6 +1992,11 @@ public:
 #endif
         qore_sandboxed_code_present.store(true, std::memory_order_release);
         qore_owner_rules_present.store(true, std::memory_order_release);
+        // mark the Program's class gate as well so method call references created by classes declared by sandboxed
+        // code run their non-public method checks in the creator's class context (qore#8007, qore#8774)
+        if (pwo.parse_options.lent_gate) {
+            pwo.parse_options.lent_gate->store(true, std::memory_order_release);
+        }
         sandboxed.store(true, std::memory_order_release);
     }
 

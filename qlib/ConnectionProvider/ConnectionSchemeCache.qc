@@ -507,6 +507,9 @@ public class ConnectionSchemeCache {
             savepoints and rollbacks are still refused, and the host's rollback afterwards is not affected
         */
         static *object scope_token;
+
+        #! True once initScopeOwner() asked for the token, so that it asks only once, whatever the answer (qore#9062)
+        static bool scope_token_asked;
     }
 
     #! Registers a scheme for deferred initialization / initialization on demand
@@ -962,16 +965,20 @@ public class ConnectionSchemeCache {
     #! initialization (qore#9062)
     /** The token (see DataProvider::ImplicitModuleTransaction::registerScopeOwner()) is kept in a member that only
         this class reaches, and is given to DataProvider::ImplicitModuleTransaction::keepRegistrations() only by the
-        call that runs a pending initialization.  %DataProvider answers only the first call of the module's %Program,
-        which the module's initialization makes before any other code can call the module's code, so a later call
-        changes nothing and gives its caller nothing.  A copy of the module that restricted code loaded by its path is
-        given no token, and its sandboxed and restricted callers get \c DATA-PROVIDER-REGISTRATION-DENIED for the
-        pending initializations of the host
+        call that runs a pending initialization.  It asks only once, in the module's initialization, before any other
+        code can call the module's code, whatever the answer: %DataProvider does not keep a refusal, so a later call
+        changes nothing and gives its caller nothing, and an initialization that was refused (that restricted code
+        ran) leaves the module without a token.  A copy of the module that restricted code loaded by its path is given
+        no token, and its sandboxed and restricted callers get \c DATA-PROVIDER-REGISTRATION-DENIED for the pending
+        initializations of the host
 
         @since ConnectionProvider 3.10
     */
     static initScopeOwner() {
-        if (!exists scope_token) {
+        # the module's initialization runs before any other code can call the module's code, so the first call is
+        # alone
+        if (!scope_token_asked) {
+            scope_token_asked = True;
             scope_token = ImplicitModuleTransaction::registerScopeOwner();
         }
     }

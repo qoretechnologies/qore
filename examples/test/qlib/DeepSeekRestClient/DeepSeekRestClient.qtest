@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -24,6 +25,9 @@ class DeepSeekPingHandler inherits AbstractHttpRequestHandler {
         hash<auto> request;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lock);
         request = hdr;
         return makeResponse(hdr.authorization == "Bearer test-key" ? 200 : 401,
@@ -42,6 +46,9 @@ class DeepSeekChatPathHandler inherits AbstractHttpRequestHandler {
         list<string> paths = ();
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lock);
         paths += cx.raw_path;
         return makeResponse(200, make_json({"model": "deepseek-chat", "choices": ({"index": 0,

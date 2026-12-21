@@ -9,6 +9,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -604,7 +605,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         on_exit delete c;
         Queue ready();
         c.connectAsync(NOTHING, ready);
-        *Socket s = listener.accept(HangGuard);
+        *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists s, "the client connected");
         on_exit s.close();
         assertEq("registered 1", host.log.get(HangGuard));
@@ -698,7 +699,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
 
         Queue ready();
         c.connectAsync(NOTHING, ready);
-        *Socket s1 = listener.accept(HangGuard);
+        *Socket s1 = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists s1, "the client connected");
         on_exit s1.close();
         assertEq("registered 1", host.log.get(HangGuard));
@@ -715,7 +716,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertTrue(False, sprintf("connectAsync() after a closed run threw %s: %s", ex.err, ex.desc));
         }
-        *Socket s2 = listener.accept(HangGuard);
+        *Socket s2 = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists s2, "the client connected again");
         on_exit s2.close();
         assertEq("registered 2", host.log.get(HangGuard));
@@ -817,7 +818,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     private connectAndRequest(TestHost host, CloseClient c, Socket listener, Queue ready, int id,
             reference<list<Socket>> conns) {
         c.connectAsync(NOTHING, ready);
-        *Socket s = listener.accept(HangGuard);
+        *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists s, "the client connected");
         push conns, s;
         assertEq("registered " + id, host.log.get(HangGuard));
@@ -931,7 +932,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
                         }
                     }();
                 }
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 assertTrue(exists s, what + ": the client connected");
                 push conns, s;
                 assertEq("registered 1", host.log.get(HangGuard), what);
@@ -962,7 +963,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         Queue ready();
         c.connectAsync(NOTHING, ready);
         {
-            *Socket s0 = listener.accept(HangGuard);
+            *Socket s0 = TestConnectionCount::acceptOwn(listener, HangGuard);
             assertTrue(exists s0, "the first connection was made");
             on_exit s0.close();
             s0.readHTTPHeader(HangGuard);
@@ -978,7 +979,7 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             host.request(1);
         };
         c.connectAsync(NOTHING, ready);
-        *Socket s = listener.accept(HangGuard);
+        *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
         assertTrue(exists s, "the client connected");
         on_exit s.close();
         list<string> l = logUntilAll(host, ("requested 1", "registered 2", "completed 1"));

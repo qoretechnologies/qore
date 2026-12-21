@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -30,6 +31,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 
@@ -159,7 +161,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
     private *hash<ExceptionInfo> readHeader(HeaderReader reader, string data, int limit) {
         hash<auto> peer = startPeer(data);
         on_exit peer.done.dec();
-        Socket conn = peer.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
         conn.setMaxHeaderSize(limit);
         try {
             switch (reader) {
@@ -179,7 +181,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
     private *hash<ExceptionInfo> readBody(BodyReader reader, string data, int limit) {
         hash<auto> peer = startPeer(data);
         on_exit peer.done.dec();
-        Socket conn = peer.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
         conn.setMaxHeaderSize(limit);
         code recv = sub (hash<auto> v) {};
         BinaryOutputStream os();
@@ -300,7 +302,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
         # readHTTPChunk() reads the size line of the chunk
         hash<auto> peer = startPeer("5;" + strmul("e", Limit * 4) + "\r\nhello\r\n");
         on_exit peer.done.dec();
-        Socket conn = peer.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
         conn.setMaxHeaderSize(Limit);
         try {
             conn.readHTTPChunk(5s);
@@ -312,7 +314,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
         # and the trailer after the last chunk
         hash<auto> peer2 = startPeer("0\r\n" + makeTrailer(Limit * 4));
         on_exit peer2.done.dec();
-        Socket conn2 = peer2.server.accept(5s);
+        Socket conn2 = TestConnectionCount::acceptOwn(peer2.server, 5s);
         conn2.setMaxHeaderSize(Limit);
         try {
             conn2.readHTTPChunk(5s);
@@ -338,13 +340,13 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
         foreach string data in (makeHeader(Limit * 4), makeLineHeader(Limit * 4), StartLine + strmul("x", 1024 * 1024)) {
             hash<auto> peer = startPeer(data);
             on_exit peer.done.dec();
-            Socket conn = peer.server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
             conn.setMaxHeaderSize(Limit);
             checkTooLarge(runPoll(conn.startPollReadHttpHeader()), Limit, "header " + $#.toString());
         }
         hash<auto> ok_peer = startPeer(makeHeader(Limit));
         on_exit ok_peer.done.dec();
-        Socket ok_conn = ok_peer.server.accept(5s);
+        Socket ok_conn = TestConnectionCount::acceptOwn(ok_peer.server, 5s);
         ok_conn.setMaxHeaderSize(Limit);
         assertNothing(runPoll(ok_conn.startPollReadHttpHeader()), "header at the limit");
 
@@ -355,13 +357,13 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
                                 makeBody(strmul("X-A: a\r\n", 100000))) {
             hash<auto> peer = startPeer(body);
             on_exit peer.done.dec();
-            Socket conn = peer.server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
             conn.setMaxHeaderSize(Limit);
             checkTooLarge(runPoll(conn.startPollReadHttpBody(-1, True, False)), Limit, "body " + $#.toString());
         }
         hash<auto> ok_body = startPeer(makeBody(makeTrailer(Limit)));
         on_exit ok_body.done.dec();
-        Socket ok_conn2 = ok_body.server.accept(5s);
+        Socket ok_conn2 = TestConnectionCount::acceptOwn(ok_body.server, 5s);
         ok_conn2.setMaxHeaderSize(Limit);
         assertNothing(runPoll(ok_conn2.startPollReadHttpBody(-1, True, False)), "trailer at the limit");
     }
@@ -373,7 +375,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
         foreach HeaderReader reader in (HeaderReaders) {
             hash<auto> peer = startPeer(makeHeader(dflt + 1));
             on_exit peer.done.dec();
-            Socket conn = peer.server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(peer.server, 5s);
             try {
                 if (reader == HeaderReader::Header) {
                     conn.readHTTPHeader(5s);
@@ -386,7 +388,7 @@ class SocketHeaderSizeLimitTest inherits QUnit::Test {
             }
             hash<auto> peer2 = startPeer(makeHeader(dflt));
             on_exit peer2.done.dec();
-            Socket conn2 = peer2.server.accept(5s);
+            Socket conn2 = TestConnectionCount::acceptOwn(peer2.server, 5s);
             if (reader == HeaderReader::Header) {
                 conn2.readHTTPHeader(5s);
             } else {

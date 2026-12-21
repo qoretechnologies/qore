@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -15,6 +16,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires WebSocketUtil
 %requires HttpServerAsyncIo
@@ -55,7 +57,7 @@ public class HttpWebSocketTlsWriteWaitsReadTest inherits QUnit::Test {
         Queue accepted();
         background sub () {
             try {
-                Socket conn = listener.accept(HangGuard);
+                Socket conn = TestConnectionCount::acceptOwn(listener, HangGuard);
                 conn.upgradeServerToSSL(HangGuard);
                 accepted.push(conn);
             } catch (hash<ExceptionInfo> ex) {

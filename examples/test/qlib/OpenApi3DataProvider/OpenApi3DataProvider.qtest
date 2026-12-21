@@ -7,6 +7,7 @@
 
 # Load the bundled JSON and YAML modules
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires yaml
 
@@ -72,6 +73,9 @@ class PetStoreHandler inherits AbstractHttpRequestHandler {
 #! Test handler that always responds with HTTP 429 to simulate rate limiting
 class RateLimitHandler inherits AbstractHttpRequestHandler {
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         return makeResponse(429, make_json({"code": 429, "message": "Too Many Requests"}),
             {"Content-Type": MimeTypeJson});
     }
@@ -247,13 +251,13 @@ public class OpenApi3DataProviderTest inherits QUnit::Test {
         assertEq(True, exists body_type.getField("name"), "NewPet.name must be on the body");
         assertEq(True, exists body_type.getField("tag"), "NewPet.tag must be on the body");
 
-        # GET /pets/{id}: path parameters are NOT exposed on the request type; they are
-        # supplied at request time via the `path_vars` request option (same design as
-        # SwaggerDataProvider). Verify that the request type constructs without error
-        # and that the op carries the path parameter on `op.parameters`.
+        # GET /pets/{id}: the path parameter that the wildcard leaves open is in the `path` field of the request
+        # type (qore#9587); it can also be given in the `path_vars` request option
         AbstractDataProvider get_by_id = prov.getChildProviderPath("pets/*/GET");
         *AbstractDataProviderType id_req = get_by_id.getRequestType();
         assertEq(True, exists id_req, "GET /pets/{id} must expose a request type");
+        assertEq(True, exists id_req.getField("path").getType().getField("id"),
+            "GET /pets/{id} must expose its path parameter");
     }
 
     phase4ResponseTypeTest() {

@@ -31,6 +31,7 @@
 */
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientCancelRequestTest
@@ -124,7 +125,7 @@ class RawHttpPeer {
         try {
             foreach hash<PeerExchange> exchange in (exchanges) {
                 if (!conn) {
-                    conn = listener.accept(PeerTimeout);
+                    conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
                 }
                 hash<auto> hdr = conn.readHTTPHeader(PeerTimeout);
                 string body = "";

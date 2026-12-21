@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires ConnectionProvider
 %requires QUnit
@@ -24,6 +25,9 @@ class ProjectsCapture inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests += hdr;
         return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({"projects": ()}));
     }

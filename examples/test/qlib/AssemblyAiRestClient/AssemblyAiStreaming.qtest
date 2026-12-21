@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires AssemblyAiRestClient
 %requires json
@@ -44,7 +45,7 @@ class AssemblyAiStreamFixture {
     private serve() {
         on_exit running.dec();
         try {
-            Socket conn = listener.accept(3s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 3s);
             on_exit conn.close();
             hash<auto> hdr = conn.readHTTPHeader(3s);
             requests.push(hdr);

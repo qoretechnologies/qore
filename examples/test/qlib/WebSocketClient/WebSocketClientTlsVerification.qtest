@@ -12,6 +12,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires FsUtil
@@ -35,6 +36,9 @@ class CountingWsHandler inherits WebSocketHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         {
             AutoLock al(hits_lock);
             ++hits;

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.13
 %requires(reexport) ZohoInvoiceRestClient
 %requires json
 %requires Logger >= 1.3

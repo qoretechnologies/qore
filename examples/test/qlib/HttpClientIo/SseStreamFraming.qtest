@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # A server-sent event stream is framed as the WHATWG HTML event stream format requires, by every reader: one leading
@@ -13,6 +14,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires QUnit
@@ -57,7 +59,7 @@ class SseStreamFramingTest inherits QUnit::Test {
         Counter done(1);
         background sub () {
             on_exit done.dec();
-            Socket s = server.accept(30s);
+            Socket s = TestConnectionCount::acceptOwn(server, 30s);
             on_exit s.close();
             list<binary> pieces = (stream.substr(0, 2), stream.substr(2, 10), stream.substr(12, 3),
                 stream.substr(15));

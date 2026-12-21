@@ -146,8 +146,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section websockethandler_v2_10 Version 2.10
-    - the owner ID of the handler for async I/O is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the
-      handler: a subclass that declares \c uniqueHash() cannot change which connections the server cancels at stop
+    - the owner ID that @ref WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
+      operations is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the connection: a subclass that
+      declares \c uniqueHash() cannot change it
       (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section websockethandler_v2_9 Version 2.9

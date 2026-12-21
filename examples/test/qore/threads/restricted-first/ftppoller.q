@@ -12,6 +12,7 @@
 # the FTP server needs these; the restricted Program loads FtpPoller itself
 %requires Util
 %requires FsUtil
+%requires ../../../TestConnectionCount.qm
 %include ../../classes/FtpServer.qc
 
 const Source = "

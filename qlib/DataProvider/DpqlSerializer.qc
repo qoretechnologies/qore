@@ -513,10 +513,7 @@ public class DpqlSerializer {
             return "";
         }
         string field = serializeArg(args[0], DPQL_PREC_COMPARISON);
-        string pattern = args[1].type() == "string" ? args[1] : string(args[1]);
-
-        # Escape forward slashes in pattern
-        pattern = replace(pattern, "/", "\\/");
+        string pattern = escapeRegexPattern(args[1].type() == "string" ? args[1] : string(args[1]));
 
         # Build flags from args[2] (list of flag name strings) or legacy individual int args
         string flags = "";
@@ -575,6 +572,36 @@ public class DpqlSerializer {
         }
 
         return field + " " + op_sym + " /" + pattern + "/" + flags;
+    }
+
+    #! Escapes unescaped forward slashes in a regex pattern for DPQL `/pattern/` syntax
+    /** Walks backslash escape pairs so an already-escaped `\/` (from a hand-built AST) is not escaped a second
+        time into `\\/` (which would close the regex early), while a literal backslash before a slash (`\\/`) has
+        its unescaped `/` escaped to `\\\/`.
+    */
+    private string escapeRegexPattern(string pattern) {
+        if (index(pattern, "/") < 0) {
+            return pattern;
+        }
+        string result = "";
+        bool escaped = False;
+        # Iterate by character so multibyte characters after a backslash are kept intact.
+        foreach string ch in (pattern.iterator()) {
+            if (escaped) {
+                result += "\\" + ch;
+                escaped = False;
+            } else if (ch == "\\") {
+                escaped = True;
+            } else if (ch == "/") {
+                result += "\\/";
+            } else {
+                result += ch;
+            }
+        }
+        if (escaped) {
+            result += "\\";
+        }
+        return result;
     }
 
     #! Serializes a function call using the DPQL symbol

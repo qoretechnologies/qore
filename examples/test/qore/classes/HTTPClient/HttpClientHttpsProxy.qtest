@@ -323,6 +323,9 @@ WKEuKQ7xuGuAiIESuSDBsSg=
                 if (!s) {
                     continue;
                 }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
                 s.recvBinary(-1, 20s);
                 s.send("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 s.close();

@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientUrlAuthorityTest
@@ -104,7 +105,7 @@ class HttpClientUrlAuthorityTest inherits QUnit::Test {
         on_exit hc.disconnect();
         hc.connect();
 
-        *Socket s = authority_listener.accept(10s);
+        *Socket s = TestConnectionCount::acceptOwn(authority_listener, 10s);
         assertTrue(exists s, "authority listener accepted: " + fmt);
         on_exit if (s) {
             s.close();
@@ -129,8 +130,8 @@ class HttpClientUrlAuthorityTest inherits QUnit::Test {
                 hc.connect();
             }, NOTHING, fmt);
         }
-        assertFalse(authority_listener.isDataAvailable(0), "authority listener untouched: " + fmt);
-        assertFalse(other_listener.isDataAvailable(0), "other listener untouched: " + fmt);
+        assertFalse(TestConnectionCount::hasOwnPending(authority_listener), "authority listener untouched: " + fmt);
+        assertFalse(TestConnectionCount::hasOwnPending(other_listener), "other listener untouched: " + fmt);
     }
 
     private static Socket getListener(string addr) {

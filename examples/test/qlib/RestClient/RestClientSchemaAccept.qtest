@@ -1,0 +1,348 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A REST client with a schema validator sends an Accept header with the media types of the responses of the
+# operation when the request would send its default one, so that a server that honours Accept answers in a type that
+# the operation declares and that the response validation accepts (qore#9589)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+%requires Swagger
+%requires OpenApi3
+
+%exec-class RestClientSchemaAcceptTest
+
+# the Accept headers that the server received
+class AcceptLog {
+    private {
+        list<auto> accept = ();
+        Mutex m();
+    }
+
+    add(auto value) {
+        m.lock();
+        on_exit m.unlock();
+        push accept, value;
+    }
+
+    auto last() {
+        m.lock();
+        on_exit m.unlock();
+        return accept.last();
+    }
+}
+
+class TestRestClass inherits AbstractRestClass {
+    private {
+        string name;
+        AcceptLog log;
+        auto body;
+    }
+
+    constructor(string name, AcceptLog log, auto body) {
+        self.name = name;
+        self.log = log;
+        self.body = body;
+    }
+
+    string name() {
+        return name;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        log.add(cx.hdr.accept);
+        return RestHandler::makeResponse(200, body);
+    }
+
+    hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
+        log.add(cx.hdr.accept);
+        return RestHandler::makeResponse(204, NOTHING);
+    }
+}
+
+# a server without a schema: it answers in the type that the Accept header prefers
+class TestApiHandler inherits RestHandler {
+    constructor(AcceptLog log) {
+        addClass(new TestRestClass("orders", log, ({"id": 1}, {"id": 2})));
+        addClass(new TestRestClass("report", log, {"total": 3}));
+        addClass(new TestRestClass("empty", log, NOTHING));
+        addClass(new TestRestClass("yamlok", log, {"total": 3}));
+    }
+}
+
+class RestClientSchemaAcceptTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        AcceptLog log();
+        string url;
+
+        const Item = {"type": "object", "properties": {"id": {"type": "integer"}}};
+
+        const OpenApi3Doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1.0"},
+            "paths": {
+                "/orders": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {"schema": {"type": "array", "items": Item}},
+                                },
+                            },
+                        },
+                    },
+                },
+                "/report": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "text/plain": {"schema": {"type": "string"}},
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"total": {"type": "integer"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/empty": {
+                    "delete": {
+                        "responses": {"204": {"description": "deleted"}},
+                    },
+                },
+                # YAML for success, JSON only for an error: YAML is preferred
+                "/yamlok": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/yaml": {
+                                        "schema": {"type": "object", "properties": {"total": {"type": "integer"}}},
+                                    },
+                                },
+                            },
+                            "400": {
+                                "description": "an error",
+                                "content": {"application/json": {"schema": {"type": "object"}}},
+                            },
+                        },
+                    },
+                },
+                # another JSON type for success, JSON only for an error
+                "/vndok": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {"application/vnd.api+json": {"schema": {"type": "object"}}},
+                            },
+                            "400": {
+                                "description": "an error",
+                                "content": {"application/json": {"schema": {"type": "object"}}},
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        const SwaggerDoc = {
+            "swagger": "2.0",
+            "info": {"title": "test", "version": "1.0"},
+            "produces": ("application/json",),
+            "paths": {
+                "/orders": {
+                    "get": {
+                        "responses": {
+                            "200": {"description": "ok", "schema": {"type": "array", "items": Item}},
+                        },
+                    },
+                },
+                # JSON last, another JSON type in the middle
+                "/types": {
+                    "get": {
+                        "produces": ("text/plain", "application/vnd.api+json", "application/json"),
+                        "responses": {"200": {"description": "ok", "schema": {"type": "object"}}},
+                    },
+                },
+                "/report": {
+                    "get": {
+                        # JSON in the second place
+                        "produces": ("text/plain", "application/json"),
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "schema": {"type": "object", "properties": {"total": {"type": "integer"}}},
+                            },
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    constructor() : Test("RestClientSchemaAccept", "1.0", \ARGV) {
+        addTestCase("RestClient with OpenAPI 3", \restClientOpenApi3Test());
+        addTestCase("RestClient with Swagger 2", \restClientSwaggerTest());
+        addTestCase("RestClientIo with OpenAPI 3", \restClientIoOpenApi3Test());
+        addTestCase("RestClientIo with Swagger 2", \restClientIoSwaggerTest());
+        addTestCase("explicit Accept headers", \explicitAcceptTest());
+        addTestCase("operation Accept header for raw requests", \operationAcceptHeaderTest());
+        addTestCase("error response types come last", \errorResponseTypesTest());
+        addTestCase("Swagger 2 produces types in order of preference", \swaggerRankTest());
+
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_error http.stop();
+        http.setDefaultHandler("api", new TestApiHandler(log));
+        url = sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        http.stop();
+    }
+
+    private AbstractRestSchemaValidator openApi3() {
+        return OpenApi3Loader::fromString(make_yaml(OpenApi3Doc));
+    }
+
+    private AbstractRestSchemaValidator swagger() {
+        return SwaggerLoader::fromString(make_yaml(SwaggerDoc));
+    }
+
+    restClientOpenApi3Test() {
+        checkClient(new RestClient({"url": url, "validator": openApi3()}), RestClient::DefaultHeaders.Accept);
+    }
+
+    restClientSwaggerTest() {
+        checkClient(new RestClient({"url": url, "validator": swagger()}));
+    }
+
+    restClientIoOpenApi3Test() {
+        checkClient(new RestClientIo({"url": url, "validator": openApi3()}), RestClientIo::DefaultHeaders.Accept);
+    }
+
+    restClientIoSwaggerTest() {
+        checkClient(new RestClientIo({"url": url, "validator": swagger()}));
+    }
+
+    private checkClient(AbstractRestClient rc, *string default_accept) {
+        hash<RestResponseInfo> info = rc.restGet("/orders");
+        assertEq(({"id": 1}, {"id": 2}), info.body);
+        assertEq(MimeTypeJson, log.last());
+        assertEq(MimeTypeJson, info.headers."content-type".split(";")[0]);
+        # JSON first
+        assertEq({"total": 3}, rc.restGet("/report").body);
+        assertEq(MimeTypeJson + "," + MimeTypeText, log.last());
+        # no response content: the default Accept header
+        if (default_accept) {
+            rc.restDel("/empty", NOTHING);
+            assertEq(default_accept, log.last());
+        }
+    }
+
+    explicitAcceptTest() {
+        foreach AbstractRestClient rc in (new RestClient({"url": url, "validator": openApi3()}),
+                new RestClientIo({"url": url, "validator": openApi3()})) {
+            string cls = rc.className();
+            # the caller's Accept header is sent, in any case: the server answers in YAML, which the operation does not
+            # declare
+            foreach string key in ("Accept", "accept") {
+                assertThrows("DESERIALIZATION-ERROR", "content type \"application/yaml\" is not accepted",
+                    sub () { rc.restGet("/orders", {key: MimeTypeYaml}); }, NOTHING, cls + " " + key);
+                assertEq(MimeTypeYaml, log.last(), cls + " " + key);
+            }
+            # a default Accept header of the client's own is sent too
+            rc.addDefaultHeaders({"Accept": MimeTypeYaml + "," + MimeTypeJson});
+            assertThrows("DESERIALIZATION-ERROR", "content type \"application/yaml\" is not accepted",
+                sub () { rc.restGet("/orders"); }, NOTHING, cls + " default");
+            assertEq(MimeTypeYaml + "," + MimeTypeJson, log.last(), cls + " default");
+        }
+    }
+
+    # a JSON type that only an error response declares does not come before the types of the successful response:
+    # the server answers in the type of the successful response, which the validation accepts
+    errorResponseTypesTest() {
+        foreach AbstractRestClient rc in (new RestClient({"url": url, "validator": openApi3()}),
+                new RestClientIo({"url": url, "validator": openApi3()})) {
+            string cls = rc.className();
+            hash<RestResponseInfo> info = rc.restGet("/yamlok");
+            assertEq(MimeTypeYaml + "," + MimeTypeJson, log.last(), cls);
+            assertEq(MimeTypeYaml, info.headers."content-type".split(";")[0], cls);
+            assertEq({"total": 3}, info.body, cls);
+        }
+        # another JSON type of the successful response comes before JSON of the error response
+        AbstractRestSchemaValidator v = openApi3();
+        list<string> types = v.processRequest("GET", "/vndok", NOTHING).response_content;
+        assertEq(("application/vnd.api+json", MimeTypeJson), types);
+        foreach AbstractRestClient rc in (new RestClient({"url": url}, True), new RestClientIo({"url": url})) {
+            assertEq("application/vnd.api+json," + MimeTypeJson, rc.getOperationAcceptHeader(NOTHING, types),
+                rc.className());
+        }
+    }
+
+    # a Swagger 2 operation's produces types: JSON first, then the other JSON types, then the others, each in the
+    # order of the document
+    swaggerRankTest() {
+        AbstractRestSchemaValidator v = swagger();
+        list<string> expected = (MimeTypeJson, "application/vnd.api+json", MimeTypeText);
+        assertEq(expected, v.processRequest("GET", "/types", NOTHING).response_content);
+        assertEq((MimeTypeJson, MimeTypeText), v.processRequest("GET", "/report", NOTHING).response_content);
+        # the order of the validator is the order of the Accept header
+        foreach AbstractRestClient rc in (new RestClient({"url": url}, True), new RestClientIo({"url": url})) {
+            assertEq(expected.join(","), rc.getOperationAcceptHeader(NOTHING,
+                v.processRequest("GET", "/types", NOTHING).response_content), rc.className());
+        }
+    }
+
+    # the Accept header that code that sends a raw request gets for an operation, such as the REST data providers
+    operationAcceptHeaderTest() {
+        list<string> types = (MimeTypeJson, MimeTypeText);
+        foreach AbstractRestClient rc in (new RestClient({"url": url}, True), new RestClientIo({"url": url})) {
+            string cls = rc.className();
+            # the client's default Accept header: the operation's types, in the order given (the validator's order of
+            # preference), JSON in any place
+            assertEq(MimeTypeJson + "," + MimeTypeText, rc.getOperationAcceptHeader(NOTHING, types), cls);
+            assertEq(MimeTypeYaml + "," + MimeTypeJson, rc.getOperationAcceptHeader({"X-Other": "1"},
+                (MimeTypeYaml, MimeTypeJson)), cls);
+            # no types: none
+            assertNothing(rc.getOperationAcceptHeader(NOTHING, NOTHING), cls);
+            assertNothing(rc.getOperationAcceptHeader(NOTHING, ()), cls);
+            # an Accept header of the request, in any case: none
+            foreach string key in ("Accept", "accept", "ACCEPT") {
+                assertNothing(rc.getOperationAcceptHeader({key: MimeTypeYaml}, types), cls + " " + key);
+            }
+            # an Accept header of the client's own, in any case: none
+            foreach string key in ("Accept", "accept") {
+                AbstractRestClient c = rc instanceof RestClientIo
+                    ? new RestClientIo({"url": url, "headers": {key: MimeTypeYaml}})
+                    : new RestClient({"url": url, "headers": {key: MimeTypeYaml}}, True);
+                assertNothing(c.getOperationAcceptHeader(NOTHING, types), cls + " client " + key);
+            }
+            rc.addDefaultHeaders({"Accept": MimeTypeYaml});
+            assertNothing(rc.getOperationAcceptHeader(NOTHING, types), cls + " addDefaultHeaders");
+        }
+    }
+}

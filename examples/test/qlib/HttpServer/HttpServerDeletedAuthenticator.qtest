@@ -12,6 +12,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires HttpServer
 %requires HttpServerUtil
 %requires RestHandler
@@ -501,6 +502,9 @@ hash<string, auto> sub get_calls() {
     #! the body
     private list<auto> send(AbstractHttpRequestHandler handler, *string authorization, *code after_register,
             bool on_path = False) {
+        # Tenant handlers and authenticators run before a full handler can filter the peer.
+        TmpDir dir();
+        string path = dir.path + "/auth.sock";
         HttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
         if (on_path) {
@@ -511,10 +515,10 @@ hash<string, auto> sub get_calls() {
         if (after_register) {
             after_register();
         }
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.addListener(<HttpListenerOptionInfo>{"node": path});
         server.waitForAsyncIo();
         Socket c();
-        c.connect("127.0.0.1:" + port, HangGuard);
+        c.connect(path, HangGuard);
         on_exit c.close();
         # the request prefers plain text, so an error text is sent as it is, not in the HTML page
         c.send(sprintf("GET /x HTTP/1.1\r\nHost: localhost\r\nAccept: text/plain\r\n%s\r\n",

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  WebSocketFrameHeaderLimit.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -240,7 +242,7 @@ class WebSocketFrameHeaderLimitTest inherits QUnit::Test {
         Queue server_frames();
         background sub () {
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 listener.close();
                 on_exit s.close();
                 hash<auto> hdr = s.readHTTPHeader(HangGuard);
@@ -318,7 +320,7 @@ class WebSocketFrameHeaderLimitTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         background sub () {
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 on_exit s.close();
                 s.send(<827f> + <ffffffffffffffff>);
                 # waits for the reader to close the connection

@@ -530,6 +530,13 @@ const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
 */
 const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()" accepts the domains that the capability declares for the code that it runs
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8624)
+*/
+const HAVE_SYSTEM_POLICY_CALL_RELIEF = bool(true);
+
 //! Indicates that @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()" is available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 

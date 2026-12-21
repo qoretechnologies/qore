@@ -536,6 +536,53 @@ authenticate();
     around direct native implementations. Foreign runtime I/O that does not use Qore's policy checks remains outside
     this mechanism; provenance is execution context, not data taint tracking.
 
+    @subsection sandbox_capability_domain_relief Declaring the Domains of a System-Policy Capability
+
+    A capability of @ref Qore::SandboxManager::createSystemPolicyCall() masks the sandbox policy of its caller, but the
+    code that it runs still has the restrictions that its caller's parse options impose on module code, such as
+    \c PO_NO_UNCONTROLLED_APIS. A library whose fixed operation needs a class or function of the uncontrolled-API
+    domain (for example the classes of a language-runtime module) for any caller declares that domain with the
+    two-argument form:
+
+    @code{.py}
+# Trusted initialization, in a library that declares UNCONTROLLED_API:
+code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCONTROLLED_API);
+    @endcode
+
+    The second argument is an explicit mask of @ref Qore::DOM_UNCONTROLLED_API, @ref Qore::DOM_FILESYSTEM,
+    @ref Qore::DOM_NETWORK and @ref Qore::DOM_EXTERNAL_PROCESS; nothing is implied, and an empty mask or any other bit
+    raises \c SANDBOX-CAPABILITY-ERROR. The relief:
+
+    - applies only to the code of the library's own Program that runs in the capability, on the thread that calls it.
+      A callback, closure or object of another Program, and the library's own code that such a callback calls, get
+      none; neither do the threads and asynchronous tasks that the operation starts, nor a snapshot of the caller's
+      restrictions that the operation takes for later
+    - takes plain data arguments only: a call reference, closure, object or reference anywhere in the arguments (also
+      nested in a list or a hash) raises \c SANDBOX-CAPABILITY-ERROR, as code of the library's own Program that the
+      caller passes back in would otherwise run with the relief; pass data, and let the capability's code decide what
+      runs
+    - is for the code path of the capability as a whole: it is applied to every code of the library's own Program that
+      runs in the capability, so a capability must never run a callable, an object or a name that its caller could
+      have chosen, even one of the library's own code that an entry point handed out or stored for the caller (for
+      example a callback that the caller registered earlier, or a function named by a string argument)
+    - is declared per capability and cannot be widened later: the callback must be a plain callback of the creating
+      Program, that is, code of that Program (a function, static method or closure, or a call reference to a method of
+      one of its objects), not a bound callback, another capability or code of another Program; and the creating
+      Program must itself be allowed every declared domain
+    - reads the options of the creating Program at each call: a restriction that is put on it after it created the
+      capability (Program::setParseOptions()) is not relieved
+    - lifts only the restriction that module code takes from its caller; it grants no real domain. The file-system and
+      network policies of the library's own Program and of the sandbox that governs the call still apply, and the domains
+      that a restricted creator locked are never relieved
+
+    @ref Qore::Option::HAVE_SYSTEM_POLICY_CALL_RELIEF tells whether the form exists, for code that must also parse on an
+    older Qore.
+
+    While any system-policy capability runs, a call whose variant was fixed when the code was parsed is checked against
+    the restrictions of the caller as a call resolved at run time is, so a capability that declares nothing is refused a
+    fixed uncontrolled-API call and a run-time one alike (qore#8495); a capability of a library that needs the operation
+    declares the domain.
+
     @subsection sandbox_private_access Classes Declared by Sandboxed Code and the Private Declarations of Trusted Classes
 
     A class that sandboxed code declares can inherit a class that trusted code declares, such as a class of a library
@@ -1071,9 +1118,10 @@ authenticate();
       @ref sandbox_dbi_reconnect): a connection that is open when the host denies raw datasources later stays open
       until it is lost, as do the open connections of a pool, and a driver that checks its reconnects does not make it
       again; a host that revokes a sandbox's access closes or destroys the datasources and pools that its code created
-    - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
-      callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
-      \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
+    - the copies that code makes of a lent datasource or pool with \c copy() keep no event queue (since issue 9059), so
+      their events do not reach the host's queue; a copy of a pool keeps the warning callback of the pool, so its
+      warnings reach the host's callback with the host's argument, and \c newDatasource() and \c newPool() keep
+      neither.  A host that does not want that lends pools without a warning callback
     - code that holds a datasource or pool can open more connections to its target (with \c copy(),
       \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
       ability, which the limits of the database bound (its connections per user, for example), not the sandbox
@@ -1296,8 +1344,14 @@ authenticate();
     \c SandboxManager::createSystemPolicyCall(), \c createTrustedBuildCall() or \c createSystemThreadCall(), or the
     guard of a thread capability that \c get_thread_capability() returns) whose own callback is one, and a call
     reference of a kind that the check does not know (a call reference class of a binary module, such as the
-    callables of the modules that run Python, Java or JavaScript code), as the check cannot see what it calls.  A
-    closure that code which no sandbox governs built is accepted also when it is bound to the object of the method
+    callables of the modules that run Python, Java or JavaScript code), as the check cannot see what it calls.
+    @par
+    Code governed by a sandbox also cannot register a system policy, trusted build or system thread capability
+    that enters a sandboxed @ref Qore::Program "Program", even if its callback is a host function or static method.
+    The capability enters that Program before calling the callback, so its sandbox would apply to later callers
+    of the registry.  Host code running outside any sandbox can still register the same capability.
+    @par
+    A closure that code which no sandbox governs built is accepted also when it is bound to the object of the method
     that built it, while a method reference to the same object is refused: the closure runs only the code that trusted
     code wrote for it, and the object that it is bound to is checked like the values that it captured.  As the check
     walks everything that the value holds, an object of the host whose member holds such a call reference, a closure
@@ -1662,6 +1716,60 @@ authenticate();
     detached call, a copy that governed code made, and one that the code of a sandboxed %Program created when no sandbox
     manager governed it count as governed.
 
+    @anchor sandbox_logger_restricted
+    A host gives code that may not change a logger (sandboxed code, another tenant's code) a
+    @ref Qore::Logger::RestrictedLogger "RestrictedLogger" instead of the @ref Qore::Logger::Logger "Logger" itself: the
+    code logs through the logger with its level, appenders and layouts, and gets its name and level, but it cannot
+    change the logger (its level, parent, additivity or appenders) nor get an object through which it could change it.
+    The logger is held in a private:internal member of the RestrictedLogger, which no %Qore code reaches.  The code
+    that holds the @ref Qore::Logger::Logger "Logger" itself (also an appender or a filter) is authorized to change it,
+    as a borrower of any other object (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>):
+    @code{.py}
+# host code: the tenant logs through the host's logger
+Logger logger("host");
+logger.addAppender(appender);
+tenant.callFunction("setLogger", new RestrictedLogger(logger));
+    @endcode
+
+    @anchor sandbox_mutation_observer_owner
+    The mutation observer of a @ref Qore::SQL::Datasource "Datasource" or
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" (\c setMutationObserver() and \c clearMutationObserver()) is the
+    admission control of the code that owns the object over the operations of every user of it, so code that is
+    sandboxed or acts for sandboxed code under tenant isolation sets or removes it only on an object that its sandbox
+    created (\c SANDBOX-OBJECT-ACCESS-ERROR), also on a datasource that it reaches through a connection or a table that
+    it was given; the other settings of a datasource or pool are not restricted.  A copy made with \c copy() keeps the
+    owner of the original (see @ref sandbox_object_ownership) and shares its mutation observer (also one that is
+    registered after the copy is made), which the same code controls on both; \c newDatasource() and \c newPool() give a
+    datasource or pool of the calling code's own, whose operations the mutation observer of the original observes as
+    well: its owner cannot change or remove that observer through it, and the observer that it registers on it is its
+    own, which is called after the inherited one.  Such an object, and a datasource, pool or snapshot of a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" or
+    @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof", records the sandbox of the calling code only, not
+    that of the code that created the object that it was made from: a tenant that made a datasource has no right over
+    one that another tenant or the host makes from it.  The calling code is that of the frames and the
+    %Program context of the call itself, without those that the call of the method applied for the object it was
+    made from: the restrictions of the code that created that object do not count for it either, so a datasource that
+    trusted code makes in @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" leaves the
+    trusting sandboxes out as any object that it creates there does, and one that trusted class code makes in a method
+    of an object that a sandbox owns is owned as an object that the method creates itself is (see
+    @ref sandbox_object_ownership; not through a builtin function such as \c call_object_method(), which has no
+    object: no sandbox owns such an object).  If the frames of the call cannot be told from the others (the record of
+    a frame cannot be made), the new object is governed by every sandbox of the thread and owned by none (fails
+    closed).  A mutation declaration (\c pushMutationDeclaration(),
+    @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration") is not restricted: it only describes the operations
+    that the calling thread issues on the object, and the observer of the owner decides what it admits; a declaration
+    that such code pushes on an object that it does not own describes only the operations of the code of its sandbox
+    (the sandbox of the calling code, never that of the object's creator: a declaration that one tenant pushes on an
+    object of another describes neither the owner's operations nor the host's), only that code removes it
+    (\c popMutationDeclaration() does not remove a declaration of the owner for it), and it ends with the declaration of
+    the owner that it was pushed in, so a declaration that it leaves pushed on a thread does not describe the later
+    operations of other code on the thread.  A function of trusted code that sandboxed code calls acts for that code, so
+    it cannot set the mutation observer of an object that it creates for its caller, which no sandbox owns; host code
+    that gives sandboxed code such an object sets the observer before it serves sandboxed code, or creates the object
+    and sets it in a capability of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()", whose code does not
+    act for its caller (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
+
     @anchor sandbox_file_redirect
     @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
     keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that
@@ -1706,9 +1814,10 @@ authenticate();
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
-    host grant lends (the file system, the network or external information) declared, also when only its parse options
-    restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), for an object of a class that trusted code declared that the
+    host grant or database module lends (the file system, the network, external information or database access) declared,
+    also when only its parse options restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK", @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or
+    @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), for an object of a class that trusted code declared that the
     host lends it (see @ref sandbox_lent_objects; also an object that such an object's methods create, and a copy of
     one): its subclass of the object's class cannot read, write or change a non-public member of the object, read it
     with the object's other members or format it, or call a non-public method of the object, through its private access
@@ -2609,7 +2718,16 @@ authenticate();
     if the %Program of the frame's code is visible.  The location of an exception is in the code that raised it; the
     locations of an exception chain that code sets with @ref Qore::set_exception_chain() "set_exception_chain()" are
     in the code that sets it.  Code that sees every location, such as the host that catches an exception raised in
-    restricted code, gets them all.
+    restricted code, gets them all.  The location of a logging event (@ref Qore::Logger::LoggerEvent::getLocationInfo()
+    "LoggerEvent::getLocationInfo()" and the \c %%F, \c %%L and \c %%M fields of
+    @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern") is given with the same rule to the code that reads
+    it: an appender in restricted code that a host's logger calls does not get the location of the host's code that
+    logged the event.  An exception that code receives later, in other code's context or from another thread, has the
+    locations that the code that registered for it sees, as it was when it registered: the \c ex key of the events of
+    an SQL mutation observer (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
+    @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
+    and \c cleanup_error keys of the thread events of a subscription
+    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
@@ -3939,6 +4057,14 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     - the errors of @ref include "%include"
     - the errors of AOT-compiled programs, scripts and modules that name their source or module file
     - the \c file and \c source of the locations of exceptions and call stacks that it gets
+    - the paths in the text (\c err, \c desc and the strings of \c arg) of the exceptions that trusted code raised (also of
+      a chain that trusted code set with @ref Qore::set_exception_chain() "set_exception_chain()") and that it receives, also in its callbacks (the code of a library module, also one that only the restricted code
+      loads, of the host and the modules that it loads, or of another %Program, the builtins that such code calls, and
+      the methods of lent objects of the classes that such code declared), except paths in its own sandbox root, allowed
+      paths or temporary directory (see @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" for which words are paths);
+      the exceptions that it raises itself, also in the builtins that it calls and in the builtin methods of lent
+      objects (of builtin classes or inherited from them), keep their text.  Text that module code copies from an
+      exception into a value of its own is not an exception and keeps its paths
 
     Every other message gives a path that the code passed itself as passed, with its directories
     (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
@@ -4338,6 +4464,12 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     the @ref httpserverintro "HttpServer" module creates for sandboxed code.  Network checks honor
     @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()".
 
+    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
+    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
+    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
+    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
+    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
+
     A connection is decided by these rules in order, after DNS resolution, for each address:
     -# an address, port and protocol that an active network fixture lease of the manager allows is allowed (see
        @ref sandbox_net_leases); a lease compares the address as given, except that an IPv4-mapped IPv6 address is
@@ -4372,12 +4504,6 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# a port outside the allowed ports for the protocol is denied
     -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
     -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
-
-    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
-    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
-    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
-    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
-    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
 
     The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
     enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with

@@ -9,6 +9,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -32,6 +33,9 @@ class RecordingConnectHandler inherits Connect::ConnectHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<HttpResponseInfo> rv = Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
         results.push(rv);
         return rv;

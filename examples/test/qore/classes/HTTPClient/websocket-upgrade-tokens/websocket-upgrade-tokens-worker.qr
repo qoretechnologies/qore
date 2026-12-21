@@ -11,6 +11,7 @@
     Each check prints "name=result": the status code and whether the server's data is available on the client.
 */
 
+%requires ../../../../TestConnectionCount.qm
 #! runs one upgrade request with the given headers against a server that switches protocols and then sends data
 string sub check(hash<auto> headers) {
     Queue q();
@@ -22,7 +23,7 @@ string sub check(hash<auto> headers) {
             server.bind("127.0.0.1:0");
             server.listen();
             q.push(server.getSocketInfo().port);
-            Socket peer = server.accept(15s);
+            Socket peer = TestConnectionCount::acceptOwn(server, 15s);
             peer.readHTTPHeader(15s);
             peer.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
             peer.send("abc");

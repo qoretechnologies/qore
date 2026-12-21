@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Anthropic's chat and completion requests honour the request's own timeout (LlmRequestOptions::timeout_ms), not
@@ -8,6 +9,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires json
 %requires QUnit
@@ -41,6 +43,9 @@ public class AnthropicRequestTimeoutTest inherits QUnit::Test {
                 }
                 if (!stop.getCount()) {
                     break;
+                }
+                if (!s || TestConnectionCount::rejectForeign(s)) {
+                    continue;
                 }
                 accepted += s;
             }

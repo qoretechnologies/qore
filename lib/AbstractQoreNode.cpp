@@ -1389,6 +1389,83 @@ bool qore_weak_target_is_pinned(const AbstractQoreNode* n) {
     }
 }
 
+namespace {
+// Small stack-backed worklist and seen set for container graph walks (qore#8936): avoids heap allocation in the common
+// case of shallow or small graphs (flat hashes/lists, small nested containers) while spilling to std::vector and
+// std::unordered_set for large graphs or deep DAGs so complexity remains O(N).
+template <size_t WorkInline = 32, size_t SeenInline = 16>
+struct SmallContainerGraphWalk {
+    const AbstractQoreNode* small_work[WorkInline];
+    size_t small_work_size = 0;
+    std::vector<const AbstractQoreNode*> heap_work;
+
+    const AbstractQoreNode* small_seen[SeenInline];
+    size_t small_seen_size = 0;
+    std::unique_ptr<std::unordered_set<const AbstractQoreNode*>> heap_seen;
+
+    void push(const AbstractQoreNode* n) {
+        if (heap_work.empty() && small_work_size < WorkInline) {
+            small_work[small_work_size++] = n;
+        } else {
+            heap_work.push_back(n);
+        }
+    }
+
+    const AbstractQoreNode* pop() {
+        if (!heap_work.empty()) {
+            const AbstractQoreNode* n = heap_work.back();
+            heap_work.pop_back();
+            return n;
+        }
+        return small_work[--small_work_size];
+    }
+
+    bool empty() const {
+        return small_work_size == 0 && heap_work.empty();
+    }
+
+    // Returns true if n was not seen before (and records it), false if already seen.
+    bool markSeen(const AbstractQoreNode* n) {
+        if (!heap_seen) {
+            for (size_t i = 0; i < small_seen_size; ++i) {
+                if (small_seen[i] == n) {
+                    return false;
+                }
+            }
+            if (small_seen_size < SeenInline) {
+                small_seen[small_seen_size++] = n;
+                return true;
+            }
+            heap_seen = std::make_unique<std::unordered_set<const AbstractQoreNode*>>(
+                small_seen, small_seen + small_seen_size);
+        }
+        return heap_seen->insert(n).second;
+    }
+
+    // Pushes direct list/hash children of container n onto the worklist without allocating an iterator.
+    void pushChildren(const AbstractQoreNode* n) {
+        if (n->getType() == NT_LIST) {
+            const qore_list_private* lp = qore_list_private::get(*static_cast<const QoreListNode*>(n));
+            for (size_t i = 0; i < lp->length; ++i) {
+                const QoreValue& e = lp->entry[i];
+                qore_type_t et = e.getType();
+                if (et == NT_LIST || et == NT_HASH) {
+                    push(e.getInternalNode());
+                }
+            }
+        } else {
+            const qore_hash_private* hp = qore_hash_private::get(*static_cast<const QoreHashNode*>(n));
+            for (const HashMember* m : hp->member_list) {
+                qore_type_t et = m->val.getType();
+                if (et == NT_LIST || et == NT_HASH) {
+                    push(m->val.getInternalNode());
+                }
+            }
+        }
+    }
+};
+} // namespace
+
 void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
     qore_type_t t = v.getType();
     // no list or hash was ever pinned in the process: there is nothing to mark, and a store into a registered member
@@ -1401,34 +1478,24 @@ void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
     // Every list and hash is visited: a container's scan count does not cover a pinned container that it holds through
     // an opaque reference, which the collector does not follow; this runs only for values stored in a registered
     // graph, so plain writes do not reach it
-    std::vector<const AbstractQoreNode*> work;
-    std::unordered_set<const AbstractQoreNode*> seen;
-    work.push_back(v.getInternalNode());
-    while (!work.empty()) {
-        const AbstractQoreNode* n = work.back();
-        work.pop_back();
-        if (n->reference_count() > 1 && !seen.insert(n).second) {
+    const AbstractQoreNode* root = v.getInternalNode();
+    qore_weak_target_mark_registered_if_pinned(v);
+    SmallContainerGraphWalk<> walk;
+    walk.pushChildren(root);
+    if (walk.empty()) {
+        return;
+    }
+    if (root->reference_count() > 1) {
+        walk.markSeen(root);
+    }
+    while (!walk.empty()) {
+        const AbstractQoreNode* n = walk.pop();
+        if (n->reference_count() > 1 && !walk.markSeen(n)) {
             continue;
         }
         QoreValue nv(const_cast<AbstractQoreNode*>(n));
         qore_weak_target_mark_registered_if_pinned(nv);
-        auto add = [&work] (const QoreValue& e) {
-            qore_type_t et = e.getType();
-            if (et == NT_LIST || et == NT_HASH) {
-                work.push_back(e.getInternalNode());
-            }
-        };
-        if (n->getType() == NT_LIST) {
-            ConstListIterator i(static_cast<const QoreListNode*>(n));
-            while (i.next()) {
-                add(i.getValue());
-            }
-        } else {
-            ConstHashIterator i(static_cast<const QoreHashNode*>(n));
-            while (i.next()) {
-                add(i.get());
-            }
-        }
+        walk.pushChildren(n);
     }
 }
 
@@ -1442,35 +1509,27 @@ static bool qore_weak_graph_designated(const QoreValue& v) {
     if (t != NT_LIST && t != NT_HASH) {
         return false;
     }
-    std::vector<const AbstractQoreNode*> work;
-    std::unordered_set<const AbstractQoreNode*> seen;
-    work.push_back(v.getInternalNode());
-    while (!work.empty()) {
-        const AbstractQoreNode* n = work.back();
-        work.pop_back();
-        if (n->reference_count() > 1 && !seen.insert(n).second) {
+    const AbstractQoreNode* root = v.getInternalNode();
+    if (qore_weak_designated_container(root)) {
+        return true;
+    }
+    SmallContainerGraphWalk<> walk;
+    walk.pushChildren(root);
+    if (walk.empty()) {
+        return false;
+    }
+    if (root->reference_count() > 1) {
+        walk.markSeen(root);
+    }
+    while (!walk.empty()) {
+        const AbstractQoreNode* n = walk.pop();
+        if (n->reference_count() > 1 && !walk.markSeen(n)) {
             continue;
         }
         if (qore_weak_designated_container(n)) {
             return true;
         }
-        auto add = [&work] (const QoreValue& e) {
-            qore_type_t et = e.getType();
-            if (et == NT_LIST || et == NT_HASH) {
-                work.push_back(e.getInternalNode());
-            }
-        };
-        if (n->getType() == NT_LIST) {
-            ConstListIterator i(static_cast<const QoreListNode*>(n));
-            while (i.next()) {
-                add(i.getValue());
-            }
-        } else {
-            ConstHashIterator i(static_cast<const QoreHashNode*>(n));
-            while (i.next()) {
-                add(i.get());
-            }
-        }
+        walk.pushChildren(n);
     }
     return false;
 }
@@ -1560,19 +1619,19 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
         }
     } else {
         const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
-        ConstHashIterator hi(h);
-        while (hi.next()) {
-            ValueHolder e(qore_weak_detach_value(hi.get(), depth + 1, st), xsink);
+        const qore_hash_private* hp = qore_hash_private::get(*h);
+        for (const HashMember* m : hp->member_list) {
+            ValueHolder e(qore_weak_detach_value(m->val, depth + 1, st), xsink);
             if (*xsink) {
                 return QoreValue();
             }
-            if (e->getInternalNode() == hi.get().getInternalNode()) {
+            if (e->getInternalNode() == m->val.getInternalNode()) {
                 continue;
             }
             if (!copy) {
                 copy = h->copy();
             }
-            if (copy->get<QoreHashNode>()->setKeyValue(hi.getKey(), e.release(), xsink)) {
+            if (copy->get<QoreHashNode>()->setKeyValue(m->key.c_str(), e.release(), xsink)) {
                 return QoreValue();
             }
         }
@@ -1596,6 +1655,10 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
 int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
     // no weak reference designates a container in the process: nothing to detach
     if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    qore_type_t t = v.getType();
+    if (t != NT_LIST && t != NT_HASH) {
         return 0;
     }
     try {

@@ -3,6 +3,7 @@
 %modern
 %allow-injection
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires GroqDataProvider
@@ -58,6 +59,9 @@ class GroqWireHandler inherits AbstractHttpRequestHandler {
         return request;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lock);
         request = {"headers": hdr, "body": body};
         return makeResponse(200, response, {"Content-Type": content_type});

@@ -25,6 +25,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../TestInterpreter.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -58,6 +60,9 @@ class FakeChargebeeHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests += {
             "method": hdr.method,
             "path": hdr.path,
@@ -473,6 +478,11 @@ public class ChargebeeDataProviderTest inherits QUnit::Test {
         FakeChargebeeHandler handler();
         server.setHandler("chargebee", "", NOTHING, handler);
         server.setDefaultHandler("chargebee", handler);
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'HTTPClient c({\"url\": \"http://127.0.0.1:%d\", "
+            "\"error_passthru\": True}); c.get(\"/foreign\");'", interpreter, port));
+        assertEq(0, rc);
+        assertEq(0, handler.requests.size(), "a different process cannot add to the request history");
 
         ChargebeeRestClient::ChargebeeRestClient rest({"api_key": "test_key",
             "url": "http://127.0.0.1:" + port + "/api/v2"}, True);

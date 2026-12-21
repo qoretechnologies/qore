@@ -37,6 +37,9 @@ class ConnectionRecordingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         received.push({
             "conn": cx."peer-info".port,
             "session": cx."header-info".session_id,

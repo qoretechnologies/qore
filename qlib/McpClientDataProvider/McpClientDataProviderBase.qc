@@ -45,7 +45,8 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
                 "display_name": "URL",
                 "short_desc": "The URL to the MCP server",
                 "type": AbstractDataProviderType::get(StringType),
-                "desc": "The URL to the MCP server (`mcp://` or `mcps://`)",
+                "desc": "The URL to the MCP server (`mcp://` or `mcps://`); the MCP client created from the URL is "
+                    "initialized with the server when the first request needs it",
             },
             "client_name": <DataProviderOptionInfo>{
                 "display_name": "Client name",
@@ -106,7 +107,26 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
         return mcp;
     }
 
+    #! Initializes the MCP client with the server unless it is already initialized
+    /** The data providers call it before each request to the server, so that a client created from the \c url
+        option, which is not initialized when the data provider is created, is initialized once, when the first
+        request needs it; a client that is already initialized (ex: one of the \c mcpconnection option) is used as
+        it is.  The client is shared with the child data providers, and concurrent first requests perform one
+        initialization; a failed initialization is tried again by the next request.
+
+        @throw MCP-INIT-ERROR if initialization fails
+        @throw MCP-VERSION-ERROR if no compatible protocol version is available
+
+        @see @ref McpClient::McpClient::initializeIfNeeded() "McpClient::initializeIfNeeded()"
+    */
+    initializeMcpClient() {
+        mcp.initializeIfNeeded();
+    }
+
     #! Returns the MCP client from options
+    /** A client created from the \c url option is not initialized; the data providers initialize it when the first
+        request needs it (see @ref initializeMcpClient())
+    */
     static *McpClient getMcpClient(*hash<auto> options) {
         if (options.mcp) {
             return options.mcp;
@@ -114,10 +134,13 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
         if (options.url) {
             @debug("Creating MCP client from URL: %y", http_mask_url(get_masked_url(options.url)));
             # the TLS client options of the tls_options option; the server's TLS certificate and host name are
-            # verified unless they opt out (qore#9130)
+            # verified unless they opt out (qore#9130); the client is initialized with the client information when the
+            # first request needs it (qore#9607)
             return new McpClient(options.url, {
-                "name": options.client_name ?? "QoreDataProvider",
-                "version": options.client_version ?? "1.0",
+                "client_info": <McpClientInfo>{
+                    "name": options.client_name ?? "QoreDataProvider",
+                    "version": options.client_version ?? "1.0",
+                },
             } + HttpClientIo::http_client_tls_client_options(options.tls_options));
         }
         return NOTHING;

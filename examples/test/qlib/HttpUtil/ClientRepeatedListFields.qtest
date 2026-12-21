@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright 2026 Qore Technologies, s.r.o.
 # The list fields of a response (Content-Encoding, Transfer-Encoding, Sec-WebSocket-Extensions) in several field
 # lines mean the same as one line with their values joined with commas (RFC 9110 section 5.3): the clients that read
@@ -7,6 +8,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpUtil
 %requires HttpStreamClient
@@ -45,7 +47,7 @@ class RawServer {
         background sub () {
             *hash<ExceptionInfo> err;
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "no connection";
                 }

@@ -34,6 +34,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpServerUtil
 %requires HttpServer
@@ -159,7 +160,7 @@ class HeldTlsServer {
         on_exit done.dec();
         Socket s;
         try {
-            s = listener.accept(HangGuard);
+            s = TestConnectionCount::acceptOwn(listener, HangGuard);
         } catch (hash<ExceptionInfo> ex) {
             return;
         }

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.0
 %requires FsUtil
 %requires Util
 
@@ -313,7 +313,9 @@ module FileDataProvider {
       external information (see
       @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
       code that the provider is lent to: it names the path as that code gave it (or, for a link in a directory that
-      a \c delete removes, relative to the root directory) and not the root directory
+      a \c delete removes, relative to the root directory) and not the root directory; an absolute path is given
+      by its file name, as the host's paths are in the exceptions of trusted code (see
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
     - for code restricted from external information, the root directory is the root of the paths that the provider
       gives (qore#7954): the paths of the responses are relative to the root directory (\c "." for the root
       directory itself): the \c path of \c get, \c create, \c delete and \c mkdir, the \c target of \c copy

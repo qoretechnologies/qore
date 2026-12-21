@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires HttpServer
@@ -24,6 +25,9 @@ class OpenAiApiRootHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> request = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
         requests.push(cx.raw_path);
         bool responses = exists request.input;

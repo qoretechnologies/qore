@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.4
-%requires RestClient >= 2.12
+%requires RestClient >= 2.14
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -37,7 +37,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -174,6 +174,13 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @endcode
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_8 DataStreamClient v1.8
+    - the \c Basic credential of the user name and password of a client, which its request headers do not show, is
+      redacted from them too (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - echoed credentials are also redacted from response bodies in UTF-16 or UTF-32 and from the text with its JSON
+      escapes decoded, such as \c \\uXXXX escapes of any character; requires RestClient 2.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
 
     @subsection datastreamclient_v1_7 DataStreamClient v1.7
     - the request information of a request that raises an exception has the user information of the URLs in its
@@ -463,7 +470,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         }
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient, before the request body, which is the caller's data, is added (qore#9392)
-        on_error info = getSafeDiagnostic(info, hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(hdr));
 
         # prepare path
         preparePath(\path);
@@ -586,7 +593,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         }
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
-        on_error info = getSafeDiagnostic(info, hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(hdr));
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -667,7 +674,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # redact echoed sensitive and credential-derived request header values from all error paths (qore#9536)
         on_error {
-            hash<auto> safe = getSafeDiagnostic($1, info.headers ?? hdr);
+            hash<auto> safe = getSafeDiagnostic($1, getEchoRequestHeaders(info.headers ?? hdr));
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
@@ -723,7 +730,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         if (send_aborted) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
             # and echoed credential-derived header values (qore#9536)
-            *hash<auto> req_hdrs = info.headers ?? hdr;
+            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
                 "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr, req_hdrs),
                 "data": getSafeDiagnostic(rmd, req_hdrs));
@@ -841,7 +848,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         }
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
-        on_error info = getSafeDiagnostic(info, hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(hdr));
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -971,7 +978,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
         *hash<auto!> req_hdr = hdr;
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
-        on_error info = getSafeDiagnostic(info, req_hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(req_hdr));
         if (!req_hdr.Accept) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
@@ -1025,7 +1032,7 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         *hash<auto!> req_hdr = hdr;
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
-        on_error info = getSafeDiagnostic(info, req_hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(req_hdr));
         hash<auto> rvhdr;
         code mrecv_callback = sub (hash<auto> h) {
             if (h.hdr && !rvhdr)
@@ -1156,7 +1163,7 @@ rest.setContentEncoding("gzip");
             *code signer) {
         # the response headers in the request information can hold a URL with credentials, so they are masked
         # on an error as by RestClient (qore#9392)
-        on_error info = getSafeDiagnostic(info, hdr);
+        on_error info = getSafeDiagnostic(info, getEchoRequestHeaders(hdr));
         /* we cannot just receive standard HTTP chunked data here since any Content-Encoding will not be
             respected, and any DataStream content encoding can only be applied to each chunk separately.  Therefore
             we have to intercept the chunked messages here to build the respose data and also capture the headers
@@ -1260,7 +1267,8 @@ rest.setContentEncoding("gzip");
         }
         hash<string, bool> val_hdrs = RestDiagnostics::normalizeHeaderNames(getRedactedValueHeaders());
         on_error {
-            hash<auto> safe = RestDiagnostics::redact($1, info.headers ?? hdr, sens, val_hdrs);
+            hash<auto> safe = RestDiagnostics::redact($1, getEchoRequestHeaders(info.headers ?? hdr), sens,
+                val_hdrs);
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
@@ -1294,7 +1302,7 @@ rest.setContentEncoding("gzip");
         if (send_aborted) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
             # and echoed credential-derived header values (qore#9536)
-            *hash<auto> req_hdrs = info.headers ?? hdr;
+            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
                 "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr, req_hdrs),
                 "data": getSafeDiagnostic(rmd, req_hdrs));
@@ -1322,7 +1330,7 @@ rest.setContentEncoding("gzip");
             }
             # the response headers and status message can hold a URL with credentials (qore#8885, qore#9392)
             # and echoed credential-derived header values (qore#9536); RestDiagnostics::redact() masks both
-            *hash<auto> req_hdrs = info.headers ?? hdr;
+            *hash<auto> req_hdrs = getEchoRequestHeaders(info.headers ?? hdr);
             *string safe_status_msg = exists rhdr.status_message
                 ? RestDiagnostics::redact(rhdr.status_message, req_hdrs, sens, val_hdrs)
                 : NOTHING;

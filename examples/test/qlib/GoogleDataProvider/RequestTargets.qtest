@@ -3,6 +3,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires GoogleDataProvider
 %requires HttpServer
@@ -14,6 +15,9 @@ class GoogleTargetHandler inherits AbstractHttpRequestHandler {
     public { Queue requests(); }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests.push({"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body) : NOTHING});
         hash<auto> reply = cx.raw_path =~ /^\/gmail\// ? {"id": "message-1"}
             : {"id": "event-1", "summary": "Existing meeting"};

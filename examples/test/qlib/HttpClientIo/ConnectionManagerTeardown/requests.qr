@@ -13,6 +13,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires HttpClientIo
 
 const Timeout = 30s;
@@ -29,7 +30,7 @@ Counter served(1);
 if (mode == "close" || mode == "keepalive") {
     background sub () {
         on_exit served.dec();
-        Socket c = listener.accept(Timeout);
+        Socket c = TestConnectionCount::acceptOwn(listener, Timeout);
         c.readHTTPHeader(Timeout);
         c.send(sprintf("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n%s\r\nok",
             mode == "close" ? "Connection: close\r\n" : ""), Timeout);

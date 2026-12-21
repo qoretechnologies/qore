@@ -28,7 +28,7 @@
 %requires Mime
 %requires Util
 %requires Logger >= 1.3
-%requires DataProvider
+%requires DataProvider >= 3.3
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 # masks the request and response data in the log
@@ -196,6 +196,9 @@ module McpClient {
     @section McpClient_relnotes McpClient Release Notes
 
     @subsection McpClient_1_2 McpClient v1.2
+    - added @ref McpClient::McpClient::initializeIfNeeded() "McpClient::initializeIfNeeded()", which initializes the
+      client once also when called from several threads, and the \c client_info constructor option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9607">issue 9607</a>)
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)

@@ -72,7 +72,16 @@ public:
     }
 
     //! Rejects the future with an error
-    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink);
+    /** @param host_origin true if trusted code gives the text (qore_running_code_is_trusted()), whose paths of the host
+        code restricted from external information gets by their file names (qore#9181)
+    */
+    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, bool host_origin, ExceptionSink* xsink);
+
+    //! Rejects the Promise with an error that the running Qore code gives (Promise::setError())
+    /** The origin of the text is that of the running code (qore_running_code_is_trusted(), qore#9181)
+    */
+    DLLLOCAL static void setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
+            ExceptionSink* xsink);
 
     //! Rejects the future by assimilating exceptions from an ExceptionSink
     DLLLOCAL void setException(ExceptionSink& xs);
@@ -170,6 +179,8 @@ private:
     bool err_sandboxed = false;
     //! the ID of the sandboxed Program of that code, or 0 if it is not known
     qore_program_id_t err_pgm_id = 0;
+    //! true if trusted code chose the text of the error: get() raises it with that origin (qore#9181)
+    bool err_host_origin = false;
     std::string err_desc;
     QoreValue err_arg;
     State state;

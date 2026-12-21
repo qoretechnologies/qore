@@ -33,6 +33,7 @@
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires FsUtil
 %requires QUnit
@@ -726,7 +727,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
 
     #! no connection reached the listener at the host after the "://"
     private checkNoConnection() {
-        assertFalse(listener.isDataAvailable(0), "no connection to the host after the \"://\"");
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection to the host after the \"://\"");
     }
 
     #! Checks that the call is refused by parse_url() with its fixed message, which gives no user information

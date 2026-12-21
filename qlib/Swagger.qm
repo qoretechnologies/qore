@@ -148,6 +148,11 @@ RestHandler handler(NOTHING, swagger);
 
     @section swagger_2_9 Swagger v2.9
     - @ref Swagger::SwaggerLoader "SwaggerLoader" expands an unset file reference variable to an empty string
+    - the media types of the responses of an operation (the \c response_content of
+      @ref RestSchemaValidator::RestRequestClientInfo "RestRequestClientInfo", which a REST client sends in its
+      \c Accept header, and the \c Accept header of an example request) come in order of preference: JSON first,
+      then the other JSON types, then the others in the order of the document
+      (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
 
     @section swagger_2_8 Swagger v2.8
     - the type caches of a schema are keyed by the engine's identity of a schema object or type
@@ -2348,6 +2353,25 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return get_thread_tz();
     }
 
+    #! Returns the given media types in order of preference: JSON first, then the other JSON types, then the others
+    /** each in the order of the document, as OpenApi3 ranks the types of a response
+    */
+    private static list<string> rankContentTypes(list<string> types) {
+        list<string> json = ();
+        list<string> json_like = ();
+        list<string> rest = ();
+        foreach string type in (types) {
+            if (type == MimeTypeJson) {
+                json += type;
+            } else if (type =~ /^application\/[^\/;]+\+json$/i) {
+                json_like += type;
+            } else {
+                rest += type;
+            }
+        }
+        return json + json_like + rest;
+    }
+
     #! processes a client-side REST request and returns a hash that can be used to make the outgoing client-side HTTP request
     /** @param method the HTTP method (case-insensitive)
         @param path the URI path with any query arguments
@@ -2385,7 +2409,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         ));
 
         if (op.produces) {
-            rv.response_content = keys op.produces;
+            # in order of preference: a client sends them in its Accept header
+            rv.response_content = SwaggerSchema::rankContentTypes(keys op.produces);
         }
 
         # add the basePath to the request

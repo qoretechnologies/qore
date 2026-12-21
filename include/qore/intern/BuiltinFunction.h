@@ -79,6 +79,8 @@ public:
     DLLLOCAL BuiltinSignature(bool extra_args, const QoreTypeInfo* n_returnTypeInfo, const type_vec_t& n_typeList,
             const arg_vec_t& n_defaultArgList, const name_vec_t& n_names)
             : AbstractFunctionSignature(n_returnTypeInfo, n_typeList, n_defaultArgList, n_names, extra_args) {
+        // the code of the variant is always given an argument list (qore#9594)
+        builtin_arg_list = !typeList.empty() || extra_args;
         for (unsigned i = 0; i < typeList.size(); ++i) {
             bool hasDefaultArg = i < defaultArgList.size() && defaultArgList[i];
             if (QoreTypeInfo::hasType(typeList[i])) {
