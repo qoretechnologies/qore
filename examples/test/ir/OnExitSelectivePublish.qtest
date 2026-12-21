@@ -18,13 +18,14 @@
 #! Tests selective publication of local variables for on_exit / on_success / on_error handlers
 /** Before running on_block_exit handlers, LLVM-compiled code (JIT and AOT) only needs to publish locals that a
     handler can actually observe or mutate:
-    - locals referenced by a handler of the function (handler_locals),
-    - locals whose address was taken via a parse reference (\x) or RefForeachInit (parse_ref_locals),
-    - top-level locals, and
-    - all locals when the function has reflective_frame or unknown handler/reference sets.
+    - locals referenced by a handler of the function (handler_locals), and
+    - all locals when the function has reflective_frame or unknown handler_locals.
 
-    Locals that no handler can reach are skipped by publishLocalsViaTable() and syncLocalsToRuntimeForHandlers(),
-    and a handler that references no publishable locals emits no qore_rt_obe_publish / qore_rt_sync_local call at all.
+    Locals whose address is taken via a parse reference (\x) or RefForeachInit are already marked closureUse() by the
+    parser and live directly on the runtime stack; top-level locals are excluded from IR-only and native-scalar
+    caches so every store writes through to the runtime stack.  Locals that no handler can reach are skipped by
+    publishLocalsViaTable() and syncLocalsToRuntimeForHandlers(), and a handler that references no publishable locals
+    emits no qore_rt_obe_publish / qore_rt_sync_local call at all.
 */
 class OnExitSelectivePublishTest inherits QUnit::Test {
     public {
@@ -190,6 +191,26 @@ list<int> sub ref_foreach_with_exit() {
     return vals + (unref.k,);
 }
 
+#! Parse reference \\x to a local NOT directly named in on_exit, with dirty store right before on_exit
+string sub parse_ref_dirty_before_exit() {
+    int target = 10;
+    reference<int> r = \\target;
+    hash<auto> htarget = {\"v\": 1};
+    htarget.a = 1;
+    reference<hash<auto>> rh = \\htarget;
+    int seen_i = 0;
+    int seen_h = 0;
+    {
+        on_exit {
+            seen_i = r;
+            seen_h = rh.v;
+        }
+        target = 42;
+        htarget = {\"v\": 99};
+    }
+    return sprintf(\"dirty:%d:%d\", seen_i, seen_h);
+}
+
 #! Closure capturing a local used inside on_exit
 int sub closure_in_exit() {
     hash<auto> unref = {\"k\": 5};
@@ -213,10 +234,11 @@ public string sub run_all() {
     string ok = success_and_error(False);
     string err = success_and_error(True);
     string pref = parse_ref_indirect();
+    string pdirty = parse_ref_dirty_before_exit();
     list<int> rfe = ref_foreach_with_exit();
     int cls = closure_in_exit();
-    return sprintf(\"z=%d;cnt=%d;o=%d;log=%s;ok=%s;err=%s;pref=%s;rfe=%y;cls=%d\",
-        z, Log::counter, o, Log::l.join(\",\"), ok, err, pref, rfe, cls);
+    return sprintf(\"z=%d;cnt=%d;o=%d;log=%s;ok=%s;err=%s;pref=%s;pdirty=%s;rfe=%y;cls=%d\",
+        z, Log::counter, o, Log::l.join(\",\"), ok, err, pref, pdirty, rfe, cls);
 }
 }
 ";
@@ -224,29 +246,41 @@ public string sub run_all() {
         const Worker = "%modern
 %requires SelectivePublishChecks
 
-# Top-level local with top-level on_exit
+# Top-level locals with direct and indirect (helper-function) top-level on_exit
 int top_val = 10;
+int top_indirect = 10;
+sub read_top_indirect() {
+    printf(\"TOP_INDIRECT=%d\\n\", top_indirect);
+}
 on_exit printf(\"TOP=%d\\n\", top_val);
+on_exit read_top_indirect();
 
 for (int r = 0; r < 3; ++r) {
     printf(\"%s\\n\", SelectivePublishChecks::run_all());
 }
 top_val = 99;
+top_indirect = 77;
 ";
 
         const WorkerLoop = "
 int top_val = 10;
+int top_indirect = 10;
+sub read_top_indirect() {
+    printf(\"TOP_INDIRECT=%d\\n\", top_indirect);
+}
 on_exit printf(\"TOP=%d\\n\", top_val);
+on_exit read_top_indirect();
 
 for (int r = 0; r < 3; ++r) {
     printf(\"%s\\n\", run_all());
 }
 top_val = 99;
+top_indirect = 77;
 ";
 
         const ExpectedLine = "z=413;cnt=2;o=119;log=inner_h0=9,outer_h0=59;ok=;exit:7ok:107;kept=33;watched=107;"
             + "err=;exit:7err:207;caught:BOOM:207:33;kept=33;watched=207;pref=target=47;htarget=27;unref=3;"
-            + "rfe=[22, 24, 26, 9];cls=110";
+            + "pdirty=dirty:42:99;rfe=[22, 24, 26, 9];cls=110";
 
         const IRCheckScript = "%modern
 int sub touch(auto v) { return v.size(); }
@@ -313,7 +347,18 @@ int sub fn_table_ref(int x) {
         + h10.k + h11.k + h12.k + h13.k + h14.k + h15.k + h16.k + h17.k + h18.k + h19.k + h20.k;
 }
 
-printf(\"%d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3));
+int sub fn_table_ref_foreach(int x) {
+    list<int> vals = (x, 2);
+    hash<auto> h0 = {\"k\": 1}; hash<auto> h1 = {\"k\": 2}; hash<auto> h2 = {\"k\": 3};
+    h0.a = 1; h1.a = 1; h2.a = 1;
+    foreach int el in (\\vals) {
+        on_exit touch(\"done\");
+        el += 1;
+    }
+    return vals[0] + vals[1] + h0.k + h1.k + h2.k;
+}
+
+printf(\"%d %d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3), fn_table_ref_foreach(4));
 ";
     }
 
@@ -389,7 +434,7 @@ printf(\"%d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3));
         # Verify the compiled executable runs and produces the expected result
         string run_out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug",
             libqore_dir, exe));
-        assertEq("211 212 224", trim(run_out), "ir_check runtime output");
+        assertEq("211 212 224 14", trim(run_out), "ir_check runtime output");
 
         # Parse per-function publish calls from the dumped LLVM IR
         string ir_text = ReadOnlyFile::readTextFile(ir_file);
@@ -398,6 +443,7 @@ printf(\"%d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3));
         assertTrue(exists stats.fn_table_zero, "found fn_table_zero in LLVM IR");
         assertTrue(exists stats.fn_table_one, "found fn_table_one in LLVM IR");
         assertTrue(exists stats.fn_table_ref, "found fn_table_ref in LLVM IR");
+        assertTrue(exists stats.fn_table_ref_foreach, "found fn_table_ref_foreach in LLVM IR");
 
         # fn_table_zero: 0 locals referenced by on_exit -> NO publish calls at all
         assertEq(0, stats.fn_table_zero.sync_calls, "fn_table_zero emits 0 qore_rt_sync_local_aot calls");
@@ -409,17 +455,22 @@ printf(\"%d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3));
         assertLe(4, stats.fn_table_one.sync_calls, "fn_table_one does not publish all 21 locals inline");
         assertLe(1, stats.fn_table_one.obe_publish_max_count, "fn_table_one table publish count <= 1");
 
-        # fn_table_ref: h0 is referenced via \h0.k (closureUse or parse_ref_locals), not all 21 locals
-        assertLe(4, stats.fn_table_ref.sync_calls, "fn_table_ref does not publish all 21 locals inline");
-        assertLe(2, stats.fn_table_ref.obe_publish_max_count, "fn_table_ref table publish count <= 2");
+        # fn_table_ref: h0 is closureUse() (lives on runtime stack) and r is a reference; none of h1..h20 is published
+        assertEq(0, stats.fn_table_ref.sync_calls, "fn_table_ref emits 0 qore_rt_sync_local_aot calls");
+        assertEq(0, stats.fn_table_ref.obe_publish_calls, "fn_table_ref emits 0 qore_rt_obe_publish calls");
+
+        # fn_table_ref_foreach: vals is closureUse() and on_exit touches 0 locals -> no publish calls needed
+        assertEq(0, stats.fn_table_ref_foreach.sync_calls, "fn_table_ref_foreach emits 0 qore_rt_sync_local_aot calls");
+        assertEq(0, stats.fn_table_ref_foreach.obe_publish_calls,
+            "fn_table_ref_foreach emits 0 qore_rt_obe_publish calls");
     }
 
     private hash<string, hash<auto>> parsePublishStats(string ir_text) {
         hash<string, hash<auto>> stats = {};
         *string cur;
         foreach string line in (ir_text.split("\n")) {
-            if (line =~ /^define .*@(fn_table_(?:zero|one|ref))_/) {
-                list<*string> m = (line =~ x/@(fn_table_(?:zero|one|ref))_/);
+            if (line =~ /^define .*@(fn_table_(?:zero|one|ref_foreach|ref))_/) {
+                list<*string> m = (line =~ x/@(fn_table_(?:zero|one|ref_foreach|ref))_/);
                 if (m && line !~ /_obe_\d+\(/) {
                     cur = m[0];
                     stats{cur} = {
@@ -478,10 +529,11 @@ printf(\"%d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3));
 
     private checkOutput(string label, string out) {
         list<string> lines = (map $1, out.split("\n"), $1.val());
-        assertEq(4, lines.size(), label + ": lines: " + out);
+        assertEq(5, lines.size(), label + ": lines: " + out);
         for (int i = 0; i < 3; ++i) {
             assertEq(ExpectedLine, lines[i], sprintf("%s: round %d", label, i));
         }
-        assertEq("TOP=99", lines[3], label + ": top-level on_exit");
+        assertEq("TOP_INDIRECT=77", lines[3], label + ": top-level indirect on_exit");
+        assertEq("TOP=99", lines[4], label + ": top-level on_exit");
     }
 }

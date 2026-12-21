@@ -3632,9 +3632,6 @@ private:
     //! storage is released for handlers run out of line; when handler_locals_known is false, every local's
     std::unordered_set<const void*> handler_locals;
     bool handler_locals_known = false;
-    //! the locals whose reference (\x) is taken by a CreateParseRef instruction in this function (qore#7936)
-    std::unordered_set<const void*> parse_ref_locals;
-    bool parse_ref_locals_known = true;
     //! The locals that the handlers of the function can write (qore_ir_collect_handler_written_locals()): a local
     //! that the handlers only read keeps its reload storage across a handler run (qore#6314)
     std::unordered_set<const void*> handler_written_locals;

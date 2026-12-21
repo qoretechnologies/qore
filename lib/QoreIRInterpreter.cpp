@@ -496,7 +496,6 @@ private:
 // Defined in QoreIRAnalysis.cpp: the AOT compiler's outlining pass calls it too,
 // and the qcc format fingerprint (see _qcc_format_sources in CMakeLists.txt) tracks
 // the analysis file but deliberately not this one.
-extern const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue);
 
 static bool guardPredicate(QoreIROpcode opcode, const QoreValue& value, const QoreTypeInfo* type_info) {
     switch (opcode) {

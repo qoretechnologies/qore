@@ -4030,7 +4030,6 @@ static bool aotFunctionBodyMayBeOutlined(const QoreIRFunction& func) {
 
 // Defined in QoreIRInterpreter.cpp — extracts the base VarRefNode from an
 // lvalue expression tree (used for RefForeachInit local discovery).
-extern const VarRefNode* extractLValueBaseVarRef(const QoreValue&);
 
 static const LocalVar* aotOutlineLocalFromVarRef(const VarRefNode* var) {
     if (!var) {

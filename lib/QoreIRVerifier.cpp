@@ -103,7 +103,6 @@ static const std::string& getOpcodeRegistryValidationError() {
 }
 
 // Defined in QoreIRInterpreter.cpp
-extern const VarRefNode* extractLValueBaseVarRef(const QoreValue&);
 
 static const LocalVar* getLocalVarFromVarRef(const VarRefNode* var) {
     if (!var) {
