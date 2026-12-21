@@ -663,7 +663,8 @@ list<auto> DataFrame::getColumn(string name) [flags=RET_VALUE_ONLY] {
 */
 auto DataFrame::getColumnBuffer(string name) [flags=RET_VALUE_ONLY] {
     bool is_shared_storage = false;
-    ReferenceHolder<QoreBufferNode> buf(df->getColumnBuffer(dataFrameStdString(name), xsink, &is_shared_storage), xsink);
+    ReferenceHolder<QoreBufferNode> buf(
+        df->getColumnBuffer(dataFrameStdString(name), xsink, &is_shared_storage), xsink);
     if (*xsink || !buf) {
         return QoreValue();
     }

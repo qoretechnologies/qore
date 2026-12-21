@@ -3851,67 +3851,52 @@ int64_t QoreDataFrame::nunique(const std::string& column, bool dropna,
 
 void QoreDataFrame::addColumn(QoreObject& self, const std::string& name, const QoreListNode* data,
         ExceptionSink* xsink) {
-    QoreBufferNode* reg_buf = nullptr;
-    const QoreObject* reg_owner = nullptr;
-    {
-        std::lock_guard<std::mutex> lk(mtx);
+    std::lock_guard<std::mutex> lk(mtx);
 
-        if (col_index.count(name)) {
-            xsink->raiseException("DATAFRAME-COLUMN-ERROR",
-                "column '%s' already exists", name.c_str());
-            return;
-        }
-
-        int64_t col_rows = data ? (int64_t)data->size() : 0;
-        if (n_rows > 0 && col_rows != n_rows) {
-            xsink->raiseException("DATAFRAME-COLUMN-ERROR",
-                "column '%s' has " QLLD " rows, expected " QLLD,
-                name.c_str(), (int64)col_rows, (int64)n_rows);
-            return;
-        }
-
-        Column col;
-        col.name = name;
-        col.data = buildColumnDataAuto(data, xsink);
-        if (*xsink) {
-            return;
-        }
-
-        if (n_rows == 0) {
-            n_rows = col_rows;
-        }
-
-        col_index[name] = columns.size();
-        {
-            std::lock_guard<std::mutex> slk(scan_mtx);
-            // a new column, so no other holder reports its values
-            bool scan = attached && col.data->needsScan() && col.data->claimScan();
-            assert(!attached || !col.data->needsScan() || scan);
-            if (owner_obj && col.data && col.data->hasDenseBuffer()) {
-                reg_buf = col.data->dense_buffer;
-                reg_buf->ref();
-                reg_owner = owner_obj;
-                reg_owner->tRef();
-            }
-            columns.push_back(std::move(col));
-            if (scan) {
-                // the object's count follows the DataFrame's under its lock (see AbstractScannablePrivateData)
-                if (!scan_columns++) {
-                    self.addPrivateDataScan(CID_DATAFRAME);
-                }
-                // no scan follows the new edges
-                for (const QoreValue& v : columns.back().data->auto_data) {
-                    if (AbstractScannablePrivateData::needsScan(v)) {
-                        self.privateDataValueStored(v);
-                    }
-                }
-            }
-        }
+    if (col_index.count(name)) {
+        xsink->raiseException("DATAFRAME-COLUMN-ERROR",
+            "column '%s' already exists", name.c_str());
+        return;
     }
-    if (reg_buf && reg_owner) {
-        reg_buf->registerSharedOwner(reg_owner);
-        reg_buf->deref(nullptr);
-        const_cast<QoreObject*>(reg_owner)->tDeref();
+
+    int64_t col_rows = data ? (int64_t)data->size() : 0;
+    if (n_rows > 0 && col_rows != n_rows) {
+        xsink->raiseException("DATAFRAME-COLUMN-ERROR",
+            "column '%s' has " QLLD " rows, expected " QLLD,
+            name.c_str(), (int64)col_rows, (int64)n_rows);
+        return;
+    }
+
+    Column col;
+    col.name = name;
+    col.data = buildColumnDataAuto(data, xsink);
+    if (*xsink) {
+        return;
+    }
+
+    if (n_rows == 0) {
+        n_rows = col_rows;
+    }
+
+    col_index[name] = columns.size();
+    {
+        std::lock_guard<std::mutex> slk(scan_mtx);
+        // a new column, so no other holder reports its values
+        bool scan = attached && col.data->needsScan() && col.data->claimScan();
+        assert(!attached || !col.data->needsScan() || scan);
+        columns.push_back(std::move(col));
+        if (scan) {
+            // the object's count follows the DataFrame's under its lock (see AbstractScannablePrivateData)
+            if (!scan_columns++) {
+                self.addPrivateDataScan(CID_DATAFRAME);
+            }
+            // no scan follows the new edges
+            for (const QoreValue& v : columns.back().data->auto_data) {
+                if (AbstractScannablePrivateData::needsScan(v)) {
+                    self.privateDataValueStored(v);
+                }
+            }
+        }
     }
 }
 
@@ -3920,6 +3905,23 @@ void QoreDataFrame::dropColumn(QoreObject& self, const std::string& name, Except
     std::shared_ptr<ColumnData> dropped;
     QoreBufferNode* unreg_buf = nullptr;
     const QoreObject* unreg_owner = nullptr;
+    std::vector<QoreBufferNode*> remaining_dense;
+    struct DropUnregGuard {
+        QoreBufferNode*& unreg_buf;
+        const QoreObject*& unreg_owner;
+        std::vector<QoreBufferNode*>& remaining_dense;
+        ~DropUnregGuard() {
+            for (QoreBufferNode* b : remaining_dense) {
+                b->deref(nullptr);
+            }
+            if (unreg_buf) {
+                unreg_buf->deref(nullptr);
+            }
+            if (unreg_owner) {
+                const_cast<QoreObject*>(unreg_owner)->tDeref();
+            }
+        }
+    } unreg_guard{unreg_buf, unreg_owner, remaining_dense};
     {
         std::lock_guard<std::mutex> lk(mtx);
 
@@ -3955,14 +3957,23 @@ void QoreDataFrame::dropColumn(QoreObject& self, const std::string& name, Except
                 unreg_buf->ref();
                 unreg_owner = owner_obj;
                 unreg_owner->tRef();
+                // Another remaining column may hold a different view over the same storage root; collect
+                // remaining dense columns to re-register after unregistering the dropped column's root
+                for (const auto& col : columns) {
+                    if (col.data && col.data->hasDenseBuffer()) {
+                        col.data->dense_buffer->ref();
+                        remaining_dense.push_back(col.data->dense_buffer);
+                    }
+                }
             }
         }
         rebuildIndex();
     }
     if (unreg_buf && unreg_owner) {
         unreg_buf->unregisterSharedOwner(unreg_owner);
-        unreg_buf->deref(nullptr);
-        const_cast<QoreObject*>(unreg_owner)->tDeref();
+        for (QoreBufferNode* b : remaining_dense) {
+            b->registerSharedOwner(unreg_owner);
+        }
     }
 }
 

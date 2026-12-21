@@ -34828,7 +34828,8 @@ static QoreValue f_dbg_http_idle_entries(const QoreListNode* params, RuntimeConf
     return qore_dbg_http_idle_entries();
 }
 
-//! Returns the number of live QoreObject owners registered on the buffer's canonical storage root (qore#9574, qore#9576)
+//! Returns the number of live QoreObject owners registered on the buffer's canonical storage root
+//! (qore#9574, qore#9576)
 static QoreValue f_dbg_buffer_shared_owner_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     const QoreBufferNode* buf = get_param_value(params, 0).get<const QoreBufferNode>();

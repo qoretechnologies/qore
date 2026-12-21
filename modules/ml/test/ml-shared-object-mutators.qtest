@@ -41,7 +41,7 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
             \bufferAliasAndRunToctouTest());
         addTestCase("a tenant Tensor's own storage handed to other holders is not written into (G1/G2, qore#9576)",
             \leakedStorageTest());
-        addTestCase("debug live-owner counter: Tensor/binding release paths (M15, #9574 N1/N2)",
+        addTestCase("debug live-owner counter: Tensor/binding release paths and monotone latch (M15, M_LATCH)",
             \sharedOwnerRetentionAndOutlivedLifecycleTest());
         addTestCase("DataFrame dropped-column and non-dense buffer owner retention (#9576 nit 3)",
             \dataFrameDroppedColumnRetentionTest());
@@ -1559,7 +1559,8 @@ list<auto> sub own_aliased(ML::OnnxModel m) {
                 "source tensor unregistered on destroy (kills M15)");
         }
 
-        # 2. #9574 W2 (input binding outlives QoreObject) and W5 (output binding outlives shared QoreObject)
+        # 2. Outlived-object binding release paths (~QoreTensor unregistration after input/output binding outlives
+        #    the Tensor QoreObject; exercises M15 and monotone shared latch without foreign buffer holders)
         {
             ML::OnnxIoBinding b_in = model.createBinding();
             auto buf;
@@ -1572,10 +1573,10 @@ list<auto> sub own_aliased(ML::OnnxModel m) {
             }
             # QoreObject deleted, OnnxBoundOrtValue still holds QoreTensor -> owner stays registered until clearInputs
             assertEq(1, call_function("dbg_buffer_shared_owner_count", buf),
-                "W2: held QoreTensor keeps weak owner registered while bound");
+                "input binding: held QoreTensor keeps weak owner registered while bound");
             b_in.clearInputs();
             assertEq(0, call_function("dbg_buffer_shared_owner_count", buf),
-                "W2: clearInputs releases QoreTensor and unregisters owner");
+                "input binding: clearInputs releases QoreTensor and unregisters owner");
         }
 
         {
@@ -1593,12 +1594,14 @@ list<auto> sub own_aliased(ML::OnnxModel m) {
                     "output-bound shared tensor + unshared host alias both registered");
             }
             assertEq(2, call_function("dbg_buffer_shared_owner_count", buf2),
-                "W5: held shared QoreTensor keeps weak owner registered while bound");
+                "output binding: held shared QoreTensor keeps weak owner registered while bound");
             b_out.clearOutputs();
             assertEq(1, call_function("dbg_buffer_shared_owner_count", buf2),
-                "W5: clearOutputs releases QoreTensor and unregisters shared owner (only unshared alias remains)");
+                "output binding: clearOutputs releases QoreTensor and unregisters shared owner");
 
-            # Monotone shared latch persists on buf2 even after the shared owner is unregistered
+            # Drop buf2 BEFORE calling tenant so unshared_alias is the sole buffer holder (foreign-holder check
+            # does not fire; only the persisted monotone shared latch refuses the write -> kills M_LATCH)
+            remove buf2;
             Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
             tenant.setSandboxManager(new SandboxManager());
             tenant.parse('
@@ -1611,14 +1614,17 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
         bind.bindOutputTensor("a_out", alias);
         return "allowed";
     } catch (hash<ExceptionInfo> ex) {
-        return "refused:" + ex.err;
+        return "refused:" + ex.err + ":" + ex.desc;
     }
 }
 ', "tenant-9574-latch");
-            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind", model, unshared_alias),
-                "monotone shared latch persists after W5 owner unregistration");
+            string res = tenant.callFunction("try_bind", model, unshared_alias);
+            assertTrue(res.startsWith("refused:SHARED-OBJECT-ERROR:"),
+                "monotone shared latch persists after output binding unregistration: " + res);
+            assertTrue(res.contains("shared"), "refusal reason names shared storage: " + res);
+            auto check_buf = unshared_alias.getBuffer();
             delete unshared_alias;
-            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf2),
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", check_buf),
                 "dropping unshared alias brings live owner count to 0");
         }
     }
@@ -1673,6 +1679,8 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
             assertEq(1, call_function("dbg_buffer_shared_owner_count", buf_x3),
                 "dropped dense column of shared DataFrame unregistered (only unshared alias remains)");
 
+            # Drop buf_x3 BEFORE calling tenant so unshared_alias is the sole buffer holder (kills M_LATCH)
+            remove buf_x3;
             Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
             tenant.setSandboxManager(new SandboxManager());
             tenant.parse('
@@ -1685,15 +1693,54 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
         bind.bindOutputTensor("a_out", alias);
         return "allowed";
     } catch (hash<ExceptionInfo> ex) {
-        return "refused:" + ex.err;
+        return "refused:" + ex.err + ":" + ex.desc;
     }
 }
 ', "tenant-9576-df-drop");
-            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind", model, unshared_alias),
-                "shared latch persists on dropped column buffer after DataFrame::dropColumn()");
+            string res = tenant.callFunction("try_bind", model, unshared_alias);
+            assertTrue(res.startsWith("refused:SHARED-OBJECT-ERROR:"),
+                "shared latch persists on dropped column buffer after DataFrame::dropColumn(): " + res);
+            assertTrue(res.contains("shared"), "refusal reason names shared storage: " + res);
+            auto check_buf = unshared_alias.getBuffer();
             delete unshared_alias;
-            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf_x3),
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", check_buf),
                 "dropping unshared alias brings live owner count to 0");
+        }
+
+        # 4. Same buffer node held in two columns: dropping one keeps the DataFrame registered (kills M_STILL)
+        {
+            auto shared_node = new buffer<float32>((1.0, 2.0));
+            DataFrame df4({"x": shared_node, "y": shared_node});
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", shared_node),
+                "same node in two columns registered once");
+            df4.dropColumn("x");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", shared_node),
+                "dropping x keeps DataFrame registered because y holds the same node (M_STILL)");
+            df4.dropColumn("y");
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", shared_node),
+                "dropping y unregisters DataFrame once no column holds the node");
+        }
+
+        # 5. Two slice() views of one storage root in columns x and y: dropping x keeps DataFrame registered on root
+        #    (fixes S1: dropColumn() must preserve owner registration per storage root, not just node identity)
+        {
+            DataFrame src({"a": new buffer<float32>((1.0, 2.0))});
+            auto v1 = src.slice(0, 1).getColumnBuffer("a");
+            auto v2 = src.slice(1, 2).getColumnBuffer("a");
+            delete src;
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", v1), "source DataFrame destroyed");
+            DataFrame df5({"x": v1, "y": v2});
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", v1),
+                "df5 registered on shared root via two slice views");
+            df5.dropColumn("x");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", v1),
+                "S1: dropping x keeps df5 registered on root because y holds another view of the same root");
+            shareObj(df5);
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", v1),
+                "S1: owner count stays 1 after shareObject(df5)");
+            df5.dropColumn("y");
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", v1),
+                "S1: dropping last view column y unregisters df5 from root");
         }
 %endif
     }
