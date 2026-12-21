@@ -467,8 +467,8 @@ ThreadPool sub make_pool(int n) { return SandboxPoolFixture::make_pool(n); }", "
         tp.stopWait();
         assertEq(2, freeSlots(probe, 3), "the slot is free after the pool stopped");
 
-        # a module that this unsandboxed script loaded first: its Program has no sandbox, so its pool is not counted
-        # against a sandboxed caller
+        # a module that this unsandboxed script loaded first: its Program has no sandbox, but the pool is created in a
+        # thread that the sandbox of the caller governs, so it counts against that sandbox (qore#9437)
         SandboxManager sm2();
         sm2.setMaxThreads(1);
         Program p2(PO_NEW_STYLE);
@@ -477,7 +477,10 @@ ThreadPool sub make_pool(int n) { return SandboxPoolFixture::make_pool(n); }", "
         Program probe2 = getProbe(sm2);
         ThreadPool tp2 = p2.callFunction("make_pool", 2);
         on_exit tp2.stopWait();
-        assertEq(1, freeSlots(probe2, 2), "a pool created by a module Program without a sandbox is not counted");
+        assertEq(0, freeSlots(probe2, 2), "a pool created by a module Program without a sandbox for a sandboxed caller "
+            "counts against the caller's sandbox");
+        tp2.stopWait();
+        assertEq(1, freeSlots(probe2, 2), "the slot is free after the pool stopped");
     }
 
     testSlotReleasedElsewhere() {

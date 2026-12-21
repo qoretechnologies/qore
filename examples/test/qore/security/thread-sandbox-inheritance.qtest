@@ -246,7 +246,7 @@ code sub get_reader() {
             \testLimitOwnBackgroundModes());
         addTestCase("thread limit: threads trusted code starts for the sandboxed code", \testLimitTrustedBackground());
         addTestCase("thread limit: call_async()", \testLimitCallAsync());
-        addTestCase("thread limit: shared ThreadPool workers do not count", \testLimitThreadPool());
+        addTestCase("thread limit: a ThreadPool that trusted code creates for the sandboxed caller counts", \testLimitThreadPool());
         addTestCase("thread limit: a thread stops counting when it ends", \testLimitRelease());
         addTestCase("thread limit: unsandboxed code is not limited", \testLimitUnsandboxed());
         addTestCase("thread limit: a preview driving a pipeline under a limit of 4", \testLimitPreviewPipeline());
@@ -517,22 +517,29 @@ code sub get_reader() {
     }
 
     testLimitThreadPool() {
+        # a pool that trusted code creates in a thread governed by the sandbox is caused by that sandbox: the pool's own
+        # thread and its workers count against the limit, which the caller cannot exceed by asking trusted code to
+        # start the threads (qore#9437); the limit is the pool's capacity
         SandboxManager sm();
-        sm.setMaxThreads(1);
+        sm.setMaxThreads(3);
         Program p = getSandboxed(sm);
         Program u = getTrusted();
         Queue gate();
         Counter running();
-        # three pool workers wait on the gate at the same time; they are not counted
-        ThreadPool tp = p.callFunction("call3", u.callFunction("get_function_ref", "start_pool_tasks"), 3, gate,
+        # the pool's own thread and two workers that wait on the gate at the same time use the three threads allowed
+        ThreadPool tp = p.callFunction("call3", u.callFunction("get_function_ref", "start_pool_tasks"), 2, gate,
             running);
         running.waitForZero();
-        # the one thread the sandbox allows is still free
-        list<auto> l = p.callFunction("start_blocked", 2, gate);
-        release(gate, 4);
+        # no thread is free any more for the sandboxed caller itself
+        list<auto> l = p.callFunction("start_blocked", 1, gate);
+        release(gate, 2);
         tp.stop();
+        assertEq("THREAD-CREATION-FAILURE: cannot start a thread: sandbox thread limit of 3 reached", l[0]);
+        # the threads of the pool count no more when it has stopped
+        tp.stopWait();
+        l = p.callFunction("start_blocked", 1, gate);
+        release(gate, 1);
         assertEq(NT_INT, l[0].typeCode());
-        assertEq("THREAD-CREATION-FAILURE: cannot start a thread: sandbox thread limit of 1 reached", l[1]);
     }
 
     testLimitRelease() {
