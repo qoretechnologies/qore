@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.13
+%requires(reexport) RestClient >= 2.14
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.4";
+    version = "1.5";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,16 +251,29 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_5 Version 1.5
+    - the \c OAUTH2-ERROR exception of a failed token request has the echoed client credentials and secrets of the
+      form of the request (the client secret, refresh token, password, authorization code or client assertion)
+      scrubbed from its body and headers, and a body that is not valid text is kept as binary data instead of
+      raising an encoding error (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - the echoed credentials in a raw response body of a failed request in UTF-16 or UTF-32 (\c response_body_raw),
+      which is binary data, are scrubbed as in the string body of a synchronous request, as are their JSON
+      \c \\uXXXX escapes (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
+    - the \c REST-TOKEN-ERROR exception of a failed custom token request (\c custom_token_auth \c "body-user-pass")
+      has the echoed password of its body scrubbed, and a response body that is not valid UTF-8 is kept as binary
+      data in \c response_body_raw instead of raising an encoding error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
+    - a request with a schema validator sends the media types of the responses of its operation, in the order of
+      preference that the validator gives them, in the \c Accept header unless the request or the client's default
+      headers set one other than the default, so that a server that honours it answers in a type that the response
+      validation accepts; it requires RestClient 2.14 and Swagger 2.9
+      (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+
     @subsection restclientio_v1_4 Version 1.4
     - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
       of the read with a message that names the option and the cause but not the location, which is a path of the
       system that runs the client; the error number of a system error is kept as the argument
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - a request with a schema validator sends the media types of the responses of its operation, in the order of
-      preference that the validator gives them, in the \c Accept header unless the request or the client's default
-      headers set one other than the default, so that a server that honours it answers in a type that the response
-      validation accepts; it requires RestClient 2.13 and Swagger 2.9
-      (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
 
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
@@ -6075,7 +6088,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns the client's own default \c Accept header, which it sends when no other is set
-        /** @since RestClientIo 1.4
+        /** @since RestClientIo 1.5
         */
         private string getDefaultAccept() {
             return DefaultHeaders.Accept;

@@ -526,6 +526,16 @@ class MyHandler inherits AbstractHttpRequestHandler {
       server's dispatch says that the server is that %Program's own (see
       @ref httpserverutil_own_program_credentials,
       <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - the dispatch capability of the HTTP server reads the record of the loaded HttpServer module in its
+      system-policy call, so that the stream requests of a server of a %Program restricted from external
+      information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") are served; a record that withholds the
+      path of the module refuses the request without disabling the capability, and restricted code still gets no
+      module paths (<a href="https://github.com/qoretechnologies/qore/issues/9584">issue 9584</a>)
+    - the trusted code of a host that dispatches requests itself with the capability of
+      @ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()" can give a request the
+      \c own_credentials key, as the server does for the handlers of the %Program that owns it (see
+      @ref httpserverutil_own_program_credentials,
+      <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
 
     @section httputil1_12 HttpServerUtil 1.12
     - the masking functions are implemented by the masking functions of the \c Logger module, with the same

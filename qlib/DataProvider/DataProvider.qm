@@ -2347,14 +2347,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       does not remove the apps for the whole process (see
       @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()";
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-
-    @section dataprovider_v3_24 DataProvider v3.24
     - DPQL refuses a list or hash literal that would be read as something other than it looks: a <tt>:</tt> between a
       key and its value, such as <tt>{id: 1, name: &quot;Ada&quot;}</tt>, which was read as a list of texts, is
       \c DPQL-E014, which says to use <tt>=</tt>; an entry between braces without <tt>=</tt> and two values without a
       <tt>,</tt> between them are also errors, in lists and hashes of any depth, after \c in and in the arguments of
       a function (see @ref dataprovider_dpql "DPQL")
       (<a href="https://github.com/qoretechnologies/qore/issues/9596">issue 9596</a>)
+
+    @section dataprovider_v3_24 DataProvider v3.24
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change

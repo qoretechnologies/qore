@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.13";
+    version = "2.14";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -134,7 +134,7 @@ sub set_masked_chain(*hash<auto> next) {
     operation) sends those instead, in the order of preference that the validator gives them (the types of the
     successful responses first, JSON first in each group), so that the server answers in a type that the response
     validation accepts, unless the request or the client's default headers set an \c Accept header of their own (since
-    RestClient 2.13).  Code that sends a request without the validation of the client, such as the REST data
+    RestClient 2.14).  Code that sends a request without the validation of the client, such as the REST data
     providers, gets the same header from
     @ref RestClient::AbstractRestClient::getOperationAcceptHeader() "AbstractRestClient::getOperationAcceptHeader()".
 
@@ -351,11 +351,30 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_13 RestClient v2.13
-    - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
-      @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (ConnectionProvider 3.10), which finds a
-      private key as OpenSSL reads the file, where they had a check of their own that missed some forms of a key and
-      read a \c file:// location as a path (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    @section restclientv2_14 RestClient v2.14
+    - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
+      the bytes of a value of any encoding, a value that it cannot scrub is replaced whole, and a value is redacted
+      whole if its secrets cannot be determined; an exception in it let the original exception of a failed request,
+      with the unscrubbed values, propagate; its new \a secret_values parameter and
+      @ref RestClient::RestDiagnostics::getSecretFieldValues() "RestDiagnostics::getSecretFieldValues()" scrub the
+      secrets of the form of an OAuth2 token request (the client secret, refresh token, password, authorization code
+      or client assertion) from its errors and log; the \c Basic credential of the user name and password of a client
+      is scrubbed too; a \c key=value sub-value of a credential header shorter than 8 characters is scrubbed only
+      when its key names a secret (@ref RestClient::RestDiagnostics::SecretFieldPattern "SecretFieldPattern"), so
+      common values such as \c true of a \c Cookie value are kept
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" scrubs echoed credentials from strings
+      in encodings that are not ASCII-compatible, such as UTF-16 and UTF-32, writing its marker in the encoding of the
+      string (a string that is not valid in its encoding is replaced whole), from binary data such as the raw body of
+      a failed asynchronous request in those encodings and from text in them under another charset, such as a UTF-16
+      JSON body, and from the text of a value with its JSON escapes decoded: the \c \\uXXXX escape of any character,
+      such as \c \\u0027 for an apostrophe as Gson writes it or \c \\u0061 for a letter, with hex digits in any
+      case, the escapes of a surrogate pair, and the short escapes such as \c \\/, also in JSON text held in a string
+      of JSON text, up to four levels, so that an escaped echo of a very long token is replaced exactly, not with the
+      whole value; form fields whose names end in \c _type, \c _hint or
+      \c _method, such as \c token_type_hint, are not secrets, and when the secrets cannot be determined, only the
+      \c err codes of the exception and its chained exceptions are kept
+      (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
     - a request with a schema validator sends the media types of the responses of its operation, in the order of
       preference that the validator gives them, in the \c Accept header unless the request or the client's default
       headers set one other than the default; the default \c Accept header, which prefers YAML, made a server that
@@ -367,6 +386,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       request without the validation of the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
 
+    @section restclientv2_13 RestClient v2.13
+    - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
+      @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (ConnectionProvider 3.10), which finds a
+      private key as OpenSSL reads the file, where they had a check of their own that missed some forms of a key and
+      read a \c file:// location as a path (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
       headers of its \c headers and \c ping_headers options that the connection information redacts where they
@@ -984,12 +1008,12 @@ public class RestDiagnostics {
             replaced throughout a diagnostic; a sub-value of a field whose name matches @ref SecretFieldPattern, and
             the password of a \c Basic credential, are replaced from @ref MinimumEchoedSecretLength characters.
 
-            @since RestClient 2.13
+            @since RestClient 2.14
         */
         const MinimumEmbeddedSecretLength = 8;
 
         #! A \c key=value sub-value whose key matches this pattern, without regard to case, is a secret
-        /** @since RestClient 2.13
+        /** @since RestClient 2.14
         */
         const SecretFieldPattern = "(?:pass|pwd|secret|token|key|auth|sess|sid|cred|sig|code|assertion|jwt|ticket)";
 
@@ -1226,7 +1250,7 @@ public class RestDiagnostics {
         @note a field whose name ends in \c _type, \c _hint or \c _method, such as \c client_assertion_type or
         \c token_type_hint, names a kind of value and is not a secret
 
-        @since RestClient 2.13
+        @since RestClient 2.14
     */
     static list<auto> getSecretFieldValues(*hash<auto> fields) {
         list<auto> rv = ();
@@ -3840,7 +3864,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         that a type of an error response does not come before the types of the successful responses; or
         @ref nothing if the request sends the \c Accept header that it has
 
-        @since RestClient 2.13
+        @since RestClient 2.14
     */
     private static *string getOperationAccept(hash<auto> client_headers, *hash<auto> request_headers,
             string default_accept, *list<string> response_content) {
@@ -3875,7 +3899,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         @return the \c Accept header to send: the types in the order given, or @ref nothing if the request sends the
         \c Accept header that it has (its own or the one of the client's default headers)
 
-        @since RestClient 2.13
+        @since RestClient 2.14
     */
     *string getOperationAcceptHeader(*hash<auto> request_headers, *list<string> response_content) {
         if (!response_content) {
@@ -3886,7 +3910,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     }
 
     #! Returns the client's own default \c Accept header, which it sends when no other is set
-    /** @since RestClient 2.13
+    /** @since RestClient 2.14
     */
     private string getDefaultAccept() {
         return RestClient::RestClient::DefaultHeaders.Accept;
@@ -5915,7 +5939,7 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         @note use it to redact only what the server returned for a request; @ref getSafeDiagnostic() does not use it
 
-        @since %RestClient 2.13
+        @since %RestClient 2.14
     */
     private *hash<auto> getEchoRequestHeaders(*hash<auto> hdr) {
         try {
