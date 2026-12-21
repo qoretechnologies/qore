@@ -287,3 +287,45 @@
    ...
    fun:_dl_init
 }
+
+# NVIDIA driver initialization (qore#9638). On a GeForce RTX 3090 Ti with libcuda.so.615.71.09,
+# Valgrind 3.26.0 --leak-check=full --num-callers=28 on ml-shared-object-mutators.qtest in IR
+# mode shows cudaHostAlloc entering cuInit and cuDevicePrimaryCtxRetain. The driver allocates
+# through at least three consecutive libcuda frames and creates threads whose glibc TLS remains
+# at exit. The public CUDA entry points are often beyond Valgrind's default stack depth.
+# A standalone C program calling cudaHostAlloc(&p, 4096, 0) and cudaFreeHost(p), linked only
+# with libcudart 13.1 and libc, reproduced all 164 records (same first nine frames with
+# --gen-suppressions=all, including the four allocate_dtv stacks) without Qore.
+# Require the driver immediately above the allocator or pthread_create, and only possible leaks.
+{
+   libcuda-init-malloc
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+}
+{
+   libcuda-init-calloc
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:calloc
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+}
+{
+   libcuda-driver-thread-tls
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:calloc
+   fun:calloc
+   fun:allocate_dtv
+   fun:_dl_allocate_tls
+   fun:allocate_stack
+   fun:pthread_create*
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+   obj:*libcuda.so*
+}
