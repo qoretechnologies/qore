@@ -29,6 +29,14 @@ public auto sub callBack(code c) {
     return c();
 }
 
+#! constructs the class by reflection in the code of a helper Program that this module creates
+public string sub createInHelper(Class cls, *hash<auto> opts) {
+    Program hp(PO_NEW_STYLE);
+    hp.parse("%requires reflection\nstring sub mk(Class c, *hash<auto> o) { *ConstructorMethodVariant con = "
+        "c.getConstructorVariantArgs((AutoHashOrNothingType,)); return con.call(o).label; }", "rc-helper");
+    return hp.callFunction("mk", cls, opts);
+}
+
 #! returns the runtime parse options of the module's code
 public int sub getRuntimeOptions() {
     return get_parse_options();

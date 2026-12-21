@@ -108,6 +108,7 @@ public class AppExternalIoTest inherits QUnit::Test {
         addTestCase("a trusted lazy registration runs for a sandboxed reader", \trustedLazyRegistrationTest());
         addTestCase("a subclass of a refused factory is refused", \factorySubclassTest());
         addTestCase("an action hash naming an allowed app is decided by the class it creates", \forgedActionTest());
+        addTestCase("an action that names a class that is not a data provider class constructs nothing", \forgedClassTypeTest());
         addTestCase("a factory of a module with a deferred app is decided by the app's declarations",
             \pendingAppTest());
         addTestCase("the declarations survive the provider index", \indexRoundTripTest());
@@ -662,6 +663,39 @@ public class AppExternalIoTest inherits QUnit::Test {
         # trusted code is not refused
         assertEq("ExternalIoFixtureProvider", DataProviderActionCatalog::getDataProviderForAction(forged).getName(),
             "trusted code");
+    }
+
+    #! an action that names a class that is not a data provider class constructs nothing (qore#9526)
+    forgedClassTypeTest() {
+        load_module(aware_factory_module);
+        load_module(normalize_dir(get_script_dir()) + "/sandboxed-reflection-create/RcTarget.qm");
+        hash<DataProviderActionInfo> aware = DataProviderActionCatalog::getAppActionEx(
+            "QoreTestSandboxAwareFactoryApp", "run");
+        # the registered, allowed action with a class of another loaded module that is not a data provider class
+        hash<DataProviderActionInfo> forged = cast<hash<DataProviderActionInfo>>(aware
+            + {"cls": "RcTarget::Target", "cls_mod": "RcTarget"});
+        # the same for an action that is not registered
+        hash<DataProviderActionInfo> unregistered = cast<hash<DataProviderActionInfo>>(forged
+            + {"action": newName("unregistered")});
+        Program p = getSandboxed();
+        int before = call_function("RcTarget::getConstructed");
+        foreach hash<auto> c in (({"label": "forged action", "action": forged},
+                {"label": "unregistered action", "action": unregistered})) {
+            hash<DataProviderActionInfo> action = c.action;
+            # a caller that a sandbox manager governs
+            assertThrows("PROVIDER-ERROR", "not a data provider class", sub () {
+                p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(action); });
+            }, NOTHING, "managed: " + c.label);
+            # a caller that no sandbox governs
+            assertThrows("PROVIDER-ERROR", "not a data provider class", sub () {
+                DataProviderActionCatalog::getDataProviderForAction(action);
+            }, NOTHING, "unmanaged: " + c.label);
+        }
+        assertEq(before, call_function("RcTarget::getConstructed"), "the class was not constructed");
+        # the registered action constructs its provider
+        assertEq("SandboxAwareFixtureProvider", p.callFunction("through", auto sub () {
+            return DataProviderActionCatalog::getDataProviderForAction(aware).getName();
+        }), "the registered action");
     }
 
     pendingAppTest() {

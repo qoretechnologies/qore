@@ -15,6 +15,11 @@ module RcTarget {
 }
 
 public namespace RcTarget {
+#! the number of Target objects constructed, whoever constructs them
+public int sub getConstructed() {
+    return Target::constructed;
+}
+
 #! returns the class Target, looked up by the module's own code, as a data provider factory returns its provider
 #! class: the class's Program is then the module's
 public Class sub getTargetClass() {
@@ -23,6 +28,8 @@ public Class sub getTargetClass() {
 
 public class Target {
     public {
+        static int constructed = 0;
+
         #! the database restriction of the constructor's code
         bool no_database;
         #! the process control restriction of the constructor's code
@@ -31,6 +38,7 @@ public class Target {
     }
 
     constructor(*hash<auto> opts) {
+        ++Target::constructed;
         int po = get_parse_options();
         no_database = boolean(po & PO_NO_DATABASE);
         no_process_control = boolean(po & PO_NO_PROCESS_CONTROL);

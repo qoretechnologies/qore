@@ -15,6 +15,7 @@
 %requires CsvUtil
 %requires RcTarget
 %requires RcFactory
+%requires RcRestricted
 
 %exec-class SandboxedReflectionCreateTest
 
@@ -64,6 +65,10 @@ class SandboxedReflectionCreateTest inherits QUnit::Test {
             \testHostClassRefused());
         addTestCase("library code for a sandboxed caller cannot construct a class of a Program of the same sandbox",
             \testPeerProgramRefused());
+        addTestCase("library code with a restriction of its own is compared with it, not only the caller's",
+            \testModuleOwnRestrictionKept());
+        addTestCase("code of a helper Program that library code creates has no relief",
+            \testHelperProgramRefused());
         addTestCase("the CSV data provider in a sandbox restricted from databases", \testCsvProviderNoDatabase());
         addTestCase("the CSV data provider in a sandbox restricted from the filesystem",
             \testCsvProviderNoFilesystem());
@@ -90,7 +95,7 @@ class SandboxedReflectionCreateTest inherits QUnit::Test {
 
     #! runs code in a sandboxed Program and returns the result or the error code
     private static auto runIn(Program pgm, string body) {
-        pgm.parse("%requires reflection\n%requires RcTarget\n%requires RcFactory\n%requires DataProvider\n"
+        pgm.parse("%requires reflection\n%requires RcTarget\n%requires RcFactory\n%requires RcRestricted\n%requires DataProvider\n"
             "%requires CsvUtil\nauto sub t() { try { " + body + " } catch (hash<ExceptionInfo> ex) { "
             "return \"ERR:\" + ex.err + \": \" + ex.desc; } }", "rc-sandbox");
         return pgm.callFunction("t");
@@ -176,6 +181,40 @@ class SandboxedReflectionCreateTest inherits QUnit::Test {
             "return ex.err; } }", "rc-peer-caller");
         assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("t", peer.callFunction("peer_class")),
             "the caller's restriction makes the library code less privileged than a Program that is not a module's");
+    }
+
+    testModuleOwnRestrictionKept() {
+        # RcRestricted restricts databases itself, which RcTarget does not: its own restriction makes it less
+        # privileged than RcTarget's Program, also when the sandboxed caller has the restriction as well and has
+        # another one that the module does not (the relief is for the restrictions that the module has only from its
+        # caller: PO_NO_PROCESS_CONTROL)
+        int own = RcRestricted::getRuntimeOptions();
+        assertTrue(boolean(own & PO_NO_DATABASE), "the module has its own database restriction");
+        foreach int po in ((PO_NO_PROCESS_CONTROL, PO_NO_DATABASE | PO_NO_PROCESS_CONTROL, PO_NO_NETWORK,
+                PO_NO_DATABASE | PO_NO_NETWORK, 0)) {
+            auto res = runIn(sandbox(po), "return RcRestricted::create(RcTarget::getTargetClass(), "
+                "{\"label\": \"restricted\"});");
+            assertEq("ERR:REFLECTION-ACCESS-ERROR", substr(res, 0, 27),
+                sprintf("the module's own restriction is compared (0x%x): %y", po, res));
+        }
+        # the module that has no restriction of its own constructs it for the same callers
+        foreach int po in ((PO_NO_PROCESS_CONTROL, PO_NO_DATABASE | PO_NO_PROCESS_CONTROL, PO_NO_NETWORK)) {
+            assertEq("made", runIn(sandbox(po), "return RcFactory::create(RcTarget::getTargetClass(), "
+                "{\"label\": \"made\"}).label;"), sprintf("a module without a restriction of its own (0x%x)", po));
+        }
+    }
+
+    testHelperProgramRefused() {
+        # the code of a helper Program that library code created is not the code of the module: the relief of the
+        # restrictions that the module has only from its caller is for the module's own code
+        foreach int po in (Restrictions) {
+            auto res = runIn(sandbox(po), "return RcFactory::createInHelper(RcTarget::getTargetClass(), "
+                "{\"label\": \"helper\"});");
+            assertEq("ERR:REFLECTION-ACCESS-ERROR", substr(res, 0, 27),
+                sprintf("the helper Program's code is compared with its own restrictions (0x%x): %y", po, res));
+        }
+        assertEq("helper", runIn(sandbox(0), "return RcFactory::createInHelper("
+            "RcTarget::getTargetClass(), {\"label\": \"helper\"});"), "a caller without restrictions");
     }
 
     testCsvProviderNoDatabase() {

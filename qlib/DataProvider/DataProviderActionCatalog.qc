@@ -6080,10 +6080,31 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (SandboxManager::isRestricted()) {
             DataProviderActionCatalog::checkActionSandboxAccess(action);
         }
+        # the class is resolved and checked before anything is constructed: an action hash that names the class of a
+        # loaded module that is not a data provider class must not run that class's constructor, with the options of
+        # this caller, before a type check of the result could refuse it (qore#9526)
+        Class cls = Class::forName(action.cls);
+        if (!DataProviderActionCatalog::classInherits(cls, Class::forName("DataProvider::AbstractDataProvider"))) {
+            throw "PROVIDER-ERROR", sprintf("data provider action %y of application %y names class %y, which is not "
+                "a data provider class", action.action, action.app, action.cls);
+        }
         hash<auto> constructor_opts;
         map constructor_opts{$1.key} = remove options{$1.key}, action.options.pairIterator(),
             $1.value.loc == "constructor" && options.hasKey($1.key);
-        return Class::forName(action.cls).newObject(constructor_opts);
+        return cls.newObject(constructor_opts);
+    }
+
+    #! Returns True if the class is the base class or inherits it, directly or through its parent classes
+    private:internal static bool classInherits(AbstractClass cls, AbstractClass base) {
+        if (cls.isEqual(base)) {
+            return True;
+        }
+        foreach hash<ClassAccessInfo> parent in (cls.getParentClasses()) {
+            if (DataProviderActionCatalog::classInherits(parent.cls, base)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     # process-wide registry getter (qore#8245)
