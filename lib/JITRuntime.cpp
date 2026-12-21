@@ -18310,10 +18310,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
 }
 
 //! calls a reference to a static user method or a reference bound to an object and its user method without the
-//! generic call path if the reference and the call allow it (qore#5725); defined below
+//! generic call path if the reference and the call allow it (qore#5725); defined below; inlined in its callers, so
+//! that a reference to a function that the admission does not admit is not tested by a call (the IR interpreter's
+//! calls through references, qore#9524, call it as well)
 template <bool CONSUME>
-static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, uint64_t* args,
-        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
 
 //! calls the native fast entry of a user function or a static user method through its JIT call-reference entry for a
 //! call through a reference that the admission of the runtime's fast call admitted (qore#5725)
@@ -18619,9 +18621,10 @@ template <bool CONSUME>
 static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
 
-template <bool CONSUME>
+template <bool CONSUME, bool IR_INLINE = false>
 static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(const AbstractQoreNode* node,
-        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result,
+        [[maybe_unused]] QoreIRFunctionRefInlineCall* ir_inline = nullptr) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS");
     if (disabled_env.get()) {
         return false;
@@ -18660,6 +18663,20 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
 #ifdef DEBUG
     qore_dbg_function_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
 #endif
+    // (IR_INLINE) an admitted call of a function of the caller's Program that has IR and no native code is left to the
+    // IR interpreter, which runs it as a direct call of the function (qore_rt_try_call_function_reference_ir(),
+    // qore#9524); it returns false then, with the call in *ir_inline
+    if constexpr (IR_INLINE) {
+        static_assert(!CONSUME);
+        if (!call.cross_pgm && !call.uvb->hasCachedFunction()) {
+            ir_inline->ref = call.ref;
+            ir_inline->ref_pgm = call.ref_pgm;
+            ir_inline->func = call.func;
+            ir_inline->variant = call.variant;
+            ir_inline->uvb = call.uvb;
+            return false;
+        }
+    }
     // none is recorded for the reference (creatorContextIsCurrent()), so this applies nothing; kept as for every call
     // through a reference
     QoreSandboxProvenanceHelper provenance(call.ref);
@@ -18824,6 +18841,69 @@ static bool qore_rt_try_call_function_reference(const AbstractQoreNode* node, ui
         return qore_rt_try_call_function_reference_consume(node, args, arg_cleanups, nargs, xsink, result);
     }
     return qore_rt_try_call_function_reference_t<false>(node, args, nullptr, nargs, xsink, result);
+}
+
+QoreIRFunctionRefCallOutcome qore_rt_try_call_function_reference_ir(const AbstractQoreNode* node, uint64_t* args,
+        int nargs, QoreIRFunctionRefInlineCall& call, uint64_t& result, ExceptionSink* xsink) {
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_FUNCREF_INLINE");
+    assert(node->getType() == NT_FUNCREF && !call.uvb);
+    if (disabled_env.get()) {
+        return QoreIRFunctionRefCallOutcome::Miss;
+    }
+    // the stack is checked first, as qore_rt_call_closure_fast() checks it before anything else
+    if (check_stack(xsink)) {
+        result = toBits(QoreValue());
+        return QoreIRFunctionRefCallOutcome::Called;
+    }
+    // the runtime's fast call of a function reference, as qore_rt_call_closure_fast() makes it
+    if (qore_rt_try_call_function_reference_t<false, true>(node, args, nullptr, nargs, xsink, result, &call)) {
+        return QoreIRFunctionRefCallOutcome::Called;
+    }
+    if (call.uvb) {
+        return QoreIRFunctionRefCallOutcome::Admitted;
+    }
+    // declined: the generic call path, as qore_rt_call_closure_0(), qore_rt_call_closure_1() and
+    // qore_rt_call_closure_fast() make the call then for 0, 1 and more arguments, so that nothing above is made again
+    ResolvedCallReferenceNode* callref = static_cast<ResolvedCallReferenceNode*>(const_cast<AbstractQoreNode*>(node));
+    if (!nargs) {
+        result = toBits(callref->invoke(nullptr, xsink));
+        return QoreIRFunctionRefCallOutcome::Called;
+    }
+    ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
+    qore_list_private* priv = qore_list_private::get(**arg_list);
+    // the storage is allocated before the arguments are referenced: a std::bad_alloc leaves no reference owned by
+    // nobody (qore#8468)
+    priv->reserve(nargs);
+    for (int i = 0; i < nargs; ++i) {
+        QoreValue val = fromBits(args[i]);
+        if (val.needsRef()) {
+            val.refSelf();
+        }
+        priv->pushIntern(val);
+    }
+    if (nargs < 2) {
+        // a single argument has no order
+        result = toBits(callref->invoke(*arg_list, xsink));
+        return QoreIRFunctionRefCallOutcome::Called;
+    }
+    ValueHolder call_result(callref->invoke(*arg_list, xsink), xsink);
+    // the arguments are released last argument first, as qore_rt_call_closure_fast() releases them; a list that the
+    // callee kept is left as it is
+    if (arg_list->is_unique()) {
+        for (size_t i = priv->length; i > 0; --i) {
+            ValueHolder arg(priv->takeExists(i - 1), xsink);
+        }
+    }
+    result = toBits(call_result.release());
+    return QoreIRFunctionRefCallOutcome::Called;
+}
+
+uint64_t qore_rt_call_admitted_function_reference_ir(const QoreIRFunctionRefInlineCall& call, uint64_t* args,
+        int nargs, ExceptionSink* xsink) {
+    // as qore_rt_try_call_function_reference_t() makes an admitted call: none is recorded for the reference
+    // (creatorContextIsCurrent()), so this applies nothing; kept as for every call through a reference
+    QoreSandboxProvenanceHelper provenance(call.ref);
+    return qore_rt_call_fast(call.func, call.variant, call.ref_pgm, args, nargs, xsink);
 }
 
 #ifdef DEBUG
@@ -31652,8 +31732,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreMethodReferenceAdmission qore_rt_admit_meth
     value in \a result; false if nothing was done, and the caller makes the call through the generic call path
 */
 template <bool CONSUME>
-static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, uint64_t* args,
-        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
     assert(node->getType() == NT_FUNCREF);
     const std::type_info* t = &typeid(*node);
     if (t == &typeid(StaticMethodCallReferenceNode)) {

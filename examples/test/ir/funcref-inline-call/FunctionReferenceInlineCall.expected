@@ -1,0 +1,35 @@
+int: 42 42
+float: 1.25 1.25
+string: 3 3
+string, temporary given to the call (not inline): 4 4
+untyped: [{a: 1}, {a: 1}] [{a: 1}, {a: 1}]
+untyped list: [[1, "two"], [1, "two"]]
+non-leaf: 6 6
+code<int(int)>: 2
+code parameter: 10
+map: [2, 3, 4]
+default: 3 6
+builtin: 3 3
+excess: RUNTIME-OVERLOAD-ERROR: no variant matching 'add1(integer, integer)' can be found; the following variants were tested:
+   add1(int a)
+missing: RUNTIME-OVERLOAD-ERROR: no variant matching 'add1()' can be found; the following variants were tested:
+   add1(int a)
+wrong type: RUNTIME-OVERLOAD-ERROR: no variant matching 'add1(string)' can be found; the following variants were tested:
+   add1(int a); direct: RUNTIME-OVERLOAD-ERROR: no variant matching 'add1(string)' can be found; the following variants were tested:
+   add1(int a)
+exception: FUNCREF-INLINE-ERROR: a=7 arg 7; stack thrower:303:user run_cases:467:user
+nested exception: FUNCREF-INLINE-ERROR: a=8; stack thrower:55:user nested_thrower:309:user run_cases:467:user
+call stack: 5 get_thread_call_stack:63:builtin stack_here:314:user run_cases:467:user
+recursion: 3628800
+stack overflow: STACK-LIMIT-EXCEEDED
+four references: 7 21
+many references: 10
+many references again: 12
+other Program: 17
+other Program exception: OTHER-ERROR: a=3; stack other_thrower:337:user run_cases:467:user
+other thread: 65 65
+background: 14
+sandboxed creator: "FILESYSTEM-ACCESS-DENIED"; direct: "read:secret"
+six references in turn: 81
+eight references in turn: 180
+class context: ["METHOD-IS-PRIVATE", "METHOD-IS-PRIVATE", "METHOD-IS-PRIVATE"]

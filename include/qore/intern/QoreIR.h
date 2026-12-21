@@ -4042,6 +4042,56 @@ public:
     mutable int64_t native_leaf_delta = 0;
 };
 
+//! The state that the IR interpreter derived for the calls of a function through a reference, kept with the function's
+//! IR (QoreIRFunction::interpreter_ref_call_template, qore#9524)
+/** A thread keeps the descriptors of its calls through references to a few functions (QoreIRFunctionRefInlineCache in
+    QoreIRInterpreter.cpp), and fills one again when its calls go to more functions in turn: a descriptor filled again
+    copies the state from here, rather than deriving it again from the IR (the analysis of the context that the body
+    observes, qore_ir_body_is_context_free(), and that of its native leaf), which costs more than the call.  The state
+    is that of a call with \a nargs arguments that can be inlined; it depends only on the function, its IR and the
+    number of arguments, not on the call.  Immutable once published (QoreIRRefCallTemplateSlot::publish()).
+*/
+struct QoreIRRefCallTemplate {
+    DLLLOCAL explicit QoreIRRefCallTemplate(int n_nargs)
+            : nargs(n_nargs), call(nullptr, nullptr, nullptr, QoreValue()) {
+    }
+
+    //! the number of arguments of the calls that the state is for
+    int nargs;
+    //! the instruction with the state: its inline call state, the payload that it publishes, and the native leaf state
+    //! with its payload
+    QoreIRCallDirectInstruction call;
+};
+
+//! Holds the QoreIRRefCallTemplate of a function, which is published once and freed with the function
+class QoreIRRefCallTemplateSlot {
+public:
+    DLLLOCAL QoreIRRefCallTemplateSlot() = default;
+
+    DLLLOCAL ~QoreIRRefCallTemplateSlot() {
+        delete tmpl.load(std::memory_order_acquire);
+    }
+
+    QoreIRRefCallTemplateSlot(const QoreIRRefCallTemplateSlot&) = delete;
+    QoreIRRefCallTemplateSlot& operator=(const QoreIRRefCallTemplateSlot&) = delete;
+
+    //! returns the template published, or nullptr if none is; the acquire load publishes its state to the caller
+    DLLLOCAL const QoreIRRefCallTemplate* get() const {
+        return tmpl.load(std::memory_order_acquire);
+    }
+
+    //! publishes \a t, unless a template is published already, in which case \a t is freed
+    DLLLOCAL void publish(std::unique_ptr<QoreIRRefCallTemplate> t) const {
+        QoreIRRefCallTemplate* expected = nullptr;
+        if (tmpl.compare_exchange_strong(expected, t.get(), std::memory_order_acq_rel, std::memory_order_acquire)) {
+            t.release();
+        }
+    }
+
+private:
+    mutable std::atomic<QoreIRRefCallTemplate*> tmpl{nullptr};
+};
+
 //! Direct method call instruction - bypasses virtual dispatch for final classes/methods
 //! The method pointer is resolved at compile time and stored directly in the instruction
 class QoreIRCallMethodDirectInstruction : public QoreIRStringConsumerCallInstruction {
@@ -6540,6 +6590,10 @@ public:
     /** The last member, so that the layout of the members before it, which the IR interpreter reads, is as without it
     */
     std::unordered_set<const void*> reference_element_locals;
+    //! The state of the calls of the function through references that the IR interpreter makes as direct calls (see
+    //! QoreIRRefCallTemplate, qore#9524); after reference_element_locals, so that the layout of the members before it
+    //! is as without it
+    QoreIRRefCallTemplateSlot interpreter_ref_call_template;
 };
 
 //! The code of a function without the paths of a debugger's flow requests (QoreIRBasicBlock::debug_flow, #6201)

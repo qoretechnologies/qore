@@ -16,6 +16,7 @@
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
 #include "QoreIRTypeProfile.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 // the bodies of QoreValue::getType(), isNothing() and isNull() for inlining: this file is compiled outside the single
 // compilation unit (qore#7936), where it would not see them, and QoreIRInterpreter::execute() would then call them out
 // of line, so that every value whose type it tests would need a stack slot of its own in its frame
@@ -6399,6 +6400,12 @@ static inline bool qore_ir_direct_params_accept_args_inline(const UserSignature*
 //! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300), for the
 //! tests (dbg_ir_direct_param_calls())
 std::atomic<int64_t> qore_dbg_ir_direct_param_calls{0};
+//! the descriptors of calls through function references that the interpreter filled, for the tests
+//! (dbg_ir_funcref_descriptor_fills(), qore#9524)
+std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_fills{0};
+//! the descriptors of calls through function references whose call state the interpreter derived from the callee's IR
+//! rather than copied from its template, for the tests (dbg_ir_funcref_descriptor_derivations(), qore#9524)
+std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_derivations{0};
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 #endif
 
@@ -8807,6 +8814,299 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     }
     return true;
 }
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+namespace {
+//! copies the state of a call through a reference from the template of the callee's IR (see QoreIRRefCallTemplate) to
+//! \a d, a descriptor that is being filled
+static void copyInterpreterRefCallTemplate(QoreIRCallDirectInstruction& d, const QoreIRCallDirectInstruction& t) {
+    d.cached_callee_ir = t.cached_callee_ir;
+    d.cached_uvb = t.cached_uvb;
+    d.cached_return_type = t.cached_return_type;
+    d.cached_switches_context = t.cached_switches_context;
+    int8_t leaf_state = t.native_leaf_state.load(std::memory_order_relaxed);
+    if (leaf_state == 1 || leaf_state == -1) {
+        d.native_leaf_kind = t.native_leaf_kind;
+        d.native_leaf_opcode = t.native_leaf_opcode;
+        d.native_leaf_lhs_param = t.native_leaf_lhs_param;
+        d.native_leaf_rhs_param = t.native_leaf_rhs_param;
+        d.native_leaf_lhs_int = t.native_leaf_lhs_int;
+        d.native_leaf_rhs_int = t.native_leaf_rhs_int;
+        d.native_leaf_lhs_float = t.native_leaf_lhs_float;
+        d.native_leaf_rhs_float = t.native_leaf_rhs_float;
+        d.native_leaf_local = t.native_leaf_local;
+        d.native_leaf_delta = t.native_leaf_delta;
+        d.native_leaf_state.store(leaf_state, std::memory_order_relaxed);
+    }
+    // the descriptor is read by its own thread only: no ordering is needed
+    d.inline_ir_state.store(t.inline_ir_state.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+//! The per-thread descriptors of the direct calls that the interpreter makes for calls through function references
+//! (see tryExecuteInterpreterInlineIRFunctionRef(), qore#9524)
+/** Each descriptor stands for the CallDirect instruction of a direct call of one variant with a number of arguments: it
+    holds the inline call state and the native leaf state that ensureInterpreterInlineIRFunctionState() and
+    qore_ir_try_execute_native_leaf() derive from the variant and its IR.  The descriptors outlive the variants: a
+    variant is freed with its Program, or while it lives (the code of an Expression), and the allocator can give its
+    memory to another variant, so an entry is keyed by the variant's serial, which is never reused
+    (UserVariantBase::serial): the variant with the serial cached is the one cached, and its IR, which is published once
+    and never replaced (UserVariantBase::setCachedIR()), the IR cached; the descriptor of a variant that was freed is
+    never read again, only overwritten.  Each thread has descriptors of its own, which no other thread reads, so they
+    need no synchronization.  Held by QoreTeardownSafeTls, as code run at exit by the static objects can call through
+    references after exit() destroyed the thread-local objects of its thread (qore#8448).
+
+    A descriptor is in use while a call runs with it (Entry::active): tryExecuteInterpreterInlineIRFunction() reads it
+    again when the callee's body has returned (the return type, QoreIRCallDirectInstruction::cached_return_type), and
+    the body can make calls through other references meanwhile, so an entry in use is never given to another variant;
+    a call that finds every entry in use is made without a descriptor (qore_rt_call_admitted_function_reference_ir()).
+
+    The state of a descriptor depends only on the variant, its IR and the number of arguments: the first descriptor
+    that derives a state with which the call can be inlined (ensureInterpreterInlineIRFunctionState() and the analysis
+    of the native leaf) publishes it with the IR (QoreIRRefCallTemplate), and a descriptor filled later for the variant,
+    in any thread, copies it (copyInterpreterRefCallTemplate()), as deriving it again costs more than the call that the
+    runtime's fast call makes.  A thread that calls through references to more functions in turn than there are
+    entries still fills a descriptor for most of its calls, each of them by copying the template.  An entry is
+    replaced as in the clock algorithm: a call that finds its entry marks it (Entry::referenced), and a call that
+    finds none takes the next entry that is not marked, clearing the marks of those that it passes; if it passes all
+    of them, the call is made without a descriptor.  The entries of the functions that a thread calls through
+    references to repeatedly then keep serving their calls, and an entry that no call finds any more is replaced at
+    the second call that misses.
+*/
+struct QoreIRFunctionRefInlineCache {
+    //! the number of variants whose descriptors are kept
+    static constexpr unsigned NUM_ENTRIES = 4;
+
+    //! the descriptor of the direct call of one variant with a number of arguments
+    struct Entry {
+        Entry() : descriptor(nullptr, nullptr, nullptr, QoreValue()) {
+        }
+
+        //! the serial of the variant that the descriptor is for; 0 if none (serials start at 1)
+        uint64_t serial = 0;
+        //! the number of arguments of the call
+        int nargs = -1;
+        //! the number of calls that run with the descriptor now (a recursion through the reference runs several)
+        unsigned active = 0;
+        //! true if a call found the entry since a call that missed passed it last
+        bool referenced = false;
+        //! true if the state of the descriptor was copied from the template of the variant's IR, or another template is
+        //! published there: the descriptor publishes none (see publishInterpreterRefCallTemplate())
+        bool templated = false;
+        //! the descriptor: a CallDirect instruction of the call
+        QoreIRCallDirectInstruction descriptor;
+    };
+
+    //! Marks an entry in use for the scope of a call that runs with its descriptor
+    class InUse {
+    public:
+        explicit InUse(Entry& entry) : entry(entry) {
+            ++entry.active;
+        }
+
+        ~InUse() {
+            assert(entry.active);
+            --entry.active;
+        }
+
+        InUse(const InUse&) = delete;
+        InUse& operator=(const InUse&) = delete;
+
+    private:
+        Entry& entry;
+    };
+
+    //! the entries
+    Entry entries[NUM_ENTRIES];
+    //! the entry that a call that misses looks at first (the hand of the clock)
+    unsigned next = 0;
+
+    //! returns the entry of a direct call of \a variant of \a func with \a nargs arguments, or nullptr if there is
+    //! none and every entry is in use or marked (see the replacement above)
+    Entry* get(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+            const UserVariantBase* uvb, int nargs) {
+        for (Entry& entry : entries) {
+            if (entry.serial == uvb->serial && entry.nargs == nargs) {
+                entry.referenced = true;
+                return &entry;
+            }
+        }
+        for (unsigned i = 0; i < NUM_ENTRIES; ++i) {
+            unsigned index = (next + i) % NUM_ENTRIES;
+            Entry& entry = entries[index];
+            if (entry.active) {
+                continue;
+            }
+            if (entry.referenced) {
+                entry.referenced = false;
+                continue;
+            }
+            next = (index + 1) % NUM_ENTRIES;
+            entry.referenced = true;
+            entry.serial = uvb->serial;
+            entry.nargs = nargs;
+            // a descriptor in a state of its own: as a CallDirect instruction that has not been executed yet
+            QoreIRCallDirectInstruction& d = entry.descriptor;
+            d.func = func;
+            d.variant = variant;
+            d.pgm = nullptr;
+            d.has_ref_args = false;
+            d.interpreter_gives_call_args = 0;
+            d.cached_callee_ir = nullptr;
+            d.cached_uvb = nullptr;
+            d.cached_return_type = nullptr;
+            d.cached_switches_context = true;
+            d.inline_ir_state.store(0, std::memory_order_relaxed);
+            d.native_leaf_state.store(0, std::memory_order_relaxed);
+            entry.templated = false;
+            if (const QoreIRFunction* ir = uvb->getCachedIR()) {
+                if (const QoreIRRefCallTemplate* t = ir->interpreter_ref_call_template.get()) {
+                    entry.templated = true;
+                    if (t->nargs == nargs) {
+                        copyInterpreterRefCallTemplate(d, t->call);
+                    }
+                }
+            }
+#ifdef DEBUG
+            qore_dbg_ir_funcref_descriptor_fills.fetch_add(1, std::memory_order_relaxed);
+#endif
+            return &entry;
+        }
+        return nullptr;
+    }
+};
+}
+
+//! publishes the state of the descriptor of \a entry, which a call with \a nargs arguments derived and with which the
+//! call can be inlined, with the IR of its callee (QoreIRRefCallTemplate), for the descriptors filled later for the
+//! callee
+/** Called once for each filling of a descriptor that copied no template
+    (QoreIRFunctionRefInlineCache::Entry::templated); out of line, as it allocates
+*/
+static QORE_INTERN_NOINLINE void publishInterpreterRefCallTemplate(QoreIRFunctionRefInlineCache::Entry& entry,
+        int nargs) {
+    entry.templated = true;
+    const QoreIRCallDirectInstruction& d = entry.descriptor;
+    const QoreIRFunction* callee_ir = d.cached_callee_ir;
+    assert(callee_ir);
+    if (callee_ir->interpreter_ref_call_template.get()) {
+        return;
+    }
+    // the template is an optimization: a call made when there is no memory for it goes on without it
+    std::unique_ptr<QoreIRRefCallTemplate> t(new (std::nothrow) QoreIRRefCallTemplate(nargs));
+    if (!t) {
+        return;
+    }
+    t->call.func = d.func;
+    t->call.variant = d.variant;
+    copyInterpreterRefCallTemplate(t->call, d);
+    callee_ir->interpreter_ref_call_template.publish(std::move(t));
+}
+
+//! Runs a call through a reference to a user function as the interpreter runs a direct call of the function (qore#9524)
+/** The call is one that the admission of the runtime's fast call of a function reference admitted
+    (qore_rt_try_call_function_reference_ir()) of a function of the caller's Program that has IR and no native code
+    (the single user variant, no debugger, the creator context and the call context plain, arguments that the
+    parameters take as they are): that is the call that qore_rt_call_fast() makes for a direct call of the function,
+    and it is made here as the interpreter makes a direct call (irCallDirect()): the callee's native leaf
+    (qore_ir_try_execute_native_leaf()) or its IR run inline (tryExecuteInterpreterInlineIRFunction()), with the frame
+    of the call at the call's location, as a direct call has it; a callee that cannot run so is called by
+    qore_rt_call_fast(), as the runtime's fast call of the reference calls it.  The callee's body runs without the
+    caller's object and class context unless it does not observe it (the descriptor is not the caller's, so the
+    context of the caller is not taken into account).
+
+    Not inlined: its frame is not that of the interpreter loop (tools/stack-usage-budgets.txt), nor that of the calls
+    through references that it does not make (tryExecuteInterpreterInlineIRFunctionRef()).
+*/
+static QORE_INTERN_NOINLINE void executeInterpreterInlineIRFunctionRef(const QoreIRFunctionRefInlineCall& call,
+        const QoreIRInstruction* inst, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+        ExceptionSink* xsink, void* thread_data, bool& may_invalidate_external_caches) {
+    if (!caller_pgm) {
+        caller_pgm = getProgram();
+    }
+    struct function_ref_inline_cache_tag {};
+    using function_ref_inline_cache_tls = QoreTeardownSafeTls<QoreIRFunctionRefInlineCache,
+        function_ref_inline_cache_tag>;
+    QoreIRFunctionRefInlineCache* cache = function_ref_inline_cache_tls::tryGet();
+    QoreIRFunctionRefInlineCache::Entry* entry = cache && caller_pgm
+        ? cache->get(call.func, call.variant, call.uvb, nargs) : nullptr;
+    if (entry) {
+        QoreIRFunctionRefInlineCache::InUse in_use(*entry);
+        QoreIRCallDirectInstruction& d = entry->descriptor;
+        // the frame of the call is at the location of the call through the reference
+        d.loc = inst->loc;
+#ifdef DEBUG
+        // the state of a descriptor that is unchecked here is derived by the call below (the analysis of the context
+        // that the body observes, qore_ir_body_is_context_free()); one copied from a template is not
+        const bool derives = d.inline_ir_state.load(std::memory_order_relaxed) == QORE_IR_INLINE_UNCHECKED;
+#endif
+        const bool inline_eligible = ensureInterpreterInlineIRFunctionState(&d, caller_pgm, nargs, nullptr) > 0;
+#ifdef DEBUG
+        if (derives && inline_eligible) {
+            qore_dbg_ir_funcref_descriptor_derivations.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
+        const bool leaf_done = inline_eligible
+                && !call.uvb->hasCachedFunction()
+                && call.uvb->pgm == caller_pgm
+                && qore_ir_try_execute_native_leaf(&d, args, nargs, result);
+        if (inline_eligible && !entry->templated) {
+            publishInterpreterRefCallTemplate(*entry, nargs);
+        }
+        if (leaf_done) {
+            // the call is evaluated without entering the callee, so it is counted here for its promotion to native
+            // code, as qore_rt_call_fast() counts the calls it makes
+            call.uvb->recordFastCallExecution();
+            may_invalidate_external_caches = false;
+            return;
+        }
+        if (tryExecuteInterpreterInlineIRFunction<false>(&d, caller_pgm, args, nargs, result, xsink, thread_data,
+                nullptr, &may_invalidate_external_caches)) {
+            return;
+        }
+    }
+    // the call admitted is made as the runtime's fast call of the reference makes it
+    result = fromBits(qore_rt_call_admitted_function_reference_ir(call, args, nargs, xsink));
+    may_invalidate_external_caches = true;
+}
+
+//! returns true if \a ref_val is a reference to a function (see tryExecuteInterpreterInlineIRFunctionRef())
+static QORE_INTERN_ALWAYS_INLINE bool isInterpreterFunctionRef(QoreValue ref_val) {
+    return ref_val.hasNode() && ref_val.getInternalNode()->getType() == NT_FUNCREF;
+}
+
+//! Makes a call through a reference to a function (\a ref_val, see isInterpreterFunctionRef()), and returns true, or
+//! returns false if it is to be made as without this function (QORE_DISABLE_IR_FUNCREF_INLINE); see
+//! executeInterpreterInlineIRFunctionRef() for the call that runs as the interpreter runs a direct call
+/** The call is made as qore_rt_call_closure_fast() makes it (qore_rt_try_call_function_reference_ir(): its stack check,
+    then the runtime's fast call of a function reference with its admission, then, if that declines it, the generic
+    call path), except for a call that executeInterpreterInlineIRFunctionRef() makes.
+
+    Not inlined and small: the calls through references to functions are not on the hot path of the interpreter loop
+    (CallClosureDirect), whose frame must not grow by this function's (tools/stack-usage-budgets.txt), and a call that
+    the runtime's fast call declines costs no more than the call that qore_rt_call_closure_fast() makes.
+*/
+static QORE_INTERN_NOINLINE bool tryExecuteInterpreterInlineIRFunctionRef(QoreValue ref_val,
+        const QoreIRInstruction* inst, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+        ExceptionSink* xsink, void* thread_data, bool& may_invalidate_external_caches) {
+    assert(isInterpreterFunctionRef(ref_val));
+    QoreIRFunctionRefInlineCall call;
+    uint64_t called_result;
+    switch (qore_rt_try_call_function_reference_ir(ref_val.getInternalNode(), args, nargs, call, called_result,
+            xsink)) {
+        case QoreIRFunctionRefCallOutcome::Miss:
+            return false;
+        case QoreIRFunctionRefCallOutcome::Called:
+            result = fromBits(called_result);
+            may_invalidate_external_caches = true;
+            return true;
+        case QoreIRFunctionRefCallOutcome::Admitted:
+            break;
+    }
+    executeInterpreterInlineIRFunctionRef(call, inst, caller_pgm, args, nargs, result, xsink, thread_data,
+        may_invalidate_external_caches);
+    return true;
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 //! returns true if the sandboxed rule of non-public method calls refuses the call (qore#7102); outlined from the
 //! inline method call path, which runs it only while code in the process is sandboxed
@@ -12761,10 +13061,20 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_dismissed_exit(QoreIRDebugFrameStat
 template <typename Given>
 static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values, QoreIRInstruction* inst,
         QoreValue ref_val, uint64_t ref_bits, QoreProgram* pgm, int nargs, QoreValue& result, bool& used_inline_ir,
-        bool& inline_may_invalidate_external_caches, ExceptionSink* xsink) {
+        bool& inline_may_invalidate_external_caches, ExceptionSink* xsink, [[maybe_unused]] void* thread_data) {
     constexpr bool GIVEN = Given::GIVEN;
     if (nargs == 1) {
         uint64_t arg0 = toBits(getIRValue(values, inst->operands[1]));
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+        // a call through a reference to a function, which the closure's inline path does not take (qore#9524)
+        if constexpr (!GIVEN) {
+            if (isInterpreterFunctionRef(ref_val) && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm,
+                    &arg0, 1, result, xsink, thread_data, inline_may_invalidate_external_caches)) {
+                used_inline_ir = true;
+                return;
+            }
+        }
+#endif
         used_inline_ir = (!GIVEN || qore_ir_given_closure_may_inline(inst->interpreter_gives_call_args, ref_val))
             && tryExecuteInterpreterInlineIRClosure<GIVEN>(ref_val, pgm, inst->loc,
                 &arg0, 1, result, xsink, &inline_may_invalidate_external_caches, given.get());
@@ -12782,6 +13092,16 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+        // a call through a reference to a function, which the closure's inline path does not take (qore#9524)
+        if constexpr (!GIVEN) {
+            if (isInterpreterFunctionRef(ref_val) && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm,
+                    args, nargs, result, xsink, thread_data, inline_may_invalidate_external_caches)) {
+                used_inline_ir = true;
+                return;
+            }
+        }
+#endif
         used_inline_ir = (!GIVEN || qore_ir_given_closure_may_inline(inst->interpreter_gives_call_args, ref_val))
             && tryExecuteInterpreterInlineIRClosure<GIVEN>(ref_val, pgm, inst->loc,
                 args, nargs, result, xsink, &inline_may_invalidate_external_caches, given.get());
@@ -13237,7 +13557,7 @@ DLLLOCAL QORE_IR_COLD_NOINLINE bool irCallClosureGiven(const IRConsumedCallArgs&
     IRGivenCallArgs given(nargs, xsink);
     consumed.give(inst, given);
     irCallClosure(given, values, inst, ref_val, ref_bits, pgm, nargs, result, used_inline_ir,
-        inline_may_invalidate_external_caches, xsink);
+        inline_may_invalidate_external_caches, xsink, nullptr);
     // a reference given to the call that it did not release is released when it returns
     given.release();
     return used_inline_ir;
@@ -16798,8 +17118,13 @@ dispatch_folded_step_host:
                 bool inline_may_invalidate_external_caches = true;
                 bool used_inline_ir = false;
                 if (nargs == 0) {
-                    used_inline_ir = tryExecuteInterpreterInlineIRClosure(ref_val, pgm, inst->loc, nullptr, 0, result,
-                        xsink, &inline_may_invalidate_external_caches);
+                    // a call through a reference to a function, which the closure's inline path does not take
+                    // (qore#9524)
+                    used_inline_ir = (isInterpreterFunctionRef(ref_val)
+                        && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm, nullptr, 0, result, xsink,
+                            rl_cache.thread_data, inline_may_invalidate_external_caches))
+                        || tryExecuteInterpreterInlineIRClosure(ref_val, pgm, inst->loc, nullptr, 0, result, xsink,
+                            &inline_may_invalidate_external_caches);
                     if (!used_inline_ir) {
                         result = fromBits(qore_rt_call_closure_0(ref_bits, xsink));
                     }
@@ -16813,7 +17138,7 @@ dispatch_folded_step_host:
                     } else {
                         IRNoGivenCallArgs no_given;
                         irCallClosure(no_given, values, inst, ref_val, ref_bits, pgm, nargs, result, used_inline_ir,
-                            inline_may_invalidate_external_caches, xsink);
+                            inline_may_invalidate_external_caches, xsink, rl_cache.thread_data);
                     }
                 }
                 if (xsink && *xsink) {
