@@ -494,6 +494,7 @@ DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
 DLLLOCAL void qore_dbg_stream_credit_deferred(int64_t bytes);
 
 class AbstractHttpPollConnectionPriv;
+class SocketPollOperationBase;
 //! called by the HTTP/1 client poll operation when it is about to mark its connection closed (holding a reference
 //! to it, but no lock of the operation), because it failed (\a failed true) or because a response ended the
 //! connection (\a failed false); returns true if the hook took over marking it closed (holding its own reference);
@@ -979,6 +980,12 @@ public:
 private:
     const void* conn;
 };
+
+//! called by the asynchronous I/O controller on its I/O thread after each step of a native operation in its batch of
+//! steps (Phase 2), before the results of the batch are applied: a test runs code there as an operation stepped later
+//! in the same batch would (qore#9617); set by tests
+typedef void (*qore_dbg_controller_step_hook_t)(SocketPollOperationBase* op);
+DLLLOCAL extern std::atomic<qore_dbg_controller_step_hook_t> qore_dbg_controller_step_hook;
 
 //! called by AbstractHttpPollConnectionPriv::setClosed() on the first close of a connection, holding a reference to
 //! it and no lock: once after the connection has been marked closed and its waiters woken, before the close hook

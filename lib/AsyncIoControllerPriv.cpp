@@ -10734,6 +10734,18 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 // the step can have removed or replaced its own operation (a direct submit with its key), which may
                 // have been released: nothing of the operation is read before its entry is found again
                 node = find_queued(op);
+#ifdef DEBUG
+                // a test runs code here as an operation stepped later in this batch would (qore#9617); it is given
+                // the operation only while its entry (which holds a reference to it) is still queued, and the entry is
+                // found again afterwards, as the code can submit or cancel operations
+                if (node) {
+                    if (qore_dbg_controller_step_hook_t step_hook
+                            = qore_dbg_controller_step_hook.load(std::memory_order_acquire)) {
+                        step_hook(node->second.spop_base);
+                        node = find_queued(op);
+                    }
+                }
+#endif
                 // the poll info of a step that is not used is released off the I/O thread, as it can hold the last
                 // references to objects; with a reference to the operation, whose Program the release runs in
                 auto release_step_info = [&](QoreHashNode* info) {

@@ -53,9 +53,12 @@ class NegotiatingHttpClientConnection;
 
     State machine:
     - @c CONNECTING: drive the inner connect op; on goalReached read the
-      negotiated ALPN from the socket, store it on the owning
-      @ref NegotiatingHttpClientConnection, transition to @c DECIDED, and
-      fire @ref AbstractHttpPollConnectionPriv::onConnectionReady.
+      negotiated ALPN from the socket and transition to @c DECIDED.  The
+      ALPN is reported to the owning @ref NegotiatingHttpClientConnection,
+      which fires @ref AbstractHttpPollConnectionPriv::onConnectionReady,
+      only when the controller completes the operation (handleCompletion()):
+      the connection that takes the socket over submits it under the
+      socket's key, which this operation holds until then (qore#9617).
     - @c DECIDED: the app thread has everything it needs to hand off the
       socket to a concrete H1 or H2 connection.  @ref continuePoll returns
       @c nullptr here, which signals the controller to finalize the op,
@@ -124,6 +127,15 @@ public:
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+
+    //! Reports the decided negotiation to the owning connection when the controller completes the operation
+    /** Not in the step that decides it: the owning connection reports ready then, and the connection that takes the
+        socket over submits it under the socket's key, which this operation holds until the controller has removed
+        it (qore#9617)
+
+        @return false: the result is delivered as for any other operation
+    */
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override { return QoreValue(); }
 
     // --- Accessors (app thread) ---
@@ -189,6 +201,11 @@ public:
         owner_conn = nullptr;
     }
 
+#ifdef DEBUG
+    //! Returns the owning connection with a reference for the caller, or nullptr if it has none (tests only)
+    DLLLOCAL NegotiatingHttpClientConnection* dbgGetOwnerRef() const;
+#endif
+
 protected:
     DLLLOCAL const char* getStateImpl() const override;
 
@@ -217,6 +234,11 @@ private:
     //! op QoreObject's @c "connection_ref" member.
     //! Protected by @ref owner_lock.
     NegotiatingHttpClientConnection* owner_conn = nullptr;
+
+    //! The negotiated ALPN id, from the step that decided it until handleCompletion() reports it to the owner
+    /** Written and read on the I/O thread of the operation
+    */
+    std::string decided_alpn;
 
     //! Error info hash (ref'd) — set on failure paths.
     QoreHashNode* error_info = nullptr;
@@ -333,7 +355,8 @@ public:
     DLLLOCAL void closeConnection(ExceptionSink* xsink) override;
 
     //! Called from @ref NegotiatingConnectionPollOpPriv on the I/O thread
-    //! once ALPN has been decided.  Stores the negotiated protocol id
+    //! when the controller completes the operation that decided ALPN (its
+    //! handleCompletion(), qore#9617).  Stores the negotiated protocol id
     //! and transitions the base class state to @c READY.  Safe to call
     //! only once per object lifetime.
     DLLLOCAL void onAlpnDecided(std::string alpn);
