@@ -3243,9 +3243,14 @@ static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
 static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
 
 //! Calls \a f for each manager that a charge of \a b counts against: the members of a composition, else \a b
+/** \a b is never null (the OS threads are counted only for a manager that governs the thread): the null test of
+    members(const QoreSandboxManager*) would give the compiler a path calling \a f with a null manager after inlining
+    (-Wstringop-overflow in a gcc release build, as in releaseThreadSlotQuietImpl(), #7757)
+*/
 template <typename F>
 static void os_thread_for_each(QoreSandboxManager* b, F f) {
-    if (const auto* managers = QoreSandboxComposition::members(b)) {
+    assert(b);
+    if (const auto* managers = QoreSandboxComposition::members(*b)) {
         for (auto* manager : *managers) {
             f(manager);
         }
