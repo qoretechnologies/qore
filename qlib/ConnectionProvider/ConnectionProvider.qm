@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Util >= 3.1
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -376,6 +376,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       @ref sandbox_lending_policy), and the method decides only who may change the stored options through the
       methods of the connection, replace or clear the callback, and get the host's logger with the options of a REST
       connection
+    - a connection of a class of a sandboxed %Program or one that sandboxed code or a tenant created gets the logger of
+      a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" for its ping only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @section connectionprovider_3_11 ConnectionProvider 3.11
     - security fix: the safe URL of a connection

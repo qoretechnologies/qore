@@ -6,10 +6,10 @@
 # An object that holds a logger and gives it on to another object gives it with LoggerWrapper::setLoggerOf() or
 # LoggerWrapper::getLoggerForObject() (qore#9606): an object that sandboxed code or a tenant created or declared and
 # planted in an object of the host (a REST schema validator of a REST client or connection, the connection manager of a
-# REST client, the client of the ping of a connection, ...) gets the logger of the host only in a RestrictedLogger,
-# whatever code sets the logger, also through a setLogger() of its own class that runs before the owner check of
-# LoggerWrapper::setLogger().  The objects of the host and the objects of code that a
-# sandbox does not govern (unrestricted code, and code restricted only with parse options) get the logger itself.
+# REST client, the client of the ping of a connection, a connection of a polling connection monitor, ...) gets the
+# logger of the host only in a RestrictedLogger, whatever code sets the logger, also through a setLogger() of its own
+# class that runs before the owner check of LoggerWrapper::setLogger().  The objects of the host and the objects of code
+# that a sandbox does not govern (unrestricted code, and code restricted only with parse options) get the logger itself.
 
 %modern
 %no-child-restrictions
@@ -18,6 +18,7 @@
 
 %requires QUnit
 %requires Logger
+%requires ConnectionProvider
 %requires RestClient
 %requires RestClientIo
 %requires RestSchemaValidator
@@ -34,6 +35,7 @@ const Spec = "{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \
 #! given before it calls the setLogger() of its base class
 const BorrowerCode = "%modern
 %requires Logger
+%requires ConnectionProvider
 %requires RestClient
 %requires RestClientIo
 %requires RestSchemaValidator
@@ -108,6 +110,44 @@ ThiefPingClient sub ping_client() {
     return new ThiefPingClient(\"http://127.0.0.1:1\");
 }
 
+#! a connection of the borrower's class, which records the logger that the ping of a polling connection monitor gives
+#! it
+class ThiefConnection inherits AbstractConnection {
+    public {
+        auto got;
+    }
+
+    constructor(string name) : AbstractConnection({\"name\": name, \"url\": \"test://127.0.0.1\"},
+            {\"monitor\": False}) {
+    }
+
+    string getType() {
+        return \"test\";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        got = logger;
+        throw \"TEST-NO-PING\", \"the connection only records the logger\";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+}
+
+#! a connection of the borrower's class
+ThiefConnection sub thief_connection(string name) {
+    return new ThiefConnection(name);
+}
+
 #! a REST client of the borrower with a connection manager of its class
 list<object> sub client_with_manager() {
     ThiefManager mgr();
@@ -162,6 +202,58 @@ class HostPingClient inherits RestClient {
     }
 }
 
+class HostConnection inherits AbstractConnection {
+    public {
+        auto got;
+    }
+
+    constructor(string name) : AbstractConnection({"name": name, "url": "test://127.0.0.1"},
+            {"monitor": False}) {
+    }
+
+    string getType() {
+        return "test";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        got = logger;
+        throw "TEST-NO-PING", "the connection only records the logger";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+}
+
+#! a polling connection monitor of the host that reports each ping that could not be started
+class HostMonitor inherits PollingConnectionMonitor {
+    private {
+        Queue failed();
+    }
+
+    constructor(LoggerInterface logger) : PollingConnectionMonitor(logger) {
+    }
+
+    #! waits for a ping that could not be started
+    hash<ExceptionInfo> waitForFailure() {
+        return failed.get(30s);
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        # reported also if the method of the base class throws, so that the test does not wait for nothing
+        on_exit failed.push(ex);
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+    }
+}
+
 #! records the messages that it is given
 class Recorder inherits LoggerAppenderWithLayout {
     public {
@@ -197,6 +289,7 @@ public class LoggerForwardersTest inherits QUnit::Test {
         addTestCase("RestClient and RestConnection validators", \validatorTest());
         addTestCase("RestClientIo connection manager", \managerTest());
         addTestCase("RestConnection ping clients", \pingTest());
+        addTestCase("PollingConnectionMonitor", \monitorTest());
         set_return_value(main());
     }
 
@@ -270,10 +363,13 @@ public class LoggerForwardersTest inherits QUnit::Test {
         if (got instanceof RestrictedLogger) {
             RestrictedLogger rl = got;
             assertTrue(restrictedHeld(rl) === logger, label + ": the RestrictedLogger holds the host's logger");
-            # it logs into the host's logger
+            # it logs into the host's logger; other threads can log into it at the same time (a polling
+            # connection monitor logs a ping that could not be started after it reports it), so the message is
+            # found among the messages logged since, not as the last one
             string msg = sprintf("%s %s", kind, path);
+            int start = rec.msgs.size();
             rl.info("%s", msg);
-            assertEq(msg, rec.msgs.last(), label + ": logs into the host's logger");
+            assertTrue(rec.msgs[start..].contains(msg), label + ": logs into the host's logger");
             # but cannot change it
             assertThrows("RESTRICTED-LOGGER-ERROR", sub () { rl.setLevel(LoggerLevel::getLevelAll()); });
             assertEq(LoggerLevel::INFO, logger.getLevel().getValue(), label + ": the level is unchanged");
@@ -429,6 +525,28 @@ public class LoggerForwardersTest inherits QUnit::Test {
             checkGot(kind, "RestPingPollOperation, the client whose option updates it postpones", rc.got_postponed);
             assertTrue(rc.copy instanceof RestClient, kind + ": RestPingPollOperation copies the client");
             checkGot(kind, "RestPingPollOperation, the client for the other origin", rc.copy.got);
+        }
+    }
+
+    #! the connections of a polling connection monitor of the host
+    monitorTest() {
+        foreach string kind in (keys pgms + ("host",)) {
+            string name = "pcm-" + kind;
+            # code restricted from the file system cannot create a connection
+            if (kind == "PO_NO_FILESYSTEM") {
+                assertThrows("PERMISSION-DENIED", "cannot create connection",
+                    \pgms{kind}.callFunction(), ("thief_connection", name));
+                continue;
+            }
+            object conn = pgms{kind}
+                ? pgms{kind}.callFunction("thief_connection", name)
+                : new HostConnection(name);
+            HostMonitor monitor(logger);
+            on_exit delete monitor;
+            monitor.add(conn);
+            # the ping of the connection cannot be started: its startPollConnect() only records the logger
+            assertEq("TEST-NO-PING", monitor.waitForFailure().err, kind + ": the monitor started the ping");
+            checkGot(kind, "PollingConnectionMonitor::startPollConnect()", conn.got);
         }
     }
 
