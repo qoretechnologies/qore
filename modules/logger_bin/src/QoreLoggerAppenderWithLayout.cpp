@@ -132,7 +132,8 @@ struct LayoutFormatArgs {
     QoreLoggerLayoutPattern* lp;
     const QoreObject* event;
     QoreLoggerEvent* e;
-    //! the appender's view for the builtin formatting of a pattern layout, or nullptr (qore#9613)
+    //! the appender's view for the builtin formatting of a pattern layout or of one of a subclass that does not
+    //! override format(), or nullptr (qore#9613)
     const QoreLocationReceiverView* appender_view;
 };
 
@@ -140,6 +141,27 @@ QoreValue layout_format(void* arg, ExceptionSink* xsink) {
     LayoutFormatArgs* a = static_cast<LayoutFormatArgs*>(arg);
     if (a->lp) {
         return a->lp->format(xsink, a->event, a->event, a->e, a->appender_view);
+    }
+    if (a->e) {
+        // the builtin format() of a pattern layout of a subclass that does not override it is called here, as for a
+        // pattern layout above, with no Qore code in between: the appender's own formatting, with the appender's
+        // decision on the host's values and the appender's view of the locations, without a call of the public
+        // method (qore#7586, qore#9613); the call stack of an exception raised in this formatting has no frame for
+        // LoggerLayoutPattern::format()
+        const QoreMethod* m = qore_logger_find_method(*a->layout->getClass(), "format");
+        if (m && m->isBuiltin() && m->getClass()->isEqual(*QC_LOGGERLAYOUTPATTERN)) {
+            ReferenceHolder<QoreLoggerLayoutPattern> slp(
+                a->layout->tryGetReferencedPrivateData<QoreLoggerLayoutPattern>(CID_LOGGERLAYOUTPATTERN, xsink),
+                xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (slp) {
+                // the location as the code that set the layout sees it, as for a pattern layout above: no Qore code
+                // runs in the builtin formatting of a LoggerEvent, which calls no resolveField() override
+                return slp->format(xsink, a->event, a->event, a->e, a->appender_view);
+            }
+        }
     }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(a->event->objectRefSelf(), xsink);
@@ -168,14 +190,15 @@ QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, cons
     // the layout formats the event for the appender: an appender of the host keeps its fields whatever code logs
     // through it, and an appender whose layout code restricted from external information set gets none of them
     // (qore#7586); the location of the event is given to the builtin formatting as the code that set the layout sees
-    // it, not as the code that logs sees it (qore#9255), and to Qore code that runs in the formatting (a layout's
-    // format(), a message parameter) only as both that code and the code that set the layout see it (qore#9613)
+    // it, not as the code that logs sees it (qore#9255), and to sandboxed or tenant Qore code that runs in the
+    // formatting (a layout's format(), a message parameter) only as both that code and the code that set the layout
+    // see it (qore#9613)
     QoreLoggerAppenderFormatHelper appender_format_helper(host_info, view.get());
     // the view is captured with the layout (setLayout() sets both or neither)
     assert(!lp || view);
     // a layout of a published logger that keeps state in its members (a subclass in Qore) keeps it for every caller,
     // in an update scope for the layout (qore_logger_eval_for(), qore#8245)
-    LayoutFormatArgs fa{*layout, *lp, event, e, (lp && builtin) ? view.get() : nullptr};
+    LayoutFormatArgs fa{*layout, *lp, event, e, builtin ? view.get() : nullptr};
     return qore_logger_eval_for(*layout, layout_format, &fa, xsink);
 }
 

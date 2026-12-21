@@ -4995,6 +4995,18 @@ DLLLOCAL void qore_dbg_fail_next_elided_receiver_records(int count);
 //! Makes the next \a count records of the provenance frames that method calls apply for their receivers fail as if no
 //! memory could be allocated (debug builds, for tests; qore#9040)
 DLLLOCAL void qore_dbg_fail_next_receiver_records(int count);
+
+//! Makes the next \a count evaluations of a QoreCallerCodeMark fail as if the state could not be resolved (debug
+//! builds, for tests; qore#9613)
+DLLLOCAL void qore_dbg_caller_code_mark_fail_next(int count);
+
+//! Returns the answers of QoreCallerCodeMark for a mark made in this call whose state is not that of the thread in
+//! one way each (debug builds, for tests of its fail-closed branches; qore#9613)
+DLLLOCAL QoreHashNode* qore_dbg_caller_code_mark_fail_closed(ExceptionSink* xsink);
+
+//! Returns the answers of QoreCallerCodeMark::stackMayReadExternalInfo(), qore_caller_may_read_external_info() and
+//! qore_caller_is_sandboxed() for the calling code (debug builds, for the tests that keep them in step; qore#9613)
+DLLLOCAL QoreHashNode* qore_dbg_caller_code_mark_state(ExceptionSink* xsink);
 #endif
 
 //! returns true if the calling code may have the process load native code that it chose (a binary module from outside

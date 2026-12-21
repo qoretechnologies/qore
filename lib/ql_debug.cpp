@@ -60918,6 +60918,25 @@ static QoreValue f_dbg_fail_next_receiver_records(const QoreListNode* params, Ru
     qore_dbg_fail_next_receiver_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+//! Returns the answers of a caller-code mark whose state is not that of the thread in one way each (qore#9613)
+/** Tests that the mark fails closed: \c premise is the answer for the mark's own state (false), each other key the
+    answer for a state that the thread no longer has, or that cannot be resolved (true)
+*/
+static QoreValue f_dbg_caller_code_mark_fail_closed(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_caller_code_mark_fail_closed(xsink);
+}
+//! Makes the next count evaluations of a caller-code mark fail as if the state could not be resolved (qore#9613)
+static QoreValue f_dbg_caller_code_mark_fail_next(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_caller_code_mark_fail_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Returns what the caller-code mark answers for the whole stack, with the caller predicates (qore#9613)
+static QoreValue f_dbg_caller_code_mark_state(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_caller_code_mark_state(xsink);
+}
 //! Makes the next count owner contexts of objects that trusted class code creates in a method of an object that a
 //! sandbox owns fail as if no memory could be allocated
 /** Tests that such an object is then refused to every sandboxed caller and to trusted code that serves one (qore#7921)
@@ -63030,6 +63049,13 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_next_receiver_records", f_dbg_fail_next_receiver_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_caller_code_mark_fail_closed", f_dbg_caller_code_mark_fail_closed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_caller_code_mark_fail_next", f_dbg_caller_code_mark_fail_next, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_caller_code_mark_state", f_dbg_caller_code_mark_state, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_change_arm", f_dbg_restriction_change_arm, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_restriction_change_wait_paused", f_dbg_restriction_change_wait_paused, QCF_NO_FLAGS,

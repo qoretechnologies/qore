@@ -209,26 +209,58 @@ does not get the host's locations; a location that Qore code gives to the `Logge
 choice and given as it is.  Code restricted from external information gets the file name of a location that it sees,
 as in its call stack (qore#7507).
 
-A module that formats a location for Qore code while other code runs on the thread captures the view of that code
-when it registers, with `qore_location_receiver_view_capture()`, and gives the location with
+A module that formats a location for Qore code while other code runs on the thread captures the view of that code when
+it registers, with `qore_location_receiver_view_capture()`, and gives the location with
 `qore_get_location_for_receiver()` (`_QORE_HAS_CALLER_LOCATION_VIEWS`).  The builtin formatting of an appender's layout
 (`LoggerAppenderWithLayout`) runs in the thread of the code that logs: the appender captures the view of the code that
 sets its layout, as it decides the host's values of `%h`, `%P` and `%E` for that code (qore#7586), and the location
-fields of a `LoggerLayoutPattern` that the appender's formatting formats itself give
-the location with that view, for the appender that gets the result: the appender passes it down to
-`QoreLoggerLayoutPattern::resolveField()`.  Qore code that runs in the formatting (a layout's `format()`, a
-`LoggerEventParameter` that `%m` formats, code that calls `LoggerLayoutPattern::format()` itself, a `serializeImpl()`
-override that calls the builtin one) reads the location for the appender: it gets it
-only as both it and the code that set the layout see it (`qore_get_location_for_caller_and_receiver()`, qore#9613), so
-the appender's view never widens the view of the code that runs (sandboxed code in the formatting of a host's
-appender gets its own view) and a host layout that formats for a restricted appender gives that appender only what
-it sees.  The appender's view is thread-local for the scope of the formatting (`QoreLoggerAppenderFormatHelper`), and
+fields of a `LoggerLayoutPattern` that the appender's formatting formats itself give the location with that view, for
+the appender that gets the result: the appender passes it down to `QoreLoggerLayoutPattern::resolveField()`.  Qore code
+that runs in the formatting (a layout's `format()`, a `LoggerEventParameter` that `%m` formats, code that calls
+`LoggerLayoutPattern::format()` itself, a `serializeImpl()` override that calls the builtin one) reads the location
+for the appender (`qore_get_location_for_caller_and_receiver()`, `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,
+qore#9613): code restricted by a sandbox or a tenant that was entered since the formatting began (the formatting's
+`QoreCallerCodeMark`, `QoreCallerCodeMark::sandboxedCodeEntered()`) gets it only as both it and the code that set the
+layout see it, so the appender's view never widens its view (sandboxed code in the formatting of a host's appender
+gets its own view); other code, also code restricted only by its parse options (`PO_NO_EXTERNAL_INFO`,
+`PO_NO_THREAD_INFO`) and the host's builtin pattern that a host's layout calls for sandboxed code that logged, gets it
+as the appender sees it, so a host layout that formats for a restricted appender gives that appender only what it
+sees.  A method of an object or a call reference that has the provenance of sandboxed code counts as that code (fails
+closed): an event that the host's code logged while sandboxed code was on the stack has it, so a host's Qore layout
+that calls `getLocationInfo()` of such an event gets the location as the sandboxed code sees it as well.  The message
+of an event, which a `LoggerEventParameter` renders once for the first code that reads it (an appender's formatting, a
+filter, any caller of `getMessage()`), is given as it is to the later readers, also to sandboxed code that is on the
+stack below the formatting or gets the event afterwards.  So while it renders (`QoreLoggerMessageRenderHelper`), the
+whole stack counts instead of the formatting's mark: a location that it reads is given as both the appender and the
+whole stack see it (no mark), and a public format call in it gets no host's values if sandboxed code restricted from
+external information is anywhere on the stack (`QoreCallerCodeMark::stackMayReadExternalInfo()`; the host's code that
+sandboxed code called does not answer for itself there), also for a host's parameter (fails closed); the file names
+of the locations lose their directories as well if such code is on the stack.  An object or a call reference that such
+code created counts by its provenance, also a `Logger` that the host logs through; an object of a host's class
+records the restrictions of its class's code (the host's).  The whole-stack decision counts the
+Programs whose code is on the stack as the mark does (the Program that compiled the code of each frame, not the
+Program that a method of an object of a host's class runs in), and also the Programs whose code called into another
+Program (such as top-level code, which has no frame) and a sandboxed caller that a parse or a module load hid.  An
+appender's formatting in the rendering (an event that a parameter logs) decides for itself again: what a host's
+appender formats there is the host's, also if a host's parameter returns it.  What a host's parameter reads
+still depends on the code that reads the message first when no sandboxed code is on the stack then.  The
+appender's view is thread-local for the scope of the formatting (`QoreLoggerAppenderFormatHelper`), and
 `QoreLoggerAppender::post()` clears it for an appender that the formatting logs to, which processes the event for
-itself.  An
-event made again from another event keeps the Programs of its location only through `LoggerEvent::copyWithMessage()`
-(as `MaskingLoggerWrapper::logEvent()` does); one made with the constructor from the location that
-`getLocationInfo()` gave has a location that every reader gets as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
-uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
+itself.  The same helper sets the appender's decision on the host's values of `%h`, `%P` and `%E` for its own
+formatting.  The helper also holds a `QoreCallerCodeMark` (qore#9613; also for the locations, above); if the appender
+may format them, the public format methods of a layout that Qore code calls in the formatting decide for the code
+entered since the mark (`QoreCallerCodeMark::mayReadExternalInfo()`: the Programs of the code of the call-stack frames
+above the mark's frame, the code compiled in another Program, the provenance frames and the thread's sandbox contexts
+applied since, and lent Program calls made since), not for the code that logged, which the appender has decided for:
+the host's layouts, also those of a user module (whose code `qore_caller_may_read_external_info()` would resolve to
+the restricted code that logged), get them, while sandboxed code restricted from external information that runs in the
+formatting gets none of them, also through module code that it calls; code restricted only by its parse options gets
+them there, except through a lent Program call, which answers as its borrower would (qore#7678).  If the appender
+may not format them, no public format call in its formatting gets them.  An event made again from another event
+keeps the Programs of its location only through `LoggerEvent::copyWithMessage()` (as
+`MaskingLoggerWrapper::logEvent()` does); one made with the constructor from the location that `getLocationInfo()`
+gave has a location that every reader gets as it is.  `qore_get_parent_caller_location()`, without the Programs, is for
+module-internal uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
 
 A debug build of the library records where Qore code took a smart lock (`Mutex`, `RWLock`; `lib/AbstractSmartLock.cpp`)
 with the Programs of that frame, and the `LOCK-ERROR` raised when another thread deletes the lock while it is held
@@ -250,7 +282,11 @@ deletes a lock that host code holds gets the error without it.
   appenders get, and the host's appenders.
 - `modules/logger_bin/test/logger-location-view-follows-code.qtest` - the locations that Qore code reads while an
   appender's layout formats (restricted layouts and message parameters in a host's appender, host code in a restricted
-  appender's formatting, nested and queued formatting), in sandboxed, tenant and `PO_NO_EXTERNAL_INFO` Programs.
+  appender's formatting, nested, re-entrant and queued formatting, an exception in the formatting, a restricted
+  `resolveField()` override, the host's values of `%h`, `%P` and `%E` with the host's layouts of a user module
+  (`logger-host-info-modules/`) and with restricted code that calls a host's pattern directly and through module
+  code), in sandboxed, tenant and sandboxed `PO_NO_EXTERNAL_INFO` Programs, and the appender's view and the host's
+  values for Programs restricted only by `PO_NO_EXTERNAL_INFO` or `PO_NO_THREAD_INFO`.
 - `examples/test/qore/threads/lock-deleted-while-held.qtest` - the lock site that a `LOCK-ERROR` names to the host and
   to restricted code that deletes the lock.
 - `examples/test/qore/threads/exception-receiver-location-view.qtest` - the exceptions that restricted code receives

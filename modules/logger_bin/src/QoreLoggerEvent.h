@@ -93,8 +93,12 @@ public:
         logged the event (qore#9255); a location that Qore code gave to the event's constructor is given as it is.
 
         While an appender's layout formats in the current thread (QoreLoggerAppenderFormatHelper), the code that runs
-        reads the location for that appender: it gets it only as both it and the code that set the appender's layout
-        see it (qore#9613)
+        reads the location for that appender: sandboxed and tenant code entered since the formatting began gets it only
+        as both it and the code that set the appender's layout see it, other code as the code that set the layout sees
+        it (qore#9613; see qore_get_location_for_caller_and_receiver() and
+        QoreLoggerAppenderFormatHelper::codeMark()); while the message of an event renders, which is kept for every
+        reader, the whole stack counts instead of the code entered since the formatting began
+        (QoreLoggerMessageRenderHelper)
 
         @return a new reference to the location, or nullptr if there is none or an exception was raised in \a xsink
     */

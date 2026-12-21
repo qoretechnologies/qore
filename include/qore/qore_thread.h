@@ -63,6 +63,7 @@ class QoreString;
 class QoreStringNode;
 class QoreClass;
 class QoreSandboxManager;
+class QoreCallerCodeMark;
 
 //! pointer to a qore thread destructor function
 typedef void (*qtdest_t)(void *);
@@ -267,14 +268,34 @@ DLLEXPORT QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, 
 //! see it (qore#9613)
 /** For a module that runs Qore code on behalf of the code whose view is \a view (ex: a layout's format() method or
     a message parameter's callback that an appender's formatting calls): the code that runs reads the location for
-    that code, so it gets the location only if both views see it, and the file names only if either view is
-    restricted from external information.  Neither view widens the other: code with a restricted view gets what it
-    would get from its own call stack, also while it formats for a receiver of the host, and code of the host that
-    formats for a restricted receiver gets what that receiver would get
+    that code.  If the code that runs is restricted by a sandbox or a tenant (sandboxed code), it gets the location
+    only if both views see it, and the file names only if either view is restricted from external information: such
+    code gets what it would get from its own call stack, also while it formats for a receiver of the host.
+    Otherwise (also for code restricted only by its parse options, such as \c PO_NO_EXTERNAL_INFO or
+    \c PO_NO_THREAD_INFO, and the host's code that runs for it) it gets the location as \a view sees it (as
+    qore_get_location_for_receiver() gives it), so code of the host that formats for a restricted receiver gets what
+    that receiver would get.
+
+    With \a mark, the mark that the module created before it ran the code (see QoreCallerCodeMark), only the code
+    entered since the mark counts as the code that runs: the code below the mark, for which the module runs the code
+    (ex: sandboxed code that logged the event, or that called host code that logged it), does not make the host's
+    code that runs after the mark sandboxed code (QoreCallerCodeMark::sandboxedCodeEntered()); a method of an object
+    or a call reference that has the provenance of sandboxed code, called after the mark, counts as sandboxed code
+    (ex: a method of an event that the host's code logged while sandboxed code was on the stack).
+
+    Without \a mark, the whole stack counts: also the sandboxed code below the code that runs, and for the file names
+    also sandboxed code restricted from external information anywhere on the stack
+    (QoreCallerCodeMark::stackMayReadExternalInfo()).  A value that the code that runs computes from the location is
+    that code's own: a module that keeps such a value and gives it to other receivers (ex: the message of a logging
+    event, which a message parameter's callback renders once for the first code that reads it and which every later
+    reader then gets) reads the location for it without a mark, so that it carries nothing that sandboxed code on the
+    stack may not read
 
     @param loc a CallStackInfo hash from qore_get_parent_caller_location_pids()
     @param pids the Programs that qore_get_parent_caller_location_pids() gave with \a loc
     @param view the view of the code that the running code reads the location for
+    @param mark the mark of the code that runs for the code whose view is \a view, or nullptr: all the code on the
+    thread's call stack counts (see above)
 
     @return a new reference to \a loc if both views see the location with its directories, else a new CallStackInfo
     hash with the location redacted to \c <builtin>:-1 (keeping the function name and call type) or with the file
@@ -285,12 +306,15 @@ DLLEXPORT QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, 
     @since %Qore 3.0
 */
 DLLEXPORT QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
-        const QoreCallStackFramePids& pids, const QoreLocationReceiverView& view, ExceptionSink* xsink);
+        const QoreCallStackFramePids& pids, const QoreLocationReceiverView& view, ExceptionSink* xsink,
+        const QoreCallerCodeMark* mark = nullptr);
 
 //! defined if qore_get_parent_caller_location_pids(), qore_get_location_for_caller() and the receiver views
-//! (qore_location_receiver_view_capture(), qore_get_location_for_receiver(),
-//! qore_get_location_for_caller_and_receiver()) are available (qore#9255, qore#9613)
+//! (qore_location_receiver_view_capture(), qore_get_location_for_receiver()) are available (qore#9255)
 #define _QORE_HAS_CALLER_LOCATION_VIEWS 1
+
+//! defined if qore_get_location_for_caller_and_receiver() is available (qore#9613)
+#define _QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW 1
 
 //! Gets the ID of the Program of the entry of the current thread's call stack at the given offset, if any
 /** Gives only the Program ID of the entry that get_thread_call_stack() lists at \a offset (\c 0 is the location of

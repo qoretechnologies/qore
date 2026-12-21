@@ -2717,9 +2717,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     "LoggerEvent::getLocationInfo()" and the \c %%F, \c %%L and \c %%M fields of
     @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern") is given with the same rule to the code that reads
     it: an appender in restricted code that a host's logger calls does not get the location of the host's code that
-    logged the event.  An exception that code receives later, in other code's context or from another thread, has the
-    locations that the code that registered for it sees, as it was when it registered: the \c ex key of the events of
-    an SQL mutation observer (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
+    logged the event.  While an appender's layout formats an event, the code that runs in the formatting (a layout's
+    \c format() method, a message parameter's callback) reads the location for the appender: as the code that set the
+    appender's layout sees it, and, for sandboxed and tenant code, only if that code sees it as well; code restricted
+    only by its parse options (such as \c PO_NO_EXTERNAL_INFO) gets it as the appender does.  The message of an
+    event is kept for every reader, so a message parameter (also one of the host) reads the location while the
+    message renders as both the appender and any sandboxed or tenant code on the stack see it, also code below the
+    formatting, such as the code that logged or posted the event.  An exception that code receives later, in other
+    code's context or from another thread, has the locations that the code that registered for it sees, as it was when
+    it registered: the \c ex key of the events of an SQL mutation observer
+    (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
     @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
     and \c cleanup_error keys of the thread events of a subscription
     (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
@@ -3430,8 +3437,13 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       for a layout that such code created or whose pattern it set, and in what such code gets from the layout's
       format methods and from an appender whose layout such code set (when it created the appender or with
       \c setLayout()), also from a layout of the host; an appender whose layout the host set formats them whatever
-      code logs through it, as the file names of the Logger file appenders are kept; the \c host field of the documents of
-      the ElasticSearch and OpenSearch logger appenders is left out for an appender that such code created
+      code logs through it, as the file names of the Logger file appenders are kept, also with the host's layouts
+      that call the format methods (also those of a user module), while sandboxed code restricted from external
+      information that runs in its formatting gets none of them from the format methods that it calls (directly or
+      through module code; code restricted only by \c PO_NO_EXTERNAL_INFO gets them there), and the message of a
+      logging event, which is kept for every reader, is rendered without them if such sandboxed code is anywhere on
+      the stack, also with a message parameter of the host; the \c host field of the documents of the ElasticSearch
+      and OpenSearch logger appenders is left out for an appender that such code created
     - the host directories of the file data providers and connections that the host lends: a
       @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
       of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the

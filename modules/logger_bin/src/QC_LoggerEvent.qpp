@@ -136,9 +136,16 @@ string LoggerEvent::getFullQualifiedClassname() {
 /** A location that the logger took from the call stack is given as the calling code would get it from its own call
     stack: code with a restricted view of the process (sandboxed, tenant or
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code) gets the location of code that it does not see
-    redacted to \c <builtin>:-1.  Code that runs while an appender's layout formats the event (a layout's
-    \c format() method, a \c LoggerEventParameter in the message) gets the location only as both it and the code
-    that set the appender's layout see it.
+    redacted to \c <builtin>:-1.  Sandboxed or tenant code that runs while an appender's layout formats the event (a
+    layout's \c format() method, a \c LoggerEventParameter in the message) gets the location only as both it and the
+    code that set the appender's layout see it; other code that runs then (also a host's pattern that a host's layout
+    calls for sandboxed code that logged) gets it as the code that set the layout sees it.  A call of this method on
+    an event that was created while sandboxed code was on the stack (an event that sandboxed code logged, or that
+    the host's code logged when sandboxed code called it) runs for that code (the event's sandbox provenance), so a
+    host's layout that calls it gets the location as that code sees it as well.  The message of the event is rendered
+    once, by the first code that reads it (an appender's formatting, a filter, or any caller of getMessage()), and
+    every later reader of the event gets it as it was rendered; while it renders, the code below an appender's
+    formatting counts as well (see getMessage()).
 
     @return the location information for this logging event, if any
 */
@@ -230,6 +237,18 @@ int LoggerEvent::getUniqueId() {
     Potential callable references are evaluated.
     The message is rendered using @ref Qore::vsprintf() "vsprintf()". Only a successful result is cached.
     If rendering fails, the next call tries again.
+
+    The message is rendered once, by the first code that reads it, and every later reader gets it as it was rendered.
+    So while it renders, the whole call stack counts, also in an appender's formatting: if sandboxed code restricted
+    from external information is anywhere on the stack (also the code that logged the event, or that posted it to an
+    appender), the host's values (\c %%h, \c %%P, \c %%E) are left out of the patterns that a \c LoggerEventParameter
+    formats in it, also a parameter of the host, and the locations that it reads are given as both the appender and
+    that code see them, also without the directories of the files for code restricted from external information
+    (fails closed, qore#9613).  Such code is on the stack also when the host logs through a \c Logger that such code
+    created, or calls a call reference that it created (their provenance); an object of a class of the host that
+    such code created runs the host's code (its class's restrictions count).  An appender that a parameter
+    logs to while the message renders formats for itself (what a host's appender formats is the host's, also if
+    the parameter returns it).
 
     @throw ENCODING-CONVERSION-ERROR the message or an argument cannot be converted to the required encoding
 

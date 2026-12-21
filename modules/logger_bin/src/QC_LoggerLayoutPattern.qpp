@@ -65,8 +65,14 @@
     read: the \c %%h, \c %%P and \c %%E fields of a layout that such code created, or whose pattern it set
     (@ref Qore::Logger::LoggerPattern::setPattern() "setPattern()"), are empty, and so are those that such code gets
     by calling format() itself or from an appender whose layout it set, also with a layout of the host; an appender
-    whose layout the host set formats them whatever code logs through it, as the file names of the Logger file appenders do (see
-    @ref sandbox_ambient_host_data).
+    whose layout the host set formats them whatever code logs through it, as the file names of the Logger file
+    appenders do, also with a layout of the host that calls format() (also one of a user module).  While such an
+    appender formats, sandboxed code restricted from external information that runs in the formatting (a layout, a
+    message parameter's callback) gets none of them by calling format(), directly or through module code, while code
+    restricted only by @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets them there (see
+    @ref sandbox_ambient_host_data).  The message of an event is kept for every reader: while it renders, a format()
+    call in it (also by a message parameter of the host) gets none of them if such sandboxed code is anywhere on the
+    stack, also below the appender's formatting (see @ref Qore::Logger::LoggerEvent::getMessage() "getMessage()").
 
     For example, the \c LoggerLayoutPattern with the conversion pattern \c "%r [%t] %-5p %c - %m%n" will output
     something like:
@@ -99,7 +105,7 @@ LoggerLayoutPattern::constructor(string pattern = "%r [%t] %p %c - %m%n") {
 string LoggerLayoutPattern::format(LoggerEvent[QoreLoggerEvent] event) {
     // a direct call by code restricted from external information formats no values of the host (qore#7586)
     QoreLoggerHostInfoHelper host_info_helper;
-    return llp->format(xsink, obj_event, obj_event, *event);
+    return llp->format(xsink, obj_event, obj_event, *event, nullptr);
 }
 
 //! Returns the line delimiter used on the current OS

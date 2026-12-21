@@ -191,10 +191,10 @@
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">#9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
-    Call stacks, caller locations, caught exceptions, logging events, SQL mutation observer events and thread events
-    give sandboxed, tenant and @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other
-    %Programs as \c <builtin>:-1, keeping every frame
-    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
+    Call stacks, caller locations, caught exceptions, logging events (in an appender's formatting, as the appender sees
+    them, and no wider for sandboxed code), SQL mutation observer events and thread events give sandboxed, tenant and
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in other %Programs as \c <builtin>:-1, keeping
+    every frame (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
     A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its

@@ -328,7 +328,12 @@ QoreValue QoreLoggerPattern::callResolveField(const QoreLoggerLayoutPattern* llp
     if (llp && event && ev) {
         return llp->resolveField(const_cast<QoreObject*>(event), ev, key, option, appender_view, xsink);
     }
-    // a resolveField() override: Qore code formats the field, and reads the location as it sees it (qore#9613)
+    // a call of the public LoggerPattern::format() gets here: Qore code that calls it, also for a LoggerEvent (ex: a
+    // format() override of a LoggerLayoutPattern subclass that calls LoggerPattern::format()), formats the fields
+    // with the resolveField() method of the object, which an override can replace; the override reads the location
+    // of the event as the code that runs sees it, also in an appender's formatting
+    // (QoreLoggerEvent::getLocationInfo(), qore#9613); the formatting of a LoggerEvent by
+    // LoggerLayoutPattern::format() takes the builtin path above, which calls no override
 
     // call resolveField(data, a.key, a.option);
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
