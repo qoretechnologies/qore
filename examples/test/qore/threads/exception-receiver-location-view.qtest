@@ -58,6 +58,19 @@ nothing sub observe(Datasource ds, Queue q) {
     }, SQL_MUTATION_MASK_ALL);
 }
 
+# the observer of a datasource or pool is set by the code of the sandbox that created the object (qore#9040)
+Datasource sub observed(string connstr, Queue q) {
+    Datasource ds(connstr);
+    observe(ds, q);
+    return ds;
+}
+
+DatasourcePool sub observed_pool(string connstr, Queue q) {
+    DatasourcePool ds(connstr);
+    observe_pool(ds, q);
+    return ds;
+}
+
 nothing sub subscribe(Program p, Queue q) {
     p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{\"events\": PTE_FINISHED});
 }
@@ -161,13 +174,13 @@ nothing sub start_with(code c) {
 %ifdef NoSqlite3
         testSkip("no sqlite3 module");
 %else
-        # restricted: the observer is the restricted Program's; the host runs the failing statement
+        # restricted: the observer is the restricted Program's, set on a datasource that it created, as only the code
+        # of the sandbox that created a datasource sets its observer (qore#9040); the host runs the failing statement
         foreach hash<auto> cfg in (getRestrictedConfigs()) {
             Program p = newRestricted(cfg);
             Queue q();
-            Datasource ds("sqlite3:x@:memory:");
+            Datasource ds = p.callFunction("observed", "sqlite3:x@:memory:", q);
             on_exit ds.close();
-            p.callFunction("observe", ds, q);
             hostFailingSelect(ds);
             checkRedacted(q.get(HangGuard), NOTHING, cfg.label + ": restricted observer");
         }
@@ -175,9 +188,8 @@ nothing sub start_with(code c) {
         foreach hash<auto> cfg in (getRestrictedConfigs()) {
             Program p = newRestricted(cfg);
             Queue q();
-            DatasourcePool ds("sqlite3:x@:memory:");
+            DatasourcePool ds = p.callFunction("observed_pool", "sqlite3:x@:memory:", q);
             on_exit delete ds;
-            p.callFunction("observe_pool", ds, q);
             hostFailingSelect(ds);
             checkRedacted(q.get(HangGuard), NOTHING, cfg.label + ": restricted pool observer");
         }
@@ -266,6 +278,8 @@ nothing sub start_with(code c) {
             {"label": "tenant", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
                 SandboxManager sm();
                 sm.setUncontrolledApiPolicy(True);
+                # the tenant creates the datasources that it observes (qore#9040)
+                sm.setRawDatasourcePolicy(True);
                 sm.setIsolationDomain("tenant-9255-receiver");
                 return sm;
             }},
