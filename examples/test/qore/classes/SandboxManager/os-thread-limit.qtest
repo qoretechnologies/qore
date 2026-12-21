@@ -619,6 +619,10 @@ sub fill(Counter c, timeout to) { background w(c, to); background w(c, to); }
         # it makes in its teardown, which is the next start of a sandboxed thread
         Queue res();
         Counter gate(1);
+        # the thread that ends is let go also if the case fails before it does
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
         p.callFunction("go", res, gate, ReleaseTimeout);
         assertEq(1, charged(sm), "the thread that will end is counted");
         failEntry(1);
