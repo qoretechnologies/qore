@@ -497,6 +497,11 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 FileDataProviderChainedExceptions chained(chain);
                 throw err, desc, arg;
             }
+            # an exception that names no root directory is the operation's own: it is rethrown unchanged, so that
+            # it keeps its origin (an exception that restricted code raised keeps its text, qore#9181)
+            if (err === ex.err && desc === ex.desc && arg === ex.arg) {
+                rethrow;
+            }
             rethrow err, desc, arg;
         }
     }
