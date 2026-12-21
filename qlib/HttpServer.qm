@@ -3754,14 +3754,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @param lhash the unique hash of the listener, by which the async I/O controller finds it
         @param address the bind address of the listener
         @param name the name of the listener
-        @param end_threads the call that waits for the listener's connection threads and stops its dedicated socket
-        handlers, which the listener's stop could no longer run
+        @param stop_handlers the call that closes the connections of the listener's dedicated socket handlers and
+        stops the handlers, which the listener's stop could no longer run; it runs before the stop waits for the
+        listener's requests, as the dispatch of a dedicated connection ends only when its handler is stopped (qore#9595)
+        @param end_threads the call that waits for the listener's connection threads and the dedicated handlers'
+        threads, which the listener's stop could no longer run
         @param silent if @ref True, nothing is logged
 
         @return @ref True if this call ended the stop, @ref False if the listener was no longer registered
     */
-    bool endDeletedListenerStop(int id, string lhash, auto address, string name, code<nothing()> end_threads,
-            *bool silent) {
+    bool endDeletedListenerStop(int id, string lhash, auto address, string name, code<nothing()> stop_handlers,
+            code<nothing()> end_threads, *bool silent) {
         string lid = string(id);
         # the paired QUIC listener, whose stop waits for its requests and so runs without lm, as in the listener's own
         # stop (HttpListener::stopConnections())
@@ -3778,21 +3781,28 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 quic_l = listeners{string(quic_listener_map{lid})};
             }
         }
+        # the dedicated connections are closed and their handlers stopped before the stop waits for the requests: the
+        # dispatch of a dedicated connection runs the handler's start(), which ends only when the handler is stopped,
+        # so a wait for the dispatches first never ends (qore#9595); the order is that of stopConnections()
+        list<hash<auto>> steps = ();
         if (asyncIo) {
-            list<hash<auto>> steps = (
-                {"action": "refusing new connections", "call": sub () { asyncIo.stopAccepting(lhash); }},
+            steps += {"action": "refusing new connections", "call": sub () { asyncIo.stopAccepting(lhash); }};
+        }
+        steps += {"action": "stopping the dedicated socket handlers", "call": stop_handlers};
+        if (asyncIo) {
+            steps += (
                 {"action": "closing the connections", "call": sub () { asyncIo.closeListenerConnections(lhash); }},
                 {"action": "waiting for the requests", "call": sub () { asyncIo.waitListenerDispatches(lhash); }},
                 {"action": "closing the connections", "call": sub () { asyncIo.closeListenerConnections(lhash); }},
             );
-            foreach hash<auto> step in (steps) {
-                try {
-                    step.call();
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!silent) {
-                        logErrorIntern("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
-                            ex.err, log_get_masked_exception_desc(ex));
-                    }
+        }
+        foreach hash<auto> step in (steps) {
+            try {
+                step.call();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!silent) {
+                    logErrorIntern("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
+                        ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -12726,7 +12736,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             server_hold = serv;
 
             # no dedicated socket handler is registered from here on (see registerDedicatedSocket()); the handlers
-            # are taken as they are, also one that was deleted, which getDeletedThreadsEnd() leaves out, so that this
+            # are taken as they are, also one that was deleted, which getDeletedHandlersStop() leaves out, so that this
             # raises no exception before the stop's end is set up below
             deleted_stop = {
                 "id": id,
@@ -12816,12 +12826,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Ends the stop of a listener that was deleted while the stop ran (qore#8017)
     /** A static method, as the listener can no longer be called: the server ends the stop by the listener's ID and
         hash (see HttpServer::endDeletedListenerStop()), and the listener's connection threads are waited for and its
-        dedicated socket handlers are stopped (see getDeletedThreadsEnd()).  A server whose destructor runs in another
-        thread refuses the call (qore#7509), and stops the async I/O controller and its listeners itself: the threads
-        and handlers are ended here then, and the server's count of the listener and its reservation of the
-        listener's stop are released here, as finishStop() does.  The steps of finishStop() that have run are not run
-        again; the stop notification is called if finishStop() did not call it and the stop of the listener was ended
-        here.
+        dedicated socket handlers are stopped (see getDeletedHandlersStop() and getDeletedThreadsEnd()).  A server
+        whose destructor runs in another thread refuses the call (qore#7509), and stops the async I/O controller and
+        its listeners itself: the handlers are stopped and the threads are ended here then, and the server's count of
+        the listener and its reservation of the listener's stop are released here, as finishStop() does.  The steps
+        of finishStop() that have run are not run again; the stop notification is called if finishStop() did not call
+        it and the stop of the listener was ended here.
 
         @param server the server, if it still existed when the stop started
         @param st what the stop read before it started
@@ -12832,9 +12842,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     private static endDeletedStop(*HttpServer server, hash<auto> st, hash<auto> finished, *bool silent) {
         bool ended = True;
         if (server && !finished.notified) {
+            code<nothing()> stop_handlers = HttpListener::getDeletedHandlersStop(st);
             code<nothing()> end_threads = HttpListener::getDeletedThreadsEnd(st);
             try {
-                ended = server.endDeletedListenerStop(st.id, st.hash, st.address, st.name, end_threads, silent);
+                ended = server.endDeletedListenerStop(st.id, st.hash, st.address, st.name, stop_handlers, end_threads,
+                    silent);
             } catch (hash<ExceptionInfo> ex) {
                 if (!HttpListener::refusedCall(ex, "endDeletedListenerStop")) {
                     rethrow;
@@ -12842,7 +12854,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # the server's count of the listener and its reservation are released also if the end of the threads
                 # raises an exception
                 on_exit HttpListener::releaseServerStop(st.wg, st.reservation);
-                end_threads();
+                # the handlers are stopped, then the threads are waited for (on_exit blocks run in reverse order)
+                on_exit end_threads();
+                stop_handlers();
             }
         }
         # the stop notification, which is called only for a listener that started (qore#7430); it is not logged: the
@@ -12855,17 +12869,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
     }
 
-    #! Returns the call that ends the connection threads and the dedicated socket handlers of a deleted listener
-    /** As the end of stopConnections() does: the connection threads are waited for, the connections of the
-        dedicated socket handlers are closed with their protocol's closing handshake, the handlers are stopped, and
-        their threads are waited for (qore#8017).  Errors are ignored: the listener is gone, and the server may be.
+    #! Returns the call that closes the connections of the dedicated handlers of a deleted listener and stops them
+    /** As stopConnections() does, with or without a drain: the connections of the dedicated socket handlers are closed with their
+        protocol's closing handshake and the handlers are stopped (qore#8017).  It runs before the stop waits for the
+        listener's requests: the dispatch of a dedicated connection runs the handler's start(), which returns only
+        when the handler is stopped (qore#9595).  Errors are ignored: the listener is gone, and the server may be.
 
         @param st what the stop of the listener read before it started
     */
-    private static code<nothing()> getDeletedThreadsEnd(hash<auto> st) {
+    private static code<nothing()> getDeletedHandlersStop(hash<auto> st) {
         return sub () {
-            WaitGroup ct = st.cthreads;
-            ct.wait();
             # the handlers by their unique hashes; a handler that was deleted is no value (qore#7760), and is left out
             hash<string, AbstractHttpSocketHandlerInterface> handlers = {};
             foreach auto v in (st.handlers.iterator()) {
@@ -12887,6 +12900,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
+        };
+    }
+
+    #! Returns the call that waits for the connection threads and the dedicated handlers' threads of a deleted listener
+    /** As the end of stopConnections() does (qore#8017): it runs after the dedicated socket handlers were stopped (see
+        getDeletedHandlersStop()).  Errors are ignored: the listener is gone, and the server may be.
+
+        @param st what the stop of the listener read before it started
+    */
+    private static code<nothing()> getDeletedThreadsEnd(hash<auto> st) {
+        return sub () {
+            WaitGroup ct = st.cthreads;
+            ct.wait();
             WaitGroup dt = st.dthreads;
             dt.wait();
         };
@@ -12896,9 +12922,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     /** Called by stop(), also when it raised an exception (qore#7690):
         -# the drain of the listener's connections starts (with the server's \c drain_timeout option greater than
            zero; qore#7692), and that of its paired QUIC listener: see
-           @ref HttpServerAsyncIo::HttpAsyncSocketIoController::startListenerDrain() "HttpAsyncSocketIoController::startListenerDrain()";
-           the dedicated connections are closed with their protocol's closing handshake, and the streaming handlers
-           are told to stop, as they have no end that a drain could wait for
+           @ref HttpServerAsyncIo::HttpAsyncSocketIoController::startListenerDrain() "HttpAsyncSocketIoController::startListenerDrain()"
+        -# the dedicated connections are closed with their protocol's closing handshake, and the streaming handlers
+           are told to stop, as they have no end that a drain could wait for; this is done also without a drain, as
+           the dispatch of a dedicated connection ends only when its handler stops, and the wait for the requests
+           below waits for it (qore#9595)
         -# the stop waits for the requests and responses in progress, at most the drain timeout
         -# the connections of the listener that are left are closed; the requests whose handlers still run are waited
            for, and their connections closed
@@ -12908,28 +12936,34 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         An error in a step is logged, and the next steps are taken.
     */
     private stopConnections(*bool silent) {
-        if (drainStart(silent)) {
+        bool draining = drainStart(silent);
+        if (draining) {
             stopPhase("drain-started");
-            # the dedicated connections (WebSocket) are closed with their protocol's closing handshake, all at the same
-            # time, and the streaming handlers are told to stop
-            try {
-                closeHandlerConnections(getDedicatedSocketHandlers(), id, silent ? NOTHING : sub (string fmt, ...) {
-                    logErrorIntern("%s", vsprintf(fmt, argv));
-                });
-            } catch (hash<ExceptionInfo> ex) {
-                if (!silent) {
-                    logErrorIntern("error closing the dedicated connections of listener %d: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
-                }
+        }
+        # the dedicated connections (WebSocket) are closed with their protocol's closing handshake, all at the same
+        # time, and the streaming handlers are told to stop, with or without a drain: the dispatch of a dedicated
+        # connection runs the handler's start(), which ends only when the handler stops, so the wait for the
+        # requests below, which waits for that dispatch too, never ends if the handlers are stopped after it
+        # (qore#9595)
+        try {
+            closeHandlerConnections(getDedicatedSocketHandlers(), id, silent ? NOTHING : sub (string fmt, ...) {
+                logErrorIntern("%s", vsprintf(fmt, argv));
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            if (!silent) {
+                logErrorIntern("error closing the dedicated connections of listener %d: %s: %s: %s", id,
+                    get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             }
-            try {
-                signalHandlersToStop();
-            } catch (hash<ExceptionInfo> ex) {
-                if (!silent) {
-                    logErrorIntern("error stopping the streaming handlers of listener %d: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
-                }
+        }
+        try {
+            signalHandlersToStop();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!silent) {
+                logErrorIntern("error stopping the streaming handlers of listener %d: %s: %s: %s", id,
+                    get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             }
+        }
+        if (draining) {
             stopPhase(drainWait(silent) ? "drain-ended" : "drain-timeout");
         }
         # the connections that are left are closed; then the requests whose handlers still run are waited for, and
