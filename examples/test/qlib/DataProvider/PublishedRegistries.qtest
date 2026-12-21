@@ -49,6 +49,23 @@ class HostFactory inherits AbstractDataProviderFactory {
     }
 }
 
+#! a schema object that a factory of the host holds
+class HostSchema inherits PublishedSchemaObject {
+    public {
+        string v = "schema";
+    }
+}
+
+#! a factory of the host that holds a schema object
+class HostSchemaFactory inherits HostFactory {
+    public {
+        HostSchema schema();
+    }
+
+    constructor(string name) : HostFactory(name) {
+    }
+}
+
 #! a child data provider of the host
 class HostChild inherits AbstractDataProvider {
     constructor(*hash<auto> opts) {
@@ -255,6 +272,10 @@ string sub load_it(string path) {
         addTestCase("a type that the caller may not publish is refused before any of its code runs",
             \admissionOrderTest());
         addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
+        addTestCase("a busy publication at any walk of a type registration stores nothing", \busyDepthTest());
+        addTestCase("a type registration refused at its destination leaves no path in the type",
+            \destinationTest());
+        addTestCase("the publication of a factory freezes the schema objects that it holds", \schemaFactoryTest());
         addTestCase("a trusted deferred registration is published on the worker for a restricted reader",
             \deferredTest());
         addTestCase("a trusted deferred registration runs on the worker for a reader that a trusted sandbox governs",
@@ -466,6 +487,100 @@ string sub load_it(string path) {
         assertEq(NOTHING, DataProvider::getTypeCache().lookupTypeFromPath(path), "nothing stored");
         DataProvider::registerType(path, t);
         assertEq(t, DataProvider::getType(path));
+    }
+
+    #! a busy publication at any walk of a type registration stores nothing: not the type, nor an intermediate entry
+    #! of its path, nor its path in the type; a replacement keeps the previous type and its information (#8245); the
+    #! type cache refuses it with DATA-PROVIDER-REGISTRATION-DENIED, whose message names SANDBOX-REGISTRATION-BUSY
+    #! (DataProviderSandboxState::checkPublishable() and publish(); #6947)
+    busyDepthTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only in a debug build");
+        }
+        on_exit call_function("dbg_publication_busy_next", 0);
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+
+        # each walk of DataProvider::registerType() in turn, until the registration makes fewer walks than the count
+        string parent = "/qore/test/" + new_name("q8245-busy-depth");
+        int busy;
+        bool done;
+        for (int n = 1; n <= 64 && !done; ++n) {
+            string path = sprintf("%s/%d/t", parent, n);
+            AbstractDataProviderType t = host_type("q8245");
+            call_function("dbg_publication_busy_next", n);
+            try {
+                DataProvider::registerType(path, t);
+                call_function("dbg_publication_busy_next", 0);
+                assertEq(t, DataProvider::getType(path), sprintf("walk %d: stored after the last walk", n));
+                done = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string what = sprintf("registerType() walk %d", n);
+                assertEq("DATA-PROVIDER-REGISTRATION-DENIED", ex.err, what);
+                assertRegex("SANDBOX-REGISTRATION-BUSY", ex.desc, what);
+                assertEq(NOTHING, cache.lookupTypeFromPath(path), what + ": nothing stored");
+                assertEq(NOTHING, cache.lookupTypeEntryFromPath(sprintf("%s/%d", parent, n)),
+                    what + ": no intermediate entry");
+                assertFalse(t.getPath().val(), what + ": no path in the type");
+                ++busy;
+            }
+        }
+        assertTrue(done, "registerType() succeeds once the count passes its walks");
+        assertGt(1, busy, "registerType() walks more than once");
+
+        # each walk of a replacement with information
+        string path = "/qore/test/" + new_name("q8245-busy-replace") + "/t";
+        AbstractDataProviderType previous = host_type("q8245");
+        hash<auto> previous_info = {"v": 1};
+        cache.registerOrReplaceType(path, previous, NOTHING, previous_info);
+        done = False;
+        busy = 0;
+        for (int n = 1; n <= 64 && !done; ++n) {
+            AbstractDataProviderType t = host_type("q8245");
+            call_function("dbg_publication_busy_next", n);
+            try {
+                cache.registerOrReplaceType(path, t, NOTHING, {"v": n + 1});
+                call_function("dbg_publication_busy_next", 0);
+                assertEq(t, cache.lookupTypeFromPath(path), sprintf("walk %d: replaced after the last walk", n));
+                done = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string what = sprintf("registerOrReplaceType() walk %d", n);
+                assertEq("DATA-PROVIDER-REGISTRATION-DENIED", ex.err, what);
+                assertRegex("SANDBOX-REGISTRATION-BUSY", ex.desc, what);
+                assertEq(previous, cache.lookupTypeFromPath(path), what + ": the previous type kept");
+                assertEq(previous_info, cache.lookupTypeEntryFromPath(path).getFreeFormInfo(),
+                    what + ": the previous information kept");
+                assertFalse(t.getPath().val(), what + ": no path in the type");
+                ++busy;
+            }
+        }
+        assertTrue(done, "registerOrReplaceType() succeeds once the count passes its walks");
+        assertGt(1, busy, "registerOrReplaceType() walks more than once");
+    }
+
+    #! a registration that fails after the type cache gave the type its path, at its destination (a path that holds
+    #! another type), takes the path back: the publication walks cannot be made busy there, as the walk before the path
+    #! is set covers the same objects (qore#8245 restack review F2)
+    destinationTest() {
+        string path = "/qore/test/" + new_name("q8245-destination") + "/t";
+        AbstractDataProviderType first = host_type("q8245");
+        DataProvider::registerType(path, first);
+        AbstractDataProviderType second = host_type("q8245");
+        # DataProvider::registerType() keeps the first type; the type cache raises the destination error
+        DataProvider::registerType(path, second);
+        assertEq(first, DataProvider::getType(path));
+        assertFalse(second.getPath().val(), "no path in the type that was not stored");
+        assertThrows("TYPE-ERROR", \DataProvider::getTypeCache().registerType(), (path, second));
+        assertFalse(second.getPath().val(), "no path in the type after the type cache's error");
+        assertEq(first, DataProvider::getType(path));
+    }
+
+    #! the publication of a factory freezes every class that the process-wide registries publish, also a schema object
+    #! that the factory holds (qore#8245 restack review F5)
+    schemaFactoryTest() {
+        HostSchemaFactory f(new_name("q8245-schema-factory"));
+        DataProvider::registerFactory(f);
+        assertTrue(SandboxManager::isSharedObject(f), "the factory is published");
+        assertTrue(SandboxManager::isSharedObject(f.schema), "the schema object that it holds is published");
     }
 
     #! a trusted deferred registration that a reader governed by a trusted (governed) sandbox needs runs on the
