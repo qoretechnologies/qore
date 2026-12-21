@@ -360,12 +360,14 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
                     if (i.key == "writeFileToLocation" || i.key == "getOutputStreamForLocation") {
                         # a write succeeds: it creates a file named with the bytes of the location, unless the file
                         # system keeps its names in UTF-8 (APFS and HFS+ on macOS), which refuses such a name with
-                        # EILSEQ: that refusal is the platform's, and must give no password either; any other error
-                        # fails the case
+                        # EILSEQ: the refusal is accepted only as the file-open error of the handler when a direct
+                        # creation of a file with the same name in the same directory is refused with EILSEQ too (so
+                        # a failure of the handler itself is never taken for the platform's), and must give no
+                        # password either; any other error fails the case
                         try {
                             i.value();
                         } catch (hash<ExceptionInfo> ex) {
-                            if (ex.arg !== EILSEQ) {
+                            if (ex.err != "FILE-OPEN2-ERROR" || ex.arg !== EILSEQ || !fileSystemRefusesName(path)) {
                                 rethrow;
                             }
                             refused = True;
@@ -387,6 +389,24 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         if (skipped) {
             testSkip("%s", skipped.join("; "));
         }
+    }
+
+    #! returns True if the file system refuses to create a file with the name \a name with EILSEQ, as a file system that
+    #! keeps its names in UTF-8 does for a name that is not valid UTF-8; False if it creates the file (the file is
+    #! removed); any other error is raised
+    private bool fileSystemRefusesName(string name) {
+        File f();
+        try {
+            f.open2(name, O_CREAT | O_WRONLY | O_EXCL);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.arg === EILSEQ) {
+                return True;
+            }
+            rethrow;
+        }
+        f.close();
+        unlink(name);
+        return False;
     }
 
     #! checks that the text of an error of a location in the encoding \a enc has no password, in any of its forms
