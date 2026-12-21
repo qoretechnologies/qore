@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -485,6 +485,11 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_9 RestHandler v1.9
+    - cached the masked request argument log string across multi-hop REST class dispatch within a request (invalidating
+      on argument filtering or chunked/stream body reads), avoiding redundant full-body masking passes at every path
+      segment (<a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
+
     @section rh_1_8 RestHandler v1.8
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
@@ -706,6 +711,35 @@ thread_local *list<*HttpServer::Http1BodyReader> rest_body_readers;
     be filtered already or come from another request
 */
 thread_local *list<hash<auto>> rest_query_args;
+
+#! Cached masked argument log strings for the requests currently dispatched on this thread (qore#9637)
+/** Not public: avoids re-masking the same request arguments at every REST class hop during dispatch.
+    Invalidated whenever request arguments are filtered or a chunked/stream body is read into them.
+*/
+thread_local *list<hash<auto>> rest_masked_args_cache;
+
+string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash<auto> args) {
+    if (rest_masked_args_cache) {
+        int last = rest_masked_args_cache.size() - 1;
+        if (rest_masked_args_cache[last].handler === rh && rest_masked_args_cache[last].valid) {
+            return rest_masked_args_cache[last].masked;
+        }
+        string masked = rh.getMaskedArgsLogString(cx, args);
+        if (rest_masked_args_cache[last].handler === rh) {
+            rest_masked_args_cache[last] += {"masked": masked, "valid": True};
+        }
+        return masked;
+    }
+    return rh.getMaskedArgsLogString(cx, args);
+}
+
+nothing sub rest_invalidate_masked_args_cache() {
+    if (rest_masked_args_cache) {
+        int last = rest_masked_args_cache.size() - 1;
+        rest_masked_args_cache[last].valid = False;
+        delete rest_masked_args_cache[last].masked;
+    }
+}
 
 #! the RestHandler namespace contains all the objects in the RestHandler module
 public namespace RestHandler {
@@ -1277,7 +1311,7 @@ public namespace RestHandler {
 
                     if (rh.isLogDebugEnabled()) {
                         rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s", name(), cname, mn,
-                            rh.getMaskedArgsLogString(cx, args));
+                            rest_get_masked_args_log_string(rh, cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
                 }
@@ -1285,7 +1319,7 @@ public namespace RestHandler {
                 # INVARIANT: arguments of a log message are masked and formatted only if it will be logged
                 if (rh.isLogDebugEnabled()) {
                     rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s", name(), cname,
-                        mn, rh.getMaskedArgsLogString(cx, args));
+                        mn, rest_get_masked_args_log_string(rh, cx, args));
                 }
 
                 # a class of a restricted Program never gets the connection's socket of an HTTP/1.x request: decided
@@ -1296,12 +1330,15 @@ public namespace RestHandler {
                     return rest_refuse_connection_socket(cls);
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
+                if (filtered) {
+                    rest_invalidate_masked_args_cache();
+                }
                 return cls.handleRequest(listener, rh, s, cl, mn, filtered ? rh.getRestClassContext(cx) : cx,
                     filtered ? rh.getRestClassArgs(cx, args) : args);
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
-                    rh.getMaskedArgsLogString(cx, args));
+                    rest_get_masked_args_log_string(rh, cx, args));
             }
             return dispatchStream(listener, rh, s, mn, args, cx);
         }
@@ -1341,6 +1378,7 @@ public namespace RestHandler {
             # the body is given as received (qore#9161)
             if (cx.body.typeCode() == NT_HASH) {
                 map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
+                rest_invalidate_masked_args_cache();
             }
         }
 
@@ -1372,6 +1410,7 @@ public namespace RestHandler {
                                 # reflect the body in the arguments if it is a hash (see readBodyWhole())
                                 if (cx.body.typeCode() == NT_HASH) {
                                     map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
+                                    rest_invalidate_masked_args_cache();
                                 }
                             }
                         } else if (*HttpServer::Http1BodyReader body_reader = rest_body_readers
@@ -1464,7 +1503,7 @@ public namespace RestHandler {
                 return cast<hash<HttpHandlerResponseInfo>>(call_object_method_args(self, mn, (cx, ah)));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
-                    string astr = rh.getMaskedArgsLogString(cx, ah);
+                    string astr = rest_get_masked_args_log_string(rh, cx, ah);
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
                         mn, name(), astr, rh.maskData(get_exception_string(ex)));
                     # see if alternate methods would work
@@ -1910,6 +1949,8 @@ public namespace RestHandler {
             Socket s();
 
             bool filtered = filtersRequestsFor(rcls);
+            push rest_masked_args_cache, {"handler": self, "valid": False};
+            on_exit pop rest_masked_args_cache;
             hash<HttpHandlerResponseInfo> rv = rcls.handleRequest(listener, self, s, cl, mn,
                 filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(rcx, args) : args);
             if (rv.code < 200 || rv.code >= 300)
@@ -2125,6 +2166,8 @@ public namespace RestHandler {
                 # the names of the arguments parsed from the query of the request target (qore#9161)
                 push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
                 on_exit pop rest_query_args;
+                push rest_masked_args_cache, {"handler": self, "valid": False};
+                on_exit pop rest_masked_args_cache;
                 hash<auto> rcx = filtersRequestsFor() ? getRestClassContext(cx) : cx;
                 # the server's body reader of an HTTP/1.x request is read by the code of this module only
                 push rest_body_readers, cx."header-info".body_reader;

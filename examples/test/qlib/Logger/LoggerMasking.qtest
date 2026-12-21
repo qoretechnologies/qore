@@ -47,6 +47,8 @@ public class LoggerMaskingTest inherits QUnit::Test {
         addTestCase("the description of an exception of any type is masked", \exceptionDescTest());
         addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9 or stricter",
             \wrapperTest());
+        addTestCase("large base64 payload masking performance and key edge cases (qore#9637)",
+            \largePayloadPerfTest());
         set_return_value(main());
     }
 
@@ -165,5 +167,51 @@ public class LoggerMaskingTest inherits QUnit::Test {
             lmask.getNames()));
         assertEq(golden.mask, (hmask.maskTarget("/x?custom=1&b=2"), hmask.maskArgs({"custom": "1", "b": "2"}),
             hmask.getInfo().names));
+    }
+
+    largePayloadPerfTest() {
+        # Key sensitivity edge cases for right-to-left camelCase word scanning
+        assertFalse(log_is_sensitive_key("url_hash"));
+        assertFalse(log_is_sensitive_key("public_key"));
+        assertFalse(log_is_sensitive_key("public_key_value"));
+        assertFalse(log_is_sensitive_key("max_tokens"));
+        assertFalse(log_is_sensitive_key("maxOutputTokens"));
+        assertFalse(log_is_sensitive_key("max_token_id"));
+        assertFalse(log_is_sensitive_key("status_code"));
+        assertFalse(log_is_sensitive_key("AB1"));
+        assertFalse(log_is_sensitive_key("A1"));
+        assertFalse(log_is_sensitive_key("é_user_data"));
+        assertTrue(log_is_sensitive_key("auth_code"));
+        assertTrue(log_is_sensitive_key("auth_code_value"));
+        assertTrue(log_is_sensitive_key("code"));
+        assertTrue(log_is_sensitive_key("api_key_b64"));
+        assertTrue(log_is_sensitive_key("mytoken"));
+        assertTrue(log_is_sensitive_key("oauth2"));
+        assertTrue(log_is_sensitive_key("AB1Token"));
+        assertTrue(log_is_sensitive_key("é_token_value"));
+        # Encoded pair with "+" carrying a credential must still be masked
+        assertEq("note=<masked>", log_mask_data("note=Bearer+Fake9272Secret"));
+        assertEq("note=<masked>", log_mask_data("note=pass+Fake9272Secret"));
+
+        # Deterministic size-based performance regression test (8 MiB base64url + 8 MiB base64 with +/):
+        # before qore#9637, 8 MiB base64url took ~5-10 s in Release (~1 s/MiB); now well under 1 s in Release.
+        # Use a generous bound in debug builds so loaded CI / valgrind never flakes.
+        int bound_ms = Option::HAVE_LIBRARY_DEBUGGING ? 15000 : 4000;
+        string b64url = strmul("AbCdEfGh", (8 * 1024 * 1024) / 8) + "==";
+        string json_url = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64url);
+        date t0 = now_us();
+        string masked_url = log_mask_data(json_url);
+        int url_ms = (now_us() - t0).durationMicroseconds() / 1000;
+        assertEq(json_url, masked_url, "8 MiB base64url payload unchanged");
+        assertLt(bound_ms, url_ms, sprintf("8 MiB base64url masking took %d ms (bound %d ms)", url_ms, bound_ms));
+
+        # Realistic base64 containing "+" and "/"
+        string b64 = strmul("AbCd+Ef/", (8 * 1024 * 1024) / 8) + "==";
+        string json_b64 = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64);
+        t0 = now_us();
+        string masked_b64 = log_mask_data(json_b64);
+        int b64_ms = (now_us() - t0).durationMicroseconds() / 1000;
+        assertEq(json_b64, masked_b64, "8 MiB base64 (+/) payload unchanged");
+        assertLt(bound_ms, b64_ms, sprintf("8 MiB base64 (+/) masking took %d ms (bound %d ms)", b64_ms, bound_ms));
     }
 }

@@ -163,5 +163,7 @@ hash<string, string> sub mask_linear_cases() {
         "encoded pairs after backslashes": strmul("\\n%41", 200 * 1024),
         "empty names": strmul("&=%41", 200 * 1024),
         "quoted encoded values": strmul("n=\"%41\" ", 128 * 1024),
+        # large base64url token ending in "=" (qore#9637: camelCase word splitting on huge keys)
+        "base64url token ending in =": strmul("AbCdEfGh", 128 * 1024) + "==",
     };
 }

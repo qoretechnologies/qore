@@ -213,6 +213,7 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("rejected Authorization headers", \testRejectedAuthorization());
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
+        addTestCase("multi-hop REST dispatch masks request arguments once (qore#9637)", \testMultiHopSingleMask());
         set_return_value(main());
     }
 
@@ -554,6 +555,21 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertRegex("dispatching method", log);
         assertNRegex("response body:", log);
         assertNRegex("public-response-user", log);
+        checkNoSecrets(log);
+    }
+
+    testMultiHopSingleMask() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # 4-hop path: /root/sub/sub/sub -> 3 subclass hops + 1 final dispatch
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub/sub/sub"); });
+        # maskData() is called once for the raw body in RestHandler::handleRequest() and once for
+        # getMaskedArgsLogString() across all 4 hops (cached after the first hop)
+        assertEq(2, rest.calls.getCount(), "multi-hop dispatch masks body and args once");
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("dispatching to subclass \"sub\"", log);
+        assertRegex("dispatching method \"post\"", log);
+        testRequestPublic(log);
         checkNoSecrets(log);
     }
 }
