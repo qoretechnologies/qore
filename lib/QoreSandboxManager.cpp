@@ -5722,16 +5722,18 @@ public:
     }
 
     //! Returns true if \a obj itself passes the test that the check makes of every object, not of what it holds
-    /** Refused: an object that records the provenance of a sandbox (or the restrictions of the code that created it),
-        that runs the code of a class of a sandboxed Program, which that Program's sandbox governs whoever calls it, or
+    /** Refused: an object that records the provenance of a sandbox, that runs the code of a class of a sandboxed Program, which that Program's sandbox governs whoever calls it, or
         that describes a class (a reflection object of a class) declared by sandboxed code, whose code a registry that
         creates objects of it runs for every later user (fails closed for one whose class is not known).  Allocates
         nothing.  The marking walk of a publication of host code applies it to each object before it marks it, so that
-        a refused publication never marks an object that it refuses itself (qore#9012)
+        a refused publication never marks an object that it refuses itself (qore#9012).  The restrictions (parse
+        options) of the code that created the object, without a sandbox, refuse nothing (qore#8245)
     */
     static bool objectPassesSelfTest(const QoreObject* obj) {
-        if (qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
-                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+        // only a provenance that names a sandbox refuses it, as in checkObject(): one that records only the
+        // restrictions of the creating code refuses nothing (qore#8245)
+        const QoreSandboxContext* prov_ctx = qore_object_private::get(*obj)->sandbox_provenance;
+        if ((prov_ctx && qore_provenance_names_sandbox(*prov_ctx)) || qore_object_program_is_sandboxed(obj)) {
             return false;
         }
         if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
@@ -5750,21 +5752,19 @@ public:
     //! Returns true if the call reference \a v itself passes the test that the check makes of every call reference,
     //! not of what it holds
     /** Refused: a reference that records the provenance of a sandbox (the host attestation's tag alone is none;
-        qore#8257) or the origin restrictions of the code that created it, or whose code is a sandboxed Program's.
-        Allocates nothing.  The marking walk of a publication of host code applies it to each call reference before it
+        qore#8257), or whose code is a sandboxed Program's; the restrictions (parse options) of the code that created
+        it, without a sandbox, refuse nothing (qore#8245).  Allocates nothing.  The marking walk of a publication of host code applies it to each call reference before it
         follows it, as objectPassesSelfTest() to each object (qore#9012)
     */
     static bool callReferencePassesSelfTest(const QoreValue v) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
-            const bool tag_only = creation->isAttestTagOnly();
+            // only a provenance that names a sandbox refuses it, as in the check (qore#8245)
+            const bool refused = !creation->isAttestTagOnly() && qore_provenance_names_sandbox(*creation);
             creation->deref();
-            if (!tag_only) {
+            if (refused) {
                 return false;
             }
-        }
-        if (!qore_callable_origin_restrictions_po(v).empty()) {
-            return false;
         }
         // the code that the reference runs: a closure's, function's or method's Program
         const QoreProgram* code_pgm = qore_call_reference_code_program(ref);

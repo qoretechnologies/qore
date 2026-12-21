@@ -516,7 +516,7 @@ printf(\"%s\\n\", make_json(r));
         addTestCase("a factory that governed code created detached is published", \governedTest());
         addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
         addTestCase("a key that is taken is refused before the factory is published", \duplicateTest());
-        addTestCase("restricted code cannot register the factories of a module outside of library code",
+        addTestCase("sandboxed code cannot register the factories of a module outside of library code",
             \outOfLibraryTest());
         addTestCase("a reader of every kind that loads a provider module first gets its published factories",
             \lazyLoadTest());
@@ -655,25 +655,38 @@ public class F inherits %s {
         return p.callFunction("load_it", path);
     }
 
-    #! A module that is not library code takes the restrictions of the code that loads it first: if restricted code
-    #! loads it first, its classes are declared by restricted code, and its factory is not published; the refusal names
-    #! the module, its file and the remedy (qore#8245)
+    #! A module that is not library code takes the restrictions of the code that loads it first: if sandboxed code
+    #! loads it first, its classes are declared by sandboxed code, and its factory is not published; the refusal names
+    #! the module, its file and the remedy; the restrictions of code restricted only by parse options refuse nothing:
+    #! its factory is published (qore#8245)
     outOfLibraryTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         int n = 0;
         foreach string kind in (Kinds) {
-            # code with a restricting parse option, and sandboxed code
-            foreach string loader in ("parse option", "sandbox") {
+            # code with a restricting parse option and no sandbox: the factory is published
+            {
                 string mod = sprintf("Q8245eOut%d", ++n);
                 string key = new_key(kind);
                 string path = writeFactoryModule(dir, mod, kind, key);
-                Program p(PO_NEW_STYLE | (loader == "parse option" ? PO_NO_TERMINAL_IO : 0));
-                if (loader == "sandbox") {
-                    p.setSandboxManager(manager("restricting"));
-                }
+                Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+                string what = kind + ": parse option";
+                assertEq("loaded", loadIn(p, path), what);
+                on_exit deregister_factory(kind, key);
+                *object f = get_factory(kind, key);
+                assertTrue(exists f, what + ": registered");
+                assertTrue(SandboxManager::isSharedObject(f), what + ": published");
+            }
+
+            # sandboxed code: refused
+            {
+                string mod = sprintf("Q8245eOut%d", ++n);
+                string key = new_key(kind);
+                string path = writeFactoryModule(dir, mod, kind, key);
+                Program p(PO_NEW_STYLE);
+                p.setSandboxManager(manager("restricting"));
                 string result = loadIn(p, path);
-                string what = kind + ": " + loader;
+                string what = kind + ": sandbox";
                 assertRegex("^SANDBOX-REGISTRATION-ERROR: ", result, what);
                 assertTrue(result.find(sprintf("factory's class is declared by module %y (%s)", mod, path)) >= 0,
                     what + ": the module and its file: " + result);
