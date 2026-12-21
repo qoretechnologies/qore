@@ -106,7 +106,7 @@ string LoggerLayoutPattern::format(LoggerEvent[QoreLoggerEvent] event) {
 /**
 */
 static string LoggerLayoutPattern::getLineDelimiter() {
-    return QoreLoggerLayoutPattern::LineDelimeter->stringRefSelf();
+    return QoreLoggerLayoutPattern::getLineDelimiter();
 }
 
 //! Returns the value corresponding to a particular key
