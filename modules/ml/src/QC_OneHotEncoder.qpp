@@ -65,6 +65,9 @@ OneHotEncoder::copy() {
     signed integer
 */
 nothing OneHotEncoder::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit OneHotEncoder", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     enc->fit(X, xsink);
@@ -102,6 +105,9 @@ list<auto> OneHotEncoder::transformMatrix(list<list<float>> matrix) {
     signed integer
 */
 list<auto> OneHotEncoder::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit OneHotEncoder", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     MatrixXd result = enc->fitTransform(X, xsink);

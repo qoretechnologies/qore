@@ -116,6 +116,9 @@ lr.fit(data_records, "price");
     @throw ML-LINEAR-REGRESSION-ERROR if fitting fails
 */
 nothing LinearRegression::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit LinearRegression", xsink)) {
+        return QoreValue();
+    }
     // Extract field names from first record, excluding target
     if (!data || data->empty()) {
         xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
@@ -195,6 +198,9 @@ lr.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)), (5.0, 11.0, 17.0));
     @throw ML-LINEAR-REGRESSION-ERROR if fitting fails
 */
 nothing LinearRegression::fitMatrix(list<list<float>> X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit LinearRegression", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(X, xsink);
     if (*xsink) {
         return QoreValue();
@@ -222,6 +228,9 @@ lr.update(new_batch, 0.01);
     @throw ML-DATA-ERROR data format errors
 */
 nothing LinearRegression::update(list<hash<auto>> data, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update LinearRegression", xsink)) {
+        return QoreValue();
+    }
     // the records are mapped with the field names and the target of the fit that they update, under one
     // lock (qore#7895)
     QoreMLModel::StateLock lk(*lr);
@@ -248,6 +257,9 @@ lr.updateMatrix(((1.0,), (2.0,), (3.0,)), (3.1, 5.2, 6.8), 0.01);
     @throw ML-DATA-ERROR data format errors
 */
 nothing LinearRegression::updateMatrix(list<list<float>> matrix, list<float> target, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update LinearRegression", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -414,6 +426,9 @@ list<float> LinearRegression::getFeatureStds() {
     @throw ML-DATA-ERROR if the target vector is malformed
 */
 nothing LinearRegression::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit LinearRegression", xsink)) {
+        return QoreValue();
+    }
     VectorXd target = qoreListToVector(y, xsink);
     if (*xsink) {
         return QoreValue();

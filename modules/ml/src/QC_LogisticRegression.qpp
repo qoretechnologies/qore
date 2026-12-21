@@ -170,6 +170,9 @@ clf.fit(training_data, "species");
     @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails or a class label is not a number (NaN)
 */
 nothing LogisticRegression::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit LogisticRegression", xsink)) {
+        return QoreValue();
+    }
     // Extract field names from first record, excluding target
     if (!data || data->empty()) {
         xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
@@ -249,6 +252,9 @@ clf.fitMatrix(((5.1, 3.5), (7.0, 3.2), (6.3, 3.3)), (0, 1, 2));
     @throw ML-LOGISTIC-REGRESSION-ERROR if fitting fails or a class label is not a number (NaN)
 */
 nothing LogisticRegression::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit LogisticRegression", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -274,6 +280,9 @@ clf.update(new_labeled_data, 0.01);  # refine with new examples
     @throw ML-DATA-ERROR data format errors
 */
 nothing LogisticRegression::update(list<hash<auto>> data, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update LogisticRegression", xsink)) {
+        return QoreValue();
+    }
     // the records are mapped with the field names and the target of the fit that they update, under one
     // lock (qore#7895)
     QoreMLModel::StateLock lk(*lr);
@@ -300,6 +309,9 @@ clf.updateMatrix(((5.1, 3.5), (6.2, 2.8)), (0, 1), 0.01);
     @throw ML-DATA-ERROR data format errors
 */
 nothing LogisticRegression::updateMatrix(list<list<float>> matrix, list<float> target, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update LogisticRegression", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -416,6 +428,9 @@ bool LogisticRegression::isBinary() [flags=CONSTANT] {
     @throw ML-DATA-ERROR if the target vector is malformed
 */
 nothing LogisticRegression::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit LogisticRegression", xsink)) {
+        return QoreValue();
+    }
     VectorXd target = qoreListToVector(y, xsink);
     if (*xsink) {
         return QoreValue();

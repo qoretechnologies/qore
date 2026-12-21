@@ -69,6 +69,11 @@ public:
         return qore_buffer_node_private(n_b);
     }
 
+    //! Returns true if a reference to \a root or to one of its live views is not declared by a module holder
+    /** The caller holds the lock of the storage-sharing table in lib/QoreBufferNode.cpp (qore#9576)
+    */
+    DLLLOCAL static bool foreignHolderLocked(const QoreBufferNode* root);
+
     //! for the operations that are const members of the buffer node
     DLLLOCAL explicit qore_buffer_node_private(const QoreBufferNode* n_b) : b(const_cast<QoreBufferNode*>(n_b)) {
     }

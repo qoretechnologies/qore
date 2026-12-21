@@ -67,6 +67,9 @@ NaiveBayes::copy() {
     a number in the range of an integer
 */
 nothing NaiveBayes::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit NaiveBayes", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) { return QoreValue(); }
@@ -103,6 +106,9 @@ nothing NaiveBayes::fit(list<hash<auto>> data, string target_field) {
     a number in the range of an integer
 */
 nothing NaiveBayes::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit NaiveBayes", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);
@@ -118,6 +124,9 @@ nothing NaiveBayes::fitMatrix(list<auto> matrix, list<auto> target) {
     number of rows differs from the targets, or the number of training samples would exceed 2147483647
 */
 nothing NaiveBayes::updateMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "update NaiveBayes", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);

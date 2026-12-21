@@ -154,6 +154,9 @@ TextFeatures::copy() {
     @throw ML-TEXT-FEATURES-ERROR if the document list is empty or contains non-string values
 */
 nothing TextFeatures::fit(list<string> documents) {
+    if (qore_check_shared_object_change(self, "fit TextFeatures", xsink)) {
+        return QoreValue();
+    }
     tf->fit(documents, xsink);
 }
 
@@ -176,6 +179,9 @@ list<list<float>> TextFeatures::transform(list<string> documents) {
     @throw ML-TEXT-FEATURES-ERROR on any error
 */
 list<list<float>> TextFeatures::fitTransform(list<string> documents) {
+    if (qore_check_shared_object_change(self, "fit TextFeatures", xsink)) {
+        return QoreValue();
+    }
     return tf->fitTransform(documents, xsink);
 }
 

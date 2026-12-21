@@ -4799,6 +4799,11 @@
       "HttpRedirectFollower" now refuses redirect targets whose authority contains invalid user-information characters
       that other URL parsers can interpret differently
       (<a href="https://github.com/qoretechnologies/qore/issues/9082">issue 9082</a>)
+    - mutating methods on shared @ref mlintro "ml" and @ref dataframeintro "dataframe" objects (including zero-copy
+      @ref Qore::ML::Tensor "Tensor" views bound as ONNX outputs) now raise \c SHARED-OBJECT-ERROR for restricted
+      callers, and a restricted caller's zero-copy Tensor or DataFrame column keeps a buffer only if nothing else
+      holds it (<a href="https://github.com/qoretechnologies/qore/issues/9576">issue 9576</a>)
+
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
 

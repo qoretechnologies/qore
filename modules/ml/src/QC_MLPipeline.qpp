@@ -95,6 +95,9 @@ p.addStandardScaler("scaler", new StandardScaler());
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addStandardScaler(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     // Verify the object is a StandardScaler
     QoreStandardScaler* s = static_cast<QoreStandardScaler*>(
         obj->getReferencedPrivateData(CID_STANDARDSCALER, xsink));
@@ -113,6 +116,9 @@ nothing MLPipeline::addStandardScaler(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addMinMaxScaler(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreMinMaxScaler* s = static_cast<QoreMinMaxScaler*>(
         obj->getReferencedPrivateData(CID_MINMAXSCALER, xsink));
     if (*xsink) {
@@ -130,6 +136,9 @@ nothing MLPipeline::addMinMaxScaler(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addImputer(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreImputer* s = static_cast<QoreImputer*>(
         obj->getReferencedPrivateData(CID_IMPUTER, xsink));
     if (*xsink) {
@@ -147,6 +156,9 @@ nothing MLPipeline::addImputer(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addPCA(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QorePCA* s = static_cast<QorePCA*>(
         obj->getReferencedPrivateData(CID_PCA, xsink));
     if (*xsink) {
@@ -164,6 +176,9 @@ nothing MLPipeline::addPCA(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addLinearRegression(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreLinearRegression* s = static_cast<QoreLinearRegression*>(
         obj->getReferencedPrivateData(CID_LINEARREGRESSION, xsink));
     if (*xsink) {
@@ -181,6 +196,9 @@ nothing MLPipeline::addLinearRegression(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addKMeans(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreKMeans* s = static_cast<QoreKMeans*>(
         obj->getReferencedPrivateData(CID_KMEANS, xsink));
     if (*xsink) {
@@ -198,6 +216,9 @@ nothing MLPipeline::addKMeans(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addIsolationForest(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreIsolationForest* s = static_cast<QoreIsolationForest*>(
         obj->getReferencedPrivateData(CID_ISOLATIONFOREST, xsink));
     if (*xsink) {
@@ -215,6 +236,9 @@ nothing MLPipeline::addIsolationForest(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addLOF(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreLOF* s = static_cast<QoreLOF*>(
         obj->getReferencedPrivateData(CID_LOF, xsink));
     if (*xsink) {
@@ -232,6 +256,9 @@ nothing MLPipeline::addLOF(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addGMM(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreGMM* s = static_cast<QoreGMM*>(
         obj->getReferencedPrivateData(CID_GMM, xsink));
     if (*xsink) {
@@ -249,6 +276,9 @@ nothing MLPipeline::addGMM(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addLogisticRegression(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreLogisticRegression* s = static_cast<QoreLogisticRegression*>(
         obj->getReferencedPrivateData(CID_LOGISTICREGRESSION, xsink));
     if (*xsink) {
@@ -266,6 +296,9 @@ nothing MLPipeline::addLogisticRegression(string name, object obj) {
     @throw ML-PIPELINE-ERROR invalid object type
 */
 nothing MLPipeline::addKNNClassification(string name, object obj) {
+    if (qore_check_shared_object_change(self, "add a step to MLPipeline", xsink)) {
+        return QoreValue();
+    }
     QoreKNN* s = static_cast<QoreKNN*>(
         obj->getReferencedPrivateData(CID_KNN, xsink));
     if (*xsink) {
@@ -292,6 +325,9 @@ nothing MLPipeline::addKNNClassification(string name, object obj) {
     before it is used
 */
 nothing MLPipeline::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit MLPipeline", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -315,6 +351,9 @@ nothing MLPipeline::fitMatrix(list<list<float>> matrix) {
     before it is used
 */
 nothing MLPipeline::fitMatrixWithTarget(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit MLPipeline", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

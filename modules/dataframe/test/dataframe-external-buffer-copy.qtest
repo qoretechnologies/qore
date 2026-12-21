@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  dataframe-external-buffer-copy.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameExternalBufferCopyTest
+
+#! A buffer that borrows Arrow storage is copied through its own storage (qore#9576)
+/** A DataFrame read from a Parquet file keeps its fixed-width columns in buffers over the storage of Arrow.  Code that
+    must not share storage with a shared object (a restricted caller) gets a copy of such a buffer from
+    getColumnBuffer(); the copy read the buffer through the form of getRawData() that has no external storage and
+    ended the process (SIGSEGV).
+*/
+class DataFrameExternalBufferCopyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("dataframe external buffer copy", "1.0", \ARGV) {
+        addTestCase("restricted getColumnBuffer() of a shared Parquet DataFrame", \restrictedColumnBufferTest());
+        set_return_value(main());
+    }
+
+    restrictedColumnBufferTest() {
+        TmpDir tmp("dataframe-external-buffer-copy");
+        string path = tmp.path + "/data.parquet";
+        DataFrame df({"x": new buffer<int64>((1, 2, 3)), "f": new buffer<float64>((1.5, 2.5, 3.5))});
+        df.writeParquet(path);
+
+        DataFrame shared = DataFrame::readParquet(path);
+        SandboxManager::shareObject(shared);
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires dataframe
+auto sub column_buffer(object o, string name) {
+    return o.getColumnBuffer(name);
+}
+list<auto> sub column_buffer_list(object o, string name) {
+    auto b = o.getColumnBuffer(name);
+    list<auto> l = ();
+    for (int i = 0; i < b.size(); ++i) {
+        l += b[i];
+    }
+    return l;
+}
+', "tenant-external-buffer-copy");
+
+        assertEq((1, 2, 3), tenant.callFunction("column_buffer_list", shared, "x"),
+            "the int64 column buffer that a tenant gets is a copy with the values");
+        assertEq((1.5, 2.5, 3.5), tenant.callFunction("column_buffer_list", shared, "f"),
+            "the float64 column buffer that a tenant gets is a copy with the values");
+        assertEq((1, 2, 3), shared.getColumn("x"), "the shared DataFrame is unchanged");
+
+        # the unrestricted caller still gets the buffer itself
+        auto b = shared.getColumnBuffer("x");
+        assertEq(3, b.size());
+    }
+}

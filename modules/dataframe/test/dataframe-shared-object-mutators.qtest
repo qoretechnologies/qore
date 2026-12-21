@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires dataframe
+
+%exec-class DataFrameSharedObjectMutatorsTest
+
+#! Shared DataFrame objects refuse in-place mutators from restricted callers while allowing reads (qore#9139)
+class DataFrameSharedObjectMutatorsTest inherits QUnit::Test {
+    private {
+        Program restricted;
+        Program governed_trusted;
+    }
+
+    constructor() : QUnit::Test("dataframe shared-object mutators", "1.0", \ARGV) {
+        initPrograms();
+        addTestCase("shared DataFrame refuses addColumn/dropColumn/renameColumn for restricted callers", \sharedMutatorsTest());
+        set_return_value(main());
+    }
+
+    private initPrograms() {
+        string code = '
+%modern
+%requires dataframe
+
+*string sub try_add(DataFrame::DataFrame df) {
+    try {
+        df.addColumn("injected", (9, 9));
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string sub try_drop(DataFrame::DataFrame df) {
+    try {
+        df.dropColumn("a");
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string sub try_rename(DataFrame::DataFrame df) {
+    try {
+        df.renameColumn("a", "hijacked");
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+list<string> sub read_cols(DataFrame::DataFrame df) {
+    return df.columnNames();
+}
+';
+        restricted = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        restricted.setSandboxManager(new SandboxManager());
+        restricted.parse(code, "restricted-df-caller");
+
+        governed_trusted = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        SandboxManager trusted_sm();
+        trusted_sm.setUncontrolledApiPolicy(True);
+        governed_trusted.setSandboxManager(trusted_sm);
+        governed_trusted.parse(code, "governed-trusted-df-caller");
+    }
+
+    sharedMutatorsTest() {
+        DataFrame::DataFrame df({"a": (1, 2), "b": (3, 4)});
+        SandboxManager::shareObject(df);
+
+        assertEq("SHARED-OBJECT-ERROR", restricted.callFunction("try_add", df), "DataFrame::addColumn refused");
+        assertEq("SHARED-OBJECT-ERROR", restricted.callFunction("try_drop", df), "DataFrame::dropColumn refused");
+        assertEq("SHARED-OBJECT-ERROR", restricted.callFunction("try_rename", df), "DataFrame::renameColumn refused");
+        assertEq(("a", "b"), df.columnNames(), "DataFrame columns unchanged after refused mutators");
+        assertEq(("a", "b"), restricted.callFunction("read_cols", df), "restricted caller can read shared DataFrame");
+
+        # Governed-trusted caller can mutate shared DataFrame
+        assertNothing(governed_trusted.callFunction("try_add", df), "governed-trusted addColumn allowed");
+        assertEq(("a", "b", "injected"), df.columnNames());
+
+        # Option C: non-shared lent DataFrame can be mutated by restricted caller
+        DataFrame::DataFrame lent({"a": (1, 2), "b": (3, 4)});
+        assertNothing(restricted.callFunction("try_add", lent), "non-shared lent addColumn allowed");
+        assertNothing(restricted.callFunction("try_rename", lent), "non-shared lent renameColumn allowed");
+        assertEq(("hijacked", "b", "injected"), lent.columnNames());
+    }
+}
