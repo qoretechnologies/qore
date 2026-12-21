@@ -2434,12 +2434,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     are stored, and a refused publication, also \c SANDBOX-REGISTRATION-BUSY, fails the registration with
     \c DATA-PROVIDER-REGISTRATION-DENIED and stores nothing.  The type cache and its entries, which trusted code
     keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
-    cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
-    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if sandboxed code loads it
-    first, its classes are declared by sandboxed code, which a publication refuses, so its factories and types cannot
-    be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
-    a directory of library code, or load it first from code that no sandbox governs.  Classes that code restricted only
-    by parse options declared, with no sandbox, are accepted (qore#8245).  This also applies to a module
+    cannot change, delete, copy or serialize them, also through their own methods.  The free-form information of an
+    entry is meant to be plain data: an object in it that is not of a class of a data provider type or field (or a
+    published schema object) is registered (see @ref sandbox_registered_objects) but not frozen, so restricted code
+    that reads it with \c DataProviderTypeEntry::getFreeFormInfo() can change its members.  A module that is not
+    library code takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if sandboxed
+    code loads it first, its classes are declared by sandboxed code, which a publication refuses, so its factories and
+    types cannot be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install
+    such a module in a directory of library code, or load it first from code that no sandbox governs.  Classes that
+    code restricted only by parse options declared, with no sandbox, are accepted (qore#8245).  This also applies to a
+    module
     that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
     loads.  A deferred registration that trusted code made (see
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
