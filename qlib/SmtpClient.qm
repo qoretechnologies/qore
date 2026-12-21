@@ -35,7 +35,7 @@
 %requires MailMessage >= 1.5.1
 
 %requires Util >= 3.1
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) DataProvider
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3";
+    version = "2.4";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,12 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_4 SmtpClient 2.4
+    - an @ref SmtpClient::SmtpConnection "SmtpConnection" refuses an \c ssl_ca_file at a path that holds a private
+      key or no PEM certificate when it is created, as @ref ConnectionProvider::HttpConnection "HttpConnection" does,
+      where it was refused only when its client was created
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     @subsection smtpclient_v2_3 SmtpClient 2.3
     - URL user names and passwords for SmtpClient are percent-decoded once with
@@ -2304,10 +2310,14 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
 
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option, or an \c ssl_ca_file that holds a private
+        key or no PEM certificate (see @ref ConnectionProvider::AbstractConnection::checkCaFileOption()
+        "AbstractConnection::checkCaFileOption()")
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : AbstractConnectionWithInfo(name, description, url, attributes, options) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! creates the SmtpConnection connection object
@@ -2326,9 +2336,13 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute, or an \c ssl_ca_file that
+        holds a private key or no PEM certificate (see @ref ConnectionProvider::AbstractConnection::checkCaFileOption()
+        "AbstractConnection::checkCaFileOption()")
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns \c "smtp"

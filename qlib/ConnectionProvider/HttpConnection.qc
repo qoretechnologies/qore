@@ -71,7 +71,11 @@ public namespace ConnectionProvider {
     - \c "ssl_ca_file": a location of a file with the CA certificates in PEM format that the server's certificate is
       verified against instead of the default CA certificates of the system; processed like \c "ssl_cert_path": the
       location is a path or a location of any scheme registered with the \c FileLocationHandler module, and
-      environment variables in it are substituted; an empty value counts as not set (since %ConnectionProvider 3.2)
+      environment variables in it are substituted; an empty value counts as not set (since %ConnectionProvider 3.2);
+      a file that holds a private key, no certificate in PEM format or a malformed certificate, or that is larger
+      than 8 MiB, is refused with \c CONNECTION-OPTION-ERROR naming the option, but neither the location nor the
+      content: a file at a path when the connection is created, by every connection that takes this option, and a
+      location with a scheme when its client is created (since %ConnectionProvider 3.10)
     - \c "ssl_ca_path": a directory with CA certificates in PEM format named by the hash of their subject names that
       the server's certificate is verified against instead of the default CA certificates of the system (since
       %ConnectionProvider 3.2)
@@ -607,6 +611,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {},
             *Logger logger) : AbstractConnectionWithInfo(name, desc, url, attributes, options, logger) {
+        # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Creates the HttpConnection object
@@ -628,6 +634,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Returns \c "http"

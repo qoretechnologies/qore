@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - file input and encoding conversion
+
+%modern
+%requires QUnit
+%requires FsUtil
+%requires FixedLengthUtil
+
+%exec-class LineBom
+
+class LineBom inherits QUnit::Test {
+    constructor() : Test("LineBom", "1.0", \ARGV) {
+        addTestCase("stream", \stream());
+        addTestCase("fileLines", \fileLines());
+        addTestCase("dataLines", \dataLines());
+        addTestCase("signature at EOF", \signatureOnly());
+        addTestCase("direct", \direct());
+        addTestCase("fixedData", \fixedData());
+        addTestCase("fixedFile", \fixedFile());
+        addTestCase("fixedStream", \fixedStream());
+        set_return_value(main());
+    }
+
+    private {
+        TmpDir tmp();
+    }
+
+    private string writeFile(binary data) {
+        string path = tmp.path + DirSep + "input.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(data);
+        f.close();
+        return path;
+    }
+
+    stream() {
+        checkLines("stream");
+    }
+
+    fileLines() {
+        checkLines("file");
+    }
+
+    dataLines() {
+        checkLines("data");
+    }
+
+    private checkLines(string source) {
+        foreach string enc in ("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE") {
+            foreach string prefix in ("", "\ufeff") {
+                binary data = binary(convert_encoding(prefix + "ab\n\ufeffcd", enc));
+                AbstractLineIterator it = source == "stream"
+                    ? new InputStreamLineIterator(new BinaryInputStream(data), enc)
+                    : source == "file" ? new FileLineIterator(writeFile(data), enc)
+                    : new DataLineIterator(binary_to_string(data, enc));
+                assertTrue(it.next());
+                assertEq("ab", convert_encoding(it.getValue(), "UTF-8"), enc);
+                assertTrue(it.next());
+                assertEq("\ufeffcd", convert_encoding(it.getValue(), "UTF-8"), enc);
+            }
+        }
+    }
+
+    signatureOnly() {
+        hash<auto> spec = {"row": {"value": {"length": 2, "type": "string"}}};
+        foreach *string eol in (NOTHING, "\r\n") {
+            hash<auto> opts = {"encoding": "UTF-8", "ignore_empty": False, "eol": eol ?? "\n"};
+            foreach binary data in (binary(), <efbbbf>, <efbbbf> + binary(eol ?? "\n")) {
+                bool blank = data.size() > 3;
+                string path = writeFile(data);
+                string text = binary_to_string(data, "UTF-8");
+                File f("UTF-8");
+                f.open2(path);
+                assertEq(blank ? "" : NOTHING, f.readLine(False, eol));
+                assertFalse(exists f.readLine(False, eol));
+                StreamReader sr(new BinaryInputStream(data), "UTF-8");
+                assertEq(blank ? "" : NOTHING, sr.readLine(eol));
+                assertFalse(exists sr.readLine(eol));
+                foreach AbstractLineIterator it in (new FileLineIterator(path, "UTF-8", eol),
+                        new InputStreamLineIterator(new BinaryInputStream(data), "UTF-8", eol),
+                        new DataLineIterator(text, eol)) {
+                    assertEq(blank, it.next());
+                    assertFalse(it.next());
+                }
+                foreach bool skip in (False, True) {
+                    opts.ignore_empty = skip;
+                    foreach FixedLengthAbstractIterator fixed in (new FixedLengthDataIterator(text, spec, opts),
+                            new FixedLengthFileIterator(path, spec, opts),
+                            new FixedLengthIterator(new BinaryInputStream(data), "UTF-8", spec, opts)) {
+                        assertEq(blank && !skip, fixed.next());
+                    }
+                }
+            }
+        }
+    }
+
+    direct() {
+        binary data = <efbbbf61620aefbbbf63>;
+        File f("UTF-8");
+        f.open2(writeFile(data));
+        assertEq("ab", f.readLine(False));
+        assertEq(<efbbbf63>, binary(f.readLine(False)));
+        f.setPos(0);
+        assertEq("ab", f.readLine(False, "\n"));
+        assertEq(<efbbbf63>, binary(f.readLine(False, "\n")));
+        StreamReader sr(new BinaryInputStream(data), "UTF-8");
+        assertEq("ab", sr.readLine());
+        assertEq(<efbbbf63>, binary(sr.readLine()));
+    }
+
+    fixedData() {
+        checkRecords("data");
+    }
+
+    fixedFile() {
+        checkRecords("file");
+    }
+
+    fixedStream() {
+        checkRecords("stream");
+    }
+
+    private checkRecords(string source) {
+        foreach string enc in ("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE") {
+            string value = convert_encoding("ab", enc);
+            hash<auto> spec = {"row": {"value": {"length": value.size(), "type": "string"}}};
+            hash<auto> opts = {"encoding": enc, "eol": "\n", "ignore_empty": False};
+            foreach string prefix in ("", "\ufeff") {
+                string data = convert_encoding(prefix + "ab\n", enc);
+                foreach bool skip in (False, True) {
+                    opts.ignore_empty = skip;
+                    FixedLengthAbstractIterator it = source == "stream"
+                        ? new FixedLengthIterator(new BinaryInputStream(binary(data)), enc, spec, opts)
+                        : source == "file" ? new FixedLengthFileIterator(writeFile(binary(data)), spec, opts)
+                        : new FixedLengthDataIterator(data, spec, opts);
+                    assertTrue(it.next());
+                    assertEq(value, it.getValue().record.value, enc);
+                }
+            }
+        }
+    }
+}

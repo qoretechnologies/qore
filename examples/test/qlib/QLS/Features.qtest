@@ -67,7 +67,10 @@ class FeaturesTest inherits QUnit::Test {
         addTestCase("directive edits for renamed files", \testRenameEdits());
         addTestCase("willRenameFiles request", \testWillRenameFiles());
         addTestCase("pull diagnostics", \testPullDiagnostics());
+        addTestCase("diagnostics restored after edit and undo", \testDiagnosticsEditUndo());
         addTestCase("workspace diagnostics", \testWorkspaceDiagnostics());
+        addTestCase("workspace diagnostics of deleted and created folders", \testWorkspaceFolderEvents());
+        addTestCase("workspace diagnostics cleared without previousResultIds", \testWorkspaceDiagnosticsClearWithoutPrev());
         addTestCase("workspace symbol resolution", \testWorkspaceSymbolResolve());
         addTestCase("closures in nested hashes", \testClosuresInNestedHashes());
 
@@ -648,6 +651,101 @@ class FeaturesTest inherits QUnit::Test {
         assertEq(-32600, response.error.code);
     }
 
+    #! Pulls the workspace diagnostics with the result IDs of the previous pull; returns the reports by file name
+    private hash<string, hash<auto>> pullWorkspaceDiagnostics(QLS::QLSServer server, string dir,
+            reference<hash<string, string>> resultIds) {
+        list<hash<auto>> reports = request(server, "workspace/diagnostic", {"previousResultIds":
+            (map ("uri": $1.key, "value": $1.value), resultIds.pairIterator()) ?? ()}).items;
+        hash<string, hash<auto>> result = {};
+        foreach hash<auto> report in (reports) {
+            if (report.kind == "full" && !report.items) {
+                remove resultIds{report.uri};
+            } else {
+                resultIds{report.uri} = report.resultId;
+            }
+            result{QLS::Document::getFilePath(report.uri).substr(dir.size() + 1)} = report;
+        }
+        return result;
+    }
+
+    #! A deleted folder is reported with one event for the folder (qore#9591)
+    testWorkspaceFolderEvents() {
+        string dir = makeTmpDir();
+        string bad = "%modern\nsub f( {\n";
+        FeaturesTest::writeFile(dir + "/sub/bad.q", bad);
+        FeaturesTest::writeFile(dir + "/sub/open.q", bad);
+        # a folder whose name starts with the name of the deleted folder
+        FeaturesTest::writeFile(dir + "/sub2/bad.q", bad);
+        FeaturesTest::writeFile(dir + "/other/bad.q", bad);
+        hash<auto> pullCaps = {"textDocument": {"diagnostic": {"dynamicRegistration": False}},
+            "workspace": {"diagnostics": {"refreshSupport": True}}};
+
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": pullCaps,
+            "workspaceFolders": ({"uri": QLS::Document::getFileUri(dir), "name": "test"},),
+            "initializationOptions": {"diagnostics": "syntax"}}, False);
+        send(server, "initialized", NOTHING, True);
+        # a document under the folder is open in the editor
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": QLS::Document::getFileUri(dir + "/sub/open.q"),
+            "languageId": "qore", "version": 1, "text": bad}}, True);
+
+        hash<string, string> resultIds = {};
+        hash<string, hash<auto>> reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertEq(("other/bad.q", "sub/bad.q", "sub/open.q", "sub2/bad.q"), sort(keys reports));
+        assertEq(("full", "full", "full", "full"), (map $1.kind, reports.iterator()));
+
+        # the folder is deleted, and the client reports it with one event for the folder
+        unlink(dir + "/sub/bad.q");
+        unlink(dir + "/sub/open.q");
+        rmdir(dir + "/sub");
+        send(server, "workspace/didChangeWatchedFiles", {"changes": ({"uri": QLS::Document::getFileUri(dir + "/sub"),
+            "type": 3},)}, True);
+        reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertEq("full", reports."sub/bad.q".kind, "the diagnostics of a file under the deleted folder are removed");
+        assertEq((), reports."sub/bad.q".items);
+        assertEq("unchanged", reports."sub2/bad.q".kind, "a folder with the same prefix is kept");
+        assertEq("unchanged", reports."other/bad.q".kind);
+        assertEq("unchanged", reports."sub/open.q".kind, "an open document keeps its diagnostics");
+        assertEq(("other/bad.q", "sub/bad.q", "sub/open.q", "sub2/bad.q"), sort(keys reports));
+        reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertFalse(reports.hasKey("sub/bad.q"), "the file is no longer reported");
+
+        # a deleted file
+        unlink(dir + "/other/bad.q");
+        send(server, "workspace/didChangeWatchedFiles", {"changes": ({"uri": QLS::Document::getFileUri(dir
+            + "/other/bad.q"), "type": 3},)}, True);
+        reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertEq("full", reports."other/bad.q".kind, "the diagnostics of a deleted file are removed");
+        assertEq((), reports."other/bad.q".items);
+        assertEq("unchanged", reports."sub2/bad.q".kind);
+
+        # a folder URI with a trailing slash
+        unlink(dir + "/sub2/bad.q");
+        rmdir(dir + "/sub2");
+        send(server, "workspace/didChangeWatchedFiles", {"changes": ({"uri": QLS::Document::getFileUri(dir + "/sub2")
+            + "/", "type": 3},)}, True);
+        reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertEq("full", reports."sub2/bad.q".kind, "a folder URI with a trailing slash");
+        assertEq((), reports."sub2/bad.q".items);
+
+        # a created folder, such as one that is restored or moved into the workspace, has its files indexed
+        FeaturesTest::writeFile(dir + "/sub/bad.q", bad);
+        FeaturesTest::writeFile(dir + "/moved/deep/bad.q", bad);
+        FeaturesTest::writeFile(dir + "/moved/ok.q", "%modern\nsub g() {}\n");
+        send(server, "workspace/didChangeWatchedFiles", {"changes": (
+            {"uri": QLS::Document::getFileUri(dir + "/sub"), "type": 1},
+            {"uri": QLS::Document::getFileUri(dir + "/moved"), "type": 1},
+        )}, True);
+        reports = pullWorkspaceDiagnostics(server, dir, \resultIds);
+        assertEq("full", reports."sub/bad.q".kind, "a file of a restored folder");
+        assertTrue(reports."sub/bad.q".items.size() > 0);
+        assertEq("full", reports."moved/deep/bad.q".kind, "a file in a subfolder of a created folder");
+        assertTrue(reports."moved/deep/bad.q".items.size() > 0);
+        assertFalse(reports.hasKey("moved/ok.q"), "a file without diagnostics is not reported");
+        # its symbols are indexed
+        assertEq(("g",), map $1.name, request(server, "workspace/symbol", {"query": "g"}) ?? ());
+    }
+
     testWorkspaceSymbolResolve() {
         string dir = makeTmpDir();
         string text = "%modern\n"
@@ -693,5 +791,92 @@ class FeaturesTest inherits QUnit::Test {
         functions = select request(fullServer, "workspace/symbol", {"query": "comput"}), $1.name == "compute";
         assertEq((1, 2), (map $1.location.range.start.line, functions));
         assertFalse(functions[0].hasKey("data"));
+    }
+
+    testDiagnosticsEditUndo() {
+        string dir = makeTmpDir();
+        string path = dir + "/undo.qr";
+        string text = "%modern\nint i = \"a\";\n";
+        FeaturesTest::writeFile(path, text);
+        string uri = QLS::Document::getFileUri(path);
+        hash<auto> pullCaps = {"textDocument": {"diagnostic": {"dynamicRegistration": True}},
+            "workspace": {"diagnostics": {"refreshSupport": True}}};
+
+        # pull diagnostics client (e.g. Eclipse LSP4E)
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": pullCaps}, False);
+        send(server, "initialized", NOTHING, True);
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore",
+            "version": 1, "text": text}}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",),
+            (map $1.code, request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items),
+            "initial pull diagnostics report Qore type error");
+
+        # edit document (version 2): type error is cleared while buffer is dirty
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": text + "\n"},)}, True);
+        assertEq((), request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items,
+            "dirty buffer without syntax errors has no Qore type diagnostics");
+
+        # undo edit (version 3, text back to original): Qore type error is restored without saving or reopening
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+            "contentChanges": ({"text": text},)}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",),
+            (map $1.code, request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items),
+            "undone buffer restores Qore type diagnostics");
+
+        # push diagnostics client
+        QLS::QLSServer pushServer();
+        send(pushServer, "initialize", {"processId": getpid(), "capabilities": {}}, False);
+        send(pushServer, "initialized", NOTHING, True);
+        list<hash<auto>> msgs = send(pushServer, "textDocument/didOpen", {"textDocument": {"uri": uri,
+            "languageId": "qore", "version": 1, "text": text}}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, msgs[0].params.diagnostics));
+        msgs = send(pushServer, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": text + "\n"},)}, True);
+        assertEq((), msgs[0].params.diagnostics);
+        msgs = send(pushServer, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+            "contentChanges": ({"text": text},)}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, msgs[0].params.diagnostics),
+            "push diagnostics also restore Qore type errors after undo");
+    }
+
+    testWorkspaceDiagnosticsClearWithoutPrev() {
+        string dir = makeTmpDir();
+        string path = dir + "/fixme.qr";
+        string badText = "%modern\nint i = \"a\";\n";
+        string okText = "%modern\nint i = 1;\n";
+        FeaturesTest::writeFile(path, badText);
+        string uri = QLS::Document::getFileUri(path);
+        hash<auto> pullCaps = {"textDocument": {"diagnostic": {"dynamicRegistration": True}},
+            "workspace": {"diagnostics": {"refreshSupport": True}}};
+
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": pullCaps,
+            "workspaceFolders": ({"uri": QLS::Document::getFileUri(dir), "name": "test"},)}, False);
+        send(server, "initialized", NOTHING, True);
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore",
+            "version": 1, "text": badText}}, True);
+
+        # client pulls workspace diagnostics without previousResultIds (as Eclipse LSP4E does)
+        list<hash<auto>> reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq(1, reports.size());
+        assertEq(uri, reports[0].uri);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, reports[0].items));
+
+        # fix the file and save; subsequent workspace/diagnostic without previousResultIds must emit a clearing report
+        FeaturesTest::writeFile(path, okText);
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": okText},)}, True);
+        send(server, "textDocument/didSave", {"textDocument": {"uri": uri}}, True);
+        reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq(1, reports.size(), "clearing report emitted once even without previousResultIds");
+        assertEq(uri, reports[0].uri);
+        assertEq("full", reports[0].kind);
+        assertEq((), reports[0].items);
+
+        # once cleared, subsequent pulls without previousResultIds omit the clean file again
+        reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq((), reports, "clean file is omitted after its clearing report has been sent");
     }
 }

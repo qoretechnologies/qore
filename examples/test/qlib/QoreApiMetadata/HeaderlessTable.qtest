@@ -1,0 +1,31 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%requires QUnit
+%requires QoreApiMetadata
+
+%exec-class HeaderlessTable
+
+class HeaderlessTable inherits QUnit::Test {
+    constructor() : Test("HeaderlessTable", "1.0", \ARGV) {
+        addTestCase("headerless", \headerless());
+        addTestCase("single", \single());
+        addTestCase("explicitHeader", \explicitHeader());
+        set_return_value(main());
+    }
+
+    headerless() {
+        assertEq("| A | B |\n| --- | --- |\n| C | D |",
+            QoreApiMetadata::DoxygenToMarkdown::convert(
+                "<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>"));
+    }
+
+    single() {
+        assertEq("| A |\n| --- |", QoreApiMetadata::DoxygenToMarkdown::convert("<table><tr><td>A</td></tr></table>"));
+    }
+
+    explicitHeader() {
+        assertEq("| A |\n| --- |", QoreApiMetadata::DoxygenToMarkdown::convert("<table><tr><th>A</th></tr></table>"));
+    }
+}

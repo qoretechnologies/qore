@@ -1990,13 +1990,42 @@ int qore_socket_cloexec_fallback(int family, int type, int protocol) {
 }
 
 int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
-#ifdef DEBUG
     // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
-    // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection())
+    // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection()), and a
+    // blocking socket is refused in every build, before the window is taken
     int fl = fcntl(fd, F_GETFL);
-    assert(fl != -1 && (fl & O_NONBLOCK));
-#endif
+    if (fl < 0) {
+        return -1;
+    }
+    if (!(fl & O_NONBLOCK)) {
+        errno = EINVAL;
+        return -1;
+    }
     return q_cloexec_window_create([fd, addr, size] () { return ::accept(fd, addr, size); });
+}
+
+//! returns a close-on-exec reference to the open file description of \a fd, off the standard descriptor numbers, or -1
+//! with errno set (\c EBADF: \a fd is not open); called with the close-on-exec window held, as F_DUPFD and fcntl()
+//! are two calls on a system without \c F_DUPFD_CLOEXEC
+static int q_dup2_keep_target(int fd) {
+    int nfd;
+#ifdef F_DUPFD_CLOEXEC
+    while ((nfd = ::fcntl(fd, F_DUPFD_CLOEXEC, 3)) < 0 && errno == EINTR) {
+    }
+    if (nfd >= 0 || errno != EINVAL) {
+        return nfd;
+    }
+#endif
+    // a system without F_DUPFD_CLOEXEC
+    while ((nfd = ::fcntl(fd, F_DUPFD, 3)) < 0 && errno == EINTR) {
+    }
+    if (nfd >= 0 && ::fcntl(nfd, F_SETFD, FD_CLOEXEC) < 0) {
+        int err = errno;
+        ::close(nfd);
+        errno = err;
+        nfd = -1;
+    }
+    return nfd;
 }
 
 int qore_dup2_cloexec(int fd, int target) {
@@ -2017,6 +2046,21 @@ int qore_dup2_cloexec(int fd, int target) {
         errno = lrc;
         return -1;
     }
+    // the open file description that \a target refers to keeps a reference until the window is released, so that
+    // dup2() never makes its final close (which can wait: a flush to an unreachable NFS server, the output of a
+    // terminal under flow control) while fork() and the library's program starts wait for the window; the reference
+    // is closed after the window is released
+    int keep = -1;
+    if (fd != target) {
+        keep = q_dup2_keep_target(target);
+        if (keep < 0 && errno != EBADF) {
+            // no reference can be taken (EMFILE, for example): nothing is changed
+            int err = errno;
+            pthread_rwlock_unlock(&qore_cloexec_window);
+            errno = err;
+            return -1;
+        }
+    }
     while ((rc = ::dup2(fd, target)) < 0 && errno == EINTR) {
     }
     if (rc >= 0) {
@@ -2026,10 +2070,17 @@ int qore_dup2_cloexec(int fd, int target) {
             hook(fds);
         }
 #endif
-        ::fcntl(target, F_SETFD, FD_CLOEXEC);
+        if (::fcntl(target, F_SETFD, FD_CLOEXEC) < 0) {
+            // target refers to the file of fd now, without the flag; the number is the caller's, so it is not closed
+            rc = -1;
+        }
     }
     int err = errno;
     pthread_rwlock_unlock(&qore_cloexec_window);
+    if (keep >= 0) {
+        // the final close of the description that target referred to, if it is the last reference, outside the window
+        ::close(keep);
+    }
     errno = err;
     return rc;
 }

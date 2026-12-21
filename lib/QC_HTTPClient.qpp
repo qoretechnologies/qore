@@ -883,7 +883,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the
       host portion of the URL and for the URL to include a URL path as well.
     - Other I/O errors can be thrown opening and reading the certificate and/or private key files if the
-      \c ssl_cert_path or \c ssl_key_path options are used
+      \c ssl_cert_path or \c ssl_key_path options are used; such an error keeps the error code (and the error number)
+      of the open or the read, but its message names the option and the cause, never the path (since %Qore 3.0)
     - The @ref Qore::PO_NO_FILESYSTEM sandbox restriction is checked at runtime if one of the following options is
       used: \c ssl_cert_path or \c ssl_key_path
 

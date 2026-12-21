@@ -49,6 +49,7 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreChainOrigin.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QC_ThreadCapabilityScope.h"
 
 #include <type_traits>
 #include <cstring>
@@ -2608,9 +2609,12 @@ static const UserVariantBase* qore_call_reference_function_variant(const Resolve
 }
 
 int qore_call_reference_code_parse_options(const ResolvedCallReferenceNode* rcr, QoreParseOptions& po,
-        ExceptionSink* xsink, bool* restricted) {
+        ExceptionSink* xsink, bool* restricted, bool* library_module) {
     if (restricted) {
         *restricted = false;
+    }
+    if (library_module) {
+        *library_module = false;
     }
     // the code of a user function runs in the Program that defines it (see qore_get_function_pgm_context()), which
     // can have been deleted: it is taken with a reference while its options are read
@@ -2628,6 +2632,9 @@ int qore_call_reference_code_parse_options(const ResolvedCallReferenceNode* rcr,
             if (restricted) {
                 *restricted = qore_program_is_restricted(pgm);
             }
+            if (library_module) {
+                *library_module = qore_program_is_library_module(pgm);
+            }
             return 1;
         }
         if (holder.sourceDeleted()) {
@@ -2642,7 +2649,217 @@ int qore_call_reference_code_parse_options(const ResolvedCallReferenceNode* rcr,
     if (restricted) {
         *restricted = qore_program_is_restricted(pgm);
     }
+    if (library_module) {
+        *library_module = qore_program_is_library_module(pgm);
+    }
     return 1;
+}
+
+//! returns the object of a reference to a method of an object, or nullptr for another reference
+static const QoreObject* qore_call_reference_object(const ResolvedCallReferenceNode* rcr) {
+    if (const RunTimeResolvedMethodReferenceNode* r = qore_exact_node_cast<RunTimeResolvedMethodReferenceNode>(rcr)) {
+        return r->getObject();
+    }
+    if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
+        return r->getObject();
+    }
+    if (const MethodCallReferenceNode* r = qore_exact_node_cast<MethodCallReferenceNode>(rcr)) {
+        return r->getObject();
+    }
+    // a closure bound to an object: its code can call the methods of the object's class (qore#9492)
+    if (rcr->getType() == NT_RUNTIME_CLOSURE) {
+        if (const QoreClosureBase* c = dynamic_cast<const QoreClosureBase*>(rcr)) {
+            return c->getObject();
+        }
+    }
+    return nullptr;
+}
+
+//! returns the callback that a system thread capability starts, or nullptr for another reference
+static const ResolvedCallReferenceNode* qore_system_thread_call_callback(const ResolvedCallReferenceNode* rcr);
+
+//! returns true if the reference is a closure whose defining Program has been deleted, or is being deleted by another
+//! thread; false for another reference
+/** \a holder takes the closure's Program with a reference, which the caller keeps while it reads the Program's options
+*/
+static bool qore_call_reference_closure_program_deleted(const ResolvedCallReferenceNode* rcr,
+        QoreSourceProgramHolder& holder) {
+    if (rcr->getType() != NT_RUNTIME_CLOSURE) {
+        return false;
+    }
+    const QoreFunction* f = rcr->getFunction();
+    const AbstractQoreFunctionVariant* v = f ? f->first() : nullptr;
+    const UserVariantBase* uvb = v ? v->getUserVariantBase() : nullptr;
+    if (!uvb || !uvb->pgm) {
+        return false;
+    }
+    holder.setVariant(uvb);
+    if (holder.sourceDeleted()) {
+        return true;
+    }
+    QoreProgram* pgm = holder.get();
+    return pgm && qore_program_private::get(*pgm)->deletedByOtherThread();
+}
+
+//! returns true if a call of the reference runs builtin code, which has no Program
+static bool qore_call_reference_is_builtin_code(const ResolvedCallReferenceNode* rcr) {
+    if (const QoreMethod* m = qore_call_reference_code_method(rcr)) {
+        return m->getClass()->isSystem();
+    }
+    if (rcr->getType() == NT_RUNTIME_CLOSURE) {
+        return false;
+    }
+    const QoreFunction* f = rcr->getFunction();
+    return f && !f->getClass() && !f->hasUser();
+}
+
+//! adds the parse options of the Program of a class, whose methods run in it, to \a po (qore#9492)
+/** @return -1 if its restrictions are unknown or a sandbox restricts it: its Program has been deleted or released it
+    (the Program of its namespace may not be read then, see qore_class_private::released_spgm_id), or it is restricted
+    (see qore_program_is_restricted()); 0 otherwise (a builtin class adds no options, nor does a library module's)
+*/
+static int qore_class_code_parse_options(const QoreClass* cls, QoreParseOptions& po) {
+    if (cls->isSystem()) {
+        return 0;
+    }
+    const qore_class_private* qc = qore_class_private::get(*cls);
+    if (qc->ownerDeleted()) {
+        return -1;
+    }
+    // released with the holder's deref()
+    SimpleRefHolder<QoreProgram> cls_pgm(qc->getReferencedSourceProgram());
+    if (*cls_pgm) {
+        if (qore_program_is_restricted(*cls_pgm)) {
+            return -1;
+        }
+        if (!qore_program_is_library_module(*cls_pgm)) {
+            po |= cls_pgm->getParseOptions();
+        }
+        return 0;
+    }
+    if (qc->released_spgm_id.load() || qc->spgm.load()) {
+        // released, or its Program is being deleted
+        return -1;
+    }
+    // a class that never had a source Program
+    if (const QoreProgram* pgm = cls->getProgram()) {
+        if (qore_program_is_restricted(pgm)) {
+            return -1;
+        }
+        if (!qore_program_is_library_module(pgm)) {
+            po |= pgm->getParseOptions();
+        }
+    }
+    return 0;
+}
+
+static int qore_call_reference_run_code_parse_options_intern(const ResolvedCallReferenceNode* rcr,
+        QoreParseOptions& po, ExceptionSink* xsink, bool (*sandbox_restricted)(const ResolvedCallReferenceNode*),
+        unsigned depth) {
+    // a chain of wrappers that is too deep has unknown restrictions
+    if (depth > 32) {
+        return -1;
+    }
+    // code that a reference wraps or calls is checked as the outer reference is: also for a sandbox that governs it
+    // or the code that created it
+    if (depth && sandbox_restricted(rcr)) {
+        return -1;
+    }
+    // the callback that a sandbox-bound reference wraps, or that a system thread capability starts
+    if (const ResolvedCallReferenceNode* inner = qore_get_sandbox_bound_callback(rcr)) {
+        return qore_call_reference_run_code_parse_options_intern(inner, po, xsink, sandbox_restricted, depth + 1);
+    }
+    if (const ResolvedCallReferenceNode* inner = qore_system_thread_call_callback(rcr)) {
+        return qore_call_reference_run_code_parse_options_intern(inner, po, xsink, sandbox_restricted, depth + 1);
+    }
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    // a reference to a builtin function runs builtin code, whichever Program created it
+    if (!m && rcr->getType() != NT_RUNTIME_CLOSURE) {
+        const QoreFunction* f = rcr->getFunction();
+        if (f && !f->getClass() && !f->hasUser()) {
+            return 0;
+        }
+    }
+    // a pseudo-method reference calls the code member of a hash with the method's name, else builtin code
+    if (const RunTimePseudoMethodReferenceNode* r = qore_exact_node_cast<RunTimePseudoMethodReferenceNode>(rcr)) {
+        // defensive: a reference to a weak hash would call a member that its owner can change before the call; no
+        // script makes one, as reading an lvalue resolves a weak reference to the hash (eval_resolve_weakref())
+        if (r->getValue().getType() == NT_WEAKREF_HASH) {
+            return -1;
+        }
+        ReferenceHolder<QoreHashNode> member_hash(xsink);
+        const ResolvedCallReferenceNode* member = r->getHashMember(member_hash);
+        if (*xsink) {
+            return -1;
+        }
+        return member
+            ? qore_call_reference_run_code_parse_options_intern(member, po, xsink, sandbox_restricted, depth + 1)
+            : 0;
+    }
+    // a member holding code of an object, which its object's code can replace before the call, and a member pinned
+    // for a call have unknown restrictions
+    if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
+        if (!r->findMethod()) {
+            return -1;
+        }
+    }
+    if (qore_exact_node_cast<RunTimePinnedMemberReferenceNode>(rcr)
+            || qore_exact_node_cast<QorePinnedDirectMemberNode>(rcr)) {
+        return -1;
+    }
+    if (m) {
+        // a method runs in the Program of its class
+        if (qore_class_code_parse_options(m->getClass(), po)) {
+            return -1;
+        }
+    } else {
+        // the Program that defines a closure can have been deleted: its code cannot run anymore, and its restrictions
+        // are not known (fails closed), as for a function reference (qore_call_reference_code_parse_options()); the
+        // reference to it is held while its options are read
+        QoreSourceProgramHolder closure_holder(xsink);
+        if (qore_call_reference_closure_program_deleted(rcr, closure_holder)) {
+            return -1;
+        }
+        QoreParseOptions code_po;
+        bool restricted = false;
+        bool library_module = false;
+        int rc = qore_call_reference_code_parse_options(rcr, code_po, xsink, &restricted, &library_module);
+        if (*xsink || rc < 0) {
+            return -1;
+        }
+        if (rc > 0) {
+            if (restricted) {
+                return -1;
+            }
+            if (!library_module) {
+                po |= code_po;
+            }
+        } else if (!qore_call_reference_is_builtin_code(rcr)) {
+            // a reference without a Program that is not one to builtin code
+            return -1;
+        }
+    }
+    // a method of an object, or a closure bound to one, can call the methods of the object's own class, which can
+    // override those of the class that declares the method (an inherited method of a class of the host on an object
+    // of a restricted subclass)
+    if (const QoreObject* obj = qore_call_reference_object(rcr)) {
+        // every class of the object's hierarchy: a class between the object's class and that of the method can be
+        // a restricted Program's class that a class of another Program inherits
+        QoreClassHierarchyIterator hi(*obj->getClass());
+        while (hi.next()) {
+            if (qore_class_code_parse_options(&hi.get(), po)) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+int qore_call_reference_run_code_parse_options(const ResolvedCallReferenceNode* rcr, QoreParseOptions& po,
+        ExceptionSink* xsink, bool (*sandbox_restricted)(const ResolvedCallReferenceNode*)) {
+    assert(rcr);
+    assert(sandbox_restricted);
+    return qore_call_reference_run_code_parse_options_intern(rcr, po, xsink, sandbox_restricted, 0);
 }
 
 bool RunTimeObjectMethodReferenceNode::is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const {
@@ -4231,7 +4448,7 @@ namespace {
 /** See SandboxManager::createSystemThreadCall(); the callback and its Program are fixed when the capability is
     created, and a call of the capability takes no arguments
 */
-class SystemThreadCallReference : public ResolvedCallReferenceNode {
+class SystemThreadCallReference final : public ResolvedCallReferenceNode {
 public:
     QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
         return dispatchValue(args, xsink);
@@ -4254,6 +4471,11 @@ public:
 
     QoreFunction* getFunction() const override { return callback->getFunction(); }
     QoreProgram* getProgram() const override { return callback->getProgram(); }
+    //! the callback that the capability starts (qore#9492), also for the registration walks
+    //! (qore_get_call_reference_held_callback(), qore#8245)
+    const ResolvedCallReferenceNode* getCallback() const {
+        return callback;
+    }
 
 protected:
     bool derefImpl(ExceptionSink* xsink) override {
@@ -4267,6 +4489,11 @@ private:
     //! the Program that created the capability, in which the thread runs; with a dependency reference
     QoreProgram* const pgm;
 };
+}
+
+static const ResolvedCallReferenceNode* qore_system_thread_call_callback(const ResolvedCallReferenceNode* rcr) {
+    const SystemThreadCallReference* r = dynamic_cast<const SystemThreadCallReference*>(rcr);
+    return r ? r->getCallback() : nullptr;
 }
 
 ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallReferenceNode* callback,
@@ -4354,6 +4581,80 @@ ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallRefe
     return new SystemThreadCallReference(callback, pgm);
 }
 
+// The classification of the call reference classes for the check of a registration of code that a sandbox governs
+// (qore#8245): every class that derives from AbstractCallReferenceNode in the library and in the modules of this
+// repository is either in the table of qore_call_reference_registration_kind() or in one of the lines below, which
+// examples/test/runner/test_call_reference_kinds.py checks.  A class that is in neither is refused by the check
+// (QCRK_UNKNOWN), as is every class of a module of another repository; the lines below record why a class is left out.
+// call-reference-kind refused: ModuleCleanupWorkReferenceNode - code of the module cleanup's work, run once
+// call-reference-kind refused: QoreDbgUnclassifiedCallReference - a test kind of a debug build, which is refused
+// call-reference-kind not-a-value: AbstractCallReferenceNode - the abstract base of every call reference
+// call-reference-kind not-a-value: ResolvedCallReferenceNode - the abstract base of the call reference values
+// call-reference-kind not-a-value: AbstractCallReferenceNodeIntern - an abstract base of the parse tree's references
+// call-reference-kind not-a-value: ResolvedCallReferenceNodeIntern - the abstract base of the library's values
+// call-reference-kind not-a-value: QoreClosureBase - the abstract base of the closures, which are classified
+// call-reference-kind not-a-value: AbstractUnresolvedCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedProgramCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedStaticMethodCallReferenceNode - a parse tree node, resolved before it runs
+qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCallReferenceNode* ref) {
+    assert(ref);
+    // the exact classes, compared by the address of their type_info object, as qore_exact_node_cast() does: a
+    // subclass of a class of the table is not in it.  A Local* reference is the parse tree's form of a reference,
+    // which evaluates to a run-time one, but compiled code can hold one as a value
+    struct kind_entry {
+        const std::type_info* type;
+        qore_call_ref_reg_kind_e kind;
+    };
+    static_assert(std::is_trivially_destructible_v<kind_entry>, "no destructor runs at exit");
+    static const kind_entry kinds[] = {
+        // bound to no object
+        {&typeid(FunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(LocalFunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(DeferredFunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(StaticMethodCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(LocalStaticMethodCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(DeferredStaticMethodCallReferenceNode), QCRK_UNBOUND},
+        // closures
+        {&typeid(QoreClosureNode), QCRK_CLOSURE},
+        {&typeid(QoreObjectClosureNode), QCRK_CLOSURE},
+        // the value of a pseudo-method reference
+        {&typeid(RunTimePseudoMethodReferenceNode), QCRK_PSEUDO_METHOD},
+        // the callback of a bound callback or capability
+        {&typeid(SandboxBoundCallReference), QCRK_HOLDER},
+        {&typeid(SystemThreadCallReference), QCRK_HOLDER},
+        {&typeid(ThreadCapabilityGuardReferenceNode), QCRK_HOLDER},
+        // bound to an object, or called on the current object
+        {&typeid(RunTimeObjectMethodReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(RunTimeResolvedMethodReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(MethodCallReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(LocalMethodCallReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(RunTimePinnedMemberReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(QorePinnedDirectMemberNode), QCRK_BOUND_METHOD},
+    };
+    const std::type_info* t = &typeid(*ref);
+    for (const kind_entry& i : kinds) {
+        if (i.type == t) {
+            return i.kind;
+        }
+    }
+    return QCRK_UNKNOWN;
+}
+
+const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref) {
+    if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        return bound;
+    }
+    if (const SystemThreadCallReference* cap = qore_exact_node_cast<SystemThreadCallReference>(ref)) {
+        return cap->getCallback();
+    }
+    if (const ThreadCapabilityGuardReferenceNode* guard
+            = qore_exact_node_cast<ThreadCapabilityGuardReferenceNode>(ref)) {
+        return guard->getCode();
+    }
+    return nullptr;
+}
+
 QoreProgram* ResolvedCallReferenceNode::getProgram() const {
     return nullptr;
 }
@@ -4406,9 +4707,7 @@ QoreValue qore_call_ref_invoke_named(const ResolvedCallReferenceNode* r, const Q
 }
 
 QoreParseOptions qore_program_authored_restrictions_po(const QoreProgram* pgm) {
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
-        & ~QoreParseOptions(PO_IN_MODULE);
-    return qore_non_module_program_restrictions(pgm) & restricting;
+    return qore_non_module_program_restrictions(pgm) & qore_restricting_domain_options();
 }
 
 void qore_call_reference_set_lent_program(QoreValue v) {

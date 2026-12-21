@@ -106,10 +106,10 @@
     once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
 
     @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
-    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
-    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
-    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
-    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+    @ref Qore::parse_url() "parse_url()" and URL-configured clients/connections now refuse raw backslashes and ASCII
+    control characters in user information (percent-encode as \c "%5C") and in hosts with a non-\c file scheme,
+    userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
+    characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -334,10 +334,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
     @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
-    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
-    where a module would have been loaded; the host loads the modules that its sandboxes use (see
-    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
-    9062</a>).
+    Lookups and DPQL load no module for sandboxed code: the <tt>...Ex()</tt> lookups and the bulk loads raise an
+    exception, and \c getScheme(), \c getFactory() and the module checks return no value; the host loads the modules
+    that its sandboxes use (see @ref sandbox_process_wide_registries;
+    <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>).
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
@@ -355,6 +355,12 @@
     @ref DataProvider::DataProvider::registerFactory() "registerFactory()" and \c registerType() refuse the factories and
     types of a module outside the library directories that restricted code loads first, also by a path in
     \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
+    @par The Deferred Data Provider Registrations of Restricted Code Run at Once
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
+    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
+    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
@@ -2240,6 +2246,11 @@
     requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
     @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
+    @par Detecting Private Keys in PEM Data
+    @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
+    reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
@@ -2599,8 +2610,8 @@
     @par Process-Wide Registrations by Trusted (Governed) Code
     Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
-    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
-    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()") and accept only callbacks bound to no object or closures built in trusted code,
+    not the callables of the modules of other languages (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
@@ -3119,6 +3130,12 @@
     @ref Qore::SandboxManager::isTerminalIoAllowed() "isTerminalIoAllowed()" whether it may use the terminal for it (see
     @ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>).
 
+    @par Asking Whether a Callback's Code Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()"
+    tells library code whether a closure or call reference runs code of a Program that a restricting sandbox governs or
+    that its parse options restrict from any of the functional domains given as its \c domain argument, also without a
+    sandbox (<a href="https://github.com/qoretechnologies/qore/issues/9492">issue 9492</a>).
+
     @par Asking Whether the Calling Code May Read the Host's Environment or Receive Its Secrets
     @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()",
     @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()" and their C++ functions tell
@@ -3399,6 +3416,10 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
+      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
+      (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -3503,11 +3524,11 @@
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
-        @ref connectionprovider_3_10; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref connectionprovider_3_10, @ref connectionprovider_3_9, @ref connectionprovider_3_8,
-        @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
-        @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
-        @ref connectionprovider_3_1 for all changes
+        @ref connectionprovider_3_11; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
+        @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
+        @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3,
+        @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - actions whose caller supplies SQL text declare
@@ -3843,8 +3864,9 @@
         over a connection (see @ref http1_11; <a href="https://github.com/qoretechnologies/qore/issues/9539">issue
         9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
-        (see @ref http1_12; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+        (see @ref http1_13; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref http1_13, @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for
+        all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -4651,6 +4673,8 @@
     - @ref restclientiointro "RestClientIo": REST client over HTTP/1.1, HTTP/2 and HTTP/3 with asynchronous I/O
     - @ref restschemaactionsintro "RestSchemaActions": data provider actions from selected REST schema operations
     - @ref restschemadataproviderintro "RestSchemaDataProvider": data provider for Swagger 2.0 and OpenAPI 3 schemas
+    - @ref sandboxpublicationintro "SandboxPublication": explains why the publication of a value to every
+      %Program was refused, naming the module that declares its class and the remedy
     - @ref searchindexdataproviderintro "SearchIndexDataProvider": common REST search-index data provider helpers
     - @ref segmentdataproviderintro "SegmentDataProvider": data provider for Twilio Segment
     - @ref segmentrestclientintro "SegmentRestClient": REST client for the Twilio Segment API
@@ -4725,6 +4749,17 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
+      no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
+      error, which keeps its code and names the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
+      <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - @ref Qore::StreamReader::readLine() "Line readers" and @ref Qore::ReadOnlyFile::readLine() "file reads"
+      skip a leading UTF-8 byte order mark so that it does not count towards the first fixed-length record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9163">issue 9163</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

@@ -238,6 +238,8 @@ string sub load_it(string path) {
         addTestCase("restricted code cannot register the types of a module outside of library code",
             \outOfLibraryTypeTest());
         addTestCase("restricted code can register the factories of a library module", \libraryModuleTest());
+        addTestCase("the refusal of a restricted caller does not blame a module that unrestricted code loaded",
+            \restrictedCallerModuleTest());
         set_return_value(main());
     }
 
@@ -696,6 +698,62 @@ public class T inherits HashDataType {
         path = writeTypeModule(dir, mod, type_path);
         load_module(path);
         assertTrue(SandboxManager::isSharedObject(DataProvider::getType(type_path)));
+    }
+
+    #! A caller that a restricting parse option restricts without a sandbox creates objects that record its
+    #! restrictions, so their publication is refused; when unrestricted code loaded the module that declares the
+    #! factory's class first, the refusal does not name the module as its cause (qore#8245)
+    restrictedCallerModuleTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q8245RestrictedCaller";
+        string factory = new_name("q8245-restricted-caller");
+        # a module that declares a factory class and registers nothing
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+}
+public namespace %s {
+public class Factory inherits AbstractDataProviderFactory {
+    private {
+        const FactoryInfo = <DataProviderFactoryInfo>{\"name\": %y, \"desc\": \"fixture\"};
+    }
+    hash<DataProviderFactoryInfo> getInfoImpl() {
+        return FactoryInfo;
+    }
+    hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{\"type\": %y};
+    }
+    Class getClassImpl() {
+        return new Class(\"%s::Factory\");
+    }
+}
+}
+", mod, mod, factory, factory, mod));
+        f.close();
+        # unrestricted code loads the module first: its class is not declared by restricted code
+        load_module(path);
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.parse(sprintf("%%requires DataProvider
+%%requires %s
+string sub reg() {
+    try {
+        DataProvider::registerFactory(new %s::Factory());
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+", mod, mod), "restricted");
+        string result = p.callFunction("reg");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result);
+        assertEq(-1, result.find("is declared by module"), "the module is not named as the cause: " + result);
+        assertEq(-1, result.find("install the module"), "no remedy for the module: " + result);
+        assertFalse(inlist(factory, DataProvider::listFactories()), "nothing is registered");
     }
 
     #! The factory of a library module that restricted code loads first is published: the module is library code

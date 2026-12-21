@@ -150,7 +150,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
             "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
             "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",
             "ProviderIndex", "ProviderIndexUtil", "QoreHistory", "RestHandler.qm",
-            "RestSchemaValidator.qm", "SqlUtil", "Util.qm", "WebSocketUtil.qm",
+            "RestSchemaValidator.qm", "SandboxPublication.qm", "SqlUtil", "Util.qm", "WebSocketUtil.qm",
         )) {
             assertTrue(is_file(qlib_dir + "/" + entry) || is_dir(qlib_dir + "/" + entry),
                 sprintf("required qlib entry %y must exist", entry));

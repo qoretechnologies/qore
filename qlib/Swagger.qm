@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -145,6 +145,9 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_9 Swagger v2.9
+    - @ref Swagger::SwaggerLoader "SwaggerLoader" expands an unset file reference variable to an empty string
 
     @section swagger_2_8 Swagger v2.8
     - the type caches of a schema are keyed by the engine's identity of a schema object or type
@@ -645,6 +648,9 @@ bool sub qore_mime_range_matches(string range, string mime_type) {
     return r[0] == m[0] && (r[1] == "*" || r[1] == m[1]);
 }
 
+#! Loads a schema and its references
+/** In external file references, <tt>\$NAME</tt> expands to an empty string when the variable is unset or inaccessible.
+*/
 public class SwaggerLoader {
     #! Load %Swagger definition from a string.
     /**
@@ -2278,7 +2284,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # the environment of the host only for a caller that could read it itself (qore#6844)
             # (an empty value for each variable, as in the caller's own environment)
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
-            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? ENV.$1 : ""), (ext_ref =~ x/\$(\w+)/g);
+            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (ext_ref =~ x/\$(\w+)/g);
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
             ext_ref = ext_refs.getFilePath(ext_ref);
             # the code that created the schema decides (qore#6980): its content may come from the calling code

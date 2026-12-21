@@ -1160,13 +1160,14 @@ private:
     QoreValue val;
     std::string method;
 
+    DLLLOCAL virtual ~RunTimePseudoMethodReferenceNode();
+
+public:
     //! returns the code member of a hash value with the name of the method, which a direct call calls, or nullptr
     /** @param hash_holder holds the hash of a weak reference, read with a reference of its own (qore#7198), while the
-        member returned is used
+        member returned is used; also used to find the code that a call of the reference runs (qore#9492)
     */
     DLLLOCAL const ResolvedCallReferenceNode* getHashMember(ReferenceHolder<QoreHashNode>& hash_holder) const;
-
-    DLLLOCAL virtual ~RunTimePseudoMethodReferenceNode();
 };
 
 //! makes a call reference to the method \a method of \a val, which is not an object (issue #995)
@@ -1346,15 +1347,75 @@ DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* r
 
     @param restricted if not nullptr, set to true if the same Program is restricted (see qore_program_is_restricted():
     a Program that a trusted (governed) sandbox governs is not; qore#7737)
+    @param library_module if not nullptr, set to true if the same Program is a library module's (see
+    qore_program_is_library_module(); qore#9492)
 
     @return 1 if the code has a Program (\a po is set to its options), 0 if it has none (builtin code), -1 if the
     Program of its code has been deleted
 */
 DLLLOCAL int qore_call_reference_code_parse_options(const ResolvedCallReferenceNode* rcr, QoreParseOptions& po,
-        ExceptionSink* xsink, bool* restricted = nullptr);
+        ExceptionSink* xsink, bool* restricted = nullptr, bool* library_module = nullptr);
+
+//! Gets the parse options of the Programs whose code a call of a reference runs, for restrictions (qore#9492)
+/** The code that a call runs: that of qore_call_reference_code_parse_options(), the code of a hash member that a
+    pseudo-method reference calls, the callback that a sandbox-bound reference wraps, and, for a method of an object,
+    also the Program of the object's own class, whose methods the method can call; the options of a library module's
+    Program are not added.  Code whose restrictions are unknown fails closed: a Program that has been deleted or that
+    released the class, a member holding code of an object (which can change before the call), and a reference
+    without a Program that is not one to builtin code; so does code that a sandbox restricts: a Program that is
+    restricted (qore_program_is_restricted()), and each reference that the reference wraps or calls, checked with
+    \a sandbox_restricted.
+
+    @param po the options are added to it
+    @param sandbox_restricted returns true if a sandbox restricts the code of a reference or the code that created it
+    (the check of SandboxManager::isCodeFromRestrictedProgram()), called for each reference that \a rcr wraps or calls
+
+    @return 0 if the options are known (\a po has them), -1 if they are unknown or a sandbox restricts the code (the
+    code must be taken as restricted, also when an exception was raised)
+*/
+DLLLOCAL int qore_call_reference_run_code_parse_options(const ResolvedCallReferenceNode* rcr, QoreParseOptions& po,
+        ExceptionSink* xsink, bool (*sandbox_restricted)(const ResolvedCallReferenceNode*));
 
 // declared in QoreSandboxProvenance.h: the callback that a sandbox-bound call reference wraps, otherwise nullptr
 DLLLOCAL const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQoreNode* callback);
+
+//! The kinds of call reference that the check of a registration of code that a sandbox governs tells apart (qore#8245)
+/** See qore_call_reference_registration_kind()
+*/
+enum qore_call_ref_reg_kind_e : unsigned char {
+    //! a reference to a function or to a static method: bound to no object
+    QCRK_UNBOUND,
+    //! a closure: the Program of its code, the values that it captured and the object that it is bound to are checked
+    QCRK_CLOSURE,
+    //! a reference to a pseudo-method: the value that it calls the pseudo-method of is checked
+    QCRK_PSEUDO_METHOD,
+    //! a bound callback or a capability: the callback that it calls is checked
+    //! (qore_get_call_reference_held_callback(), which must return it: a holder without one is refused)
+    QCRK_HOLDER,
+    //! a reference to a method bound to an object (or called on the current object): refused
+    QCRK_BOUND_METHOD,
+    //! a class that the check does not know (also a call reference class of a module): refused, as the check cannot
+    //! see what it calls
+    QCRK_UNKNOWN,
+};
+
+//! Returns the kind of a call reference for the check of a registration of code that a sandbox governs (qore#8245)
+/** The exact class of the reference is looked up in a table of the call reference classes of the library: a class
+    that the table does not have, also a subclass of a class that it has, is QCRK_UNKNOWN, so that the check fails
+    closed for a class that is added without being classified (examples/test/runner/test_call_reference_kinds.py
+    checks that every class is classified)
+*/
+DLLLOCAL qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCallReferenceNode* ref);
+
+//! Returns the callback that a bound callback or a capability calls, otherwise nullptr (qore#8245)
+/** The callback of a bound callback or of a system-policy or trusted build capability (as
+    qore_get_sandbox_bound_callback() returns it), of a system thread capability
+    (SandboxManager::createSystemThreadCall()) and the code of the guard of a thread capability
+    (get_thread_capability()): every later caller of the reference reaches it, so the registration walks follow it.
+    Unlike qore_get_sandbox_bound_callback(), whose users tell a binding apart from a plain callback, it returns the
+    callback of the capabilities that are not bindings too
+*/
+DLLLOCAL const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref);
 
 //! Returns the node as a ResolvedCallReferenceNodeIntern if its class is one of the final classes of the call
 //! reference values that the library creates, otherwise nullptr (also for a closure)

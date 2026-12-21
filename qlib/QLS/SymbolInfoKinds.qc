@@ -126,15 +126,16 @@ public const SymbolUsageStringMap = {
     "ClassDeclName": (ASTSymbolKind.Class,),
     "ConstantDeclName": (ASTSymbolKind.Constant,),
     "FuncDeclName": (ASTSymbolKind.Function, ASTSymbolKind.Method, ASTSymbolKind.Constructor),
-    "FuncReturnType": (ASTSymbolKind.Class,),
+    # a type is a class, a hashdecl, an enum or a typedef
+    "FuncReturnType": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.Enum, ASTSymbolKind.TypeAlias),
     "NamespaceDeclName": (ASTSymbolKind.Namespace,),
     "SuperclassDeclName": (ASTSymbolKind.Class,),
     "VarDeclName": (ASTSymbolKind.Variable,),
-    "VarDeclTypeName": (ASTSymbolKind.Class,),
+    "VarDeclTypeName": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.Enum, ASTSymbolKind.TypeAlias),
     "HashDeclName": (ASTSymbolKind.Interface, ASTSymbolKind.Class),
     "HashMemberName": (ASTSymbolKind.Field, ASTSymbolKind.Variable),
     "TypedefDeclName": (ASTSymbolKind.TypeAlias,),
-    "TypedefTypeName": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.TypeAlias),
+    "TypedefTypeName": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.Enum, ASTSymbolKind.TypeAlias),
     "ModuleDeclName": (ASTSymbolKind.Module,),
 
     # Expressions.
@@ -147,14 +148,14 @@ public const SymbolUsageStringMap = {
     "CallTarget": (ASTSymbolKind.Function, ASTSymbolKind.Method, ASTSymbolKind.Class, ASTSymbolKind.Variable),
     "CallArgs": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "CaseExpr": (ASTSymbolKind.Constant,),
-    "CastType": (ASTSymbolKind.Class,),
+    "CastType": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.Enum, ASTSymbolKind.TypeAlias),
     "CastObject": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "FindData": (ASTSymbolKind.Variable,),
     "HashElement": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "IndexVariable": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "IndexIndex": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "ListElement": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
-    "ReturnsType": (ASTSymbolKind.Class,),
+    "ReturnsType": (ASTSymbolKind.Class, ASTSymbolKind.Interface, ASTSymbolKind.Enum, ASTSymbolKind.TypeAlias),
     "TernaryCond": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "TernaryTrue": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
     "TernaryFalse": (ASTSymbolKind.Variable, ASTSymbolKind.Constant),
@@ -185,6 +186,15 @@ public const SymbolUsageStringMap = {
         ASTSymbolKind.Method),
     "DebugStmtExpr": (ASTSymbolKind.Variable, ASTSymbolKind.Constant, ASTSymbolKind.Function,
         ASTSymbolKind.Method),
+};
+
+#! The usage kinds of the names of types in declarations and casts, keyed by the string of the usage kind
+public const TypeUsageKinds = {
+    string(ASTSymbolUsageKind.FuncReturnType): True,
+    string(ASTSymbolUsageKind.VarDeclTypeName): True,
+    string(ASTSymbolUsageKind.TypedefTypeName): True,
+    string(ASTSymbolUsageKind.CastType): True,
+    string(ASTSymbolUsageKind.ReturnsType): True,
 };
 
 #! Map describing possible symbol kinds for symbol usage kinds.

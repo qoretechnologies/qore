@@ -37,10 +37,16 @@ class HostHolder {
 
 #! the objects of the host that exist before the tenant's builders run
 our HostHolder holder;
+our auto host_val;
 
 #! the host gives its caller its existing holder object
 HostHolder sub host_holder() {
     return holder;
+}
+
+#! the host gives its caller its existing value
+auto sub host_value() {
+    return host_val;
 }
 
 #! the host creates a builder of its own code for its caller, which puts \a v into its holder object
@@ -54,6 +60,22 @@ code sub host_builder(auto v) {
 class SandboxLazyBuilderProvenanceTest inherits QUnit::Test {
     public {
         #! the code of the tenant: each function returns a builder for the host
+        #! the code of a Program that a parse option restricts and that no sandbox governs
+        const RestrictedSource = "
+#! a closure of the restricted code
+code sub restricted_closure() {
+    return sub () {};
+}
+
+#! a class of the restricted code
+class RestrictedObj {}
+
+#! an object of a class of the restricted code
+object sub restricted_object() {
+    return new RestrictedObj();
+}
+";
+
         const TenantSource = "
 #! a builder of the tenant that puts a closure of the tenant into the host's object
 code sub own_builder() {
@@ -80,6 +102,16 @@ code sub host_created_builder() {
     return host_builder(sub () {});
 }
 
+#! a class of the tenant
+class TenantObj {}
+
+#! a builder of the tenant that returns an object of a tenant class
+code sub own_object_builder() {
+    return sub () {
+        return new TenantObj();
+    };
+}
+
 #! a builder of the tenant that puts only data into the host's object
 code sub own_data_builder() {
     return sub () {
@@ -88,20 +120,32 @@ code sub own_data_builder() {
         return o;
     };
 }
+
+#! a builder of the tenant that returns the host's arbitrary value as-is
+code sub own_passthrough_value_builder() {
+    return sub () {
+        return host_value();
+    };
+}
 ";
     }
 
     constructor() : QUnit::Test("SandboxLazyBuilderProvenanceTest", "1.0") {
         addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
+        addTestCase("a provenance refusal names the origin of the refused object or closure", \provenanceMessageTest());
+        addTestCase("a non-provenance refusal omits the sandbox origin clause", \nonProvenanceRefusalMessageTest());
+        addTestCase("a refusal for the restrictions of the creating code names the origin",
+            \restrictionsOnlyMessageTest());
         addTestCase("a governed builder's data is published", \governedDataTest());
         addTestCase("a host builder's value is checked as before", \hostBuilderTest());
+        addTestCase("a host builder's value that is too large to be checked", \hostLimitTest());
         set_return_value(main());
     }
 
     #! returns a new tenant Program with a trusted (governed) manager
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_holder", "host_builder")) {
+        foreach string f in (("host_holder", "host_value", "host_builder")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -134,6 +178,149 @@ code sub own_data_builder() {
         remove holder;
     }
 
+    #! a provenance refusal names the refused value (object or closure), the cause of its origin and the origin clause
+    #! (qore#8245)
+    provenanceMessageTest() {
+        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
+            "sandboxed Program; it is not published";
+        # the cause that the check of the value appends (qore_append_refused_origin())
+        const string Cause = " that records the provenance of a sandbox (create the value in "
+            "SandboxManager::callDetached())";
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+
+        # closure provenance refusal
+        holder = new HostHolder();
+        LazySharedValue cv(p.callFunction("own_builder"), True);
+        try {
+            cv.get();
+            fail("closure: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "closure");
+            assertEq("the builder of a lazy shared value returned a closure" + Cause + OriginClause, ex.desc,
+                "closure");
+        }
+        remove holder;
+
+        # object provenance refusal (LazySharedValue)
+        LazySharedValue ov(p.callFunction("own_object_builder"), True);
+        try {
+            ov.get();
+            fail("object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "object");
+            assertEq("the builder of a lazy shared value returned an object of class 'TenantObj'" + Cause
+                + OriginClause, ex.desc, "object");
+        }
+
+        # object provenance refusal (LazySharedMap)
+        code obj_builder = p.callFunction("own_object_builder");
+        LazySharedMap om(auto sub (string key) { return obj_builder(); }, 0, True);
+        try {
+            om.get("k");
+            fail("map object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "map object");
+            assertEq("the builder of the lazy shared value of key 'k' returned an object of class 'TenantObj'"
+                + Cause + OriginClause, ex.desc, "map object");
+        }
+    }
+
+    #! a governed builder returns a closure or an object that restricting code which no sandbox governs created: its
+    #! provenance records only the restrictions of that code, and its refusal names the origin as a sandbox's does
+    #! (qore#8245)
+    restrictionsOnlyMessageTest() {
+        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
+            "sandboxed Program; it is not published";
+        # the cause that the check of the value appends (qore_append_refused_origin())
+        const string Cause = " that records the restrictions of the code that created it or declared its class "
+            "(PO_NO_FILESYSTEM; create the value, and declare its class, in code without these restrictions: a "
+            "module's classes are declared by the code that loads the module first, unless it is in a directory of "
+            "library code)";
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        # restricted by a parse option alone: no sandbox manager
+        Program rp(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        rp.parse(RestrictedSource, "restricted");
+        on_exit remove host_val;
+
+        # closure refusal for the restrictions alone
+        host_val = rp.callFunction("restricted_closure");
+        LazySharedValue cv(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            cv.get();
+            fail("closure: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "closure");
+            assertEq("the builder of a lazy shared value returned a closure" + Cause + OriginClause, ex.desc,
+                "closure");
+        }
+
+        # object refusal for the restrictions alone
+        host_val = rp.callFunction("restricted_object");
+        LazySharedValue ov(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            ov.get();
+            fail("object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "object");
+            assertEq("the builder of a lazy shared value returned an object of class 'RestrictedObj'" + Cause
+                + OriginClause, ex.desc, "object");
+        }
+    }
+
+    #! non-provenance refusals (references, unreadable members, unwalkable builtin private data) keep their own
+    #! description and must not append the sandbox origin clause (qore#8245)
+    nonProvenanceRefusalMessageTest() {
+        # host builder returning a reference
+        LazySharedValue rv(auto sub () { int i = 1; return \i; }, True);
+        try {
+            rv.get();
+            fail("reference: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "reference");
+            assertEq("the builder of a lazy shared value returned a reference; it is not published", ex.desc,
+                "reference");
+        }
+
+        # host builder returning a reference inside a hash
+        LazySharedValue rhv(auto sub () { int i = 1; return {"r": \i}; }, True);
+        try {
+            rhv.get();
+            fail("reference in hash: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "reference in hash");
+            assertEq("the builder of a lazy shared value returned a reference; it is not published", ex.desc,
+                "reference in hash");
+        }
+
+        # host map builder returning a reference (LazySharedMap)
+        LazySharedMap rm(auto sub (string key) { int i = 1; return \i; }, 0, True);
+        try {
+            rm.get("k");
+            fail("map reference: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "map reference");
+            assertEq("the builder of the lazy shared value of key 'k' returned a reference; it is not published",
+                ex.desc, "map reference");
+        }
+
+        # governed builder returning a host builtin object whose private data has no rule (not provenance)
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        host_val = new Program(PO_NEW_STYLE);
+        LazySharedValue fv(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            fv.get();
+            fail("builtin private data: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "builtin private data");
+            assertEq("the builder of a lazy shared value returned an object of class 'Program' (builtin class "
+                "'Program'); it is not published", ex.desc, "builtin private data");
+        }
+        remove host_val;
+    }
+
     governedDataTest() {
         SandboxManager sm = manager();
         Program p = tenant(sm);
@@ -153,5 +340,60 @@ code sub own_data_builder() {
             return h;
         }, True);
         assertEq("Logger", v.get().getPrivate().className());
+    }
+
+    #! a list with \a n levels of lists below it
+    static list<auto> nest(int n) {
+        list<auto> rv = ();
+        for (int i = 0; i < n; ++i) {
+            rv = (rv,);
+        }
+        return rv;
+    }
+
+    #! a value that the host's own builder returns, which is nested too deeply or holds too many values to be checked,
+    #! is refused for its size: the refusal names the limits of the check and a remedy for a lazy value, and blames no
+    #! sandboxed or restricted code, as none touched it (qore#8245)
+    hostLimitTest() {
+        const string Limits = " to be checked (the check follows at most 256 levels of nesting below the value itself "
+            "and visits at most 1000000 values in all; split the value into smaller values that are built "
+            "separately, for example the entries of a LazySharedMap)";
+        hash<string, code> builders = {
+            "is nested too deeply": list<auto> sub () { return nest(257); },
+            "holds too many values": list<auto> sub () { return map $1, xrange(1000000); },
+        };
+        foreach hash<auto> i in (builders.pairIterator()) {
+            LazySharedValue v(i.value, True);
+            assertTrue(v.isProcessShared(), i.key);
+            hash<ExceptionInfo> ex;
+            try {
+                v.get();
+                fail(i.key + ": not refused");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("SHARED-INIT-ERROR", ex.err, i.key);
+            assertEq("the builder of a lazy shared value returned a value that " + i.key + Limits
+                + "; it is not published", ex.desc, i.key);
+            # a value that failed is not published: the next call builds it again and fails again
+            assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, i.key + ": again");
+        }
+        # a map: each entry is checked as the value of a lazy value is
+        LazySharedMap m(auto sub (string key) { return key == "deep" ? nest(257) : nest(256); }, 0, True);
+        assertTrue(m.isProcessShared(), "map");
+        try {
+            m.get("deep");
+            fail("map: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "map");
+            assertEq("the builder of the lazy shared value of key 'deep' returned a value that is nested too deeply"
+                + Limits + "; it is not published", ex.desc, "map");
+        }
+        # the boundaries: 256 levels of nesting below the value, and 1000000 values in all, the value itself included
+        LazySharedValue d256(list<auto> sub () { return nest(256); }, True);
+        assertEq(nest(256), d256.get(), "256 levels");
+        assertEq(nest(256), m.get("d256"), "map: 256 levels");
+        LazySharedValue v999999(list<auto> sub () { return map $1, xrange(999999); }, True);
+        assertEq(999999, v999999.get().size(), "1000000 values");
     }
 }

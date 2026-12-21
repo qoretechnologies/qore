@@ -13,9 +13,11 @@
 
 #! The process-wide REST schema codec registry for code that a sandbox governs (qore#7838)
 /** Code that a trusted (governed) sandbox governs, without an isolation domain, registers a codec that records no
-    sandbox provenance and runs no code of its sandboxed Program; a codec with a converter of its own Program, also one
-    held in a member of an object that the converter calls, is refused, as is every change by restricted code and by
-    code under an isolation domain.  The host's code plays the library.
+    sandbox provenance and runs no code of its sandboxed Program, also one whose converter is a closure of the host that
+    holds a value without code that the governed code gave it; a codec with a converter of its own Program, also one
+    held in a member of an object that the converter calls, is refused, as is a converter that is a method reference
+    bound to an object, whatever the object holds (qore#8245), and every change by restricted code and by code under an
+    isolation domain.  The host's code plays the library.
 */
 
 #! a host class whose private member holds a value that its caller gives it
@@ -67,6 +69,11 @@ code sub host_holder_ref(HostHolder h) {
     return \h.run();
 }
 
+#! the host creates a converter, a closure bound to no object, that holds the value that its caller gives it
+code sub host_data_closure(auto v) {
+    return string sub (auto a) { return exists v ? "holder" : "none"; };
+}
+
 class RestSchemaCodecProcessWideRegistrationsTest inherits QUnit::Test {
     public {
         #! the code of the tenant
@@ -100,6 +107,8 @@ string sub run(code c) {
                 h.setPrivate({'a': (1, 'two')});
                 return host_holder_ref(h);
             });
+        case 'closure_data':
+            return SandboxManager::callDetached(sub () { return host_data_closure({'a': (1, 'two')}); });
     }
     throw 'UNKNOWN-KIND', kind;
 }
@@ -138,7 +147,7 @@ string sub deregister(string name) {
     #! returns a new tenant Program with the host's functions and \a sm
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_codec", "host_holder", "host_holder_ref")) {
+        foreach string f in (("host_codec", "host_holder", "host_holder_ref", "host_data_closure")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -152,10 +161,16 @@ string sub deregister(string name) {
         on_exit RestSchemaActionCodecs::deregisterCodec(name);
         assertEq("registered", p.callFunction("register", name, "fixed"));
         assertEq("host", RestSchemaActionCodecs::getCodecEx(name).to_wire(1));
-        # a value without code passes in the member of an object that the converter calls
+        # a method reference bound to an object is refused to governed code whatever the object holds, also a value
+        # without code (qore#8245)
+        string member_name = new_name();
+        on_exit RestSchemaActionCodecs::deregisterCodec(member_name);
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", member_name, "member_data"));
+        assertNothing(RestSchemaActionCodecs::getCodec(member_name));
+        # a value without code passes in a closure of the host that the converter is
         string data_name = new_name();
         on_exit RestSchemaActionCodecs::deregisterCodec(data_name);
-        assertEq("registered", p.callFunction("register", data_name, "member_data"));
+        assertEq("registered", p.callFunction("register", data_name, "closure_data"));
         assertEq("holder", RestSchemaActionCodecs::getCodecEx(data_name).to_wire(1));
         # a removal stores nothing
         assertEq("registered", p.callFunction("deregister", data_name));

@@ -1727,7 +1727,10 @@ object sub make_obj() {
             string rv = p.callFunction(f, logger);
             assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv, f);
             assertTrue(rv.find(cause) >= 0, f + ": " + rv);
-            assertTrue(rv.find("restricting parse options") >= 0, f + ": " + rv);
+            # the restrictions by their names and the remedy (the unified refusal of qore#8245, arg.cause
+            # creator-restrictions)
+            assertTrue(rv.find("(PO_NO_TERMINAL_IO; create the value, and declare its class, in code without these "
+                "restrictions") >= 0, f + ": " + rv);
             assertEq(-1, rv.find("provenance of a sandbox"), f + ": " + rv);
         }
         assertNothing(get_async_io_logger());

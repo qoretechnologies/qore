@@ -1,0 +1,278 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class ConnectionSchemeScopeOwnerTest
+
+#! the scopes of rollback closures of the pending initializations work wherever ConnectionProvider was loaded from,
+#! and only its code opens them (qore#9062)
+/** The host's pending initialization that a lookup of sandboxed code, or of code restricted from process control,
+    runs is run in a scope of DataProvider::ImplicitModuleTransaction::keepRegistrations(), which only the code of the
+    \c ConnectionProvider module may open, with the token that its %Program was given in its initialization.  Each
+    case runs a child process in which the module is a library module (its directory is in the module path) or a
+    module that the host loads from a path that it prepended (the directory is not in the module path): the lookups
+    of both kinds of callers run the host's initialization, and the registration survives the death of the caller's
+    thread, while the sandbox is given no token, and neither the sandbox nor the host's own code, whose %Program is
+    given a token of its own (once), can open one, as it is not the code of the module.  A module of a sandbox named
+    \c ConnectionProvider, which the sandbox loads by its path in a child whose module path has no module of that
+    name, opens none either: its initialization is restricted and is given no token.
+*/
+class ConnectionSchemeScopeOwnerTest inherits QUnit::Test {
+    private {
+        string qlib_dir;
+        string exec_mode_flag;
+
+        #! the output of a child, in both modes
+        const Expected = "sandbox lookup: True
+sandbox thread death: True
+po-no-proc thread death: True
+po-no-proc lookup: True
+sandbox registerScopeOwner: False
+sandbox keepRegistrations: DATA-PROVIDER-REGISTRATION-DENIED
+host registerScopeOwner: True
+host keepRegistrations: DATA-PROVIDER-REGISTRATION-DENIED
+host registerScopeOwner again: False
+";
+
+        #! the child's code; %s is the module path directive of the mode
+        const ChildSource = "%%modern
+%%no-child-restrictions
+%s
+%%requires ConnectionProvider
+hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+sub pend(string scheme) {
+    ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+        ConnectionSchemeCache::registerScheme(scheme, info);
+    });
+}
+const Source = \"
+auto sub lookup(string scheme) {
+    return exists ConnectionSchemeCache::getScheme(scheme);
+}
+int sub lookup_tid(string scheme) {
+    return background sub () {
+        ConnectionSchemeCache::getScheme(scheme);
+        throw \\\"TEST-THREAD-DEATH\\\";
+    }();
+}
+auto sub try_owner() {
+    try {
+        return exists ImplicitModuleTransaction::registerScopeOwner();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub try_keep() {
+    try {
+        ImplicitModuleTransaction::keepRegistrations();
+        return \\\"opened\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+\";
+const PoSource = \"
+auto sub lookup(string scheme) {
+    return exists ConnectionSchemeCache::getScheme(scheme);
+}
+int sub lookup_tid(string scheme) {
+    return background sub () {
+        ConnectionSchemeCache::getScheme(scheme);
+        throw \\\"TEST-THREAD-DEATH\\\";
+    }();
+}
+\";
+Program sbx(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sbx.setSandboxManager(new SandboxManager());
+sbx.parse(\"%%modern\\n%%requires ConnectionProvider\\n\" + Source, \"sbx\");
+Program po(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_PROCESS_CONTROL);
+po.parse(\"%%modern\\n%%requires ConnectionProvider\\n\" + PoSource, \"po\");
+
+pend(\"owner-sbx-fg\");
+printf(\"sandbox lookup: %%y\\n\", sbx.callFunction(\"lookup\", \"owner-sbx-fg\")
+    && inlist(\"owner-sbx-fg\", ConnectionSchemeCache::listSchemes()));
+pend(\"owner-sbx-bg\");
+thread_join(sbx.callFunction(\"lookup_tid\", \"owner-sbx-bg\"));
+printf(\"sandbox thread death: %%y\\n\", inlist(\"owner-sbx-bg\", ConnectionSchemeCache::listSchemes()));
+pend(\"owner-po-bg\");
+thread_join(po.callFunction(\"lookup_tid\", \"owner-po-bg\"));
+printf(\"po-no-proc thread death: %%y\\n\", inlist(\"owner-po-bg\", ConnectionSchemeCache::listSchemes()));
+pend(\"owner-po-fg\");
+printf(\"po-no-proc lookup: %%y\\n\", po.callFunction(\"lookup\", \"owner-po-fg\")
+    && inlist(\"owner-po-fg\", ConnectionSchemeCache::listSchemes()));
+printf(\"sandbox registerScopeOwner: %%y\\n\", sbx.callFunction(\"try_owner\"));
+printf(\"sandbox keepRegistrations: %%s\\n\", sbx.callFunction(\"try_keep\"));
+*object token = ImplicitModuleTransaction::registerScopeOwner();
+printf(\"host registerScopeOwner: %%y\\n\", exists token);
+try {
+    ImplicitModuleTransaction::keepRegistrations(token);
+    printf(\"host keepRegistrations: opened\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"host keepRegistrations: %%s\\n\", ex.err);
+}
+printf(\"host registerScopeOwner again: %%y\\n\", exists ImplicitModuleTransaction::registerScopeOwner());
+";
+
+        #! the output of the child of fakeModuleTest()
+        const FakeExpected = "fake loaded as ConnectionProvider: True
+fake registerScopeOwner: False
+fake keepRegistrations: DATA-PROVIDER-REGISTRATION-DENIED
+fake keepRegistrations on the host's thread: DATA-PROVIDER-REGISTRATION-DENIED
+host rollback: rolled back
+";
+
+        #! a module named ConnectionProvider that a sandbox loads by its path
+        const FakeModuleSource = "%modern
+%requires DataProvider
+
+module ConnectionProvider {
+    version = \"0.1\";
+    desc = \"a module of a sandbox named ConnectionProvider\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        FakeCP::token = ImplicitModuleTransaction::registerScopeOwner();
+        FakeCP::owner = exists FakeCP::token;
+    };
+}
+
+public class FakeCP {
+    public {
+        static *bool owner;
+        static *object token;
+        static *object held;
+    }
+
+    static string tryScope(*bool keep) {
+        try {
+            object scope = ImplicitModuleTransaction::keepRegistrations(token);
+            if (keep) {
+                held = scope;
+            }
+            return \"opened\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+";
+
+        #! the child of fakeModuleTest(); the arguments are the module path directive and the module's path
+        const FakeChildSource = "%%modern
+%%no-child-restrictions
+%%prepend-module-path %s
+%%requires DataProvider
+string fake = %y;
+SandboxManager sm();
+sm.addFilesystemAllowedPath(dirname(fake), QSEC_READ);
+Program sbx(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sbx.setSandboxManager(sm);
+sbx.parse(sprintf(\"%%%%modern\\n%%%%requires %%s\\n
+*bool sub owner() { return FakeCP::owner; }
+string sub try_keep(*bool keep) { return FakeCP::tryScope(keep); }
+\", fake), \"sbx\");
+printf(\"fake loaded as ConnectionProvider: %%y\\n\", get_module_hash().ConnectionProvider.filename == fake);
+printf(\"fake registerScopeOwner: %%y\\n\", sbx.callFunction(\"owner\"));
+printf(\"fake keepRegistrations: %%s\\n\", sbx.callFunction(\"try_keep\"));
+int sp = ImplicitModuleTransaction::savepoint();
+printf(\"fake keepRegistrations on the host's thread: %%s\\n\", sbx.callFunction(\"try_keep\", True));
+try {
+    ImplicitModuleTransaction::rollback(sp);
+    printf(\"host rollback: rolled back\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"host rollback: %%s\\n\", ex.err);
+}
+";
+    }
+
+    constructor() : Test("ConnectionSchemeScopeOwnerTest", "1.0", \ARGV) {
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists mode ? "--exec-mode=" + shellQuote(mode) : "";
+
+        addTestCase("ConnectionProvider loaded as a library module (from the module path)",
+            sub () { modeTest("library"); });
+        addTestCase("ConnectionProvider loaded from a path that the host prepended (not in the module path)",
+            sub () { modeTest("prepend"); });
+        addTestCase("a module of a sandbox named ConnectionProvider, which the sandbox loads by its path when no "
+            "module of that name is in the module path, cannot open a scope", \fakeModuleTest());
+        set_return_value(main());
+    }
+
+    #! runs the child in a mode
+    /** @param mode \c library: the directory of the modules is in \c QORE_MODULE_DIR; \c prepend: it is not, and the
+        child prepends it with \c %%prepend-module-path
+    */
+    private modeTest(string mode) {
+        TmpDir dir("qore-9062-owner-");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"), $1 && normalize_dir($1) != qlib_dir;
+        string directive;
+        if (mode == "library") {
+            unshift path, qlib_dir;
+            directive = "";
+        } else {
+            directive = sprintf("%%prepend-module-path %s", qlib_dir);
+        }
+        string script_path = dir.path + "/child.q";
+        writeFile(script_path, sprintf(ChildSource, directive));
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s > %s 2> %s < /dev/null",
+            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
+            shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+        int rc = system(cmd);
+        string out = ReadOnlyFile::readTextFile(out_path) ?? "";
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, mode + ": the child ends normally: " + err);
+        assertEq(Expected, out, mode + ": the child's results; stderr: " + err);
+    }
+
+    #! a sandbox that may read a directory loads a module of its own named ConnectionProvider by its path, in a child
+    #! whose module path has no module of that name (a module of that name in the module path cannot be loaded by a
+    #! path): the module's code is restricted, so its initialization records no %Program, and its code cannot open a
+    #! scope, which would clamp the rollbacks of the host's savepoints on the host's thread
+    private fakeModuleTest() {
+        TmpDir dir("qore-9062-fake-owner-");
+        mkdir(dir.path + "/fake");
+        string fake = dir.path + "/fake/ConnectionProvider.qm";
+        writeFile(fake, FakeModuleSource);
+        # no directory with a module named ConnectionProvider, and only these directories
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"), $1 && normalize_dir($1) != qlib_dir
+            && !is_file($1 + "/ConnectionProvider.qm") && !is_file($1 + "/ConnectionProvider.qmod")
+            && !is_dir($1 + "/ConnectionProvider");
+        string script_path = dir.path + "/child.q";
+        writeFile(script_path, sprintf(FakeChildSource, qlib_dir, fake));
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env QORE_MODULE_DIR=%s QORE_MODULE_DIR_ONLY=1 %s --enable-debug %s %s > %s 2> %s "
+            "< /dev/null", shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()),
+            exec_mode_flag, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+        int rc = system(cmd);
+        string out = ReadOnlyFile::readTextFile(out_path) ?? "";
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, "the child ends normally: " + err);
+        assertEq(FakeExpected, out, "the child's results; stderr: " + err);
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

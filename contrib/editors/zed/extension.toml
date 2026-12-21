@@ -8,7 +8,7 @@ repository = "https://github.com/qoretechnologies/zed-qore"
 
 [grammars.qore]
 repository = "https://github.com/qoretechnologies/tree-sitter-qore"
-rev = "d54d6bb4ccb522406b0b89308a4a94deaea2829d"
+rev = "76b41f3b3a6cf01c5b359f4e3be9beb98543f768"
 
 [language_servers.qls]
 name = "Qore Language Server"

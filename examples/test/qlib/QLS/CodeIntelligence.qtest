@@ -1385,7 +1385,7 @@ sub foo() { return 1; }
         item = QLS::QLSServer::makeCompletionItem(func, False, False, False);
         assertEq("add_values(", item.insertText, "without snippet support");
         assertFalse(exists item.insertTextFormat);
-        assertEq("Adds **values**", item.documentation, "plain text documentation");
+        assertEq("Adds values", item.documentation, "plain text documentation, without Markdown");
         assertFalse(exists item.command, "no VS Code commands for other clients");
 
         # callables without arguments

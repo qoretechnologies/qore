@@ -24,6 +24,8 @@ Qore ships two core building blocks that power all modern editors without duplic
    - `queries/textobjects.scm` — function/class/parameter/loop/comment text objects
 2. **Qore Language Server (`qls`)** — shipped with Qore 3.0+ ([`qlib/QLS/`](../../qlib/QLS/), [`bin/qls`](../../bin/qls)), providing LSP diagnostics, completion, hover, go-to-definition, rename, formatting, and **`textDocument/semanticTokens`** over stdio.
 
+Zed uses its own [indentation and text object queries](zed/languages/qore/) alongside the shared highlighting, folding and locals queries.
+
 ## Supported Editors
 
 | Editor / IDE | Directory | Highlighting | LSP (`qls`) |
@@ -34,7 +36,11 @@ Qore ships two core building blocks that power all modern editors without duplic
 | **Helix** | [helix/](helix/) | Built-in tree-sitter (`languages.toml`) | Built-in LSP |
 | **KDE Kate** | [kate/](kate/) | `KSyntaxHighlighting` (`qore.xml`) + LSP semantic tokens | Built-in LSP Client (`settings.json`) |
 | **Zed** | [zed/](zed/) | Built-in tree-sitter (`extension.toml`) | Built-in LSP ([zed-qore](https://github.com/qoretechnologies/zed-qore)) |
-| **Sublime Text** | [sublime/](sublime/) | TextMate (`qore.tmLanguage.json`) | `LSP` package |
+| **Sublime Text** | [sublime/](sublime/) | TextMate (`qore.tmLanguage`) | `LSP` package |
 | **JetBrains IDEs** | [jetbrains/](jetbrains/) | Built-in TextMate Bundles | `LSP4IJ` plugin |
 | **Eclipse IDE** | [eclipse/](eclipse/) | `org.qore.eclipse` (TM4E) | `org.qore.eclipse` (LSP4E + `qls`) |
 | **VS Code** | [qore-vscode](https://github.com/qoretechnologies/qore-vscode) | TextMate + QLS semantic tokens | Built-in QLS client |
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

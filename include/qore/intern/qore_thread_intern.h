@@ -938,6 +938,9 @@ DLLLOCAL const QoreProgram* qore_reflection_get_module_application_program(const
 */
 DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 
+//! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
+DLLLOCAL QoreParseOptions qore_restricting_domain_options();
+
 //! returns the effective parse options of the caller of a user call that is about to be made
 /** These are the options returned by runtime_get_effective_program_parse_options(), except for the first call made
     in the scope of a QoreCallbackCallerHelper while the Program that was running when it was created still runs:
