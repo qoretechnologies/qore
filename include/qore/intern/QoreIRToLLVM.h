@@ -4561,6 +4561,22 @@ private:
     //! target is not known) through the call-reference entry of its function first (qore#5578)
     DLLLOCAL bool callRefEntryCallEligible(const QoreIRInstruction* inst) const;
 
+    //! Sets \a facts to the facts that the lowering proves for the arguments of the call \a inst from \a arg_start
+    //! from their native representation (qore#9522)
+    /** A value that the lowering has as a native int (i64 that is not NaN-boxed), float (double) or bool (i1) is a
+        value of that type, and never NOTHING, whatever its facts in the IR say: the IR's local value facts are lost
+        across a call whose callee they do not know (a call through a code value), as in a loop that calls a
+        closure, while the lowering keeps such a local in its native representation.  An argument without them (a
+        NaN-boxed value, a native value whose boxed source is kept, a value with a cleanup slot) has an entry whose
+        assigned state is not QoreIRAssignedState::Assigned, and its facts in the IR apply.
+
+        @param inst the call
+        @param arg_start the index of the call's first argument in its operands
+        @param facts set to one entry per argument
+    */
+    DLLLOCAL void getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
+            std::vector<QoreIRValueFacts>& facts) const;
+
     //! Emits the call of \a inst through a call-reference entry with no argument or one native argument, if it has
     //! that shape (qore#5578)
     /** Calls qore_rt_call_ref_value_<a>_v1() with the native argument, and if it made no call, the generic call path
