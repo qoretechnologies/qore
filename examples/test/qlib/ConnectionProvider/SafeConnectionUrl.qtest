@@ -1,0 +1,1461 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The safe URL of a connection, the URL of its information and its URL hash are rebuilt from the parsed URL, with the
+    values of sensitive query and ";" parameters masked, an ambiguous section masked as a whole and a URL that
+    parse_url() refuses given as "<masked>" (qore#9317)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires DbDataProvider
+
+%exec-class SafeConnectionUrlTest
+
+#! a connection of any scheme with the base implementation of the URL methods
+class SafeUrlGenConn inherits AbstractConnection {
+    constructor(string name, string url) : AbstractConnection({"name": name, "url": url}, {"monitor": False}) {
+    }
+
+    string getType() {
+        return "gen";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{"cls": Class::forName("SafeUrlGenConn")};
+    }
+
+    #! the safe URL of other parts than those of the connection's URL, as FilesystemConnection makes for its root
+    string getRootSafeUrl() {
+        return getSafeUrl(urlh + {"path": "/"});
+    }
+}
+
+#! a connection whose parseUrl() accepts a URL that parse_url() refuses, with the base safe URL methods
+class SafeUrlLenientConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private hash<auto> parseUrl(string url) {
+        # the parts that a reader of another syntax could take from the URL
+        return {
+            "protocol": "gen",
+            "username": "admin",
+            "password": "ZQX",
+            "host": "db",
+            "path": "/p;ssl=1;token=ZQX?api_key=ZQX",
+        };
+    }
+}
+
+#! a connection with a URL syntax of its own, as the JDBC connections of module-jni: its parseUrl() and its
+#! getSafeUrl(hash) give their own masked forms, without the base implementation (qore#9317)
+class SafeUrlOwnSyntaxConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    #! masks the values of the properties with "password" in the name, as a masker of another syntax does
+    static string mask(string url) {
+        return regex_subst(url, "(password=)[^&;]*", "$1<masked>", RE_Global | RE_Caseless);
+    }
+
+    #! the hash of the masked URL, with the scheme (which has a ':') as the protocol
+    private hash<auto> parseUrl(string url) {
+        string masked = SafeUrlOwnSyntaxConn::mask(url);
+        *list<*string> m = masked =~ x/^([a-z][a-z0-9]*(?::[a-z][a-z0-9]*)*):\/\/(.*)$/is;
+        if (!m) {
+            return {};
+        }
+        return {"protocol": m[0]} + parse_url("x://" + m[1]){"username", "host", "port", "path"};
+    }
+
+    private string getSafeUrl(hash<auto> urlh) {
+        return SafeUrlOwnSyntaxConn::mask(url);
+    }
+}
+
+#! a connection that parses its URL with the base implementation and makes its safe URL itself
+class SafeUrlOwnSafeUrlConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private string getSafeUrl(hash<auto> urlh) {
+        return get_masked_url_scheme(urlh.protocol) + "://<masked>";
+    }
+}
+
+#! a connection that masks a secret path segment of its safe URL after it is created, as module-v8's
+#! TypeScriptAppRestConnection does in setupTs(), without a deserializeMembers() of its own
+class SafeUrlScrubConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+        safe_url = regex_subst(safe_url, "/bot[^/]*", "/bot<masked>");
+    }
+
+    #! masks the segment in the URL hash too, as TypeScriptAppRestConnection::getInfo() does
+    hash<ConnectionInfo> getInfo(*hash<auto> opts) {
+        hash<ConnectionInfo> h = SafeUrlGenConn::getInfo(opts);
+        if (!opts.with_passwords && h.url_hash.path) {
+            h.url_hash.path = regex_subst(h.url_hash.path, "/bot[^/]*", "/bot<masked>");
+        }
+        return h;
+    }
+}
+
+#! a connection that masks its path and its query after it is created, as module-v8's TypeScriptAppRestConnection
+#! does for a secret path pattern: \c "?<masked>" also for an empty query
+class SafeUrlQueryScrubConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+        safe_url = regex_subst(safe_url, "/hooks/[^?]*\\?.*$", "/hooks/<masked>?<masked>");
+    }
+}
+
+#! a connection whose getSafeUrl(hash) gives the base safe URL in another encoding
+class SafeUrlLatin1Conn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private string getSafeUrl(hash<auto> urlh) {
+        return convert_encoding(AbstractConnection::getSafeUrl(urlh), "ISO-8859-1");
+    }
+}
+
+#! a connection whose parseUrl() throws when it is deserialized (in the test, after the connection was created)
+class SafeUrlFailingParseConn inherits SafeUrlGenConn {
+    public {
+        static bool fail = False;
+    }
+
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private hash<auto> parseUrl(string url) {
+        if (fail) {
+            throw "TEST-ERROR", "parseUrl() fails";
+        }
+        return parse_url(url);
+    }
+}
+
+#! a row of the expected masked forms
+hashdecl SafeUrlRow {
+    #! the connection URL
+    string url;
+    #! the expected safe URL (also the URL of the information)
+    string safe;
+    #! the expected URL hash of the information, without the protocol
+    hash<auto> uh;
+}
+
+#! the code of a sandboxed program that serializes and deserializes connections
+const BorrowerCode = "%modern
+%requires ConnectionProvider
+#! a connection of the sandboxed program with the base implementation of the URL methods
+class BGen inherits AbstractConnection {
+    constructor(string url) : AbstractConnection({\"name\": \"c\", \"url\": url}, {\"monitor\": False}) {
+    }
+    string getType() {
+        return \"gen\";
+    }
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{\"cls\": Class::forName(\"BGen\")};
+    }
+}
+#! a connection of the sandboxed program with a URL syntax of its own
+class BOwn inherits BGen {
+    constructor(string url) : BGen(url) {
+    }
+    private string getSafeUrl(hash<auto> urlh) {
+        return regex_subst(url, \"(password=)[^&;]*\", \"$1<masked>\", RE_Global);
+    }
+}
+#! a connection of the sandboxed program that masks a path segment of its safe URL after it is created
+class BScrub inherits BGen {
+    constructor(string url) : BGen(url) {
+        safe_url = regex_subst(safe_url, \"/bot[^/]*\", \"/bot<masked>\");
+    }
+}
+#! creates a connection of the sandboxed program and serializes it; returns the data and the safe URL
+hash<auto> sub serown(string type, string url) {
+    AbstractConnection c = type == \"own\" ? new BOwn(url) : (type == \"scrub\" ? new BScrub(url) : new BGen(url));
+    return {\"data\": c.serialize(), \"safe\": c.getSafeUrl()};
+}
+#! creates a connection of the sandboxed program, serializes and deserializes it; returns the safe URLs and hashes
+hash<auto> sub own(string type, string url) {
+    AbstractConnection c = type == \"own\" ? new BOwn(url) : (type == \"scrub\" ? new BScrub(url) : new BGen(url));
+    AbstractConnection rc = Serializable::deserialize(c.serialize());
+    return {\"safe\": c.getSafeUrl(), \"uh\": c.getInfo().url_hash, \"rsafe\": rc.getSafeUrl(),
+        \"ruh\": rc.getInfo().url_hash};
+}
+#! serializes the object as sandboxed code does
+binary sub ser(object o) {
+    return o.serialize();
+}
+#! deserializes a connection as sandboxed code does, and returns its safe URL and the URL hash of its information
+hash<auto> sub deser(binary b) {
+    object o = Serializable::deserialize(b);
+    return {\"safe\": o.getSafeUrl(), \"uh\": o.getInfo().url_hash};
+}
+";
+
+public class SafeConnectionUrlTest inherits QUnit::Test {
+    public {
+        #! the marker of every secret value in the test URLs
+        const Secret = "ZQX";
+
+        #! the leak classes of the rounds of the review of qore#9317 (r3 to r9) and the sensitive values of the
+        #! issue as rows of the safe URL, the information URL and the URL hash
+        const Rows = (
+            # the issue: sensitive query values
+            <SafeUrlRow>{"url": "gen://h/p?api_key=ZQX&page=2", "safe": "gen://h/p?api_key=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?api_key=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:ZQX@h:8080/p?password=ZQX",
+                "safe": "gen://u:<masked>@h:8080/p?password=<masked>",
+                "uh": {"username": "u", "host": "h", "port": 8080, "path": "/p?password=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?PASSWORD=ZQX", "safe": "gen://h/p?PASSWORD=<masked>",
+                "uh": {"host": "h", "path": "/p?PASSWORD=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?X-Amz-Signature=ZQX&sv=1&sig=ZQX",
+                "safe": "gen://h/p?X-Amz-Signature=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?X-Amz-Signature=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?password[]=ZQX", "safe": "gen://h/p?password[]=<masked>",
+                "uh": {"host": "h", "path": "/p?password[]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token=ZQX?ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            # a host or a path "0" is not empty (the string "0" is False)
+            <SafeUrlRow>{"url": "gen://0", "safe": "gen://0", "uh": {"host": "0"}},
+            <SafeUrlRow>{"url": "gen://u:ZQX@0:1/p?token=ZQX", "safe": "gen://u:<masked>@0:1/p?token=<masked>",
+                "uh": {"username": "u", "host": "0", "port": 1, "path": "/p?token=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token=ZQX%26ZQX&a=1", "safe": "gen://h/p?token=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?token=<masked>&<masked>"}},
+            # an empty value is given empty; what follows a sensitive parameter is masked, as it can be a part of its
+            # value
+            <SafeUrlRow>{"url": "gen://h/p?token=&a=1", "safe": "gen://h/p?token=&<masked>",
+                "uh": {"host": "h", "path": "/p?token=&<masked>"}},
+            # the issue: ";" path parameters
+            <SafeUrlRow>{"url": "gen://h/db;password=ZQX;ssl=true", "safe": "gen://h/db;password=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/db;password=<masked>;<masked>"}},
+            # the text after a section that ends with a sensitive parameter can be read as a part of its value
+            <SafeUrlRow>{"url": "gen://h/p;password=ZQX?b=1", "safe": "gen://h/p;password=<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;password=<masked>?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;password=ZQX#ZQX", "safe": "gen://h/p;password=<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p;password=<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token=a#ZQX", "safe": "gen://h/p?token=<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?token=<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;token=a:1/ZQX;x=1", "safe": "gen://h;token=<masked>/<masked>",
+                "uh": {"host": "h;token=<masked>", "path": "/<masked>"}},
+            # and after a section that is masked as a whole
+            <SafeUrlRow>{"url": "gen://h/p;%70assword=ZQX?ZQX", "safe": "gen://h/p;<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>?<masked>"}},
+            # a value whose decoded text has a sensitive parameter (an encoded URL)
+            <SafeUrlRow>{"url": "gen://h/p?next=%2F%2Fh2%2Fq%3Ftoken%3DZQX&a=1",
+                "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?cursor=abc%3D%3D&a=1", "safe": "gen://h/p?cursor=abc%3D%3D&a=1",
+                "uh": {"host": "h", "path": "/p?cursor=abc%3D%3D&a=1"}},
+            # encoded user information and double encoding in a value
+            <SafeUrlRow>{"url": "gen://h/p?next=%2F%2Fu%3AZQX%40h2&a=1", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=//u%3AZQX@h2", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=%2526token%253DZQX", "safe": "gen://h/p?a=<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=%252526token%25253DZQX&b=1", "safe": "gen://h/p?a=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>&<masked>"}},
+            # still encoded after the most decodings: masked
+            <SafeUrlRow>{"url": "gen://h/p?a=%2525252541", "safe": "gen://h/p?a=<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=%252541", "safe": "gen://h/p?a=%252541",
+                "uh": {"host": "h", "path": "/p?a=%252541"}},
+            # a parameter without a value with an encoded '='
+            <SafeUrlRow>{"url": "gen://h/p?token%3DZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            # a host of another syntax
+            <SafeUrlRow>{"url": "gen://u@db{password=ZQX}", "safe": "gen://u@<masked>",
+                "uh": {"username": "u", "host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen://u@db{ZQX}/p", "safe": "gen://u@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u@db|ZQX/p", "safe": "gen://u@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            # and a path of another syntax: from the segment with a '{' or a '}'
+            <SafeUrlRow>{"url": "gen:///db{password=ZQX}/p", "safe": "gen:///<masked>", "uh": {"path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen:////db{password=ZQX}", "safe": "gen:////<masked>", "uh": {"path": "//<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/a/db}password=ZQX", "safe": "gen://h/a/<masked>",
+                "uh": {"host": "h", "path": "/a/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?q={\"token\":\"ZQX\"}", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            # a host section followed by a query or a fragment without a path keeps its separator
+            <SafeUrlRow>{"url": "gen://h;token=ZQX?x=1", "safe": "gen://h;token=<masked>?<masked>",
+                "uh": {"host": "h;token=<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;token=ZQX#x=1", "safe": "gen://h;token=<masked>#<masked>",
+                "uh": {"host": "h;token=<masked>", "path": "#<masked>"}},
+            <SafeUrlRow>{"url": "sftp://u:ZQX@h/p;password=ZQX", "safe": "sftp://u:<masked>@h/p;password=<masked>",
+                "uh": {"username": "u", "host": "h", "path": "/p;password=<masked>"}},
+            # r6: ";" parameters of a host and of a user name (IMAP ";AUTH=")
+            <SafeUrlRow>{"url": "gen://h;password=ZQX/p", "safe": "gen://h;password=<masked>/<masked>",
+                "uh": {"host": "h;password=<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:pw@h;token=ZQX", "safe": "gen://u:<masked>@h;token=<masked>",
+                "uh": {"username": "u", "host": "h;token=<masked>"}},
+            # a user name whose ";" parameters end with a sensitive one: the host can be a part of its value
+            <SafeUrlRow>{"url": "gen://u;token=ZQX@h/", "safe": "gen://u;token=<masked>@<masked>",
+                "uh": {"username": "u;token=<masked>", "host": "<masked>", "path": "/"}},
+            <SafeUrlRow>{"url": "imap://u;AUTH=PLAIN:ZQX@h", "safe": "imap://u;AUTH=<masked>:<masked>@<masked>",
+                "uh": {"username": "u;AUTH=<masked>", "host": "<masked>"}},
+            # review 1 of the redesign: parse_url() takes the user information up to the last '@', so the host, the
+            # port and the path can be the rest of a sensitive value with an '@' in the user name or the password
+            <SafeUrlRow>{"url": "gen://h;password=@ZQX:1/p", "safe": "gen://h;password=@<masked>/<masked>",
+                "uh": {"username": "h;password=", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;password=p@ZQXTAIL:1234/x",
+                "safe": "gen://h;password=<masked>@<masked>/<masked>",
+                "uh": {"username": "h;password=<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "jdbc-sqlserver://h;user=u;password=Zz@ZQXTAIL;encrypt=true",
+                "safe": "jdbc-sqlserver://h;user=u;password=<masked>@<masked>",
+                "uh": {"username": "h;user=u;password=<masked>", "host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;token=a@ZQXTAIL", "safe": "gen://h;token=<masked>@<masked>",
+                "uh": {"username": "h;token=<masked>", "host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen://u;password=x@:8080/ZQX", "safe": "gen://u;password=<masked>@/<masked>",
+                "uh": {"username": "u;password=<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u;token=1;ZQX@h/p", "safe": "gen://u;token=<masked>;<masked>@<masked>/<masked>",
+                "uh": {"username": "u;token=<masked>;<masked>", "host": "<masked>", "path": "/<masked>"}},
+            # a first-'@' reader takes "h;password=a" for the host
+            <SafeUrlRow>{"url": "gen://u:pw@h;password=a@ZQXTAIL", "safe": "gen://u:<masked>@<masked>",
+                "uh": {"username": "u", "host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:pw@h;password=a@ZQXTAIL:1/ZQX", "safe": "gen://u:<masked>@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            # an '@' in a password masks what parse_url() takes for the host (round 2); an '@' in a user name does not
+            <SafeUrlRow>{"url": "gen://u:p@ss@h/p", "safe": "gen://u:<masked>@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "imap://user@example.com:ZQX@host/INBOX",
+                "safe": "imap://user@example.com:<masked>@host/INBOX",
+                "uh": {"username": "user@example.com", "host": "host", "path": "/INBOX"}},
+            # a '=' or a '&' in a host or a user name before its ";" parameters: another syntax
+            <SafeUrlRow>{"url": "http://h;a=x@y&&access_token=ZQX390Z:0/v1", "safe": "http://h;a=x@<masked>/<masked>",
+                "uh": {"username": "h;a=x", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u@h&token=ZQX/p", "safe": "gen://u@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u@h;a=1&token=ZQX/p", "safe": "gen://u@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://a=b&token=ZQX@h/p", "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://token=ZQX@h/p", "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h=token=ZQX/p", "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h=1;token=ZQX/p", "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            # an encoded ";name=value" in a host or a user name
+            <SafeUrlRow>{"url": "gen://h%3Btoken%3DZQX/p", "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Btoken%3DZQX@h/p", "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://user%40example.com@h/p", "safe": "gen://user%40example.com@h/p",
+                "uh": {"username": "user%40example.com", "host": "h", "path": "/p"}},
+            # r5: a sensitive value that starts with '?', ';' or '#' is masked with what follows it
+            <SafeUrlRow>{"url": "gen://h/p;token=?ZQX", "safe": "gen://h/p;token=?<masked>",
+                "uh": {"host": "h", "path": "/p;token=?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;token=#ZQX", "safe": "gen://h/p;token=#<masked>",
+                "uh": {"host": "h", "path": "/p;token=#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token=#ZQX", "safe": "gen://h/p?token=#<masked>",
+                "uh": {"host": "h", "path": "/p?token=#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token=;ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;password=/ZQX", "safe": "gen://h;password=/<masked>",
+                "uh": {"host": "h;password=", "path": "/<masked>"}},
+            # a port after an empty sensitive host parameter can be its value (an all-digit password, r8)
+            <SafeUrlRow>{"url": "gen://h;password=:7429/ZQX", "safe": "gen://h;password=/<masked>",
+                "uh": {"host": "h;password=", "path": "/<masked>"}},
+            # r5: no tail of the value in the URL hash path when the ";" section has a '/'
+            <SafeUrlRow>{"url": "gen://h/p;password=ZQX/x", "safe": "gen://h/p;<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;token=/ZQX", "safe": "gen://h/p;<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>"}},
+            # r6: overlapping and repeated parameters
+            <SafeUrlRow>{"url": "gen://h/p;password=ZQX;password=ZQX",
+                "safe": "gen://h/p;password=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/p;password=<masked>;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?password=ZQX&password=ZQX&password=",
+                "safe": "gen://h/p?password=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?password=<masked>&<masked>"}},
+            # ambiguous sections are masked as a whole
+            <SafeUrlRow>{"url": "gen://h/p?a=token=ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?password==ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?%70assword=ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?pass%77ord=ZQX&a=1", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?pass+word=ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?=ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=1;password=ZQX;ZQX&b=2", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?password=ZQX&ZQX", "safe": "gen://h/p?password=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?password=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=1&token&ZQX", "safe": "gen://h/p?a=1&token&<masked>",
+                "uh": {"host": "h", "path": "/p?a=1&token&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;token=a;ZQX;b=1", "safe": "gen://h/p;token=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/p;token=<masked>;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x==ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x=a=ZQX=", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?token%3DZQX&a=1", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;%70assword=ZQX", "safe": "gen://h/p;<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;token=a;ZQX", "safe": "gen://h/p;token=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/p;token=<masked>;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h;%70assword=ZQX/p", "safe": "gen://h;<masked>/<masked>",
+                "uh": {"host": "h;<masked>", "path": "/<masked>"}},
+            # '#' in a section
+            <SafeUrlRow>{"url": "gen://h/p?token=ZQX#a#ZQX", "safe": "gen://h/p?token=<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?token=<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h#access_token=ZQX&x=1", "safe": "gen://h#access_token=<masked>&<masked>",
+                "uh": {"host": "h", "path": "#access_token=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x#password=ZQX", "safe": "gen://h/p?x#password=<masked>",
+                "uh": {"host": "h", "path": "/p?x#password=<masked>"}},
+            # r7: a ':' in the path and an '@' in the query (the Gemini form)
+            <SafeUrlRow>{"url": "https://h/v1/m:generateContent?email=a@b&key=ZQX", "safe": "https://h/v1/<masked>",
+                "uh": {"host": "h", "path": "/v1/<masked>"}},
+            # r6 and the forms that were the same as on base: user information in the path
+            <SafeUrlRow>{"url": "http:///a:ZQX@h/x", "safe": "http:///<masked>", "uh": {"path": "/<masked>"}},
+            <SafeUrlRow>{"url": "x:////u:ZQX@h/p", "safe": "x:////<masked>", "uh": {"path": "//<masked>"}},
+            <SafeUrlRow>{"url": "http://#u:ZQX@h", "safe": "http://<masked>", "uh": {"path": "<masked>"}},
+            # parse_url() reads digits after a ':' before a raw '/' as a port, as get_masked_url() does: the ";" section
+            # of the path has the '@' and the '/' of the user information of another reading
+            <SafeUrlRow>{"url": "gen://u:7429/x;token=ZQX@h/p", "safe": "gen://u:7429/x;<masked>",
+                "uh": {"host": "u", "port": 7429, "path": "/x;<masked>"}},
+            # user information without a host and an '@' in the path: get_masked_url() reads the password up to it
+            <SafeUrlRow>{"url": "gen://u:ZQX@:8080/a@b?q=ZQX", "safe": "gen://u:<masked>@/<masked>",
+                "uh": {"username": "u", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://:7429/a@b?q=1", "safe": "gen:///<masked>", "uh": {"path": "/<masked>"}},
+            # IPv6 hosts
+            <SafeUrlRow>{"url": "gen://[::1]:80/p?token=ZQX", "safe": "gen://[::1]:80/p?token=<masked>",
+                "uh": {"host": "::1", "port": 80, "path": "/p?token=<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:ZQX@[::1]:80?token=ZQX", "safe": "gen://u:<masked>@[::1]:80?token=<masked>",
+                "uh": {"username": "u", "host": "::1", "port": 80, "path": "?token=<masked>"}},
+            # a URL without a scheme
+            <SafeUrlRow>{"url": "h/p?token=ZQX", "safe": "://h/p?token=<masked>", "uh": {"path": "h/p?token=<masked>"}},
+            # userinfo masking is unchanged
+            <SafeUrlRow>{"url": "gen://user:ZQX@h:1/p", "safe": "gen://user:<masked>@h:1/p",
+                "uh": {"username": "user", "host": "h", "port": 1, "path": "/p"}},
+            <SafeUrlRow>{"url": "gen://:ZQX@h", "safe": "gen://:<masked>@h", "uh": {"username": "", "host": "h"}},
+            <SafeUrlRow>{"url": "gen://u@h", "safe": "gen://u@h", "uh": {"username": "u", "host": "h"}},
+            # review 2 (L1): an empty sensitive value followed by '?' or '#' text, a '&' in ";" parameters, a '?' in a
+            # query, a sensitive name before a '=' in a value
+            <SafeUrlRow>{"url": "gen://h/p;a=1&token=?ZQX", "safe": "gen://h/p;<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;next=x&password=?ZQX", "safe": "gen://h/p;<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;a=1&token==?ZQX", "safe": "gen://h/p;<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=b?token=#ZQX", "safe": "gen://h/p?<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=/x?pwd=#ZQX", "safe": "gen://h/p?<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?redirect=https://h2/cb?access_token=#ZQX",
+                "safe": "gen://h/p?<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>#<masked>"}},
+            # a host with ";" parameters before a path with an '@' (user information for another reader)
+            <SafeUrlRow>{"url": "gen://u;x/1@ZQX/ZQX", "safe": "gen://u;x/<masked>",
+                "uh": {"host": "u;x", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=token=#ZQX", "safe": "gen://h/p?a=<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=x/pwd==&ZQX", "safe": "gen://h/p?a=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?api_key=&ZQX=", "safe": "gen://h/p?api_key=&<masked>",
+                "uh": {"host": "h", "path": "/p?api_key=&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=b=c&x=1", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=YW.j==&x=1", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=YWJj===&x=1", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            # review 2 (L2): a password with '@', ';', '&' or '=', also of a URL without "//", and a user name with ";"
+            # parameters mask what parse_url() takes for the host, the port and the path
+            <SafeUrlRow>{"url": "jdbc:h;password=@ZQX", "safe": "://jdbc:<masked>@<masked>",
+                "uh": {"username": "jdbc", "host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen:h;token=@ZQX:1/p", "safe": "://gen:<masked>@<masked>/<masked>",
+                "uh": {"username": "gen", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:pw;password=@ZQX/x", "safe": "gen://u:<masked>@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:a&b@ZQX/x", "safe": "gen://u:<masked>@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:a=b@ZQX:2/x", "safe": "gen://u:<masked>@<masked>/<masked>",
+                "uh": {"username": "u", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u;ssl=1@ZQX/x", "safe": "gen://u;ssl=1@<masked>/<masked>",
+                "uh": {"username": "u;ssl=1", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u:pw@h/p", "safe": "gen://u:<masked>@h/p",
+                "uh": {"username": "u", "host": "h", "path": "/p"}},
+            # review 2: a user name with a ':' once decoded (a password for a reader that decodes it first)
+            <SafeUrlRow>{"url": "https://u%3BPasswor+d%3D%3AZQX@h/p", "safe": "https://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3AZQX@h/p", "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            # a sensitive name before a '=' in the segments of a path, as text or once decoded
+            <SafeUrlRow>{"url": "gen:///sig=ZQX/v1/x?a=1", "safe": "gen:///<masked>", "uh": {"path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/v1/pass+word=ZQX/x", "safe": "gen://h/v1/<masked>",
+                "uh": {"host": "h", "path": "/v1/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/v1/a%3Btoken%3DZQX/x", "safe": "gen://h/v1/<masked>",
+                "uh": {"host": "h", "path": "/v1/<masked>"}},
+            <SafeUrlRow>{"url": "pwd=ZQX/p", "safe": "://<masked>", "uh": {"path": "<masked>"}},
+            <SafeUrlRow>{"url": "imap://u@h;x-api-/key=ZQX#f", "safe": "imap://u@h;x-api-/<masked>",
+                "uh": {"username": "u", "host": "h;x-api-", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/v1/a=b/c%20d", "safe": "gen://h/v1/a=b/c%20d",
+                "uh": {"host": "h", "path": "/v1/a=b/c%20d"}},
+            # a '#' in a fragment and a '&' in ';' parameters make the section ambiguous, also without a '='
+            <SafeUrlRow>{"url": "gen://h/p#a#ZQX", "safe": "gen://h/p#<masked>",
+                "uh": {"host": "h", "path": "/p#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;a&ZQX?q=1", "safe": "gen://h/p;<masked>?<masked>",
+                "uh": {"host": "h", "path": "/p;<masked>?<masked>"}},
+            # review 2: a decoded name with '+' is checked as the raw name is ('+' can be decoded to a space)
+            <SafeUrlRow>{"url": "gen://h%3Bpass+word%3DZQX/p", "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Bpass+word%3DZQX@h/p", "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=x%26pass+word%3DZQX", "safe": "gen://h/p?a=<masked>",
+                "uh": {"host": "h", "path": "/p?a=<masked>"}},
+            # ordinary URLs are unchanged
+            <SafeUrlRow>{"url": "gen://h/p?a=b&c=d#frag", "safe": "gen://h/p?a=b&c=d#frag",
+                "uh": {"host": "h", "path": "/p?a=b&c=d#frag"}},
+            <SafeUrlRow>{"url": "gen://h/svc?wsdl", "safe": "gen://h/svc?wsdl",
+                "uh": {"host": "h", "path": "/svc?wsdl"}},
+            # parameters without a value, and base64 padding at the end of a value; a sensitive name before a '=' in a
+            # value, also padding, masks it and what follows
+            <SafeUrlRow>{"url": "gen://h/p?debug&page=2", "safe": "gen://h/p?debug&page=2",
+                "uh": {"host": "h", "path": "/p?debug&page=2"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&b&c", "safe": "gen://h/p?a&b&c", "uh": {"host": "h", "path": "/p?a&b&c"}},
+            <SafeUrlRow>{"url": "gen://h/p;a;b=1;c", "safe": "gen://h/p;a;b=1;c",
+                "uh": {"host": "h", "path": "/p;a;b=1;c"}},
+            <SafeUrlRow>{"url": "gen://h/p?token&a=1", "safe": "gen://h/p?token&<masked>",
+                "uh": {"host": "h", "path": "/p?token&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?cursor=YWJj==&limit=10", "safe": "gen://h/p?cursor=YWJj==&limit=10",
+                "uh": {"host": "h", "path": "/p?cursor=YWJj==&limit=10"}},
+            <SafeUrlRow>{"url": "gen://h/p?x=mytoken=", "safe": "gen://h/p?x=<masked>",
+                "uh": {"host": "h", "path": "/p?x=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?password=YWJj==&a=1", "safe": "gen://h/p?password=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?password=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?", "safe": "gen://h/p?", "uh": {"host": "h", "path": "/p?"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=1&&b=2&", "safe": "gen://h/p?a=1&&b=2&",
+                "uh": {"host": "h", "path": "/p?a=1&&b=2&"}},
+            <SafeUrlRow>{"url": "gen://h/p?$filter=x&$top=2&sort=name,-date",
+                "safe": "gen://h/p?$filter=x&$top=2&sort=name,-date",
+                "uh": {"host": "h", "path": "/p?$filter=x&$top=2&sort=name,-date"}},
+            <SafeUrlRow>{"url": "gen://h/p?email=a@b", "safe": "gen://h/p?email=a@b",
+                "uh": {"host": "h", "path": "/p?email=a@b"}},
+            <SafeUrlRow>{"url": "file:///C:/x;y", "safe": "file://C:/x;y", "uh": {"path": "C:/x;y"}},
+        );
+
+        #! look-alike names: the value is masked exactly when the shared rule calls the name sensitive
+        const LookAlikes = {
+            "tokenizer": True,
+            "mytoken": True,
+            "mykey": False,
+            "keyword": False,
+            "page": False,
+            "user": False,
+            "auth": True,
+            "state": True,
+            "code": True,
+            "x-api-key": True,
+            "client_id": False,
+        };
+
+        #! the URLs of the leak corpus with the secret marker in the value of a parameter whose name is not sensitive,
+        #! which is shown by design: the name rule cannot know it
+        const ByDesign = {
+            "http://h/p?q=ZQX": "the value of a parameter named q",
+            "http://u:ZQX1@h/?a=ZQX1": "the value of a parameter named a, the same text as the password",
+            "http://u:ZQX1@h/?a=ZQX1&token=ZQX2": "the value of a parameter named a, the same text as the password",
+        };
+
+        #! the URLs that parse_url() refuses (r8, r9 and others)
+        const RefusedUrls = (
+            "admin:ZQX://db;ssl=1@host/p",
+            "admin:ZQX://db.example;databaseName=x@h",
+            "http:admin:ZQX://h;a=b@x",
+            "gen://u:7429?token=ZQX@h/p",
+            "gen://u:7429#token=ZQX@h/p",
+            "gen://u:ZQXa/x;token=y@h/p",
+            "gen://h/a:ZQX/c@d",
+            "gen://h/p?u=a:ZQX@c",
+            "gen://h/a?x=1:ZQX@y",
+        );
+    }
+
+    constructor() : QUnit::Test("SafeConnectionUrl", "1.0") {
+        addTestCase("rows", \rowTest());
+        addTestCase("look-alike names", \lookAlikeTest());
+        addTestCase("refused URLs", \refusedTest());
+        addTestCase("connection types", \connectionTypeTest());
+        addTestCase("encodings", \encodingTest());
+        addTestCase("overrides", \overrideTest());
+        addTestCase("own URL syntax", \ownSyntaxTest());
+        addTestCase("serialization", \serializationTest());
+        addTestCase("sandboxed serialization", \sandboxSerializationTest());
+        addTestCase("generated families", \familiesTest());
+        addTestCase("leak corpus", \leakCorpusTest());
+        addTestCase("parity corpus", \parityTest());
+        addTestCase("linear time", \linearTest());
+        addTestCase("masked form time", \maskedFormTimeTest());
+        set_return_value(main());
+    }
+
+    #! checks the safe URL, the information URL and the URL hash of a connection
+    checkConn(AbstractConnection c, string url, string safe, hash<auto> uh, string label) {
+        assertEq(safe, c.getSafeUrl(), label + " safe URL");
+        hash<ConnectionInfo> info = c.getInfo();
+        assertEq(safe, info.url, label + " info URL");
+        assertEq(uh, info.url_hash - "protocol", label + " URL hash");
+        checkRoundTrip(c, label);
+        hash<auto> data = c.getInfoAsData();
+        assertEq(safe, data.url, label + " info as data URL");
+        assertEq(info.url_hash, data.url_hash, label + " info as data URL hash");
+        hash<auto> ext = c.getExtendedInfo();
+        assertEq(safe, ext.url, label + " extended info URL");
+        # the information with passwords keeps the URL and its parts as they are
+        hash<ConnectionInfo> pinfo = c.getInfo({"with_passwords": True});
+        assertEq(url, pinfo.url, label + " info URL with passwords");
+        if (*hash<auto> urlh = parseURL(url)) {
+            assertEq(urlh, pinfo.url_hash, label + " URL hash with passwords");
+        }
+    }
+
+    rowTest() {
+        foreach hash<SafeUrlRow> row in (Rows) {
+            checkConn(new SafeUrlGenConn("c", row.url), row.url, row.safe, row.uh, row.url);
+            assertFalse(row.safe =~ /ZQX/, row.url + " expected form has no secret");
+        }
+    }
+
+    lookAlikeTest() {
+        foreach hash<auto> i in (LookAlikes.pairIterator()) {
+            # the expectation is the shared rule: one rule for HTTP server logs and connections
+            assertEq(i.value, log_is_sensitive_query_param(i.key), i.key + " rule");
+            # what follows a sensitive parameter is masked with its value
+            string url = sprintf("gen://h/p?%s=v1&q=2", i.key);
+            string exp = sprintf("gen://h/p?%s", i.value ? i.key + "=<masked>&<masked>" : i.key + "=v1&q=2");
+            assertEq(exp, new SafeUrlGenConn("c", url).getSafeUrl(), url);
+            url = sprintf("gen://h/p;%s=v1;q=2", i.key);
+            exp = sprintf("gen://h/p;%s", i.value ? i.key + "=<masked>;<masked>" : i.key + "=v1;q=2");
+            assertEq(exp, new SafeUrlGenConn("c", url).getSafeUrl(), url);
+        }
+    }
+
+    refusedTest() {
+        foreach string url in (RefusedUrls) {
+            assertEq(NOTHING, parseURL(url), url + " is refused");
+            # no connection with the base parser
+            assertThrows("PARSE-URL-ERROR", sub () { new SafeUrlGenConn("c", url); }, NOTHING, url);
+            # a parser that accepts it: no text of the URL
+            SafeUrlLenientConn c("c", url);
+            checkConn(c, url, "<masked>", {}, url + " (lenient)");
+            # an invalid connection
+            InvalidConnection ic("c", "c", url);
+            assertEq("<masked>", ic.getSafeUrl(), url + " (invalid)");
+            hash<ConnectionInfo> info = ic.getInfo();
+            assertEq("<masked>", info.url, url + " (invalid) info URL");
+            assertFalse(sprintf("%y", info.url_hash) =~ /ZQX|7429/, url + " (invalid) URL hash");
+        }
+    }
+
+    connectionTypeTest() {
+        foreach string url in (("https://h/p?api_key=ZQX&page=2", "http://u:ZQX@h/p;password=ZQX?token=ZQX")) {
+            string safe = new SafeUrlGenConn("c", url).getSafeUrl();
+            assertFalse(safe =~ /ZQX/, url);
+            foreach AbstractConnection c in (new HttpConnection("c", "c", url, {"monitor": False}),
+                    new RestConnection("c", "c", url, {"monitor": False})) {
+                hash<ConnectionInfo> info = c.getInfo();
+                assertEq(safe, c.getSafeUrl(), url + " " + c.getType());
+                assertEq(safe, info.url, url + " " + c.getType() + " info");
+                assertFalse(sprintf("%y", info.url_hash) =~ /ZQX/, url + " " + c.getType() + " URL hash");
+            }
+        }
+    }
+
+    encodingTest() {
+        # a URL in another encoding than UTF-8 is masked as its text
+        foreach string enc in ("ISO-8859-1", "UTF-16LE") {
+            string url = convert_encoding("gen://h/p?token=ZQX&a=\u00e9;b", enc);
+            SafeUrlGenConn c("c", url);
+            assertEq("gen://h/p?<masked>", convert_encoding(c.getSafeUrl(), "UTF-8"), enc);
+            url = convert_encoding("gen://h/p?token=ZQX&a=\u00e9", enc);
+            c = new SafeUrlGenConn("c", url);
+            assertEq("gen://h/p?token=<masked>&<masked>", convert_encoding(c.getSafeUrl(), "UTF-8"), enc);
+            assertEq("/p?token=<masked>&<masked>", convert_encoding(c.getInfo().url_hash.path, "UTF-8"), enc);
+            url = convert_encoding("gen://h/p?a=\u00e9&token=ZQX", enc);
+            c = new SafeUrlGenConn("c", url);
+            assertEq("gen://h/p?a=\u00e9&token=<masked>", convert_encoding(c.getSafeUrl(), "UTF-8"), enc);
+            # percent-encoded values, checked once for each text (also as a hash key) and decoded
+            url = convert_encoding("gen://h/p?a=%41\u00e9&b=%41\u00e9&c=%2526token%253D\u00e9&token=ZQX", enc);
+            c = new SafeUrlGenConn("c", url);
+            assertEq("gen://h/p?a=%41\u00e9&b=%41\u00e9&c=<masked>&<masked>",
+                convert_encoding(c.getSafeUrl(), "UTF-8"), enc);
+            url = convert_encoding("gen://u;a=%41\u00e9;b=%41\u00e9@h%3Btoken%3D\u00e9/p", enc);
+            c = new SafeUrlGenConn("c", url);
+            assertEq("gen://u;a=%41\u00e9;b=%41\u00e9@<masked>/<masked>", convert_encoding(c.getSafeUrl(), "UTF-8"),
+                enc);
+        }
+    }
+
+    overrideTest() {
+        # a DatasourceConnection keeps its own syntax and masking
+        string url = "db://pgsql:u/ZQX@db%h:5432{application_name=x,password=ZQX}";
+        DatasourceConnection dc("db", "db", url, {"monitor": False});
+        hash<auto> dsh = parse_datasource("pgsql:u/ZQX@db%h:5432{application_name=x,password=ZQX}");
+        assertEq("db://" + mask_datasource(dsh + {"protocol": "db"}, {"show_db": True, "show_options": True}),
+            dc.getSafeUrl());
+        hash<ConnectionInfo> info = dc.getInfo();
+        assertEq(dc.getSafeUrl(), info.url);
+        assertFalse(sprintf("%y %y", info.url, info.url_hash) =~ /ZQX/);
+
+        # an InvalidConnection with a URL that parse_url() accepts uses the base rules
+        InvalidConnection ic("c", "c", "gen://h/p?token=ZQX");
+        assertEq("gen://h/p?token=<masked>", ic.getSafeUrl());
+        assertEq({"host": "h", "path": "/p?token=<masked>"}, ic.getInfo().url_hash - "protocol");
+
+        # a URL made from other parts than those of the connection's URL is given as get_masked_url() gives it:
+        # "<masked>" for one that parse_url() refuses, such as one with user information and no host
+        assertEq("<masked>", new SafeUrlGenConn("c", "gen://u@/x").getRootSafeUrl());
+        assertEq("gen://u:<masked>@h", new SafeUrlGenConn("c", "gen://u:ZQX@h/p?token=ZQX").getRootSafeUrl());
+        assertEq("gen://", new SafeUrlGenConn("c", "gen:///x").getRootSafeUrl());
+
+        # a FilesystemConnection gives its path by the same rules
+        string dir = tmp_location();
+        FilesystemConnection fc("f", "f", "file://" + dir, {"monitor": False});
+        assertEq("file://" + dir, fc.getSafeUrl());
+        assertEq({"path": dir}, fc.getInfo().url_hash - "protocol");
+    }
+
+    #! the assertions of module-jni's ConnectionUrlMasking.qtest for its JDBC connections (checkInfoCase()), whose
+    #! parseUrl() and getSafeUrl(hash) give their own forms: their url_hash is the hash of their parseUrl() without
+    #! the password, as before qore#9317
+    ownSyntaxTest() {
+        # url, safe, protocol, url_hash (without the protocol)
+        list<list<auto>> cases = (
+            ("jdbc:postgresql://h:5432/db?password=ZQX&user=u", "jdbc:postgresql://h:5432/db?password=<masked>&user=u",
+                "jdbc:postgresql", {"host": "h", "port": 5432, "path": "/db?password=<masked>&user=u"}),
+            ("jdbc:postgresql://h:5432/db?ssl=true&Password=ZQX",
+                "jdbc:postgresql://h:5432/db?ssl=true&Password=<masked>", "jdbc:postgresql",
+                {"host": "h", "port": 5432, "path": "/db?ssl=true&Password=<masked>"}),
+            # a form that the base rules would mask as a whole (a ';' in a query) is kept as the class gives it
+            ("jdbc:sqlserver://u@h:1433/x?a=1;password=ZQX", "jdbc:sqlserver://u@h:1433/x?a=1;password=<masked>",
+                "jdbc:sqlserver", {"username": "u", "host": "h", "port": 1433, "path": "/x?a=1;password=<masked>"}),
+            # a URL that parse_url() accepts, with the class's own forms
+            ("gen://h/p?a=1;password=ZQX", "gen://h/p?a=1;password=<masked>", "gen",
+                {"host": "h", "path": "/p?a=1;password=<masked>"}),
+        );
+        foreach list<auto> c in (cases) {
+            string url = c[0];
+            SafeUrlOwnSyntaxConn conn("c", url);
+            assertEq(c[1], conn.getSafeUrl(), url + ": the safe URL");
+            hash<ConnectionInfo> info = conn.getInfo();
+            assertEq(c[1], info.url, url + ": the URL of the information");
+            assertEq(c[2], info.url_hash.protocol, url + ": the protocol of the URL hash");
+            assertEq({"protocol": c[2]} + c[3], info.url_hash, url + ": the URL hash");
+            hash<auto> data = conn.getInfoAsData();
+            assertEq(c[1], data.url, url + ": the URL of the information as data");
+            assertEq(info.url_hash, data.url_hash, url + ": the URL hash of the information as data");
+            assertFalse(sprintf("%y %y", info, data) =~ /ZQX/, url + ": no secret");
+            assertEq(url, conn.getConfigHash().url, url + ": the URL of the configuration");
+        }
+
+        # a class that makes its safe URL itself from the hash of the base parseUrl(): the hash without the password,
+        # as before qore#9317 (such a class reimplements getInfo() to mask it, as NatsConnection does)
+        SafeUrlOwnSafeUrlConn conn("c", "gen://u:ZQX@h:1/p?q=1");
+        assertEq("gen://<masked>", conn.getSafeUrl());
+        assertEq({"protocol": "gen", "username": "u", "host": "h", "port": 1, "path": "/p?q=1"},
+            conn.getInfo().url_hash);
+
+        # a class with its own parseUrl() and the base getSafeUrl(hash) has the url_hash of the base rules
+        SafeUrlLenientConn lc("c", "gen://h/p");
+        assertEq("gen://admin:<masked>@db/p;ssl=1;token=<masked>?<masked>", lc.getSafeUrl());
+        assertEq({"protocol": "gen", "username": "admin", "host": "db", "path": "/p;ssl=1;token=<masked>?<masked>"},
+            lc.getInfo().url_hash);
+    }
+
+    #! a deserialized connection keeps the rules of its URL hash
+    serializationTest() {
+        SafeUrlGenConn c("c", "gen://u:ZQX@h/p?token=ZQX&a=1");
+        SafeUrlGenConn rc = Serializable::deserialize(Serializable::serialize(c));
+        assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rc.getSafeUrl());
+        assertEq({"protocol": "gen", "username": "u", "host": "h", "path": "/p?token=<masked>&<masked>"},
+            rc.getInfo().url_hash);
+
+        SafeUrlOwnSyntaxConn oc("c", "jdbc:sqlserver://h:1433/x?a=1;password=ZQX");
+        SafeUrlOwnSyntaxConn roc = Serializable::deserialize(Serializable::serialize(oc));
+        assertEq({"protocol": "jdbc:sqlserver", "host": "h", "port": 1433, "path": "/x?a=1;password=<masked>"},
+            roc.getInfo().url_hash);
+
+        # data serialized before qore#9317, with the safe URL of the base rules then (only the password masked): the
+        # safe URL is masked again; a connection with its own URL syntax makes its own safe URL again
+        string url = "gen://u:ZQX@h/p?token=ZQX&a=1";
+        SafeUrlGenConn rold = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c,
+            regex_subst(url, ":ZQX@", ":<masked>@")));
+        assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rold.getSafeUrl());
+        assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rold.safe_url);
+        assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rold.getInfo().url);
+        assertEq({"protocol": "gen", "username": "u", "host": "h", "path": "/p?token=<masked>&<masked>"},
+            rold.getInfo().url_hash);
+        SafeUrlOwnSyntaxConn roold = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(oc,
+            "jdbc:sqlserver://h:1433/x?a=1;password=ZQX"));
+        assertEq("jdbc:sqlserver://h:1433/x?a=1;password=<masked>", roold.getSafeUrl());
+        assertEq({"protocol": "jdbc:sqlserver", "host": "h", "port": 1433, "path": "/x?a=1;password=<masked>"},
+            roold.getInfo().url_hash);
+
+        # the data has no member that is not public and not transient: the flag of the URL syntax is not in it
+        hash<SerializationInfo> d = Serializable::serializeToData(c);
+        hash<auto> cd = d._index{d._data._index}._class_data."ConnectionProvider::AbstractConnection";
+        assertFalse(cd.hasKey("own_safe_url"));
+
+        # crafted data: stored safe URLs with the secrets as they are
+        foreach string stored in (url, "gen://u:ZQX@h:1/p;password=ZQX?token=ZQX#sig=ZQX", "gen://h/a:ZQX/c@d",
+            "://u:ZQX@h/p?token=ZQX", "gen://u;password=ZQX@h/p", "gen://h/p?a=1&api_key=ZQX&b=ZQX") {
+            SafeUrlGenConn rc0 = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c, stored));
+            assertFalse(rc0.getSafeUrl() =~ /ZQX/, stored + ": " + rc0.getSafeUrl());
+            assertFalse(getShown(rc0) =~ /ZQX/, stored + ": " + getShown(rc0));
+        }
+        SafeUrlGenConn rc1 = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c, url));
+        assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rc1.getSafeUrl());
+        # a stored safe URL that parse_url() refuses is not shown
+        SafeUrlGenConn rc2 = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c, "gen://h/a:ZQX/c@d"));
+        assertEq("<masked>", rc2.getSafeUrl());
+        # also for a connection with its own URL syntax, which makes its own safe URL again
+        SafeUrlOwnSyntaxConn rc3 = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(oc,
+            "jdbc:sqlserver://h:1433/x?a=1;password=ZQX"));
+        assertEq("jdbc:sqlserver://h:1433/x?a=1;password=<masked>", rc3.getSafeUrl());
+        # a stored parsed URL with a secret: the parsed URL is made again from the URL
+        foreach AbstractConnection ac in (c, oc) {
+            hash<SerializationInfo> dd = Serializable::serializeToData(ac);
+            string root = dd._data._index;
+            string cls = "ConnectionProvider::AbstractConnection";
+            dd._index{dd._index{root}._class_data{cls}.urlh._index}._members.path = "/p?token=ZQX";
+            AbstractConnection rc4 = Serializable::deserialize(dd);
+            assertFalse(getShown(rc4) =~ /ZQX/, ac.className() + ": " + getShown(rc4));
+            assertEq(ac.getInfo().url_hash, rc4.getInfo().url_hash, ac.className());
+        }
+
+        # a subclass that masks a part of the safe URL after the connection is created (the pattern of module-v8's
+        # TypeScriptAppRestConnection): the masked part stays masked after a round trip
+        SafeUrlScrubConn sc("c", "https://api.example.com/botZQX:abc/sendMessage?chat=1");
+        assertEq("https://api.example.com/bot<masked>/sendMessage?chat=1", sc.getSafeUrl());
+        SafeUrlScrubConn rsc = Serializable::deserialize(Serializable::serialize(sc));
+        assertEq("https://api.example.com/bot<masked>/sendMessage?chat=1", rsc.getSafeUrl());
+        assertEq(sc.getInfo().url_hash, rsc.getInfo().url_hash);
+        # a mask that stands for no text: the scrub of an empty query
+        foreach string qurl in ("https://h/hooks/ZQXa/ZQXb?", "https://h/hooks/ZQXa/ZQXb?x=1") {
+            SafeUrlQueryScrubConn qc("c", qurl);
+            assertEq("https://h/hooks/<masked>?<masked>", qc.getSafeUrl(), qurl);
+            SafeUrlQueryScrubConn rqc = Serializable::deserialize(Serializable::serialize(qc));
+            assertEq("https://h/hooks/<masked>?<masked>", rqc.getSafeUrl(), qurl);
+        }
+        # twice
+        rsc = Serializable::deserialize(Serializable::serialize(rsc));
+        assertEq("https://api.example.com/bot<masked>/sendMessage?chat=1", rsc.getSafeUrl());
+        # a stored safe URL that is masked otherwise is kept: the rules give their own output as it is
+        SafeUrlGenConn rkept = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c, "gen://<masked>"));
+        assertEq("gen://<masked>", rkept.getSafeUrl());
+        # a stored safe URL that is the safe URL of the rules with parts of it masked is kept; another one is masked
+        # again by the rules and kept if that gives such a form; else nothing of the URL is shown
+        foreach list<string> l in ((
+                ("gen://<masked>", "gen://<masked>"),
+                ("gen://u:<masked>@h/<masked>", "gen://u:<masked>@h/<masked>"),
+                ("<masked>", "<masked>"),
+                ("gen://u:<masked>@h/p?token=ZQX&a=1", "gen://u:<masked>@h/p?token=<masked>&<masked>"),
+                ("gen://u:<masked>@h/p?token=<masked>&a=1", "gen://u:<masked>@h/p?token=<masked>&<masked>"),
+                # the masked form does not show more: no text of it is not in the safe URL of the rules
+                ("gen://u:<masked>@h/p?token=<masked>&a=1<masked>", "gen://u:<masked>@h/p?token=<masked>&<masked>"),
+                ("gen://u:<masked>@h/p?token=<masked>&<masked>x", "gen://u:<masked>@h/p?token=<masked>&<masked>"),
+                ("gen://u:<masked>@h/p?token=<masked>&<masked><masked>",
+                    "gen://u:<masked>@h/p?token=<masked>&<masked><masked>"),
+                ("gen://u:<masked>@h<masked>h/p?token=<masked>&<masked>", "gen://u:<masked>@<masked>/<masked>"),
+                ("gen://u:<masked>@hx/p?token=<masked>&<masked>", "<masked>"),
+                ("gen://other/x", "<masked>"),
+                ("gen://h/bot<masked>/x?a=1", "<masked>"),
+                ("://u:ZQX@h/p?token=ZQX", "<masked>"),
+            )) {
+            SafeUrlGenConn rm = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c, l[0]));
+            assertEq(l[1], rm.getSafeUrl(), l[0]);
+        }
+        # the form of a safe URL with masked parts: each mask stands for zero or more characters of the safe URL of the
+        # rules, the text before the first mask starts it and the text after the last one ends it
+        SafeUrlGenConn hc("c", "gen://h/p?a=1");
+        foreach list<string> l in ((
+                ("gen://h/p?a=1", "gen://h/p?a=1"),
+                ("gen://h/<masked>", "gen://h/<masked>"),
+                ("gen://h/<masked>=1", "gen://h/<masked>=1"),
+                ("<masked>/p<masked>", "<masked>/p<masked>"),
+                ("gen://h/p<masked>?a=1", "gen://h/p<masked>?a=1"),
+                ("gen://h<masked>/p<masked>a=1", "gen://h<masked>/p<masked>a=1"),
+                ("gen://h/p<masked>a=1", "gen://h/p<masked>a=1"),
+                ("gen://h<masked>/<masked>=1", "gen://h<masked>/<masked>=1"),
+                ("<masked>gen://h/p?a=1<masked>", "<masked>gen://h/p?a=1<masked>"),
+                ("gen://h/p?a=1<masked>x", "<masked>"),
+                ("gen://h/p?a=1?<masked>", "gen://h/p?<masked>"),
+                ("x<masked>", "<masked>"),
+                ("gen://h/<masked>x", "<masked>"),
+                ("gen://h/p?a=2", "<masked>"),
+            )) {
+            SafeUrlGenConn rm = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(hc, l[0]));
+            assertEq(l[1], rm.getSafeUrl(), "gen://h/p?a=1: " + l[0]);
+        }
+
+        # positions are counted in characters: a mask of the last character after multibyte text
+        SafeUrlGenConn mbc("c", "gen://ü/p?a=1");
+        SafeUrlGenConn rmbc = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(mbc,
+            "gen://ü/p?a=<masked>"));
+        assertEq("gen://ü/p?a=<masked>", rmbc.getSafeUrl());
+
+        # stored safe URLs that are not valid text or in another encoding
+        {
+            SafeUrlGenConn ec("c", "gen://h/é?a=1");
+            foreach list<auto> l in ((
+                    ("gen://h/" + binary_to_string(<c3>, "UTF-8") + "<masked>", "<masked>"),
+                    ("gen://h/<masked>" + binary_to_string(<a9>, "UTF-8") + "?a=1", "<masked>"),
+                    (binary_to_string(<ff>, "UTF-8"), "<masked>"),
+                    (convert_encoding("gen://h/é<masked>", "ISO-8859-1"), "gen://h/é<masked>"),
+                    (convert_encoding("gen://h/é?a=2", "ISO-8859-1"), "<masked>"),
+                )) {
+                SafeUrlGenConn rec = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(ec, l[0]));
+                assertEq(l[1], rec.getSafeUrl(), sprintf("%y", binary(l[0])));
+            }
+            # a stored safe URL in another encoding that is not a masked form is masked again in UTF-8
+            foreach string lurl in ("gen://h/é?token=x", convert_encoding("gen://h/é?token=x", "ISO-8859-1")) {
+                SafeUrlGenConn lc("c", lurl);
+                SafeUrlGenConn rlc = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(lc,
+                    convert_encoding("gen://h/é?token=ZQX", "ISO-8859-1")));
+                assertEq("gen://h/é?token=<masked>", rlc.getSafeUrl(), lurl.encoding());
+            }
+            # a safe URL in another encoding from the base implementation: a stored masked form in UTF-8 is kept
+            SafeUrlLatin1Conn l1c("c", "gen://h/é?a=1");
+            assertEq("ISO-8859-1", l1c.getSafeUrl().encoding());
+            SafeUrlLatin1Conn rl1c = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(l1c,
+                "gen://h/é<masked>"));
+            assertEq("gen://h/é<masked>", rl1c.getSafeUrl());
+            rl1c = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(l1c, "gen://h/é?a=2"));
+            assertEq("<masked>", rl1c.getSafeUrl());
+            # the base rules on a URL in another encoding, when parseUrl() fails
+            SafeUrlFailingParseConn lfc("c", convert_encoding("gen://h/é?a=1", "ISO-8859-1"));
+            hash<SerializationInfo> lfd = SafeConnectionUrlTest::withSafeUrl(lfc, "gen://h/é<masked>");
+            SafeUrlFailingParseConn::fail = True;
+            on_exit SafeUrlFailingParseConn::fail = False;
+            SafeUrlFailingParseConn rlfc = Serializable::deserialize(lfd);
+            assertEq("gen://h/é<masked>", rlfc.getSafeUrl());
+        }
+
+        # data serialized before the rules, whose stored safe URL is masked again: a URL without a scheme, user
+        # information without a host, and a password with a delimiter, which masks the rest of the URL for the rules,
+        # but not in the stored safe URL, where it is masked: nothing of the URL is shown then
+        foreach list<string> l in ((
+                ("u:ZQX@h/p?token=ZQX", "://u:<masked>@h/p?token=<masked>"),
+                ("gen://a%3Ab:ZQX@:80/", "gen://<masked>:<masked>@"),
+                ("gen://u:p@q@ZQX:1/ZQX?ZQX#ZQX", "<masked>"),
+                ("gen://u:a%40token=x@ZQX/ZQX", "<masked>"),
+                ("host.example.com;pwd=ZQX?db=1#url=x", "://host.example.com;pwd=<masked>?<masked>"),
+            )) {
+            SafeUrlGenConn pc("c", l[0]);
+            string old_safe = SafeConnectionUrlTest::oldSafeUrl(l[0]);
+            SafeUrlGenConn rm = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(pc, old_safe));
+            assertEq(l[1], rm.getSafeUrl(), l[0] + " (" + old_safe + ")");
+        }
+        # a parseUrl() that fails when the connection is deserialized: nothing of the serialized parsed URL is shown,
+        # and the safe URL is made by the base rules on the URL
+        {
+            SafeUrlFailingParseConn fc("c", "gen://u:ZQX@h/p?a=1");
+            hash<SerializationInfo> fd = Serializable::serializeToData(fc);
+            string root = fd._data._index;
+            string cls = "ConnectionProvider::AbstractConnection";
+            string ui = fd._index{root}._class_data{cls}.urlh._index;
+            fd._index{ui}._members += {"username": "ZQXuser", "path": "/p?a=ZQX"};
+            SafeUrlFailingParseConn::fail = True;
+            on_exit SafeUrlFailingParseConn::fail = False;
+            SafeUrlFailingParseConn rfc = Serializable::deserialize(fd);
+            assertEq({}, rfc.getInfo().url_hash);
+            assertEq("gen://u:<masked>@h/p?a=1", rfc.getSafeUrl());
+            assertFalse(getShown(rfc) =~ /ZQX/, getShown(rfc));
+        }
+
+        # the safe URL that the rules make of the URL is kept as it is, also where masking it again would mask more
+        SafeUrlGenConn ni("c", "host.example.com;pwd=ZQX?db=1#url=x");
+        assertEq("://host.example.com;pwd=<masked>?<masked>#<masked>", ni.getSafeUrl());
+        SafeUrlGenConn rni = Serializable::deserialize(Serializable::serialize(ni));
+        assertEq("://host.example.com;pwd=<masked>?<masked>#<masked>", rni.getSafeUrl());
+    }
+
+    #! sandboxed code serializes and deserializes connections; the safe URLs stay masked (qore#9317)
+    sandboxSerializationTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+
+        SafeUrlGenConn c("c", "gen://u:ZQX@h/p?token=ZQX&a=1");
+        SafeUrlOwnSyntaxConn oc("c", "jdbc:sqlserver://h:1433/x?a=1;password=ZQX");
+        SafeUrlScrubConn sc("c", "https://api.example.com/botZQX:abc/sendMessage?chat=1");
+        HttpConnection hc("hc", "", "http://user:ZQX@127.0.0.1:1/p?token=ZQX", {"monitor": False});
+        foreach AbstractConnection ac in ((c, oc, sc, hc)) {
+            string label = ac.className();
+            # serialized by sandboxed code, deserialized by the host
+            binary b = p.callFunction("ser", ac);
+            AbstractConnection rc = Serializable::deserialize(b);
+            assertEq(ac.getSafeUrl(), rc.getSafeUrl(), label + ": sandboxed serialization");
+            assertEq(ac.getInfo().url_hash, rc.getInfo().url_hash, label + ": sandboxed serialization");
+            assertFalse(getShown(rc) =~ /ZQX/, label + ": " + getShown(rc));
+        }
+        # sandboxed code cannot deserialize a connection, of a class of its own neither (AbstractConnection has
+        # members that are not public and does not inherit SandboxSerializable): no safe URL is made by it
+        assertThrows("DESERIALIZATION-ERROR", \p.callFunction(), ("deser", Serializable::serialize(hc)));
+        assertThrows("DESERIALIZATION-ERROR", \p.callFunction(), ("own", "gen", "gen://u:ZQX@h/p?token=ZQX"));
+        # but it serializes connections of classes of its own: base, own URL syntax and masked after creation
+        foreach string type in ("gen", "own", "scrub") {
+            hash<auto> h = p.callFunction("serown", type, "gen://h/botZQX/x;password=ZQX;a=1");
+            assertEq(Type::Binary, h.data.type(), type);
+            # the path segment is masked only by the class that masks it after creation
+            string shown = type == "scrub" ? h.safe : replace(h.safe, "/botZQX/", "/");
+            assertFalse(shown =~ /ZQX/, type + ": " + h.safe);
+        }
+        assertEq("https://api.example.com/bot<masked>/sendMessage?chat=1", sc.getSafeUrl());
+    }
+
+    #! returns the safe URL that ConnectionProvider made before qore#9317: the parsed URL with the password masked
+    static string oldSafeUrl(string url) {
+        hash<auto> h = parse_url(url);
+        string rv = get_masked_url_scheme(h.protocol) + "://";
+        bool has_user_or_pass;
+        if (h.username) {
+            rv += h.username;
+            has_user_or_pass = True;
+        }
+        if (h.password) {
+            rv += ":<masked>";
+            has_user_or_pass = True;
+        }
+        if (has_user_or_pass) {
+            rv += "@";
+        }
+        rv += format_url_host(h.host);
+        if (h.port) {
+            rv += ":" + h.port;
+        }
+        if (h.path && h.path != "/") {
+            rv += h.path;
+        }
+        return rv;
+    }
+
+    #! returns the data of a connection with the given stored safe URL, as data serialized before qore#9317 or crafted
+    static hash<SerializationInfo> withSafeUrl(AbstractConnection c, string safe_url) {
+        hash<SerializationInfo> d = Serializable::serializeToData(c);
+        string root = d._data._index;
+        string cls = "ConnectionProvider::AbstractConnection";
+        d._index{root}._class_data{cls}.safe_url = safe_url;
+        return d;
+    }
+
+    #! checks that a deserialized connection gives the safe URL and the URL hash of the serialized one
+    /** The serialized safe URL is masked again when it is deserialized: the rules must give their own output as it
+        is (idempotence)
+    */
+    checkRoundTrip(AbstractConnection c, string label) {
+        AbstractConnection rc = Serializable::deserialize(Serializable::serialize(c));
+        assertEq(c.getSafeUrl(), rc.getSafeUrl(), label + " safe URL after a round trip");
+        assertEq(c.getInfo().url_hash, rc.getInfo().url_hash, label + " URL hash after a round trip");
+    }
+
+    #! returns the connection outputs that must not hold a secret
+    string getShown(AbstractConnection c) {
+        hash<ConnectionInfo> info = c.getInfo();
+        hash<auto> data = c.getInfoAsData();
+        return sprintf("%s %s %y %s %y", c.getSafeUrl(), info.url, info.url_hash, data.url, data.url_hash);
+    }
+
+    #! returns the URLs of the generated leak families of review 2: a sensitive name with an empty value followed by
+    #! each delimiter and more text, at the end of each kind of section, and a password with each delimiter
+    static list<string> getFamilies() {
+        list<string> rv = ();
+        foreach string name in ("token", "password", "api_key", "sig", "pass+word", "x-api-key") {
+            foreach string d in ("?", "#", ";", "&", "@", "/", "=", ":", "%3F", "%26") {
+                string v = name + "=" + d + "ZQX";
+                rv += ("gen://u;" + v + "@h/p", "gen://u;a=1;" + v + "@h:1/p?q=1",
+                    "gen://h;" + v + "/p", "gen://h;a=1;" + v + ":1/p",
+                    "gen://h/p;" + v, "gen://h/p;a=1;" + v + "?q=1#f",
+                    "gen://h/p;a=1&" + v + "?q=1",
+                    "gen://h/p?" + v, "gen://h/p?a=1&" + v + "#f",
+                    "gen://h/p#" + v, "gen://h/p#a=1&" + v,
+                    "gen://h/p?a=" + v, "gen://h/p?a=x/" + v + "#f", "gen://h/p;a=" + v,
+                    "gen:h;" + v + "@x", "gen://u:pw;" + v + "@x/y");
+            }
+        }
+        # a password with each delimiter: the text after it is a part of the password
+        foreach string d in ("@", ";", "&", "=", "?", "#", "/", ":", "%40", "%3B") {
+            rv += ("gen://u:p" + d + "ZQX@h:1/x", "gen:h" + d + "token=@ZQX:1/ZQX",
+                "gen://u:a" + d + "token=x@ZQX/ZQX", "gen://u;x" + d + "1@ZQX/ZQX");
+        }
+        # with '@', ';', '&' or '=', what parse_url() takes for the host, the port and the path is masked too
+        foreach string d in ("@", ";", "&", "=") {
+            push rv, "gen://u:p" + d + "q@ZQX:1/ZQX?ZQX#ZQX";
+        }
+        return rv;
+    }
+
+    familiesTest() {
+        int created;
+        foreach string url in (SafeConnectionUrlTest::getFamilies()) {
+            SafeUrlGenConn c;
+            try {
+                c = new SafeUrlGenConn("c", url);
+            } catch (hash<ExceptionInfo> ex) {
+                # refused: a parser that accepts it gives no text of it
+                assertEq(NOTHING, parseURL(url), url + " refused");
+                assertEq("<masked>", new SafeUrlLenientConn("c", url).getSafeUrl(), url + " (lenient)");
+                continue;
+            }
+            ++created;
+            string shown = getShown(c);
+            assertFalse(shown =~ /ZQX/, url + ": " + shown);
+            checkRoundTrip(c, url);
+        }
+        assertGt(500, created);
+    }
+
+    leakCorpusTest() {
+        # the inputs with the secret marker of the probes and fuzzers of the review rounds of qore#9317
+        ReadOnlyFile f(get_script_dir() + "/safe-url-leak-corpus.txt");
+        int created;
+        int count;
+        while (exists (*string url = f.readLine(False))) {
+            if (!url.val() || url =~ /^#/) {
+                continue;
+            }
+            ++count;
+            AbstractConnection c;
+            try {
+                c = url =~ /^https?:/i
+                    ? new HttpConnection("c", "c", url, {"monitor": False})
+                    : new SafeUrlGenConn("c", url);
+            } catch (hash<ExceptionInfo> ex) {
+                # refused: a parser that accepts it gives no text of it
+                if (!exists parseURL(url)) {
+                    SafeUrlLenientConn lc("c", url);
+                    assertEq("<masked>", lc.getSafeUrl(), url + " (lenient)");
+                    checkRoundTrip(lc, url + " (lenient)");
+                }
+                continue;
+            }
+            ++created;
+            checkRoundTrip(c, url);
+            # data serialized before qore#9317, with the safe URL of the rules then: what is shown after it is
+            # deserialized is no more than what a new connection shows
+            if (c instanceof SafeUrlGenConn) {
+                AbstractConnection oc = Serializable::deserialize(SafeConnectionUrlTest::withSafeUrl(c,
+                    SafeConnectionUrlTest::oldSafeUrl(url)));
+                string fresh = getShown(c);
+                string old_shown = getShown(oc);
+                foreach string tok in (old_shown =~ x/(ZQX[^ "&;#?\/<>@:,}]*)/g) {
+                    assertTrue(fresh.contains(tok), url + ": " + old_shown);
+                }
+                assertEq(c.getInfo().url_hash, oc.getInfo().url_hash, url + " (data serialized before the rules)");
+                if (oc.getSafeUrl() != c.getSafeUrl()) {
+                    assertEq("<masked>", oc.getSafeUrl(), url + " (data serialized before the rules)");
+                }
+            }
+            string shown = getShown(c);
+            if (ByDesign{url}) {
+                # only the value of the parameter that is not sensitive
+                assertFalse(regex_subst(shown, "a=ZQX1|q=ZQX", "", RE_Global) =~ /ZQX/, url);
+                continue;
+            }
+            # the secret marker in a user name (not masked: the user name is shown as before) is not a leak
+            *hash<auto> urlh = parse_url(url);
+            if (urlh.username =~ /ZQX/ && urlh.username !~ /;/) {
+                shown = replace(shown, urlh.username, "<user>");
+            }
+            assertFalse(shown =~ /ZQX/, url + ": " + shown);
+        }
+        assertGt(300, count);
+        assertGt(100, created);
+    }
+
+    #! the safe URL as the base implementation of ConnectionProvider 3.9 before qore#9317 made it
+    static string baseSafeUrl(string url) {
+        hash<auto> urlh = parse_url(url);
+        string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
+        string rv = scheme_url;
+        bool has_user_or_pass;
+        if (urlh.username) {
+            rv += urlh.username;
+            has_user_or_pass = True;
+        }
+        if (urlh.password) {
+            rv += ":<masked>";
+            has_user_or_pass = True;
+        }
+        if (has_user_or_pass) {
+            rv += "@";
+        }
+        rv += format_url_host(urlh.host);
+        if (urlh.port) {
+            rv += ":" + urlh.port;
+        }
+        if (urlh.path && urlh.path != "/") {
+            rv += urlh.path;
+        }
+        string masked = get_masked_url(url);
+        if (masked != url && masked != SafeConnectionUrlTest::baseMaskParsedPassword(url, urlh.password)) {
+            return masked;
+        }
+        return rv;
+    }
+
+    #! returns True if the base implementation gave get_masked_url() for a URL: it masked more than the password
+    static bool baseUsedMaskedUrl(string url) {
+        string masked = get_masked_url(url);
+        return masked != url && masked != SafeConnectionUrlTest::baseMaskParsedPassword(url, parse_url(url).password);
+    }
+
+    static string baseMaskParsedPassword(string url, *string password) {
+        if (!password) {
+            return url;
+        }
+        int start = url.find("://");
+        start = start < 0 ? 0 : start + 3;
+        int pos = url.find(":" + password + "@", start);
+        if (pos < 0) {
+            return url;
+        }
+        return url.substr(0, pos + 1) + "<masked>" + url.substr(pos + 1 + password.length());
+    }
+
+    #! the classes of the parts that the rules mask where the base implementation did not
+    static *string diffClass(string new_safe) {
+        # the password is masked by both
+        string s = regex_subst(new_safe, ":<masked>@", ":@");
+        if (s !~ /<masked>/) {
+            return;
+        }
+        if (s =~ /:\/\/<masked>[:@]/) {
+            return "encoded-userinfo";
+        }
+        if (s =~ /\?<masked>/) {
+            return "ambiguous-query";
+        }
+        if (s =~ /#<masked>/) {
+            return "ambiguous-fragment";
+        }
+        if (s =~ /;<masked>/) {
+            return "ambiguous-params";
+        }
+        if (s =~ /(@|:\/\/)\/?<masked>$/) {
+            return "userinfo-without-host";
+        }
+        if (s =~ /\/<masked>$/ || s =~ /:\/\/<masked>$/) {
+            return "path-userinfo";
+        }
+        if (s =~ /=<masked>/) {
+            return "sensitive-value";
+        }
+        return "other";
+    }
+
+    parityTest() {
+        # the components of URLs without sensitive parameters, as the over-masking probes of the review rounds had
+        # them (ov.q); generated deterministically
+        list<string> schemes = ("http", "https", "gen", "ftp", "imap", "sftp", "");
+        list<string> users = ("", "u@", "u:p@", "user:pa%40ss@", ":p@", "u:@", "u.x:p-1@", "a%3Ab:c@");
+        list<string> hosts = ("h", "host.example.com", "[::1]", "[fe80::1%25eth0]", "127.0.0.1", "h;db=x",
+            "h;user=a", "");
+        list<string> ports = ("", ":80", ":8080", ":0", ":65535");
+        list<string> segs = ("", "/", "/p", "/a:b", "/a/b:c", "/x;v=1", "/m:gen", "/a@b", "/a:b/c@d", "/~u",
+            "/%40x", "/a/b/c.json", "/v1/items;version=2");
+        list<string> queries = ("", "?a=b", "?a=b&c=d", "?email=a@b.com", "?t=1:2", "?u=a:b@c", "?x=a:b&y=c@d",
+            "?q=", "?a", "?next=http://x/y", "?a=1;b=2", "?page=2&size=10", "?$top=5", "?a=1&a=2");
+        list<string> frags = ("", "#f", "#a:b", "#a@b", "#x=1&y=2", "#a:b@c", "#/route/x");
+        int state = 9317;
+        code<int(int)> pick = int sub (int n) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return (state >> 8) % n;
+        };
+        int total;
+        int parsed;
+        int same;
+        hash<string, int> classes = {};
+        hash<string, int> base_masked = {};
+        hash<string, list<string>> examples = {};
+        for (int i = 0; total < 1500; ++i) {
+            string s = schemes[pick(schemes.size())];
+            string url = (s ? s + "://" : "//") + users[pick(users.size())] + hosts[pick(hosts.size())]
+                + ports[pick(ports.size())] + segs[pick(segs.size())] + queries[pick(queries.size())]
+                + frags[pick(frags.size())];
+            ++total;
+            if (!exists parseURL(url)) {
+                # refused: no connection, as before
+                assertThrows("PARSE-URL-ERROR", sub () { new SafeUrlGenConn("c", url); }, NOTHING, url);
+                continue;
+            }
+            ++parsed;
+            SafeUrlGenConn pc("c", url);
+            checkRoundTrip(pc, url);
+            string new_safe = pc.getSafeUrl();
+            string base_safe = SafeConnectionUrlTest::baseSafeUrl(url);
+            *string cls = SafeConnectionUrlTest::diffClass(new_safe);
+            if (!cls) {
+                # nothing masked beyond the password: the same URL as before, byte for byte
+                assertEq(base_safe, new_safe, url);
+                if (base_safe == new_safe) {
+                    ++same;
+                }
+                continue;
+            }
+            # a documented class of difference
+            assertNeq("other", cls, url + ": " + new_safe);
+            ++classes{cls};
+            # the base implementation masked more than the password in some of them too
+            if (SafeConnectionUrlTest::baseUsedMaskedUrl(url)) {
+                ++base_masked{cls};
+            }
+            if (!examples{cls} || examples{cls}.size() < 3) {
+                push examples{cls}, sprintf("%s -> %s (was %s)", url, new_safe, base_safe);
+            }
+        }
+        printf("parity: %d URLs, %d parsed, %d byte-identical to base, masked classes: %y, of which base masked "
+            "more than the password too: %y\n", total, parsed, same, classes, base_masked);
+        foreach hash<auto> i in (examples.pairIterator()) {
+            map printf("  %s: %s\n", i.key, $1), i.value;
+        }
+        assertEq(1500, total);
+        # most URLs are the same as before
+        assertGt(parsed / 2, same);
+    }
+
+    #! returns the work that creating a connection and getting its information and its safe URL take for a URL
+    /** The work is counted in a debug build only (see AbstractConnection::dbgTakeSafeUrlWork()); 0 otherwise
+    */
+    static int workUrl(string url, reference<string> safe) {
+%ifdef QoreDebug
+        AbstractConnection::dbgTakeSafeUrlWork();
+%endif
+        SafeUrlGenConn c("c", url);
+        c.getInfo();
+        safe = c.getSafeUrl();
+        int work = 0;
+%ifdef QoreDebug
+        work = AbstractConnection::dbgTakeSafeUrlWork();
+%endif
+        return work;
+    }
+
+    #! the check of a stored safe URL takes time linear in its size, also with multibyte text
+    /** A character offset in a string with multibyte characters is found from its start: a check by character
+        offsets takes time quadratic in the size of the text; at eight times the size, the time of a linear check
+        grows about eight times, of a quadratic one 64 times; the shortest of three runs is taken
+    */
+    maskedFormTimeTest() {
+        SafeUrlGenConn c("c", "gen://h/" + strmul("ä/", 100) + "p");
+        code take = int sub (int n) {
+            hash<SerializationInfo> d = SafeConnectionUrlTest::withSafeUrl(c, strmul("ä<masked>", n));
+            int best;
+            for (int i = 0; i < 3; ++i) {
+                date start = now_us();
+                SafeUrlGenConn rc = Serializable::deserialize(d);
+                int us = get_duration_microseconds(now_us() - start);
+                assertEq("<masked>", rc.getSafeUrl());
+                if (!i || us < best) {
+                    best = us;
+                }
+            }
+            return best;
+        };
+        int small = take(4000);
+        int large = take(32000);
+        # 32 times allows for noise; a quadratic check takes more than 64 times, and seconds
+        assertLt(32 * small + 250000, large, sprintf("%d us for 36000 characters, %d us for 288000", small, large));
+    }
+
+    linearTest() {
+        # URLs whose masking takes work proportional to their length: at eight times the length, a quadratic rule
+        # takes 64 times the work; the work is counted, not timed
+        hash<string, code<string(int)>> gens = {
+            "query": string sub (int n) { return "gen://u:p@h/p?" + strmul("a=1&token=x&", n / 12) + "b=2"; },
+            "params": string sub (int n) { return "gen://h/p;" + strmul("a=b;password=x;", n / 16) + "c=d"; },
+            "host": string sub (int n) { return "gen://h" + strmul(";a=b", n / 4) + ";password=x/p"; },
+            "ambiguous": string sub (int n) { return "gen://h/p?" + strmul("token=", n / 6) + "x"; },
+            "path-userinfo": string sub (int n) { return "gen:///a:" + strmul("b?token=c&", n / 10) + "@h"; },
+            "fragment": string sub (int n) { return "gen://h/p#" + strmul("x=1&secret=y&", n / 13) + "z"; },
+            # the shapes of the review of the redesign
+            "enc-value": string sub (int n) { return "gen://h/p?a=" + strmul("%41", n / 3) + "&b=1"; },
+            "enc-slashes": string sub (int n) { return "gen://h/p?a=" + strmul("x%2F", n / 4); },
+            "many-items": string sub (int n) { return "gen://h/p?" + strmul("a%41=b%41&", n / 10); },
+            "host-params": string sub (int n) {
+                return "gen://u" + strmul(";a=b", n / 8) + "@h" + strmul(";c=d", n / 8) + "/p";
+            },
+            "user-params": string sub (int n) { return "gen://u" + strmul(";a=%41", n / 6) + "@h/p"; },
+            "colons": string sub (int n) { return "gen://h/" + strmul("a:", n / 2) + "%40?x=@"; },
+            "colon-at-query": string sub (int n) { return "gen://h/" + strmul("s:x/", n / 4) + "?d=a@b"; },
+            "frag-enc": string sub (int n) { return "gen://h/p#" + strmul("a=%2F%3F&", n / 9); },
+            "params-semis": string sub (int n) { return "gen://h/p" + strmul(";", n); },
+            "distinct-names": string sub (int n) {
+                return "gen://h/p?" + (foldl $1 + $2, (map sprintf("n%d=v&", $1), xrange(n / 10))) + "z=1";
+            },
+            "double-encoded": string sub (int n) { return "gen://h/p?a=" + strmul("%2541", n / 5) + "&b=1"; },
+            "password-at": string sub (int n) { return "gen://u:p@h" + strmul(";a=b", n / 4) + "@x/p"; },
+        };
+        bool count_work = Option::HAVE_LIBRARY_DEBUGGING;
+        foreach hash<auto> i in (gens.pairIterator()) {
+            string small = i.value(25000);
+            string large = i.value(200000);
+            assertGt(100000, large.size(), i.key);
+            string safe;
+            date start = now_us();
+            int ws = SafeConnectionUrlTest::workUrl(small, \safe);
+            int wl = SafeConnectionUrlTest::workUrl(large, \safe);
+            date elapsed = now_us() - start;
+            # the result has no secret value in any case
+            assertFalse(safe =~ /token=x|password=x|secret=y/, i.key);
+            # a coarse limit only, against a hang: the work counted below is the bound
+            assertLt(60s, elapsed, i.key + ": time");
+            if (count_work) {
+                printf("linear %s: %d chars %d units, %d chars %d units\n", i.key, small.size(), ws, large.size(), wl);
+                assertGt(0, ws, i.key + ": work counted");
+                # a bounded number of passes over each byte
+                assertLe(64 * small.size(), ws, i.key + ": work per byte (small)");
+                assertLe(64 * large.size(), wl, i.key + ": work per byte (large)");
+                # in proportion to the length, with a margin for the parts of fixed length
+                assertLe(ws * large.size() / small.size() * 5 / 4, wl, i.key + ": work in proportion to the length");
+            }
+        }
+    }
+}
