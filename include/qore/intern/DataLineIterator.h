@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -62,7 +62,23 @@ public:
     }
 
     DLLLOCAL bool next(ExceptionSink* xsink) {
-        bool validp = src->next(xsink);
+        // an exception raised by the previous read: the iterator starts again here, with no exception pending
+        // (qore#9542)
+        if (reset_pending) {
+            reset_pending = false;
+            if (doReset(xsink)) {
+                return false;
+            }
+        }
+        ExceptionSink xs;
+        bool validp = src->next(&xs);
+        if (xs) {
+            // the reader that raised it is not reused, and the iterator is not reset now: a reader created while an
+            // exception is pending would be made from a convertor or an end-of-line marker that was not set up
+            reset_pending = true;
+            xsink->assimilate(xs);
+            return false;
+        }
         if (!validp) {
             doReset(xsink);
         }
@@ -70,7 +86,8 @@ public:
     }
 
     DLLLOCAL int64 index() {
-        return src->index();
+        // not pointing at a line after a read that raised an exception (qore#9542)
+        return reset_pending ? 0 : src->index();
     }
 
     DLLLOCAL QoreStringNode* getValue() {
@@ -90,7 +107,8 @@ public:
     }
 
     DLLLOCAL void reset(ExceptionSink* xsink) {
-        if (src->valid()) {
+        if (reset_pending || src->valid()) {
+            reset_pending = false;
             doReset(xsink);
         }
     }
@@ -132,7 +150,11 @@ public:
     }
 
 private:
-    DLLLOCAL void doReset(ExceptionSink* xsink) {
+    //! creates the reader of the string from its start
+    /** @return -1 if an exception was raised, in which case the next call of next() tries again (qore#9542)
+    */
+    DLLLOCAL int doReset(ExceptionSink* xsink) {
+        assert(!*xsink);
         // the lines of a string are not checked: the string has been checked or tagged when it was made
         if (!str->getEncoding()->isAsciiCompat()) {
             src = new InputStreamLineIterator(xsink, new EncodingConversionInputStream(new StringInputStream(*str),
@@ -142,6 +164,11 @@ private:
             src = new InputStreamLineIterator(xsink, new StringInputStream(*str), str->getEncoding(), *eol, trim,
                 DefaultStreamBufferSize, qore_encoding_errors_t::KEEP);
         }
+        if (*xsink) {
+            reset_pending = true;
+            return -1;
+        }
+        return 0;
     }
 
 private:
@@ -149,6 +176,8 @@ private:
     SimpleRefHolder<QoreStringNode> str;
     SimpleRefHolder<QoreStringNode> eol;
     bool trim;
+    //! true if the reader raised an exception or could not be created: next() and reset() create it again
+    bool reset_pending = false;
 };
 
 #endif // _QORE_DATALINEITERATOR_H
