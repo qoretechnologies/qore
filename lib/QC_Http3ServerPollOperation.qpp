@@ -1465,9 +1465,10 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
 /** A response body holds its stream and its data until the client has acknowledged it; with these bounds, the bodies
     that wait for a client that acknowledges less than \a min_rate bytes per second on all its streams together, or
     that acknowledges nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
-    They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation has
-    accepted and accepts later, until the bounds of a connection are set with
-    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".  The minimum rate also
+    They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation
+    accepts later, and of those that it has accepted whose bounds are not set yet; a later
+    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()" call does not change them
+    for a connection.  The minimum rate also
     applies to the responses that @ref startSendStreamingResponse() sends while they wait for the client, and while
     the bounds are set, the progress of such a response renews the operation's timeout in an I/O controller, which
     then bounds the time without progress instead of the time of the whole response.

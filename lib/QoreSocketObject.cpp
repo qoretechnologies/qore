@@ -7021,6 +7021,17 @@ int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink,
     return 0;
 }
 
+int qore_socket_object_private::dbgAllowH2Writes(int64_t bytes, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the socket has no HTTP/2 session");
+        return -1;
+    }
+    h2->dbgAllowHeldWrites(bytes);
+    // written now on the calling thread, as dbgHoldH2Writes() serializes, so that the caller knows they are written
+    return h2->sendPendingData(0, xsink);
+}
+
 int qore_socket_object_private::dbgTlsWriteNow(const char* data, size_t size, int timeout_ms, int& fd,
         ExceptionSink* xsink) {
     AutoLocker al(priv->m);

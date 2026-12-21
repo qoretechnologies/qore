@@ -27,6 +27,14 @@ const ClientTimeout = 20s;
 const ChunkSize = 64 * 1024;
 const MinRateWindow = 1s;
 const MinRate = 8 * 1024 * 1024;
+# the size of each small HTTP/3 direct write of the acknowledgement-wait cases
+const H3SmallWrite = 16;
+# the size of each small HTTP/2 direct write of the paced cases, which is also the client's window of each stream
+const H2SmallWrite = 16;
+# the size of the chunk whose serialized DATA frame the stall cases write a step at a time
+const SerializedChunkSize = 4096;
+# the bytes of the held output written in each step of the stall cases
+const WriteStep = 256;
 # NGHTTP2_CANCEL (RFC 9113 section 7)
 const H2Cancel = 8;
 
@@ -37,8 +45,11 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
         hash<string, Socket> socks;
         Mutex m();
         Queue received();
+        Queue pace();
         Counter chunk2_gate();
+        Counter end_gate();
         binary chunk = binary(strmul("d", ChunkSize));
+        int small_writes = 120;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -50,6 +61,8 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
             real_sock = socks{cx.raw_path};
         }
         switch (cx.raw_path) {
+            case "/ping":
+                return makeResponse(200, "ok");
             case "/direct-open": {
                 s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
                 s.sendHttp2StreamData(sid, chunk, False);
@@ -66,6 +79,111 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "text/event-stream"});
                 s.sendHttp2StreamData(sid, binary("data: " + strmul("e", ChunkSize) + "\n\n"), False);
                 received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/direct-ws":
+            case "/direct-connect": {
+                s.submitHttp2ConnectResponse(sid, 200, {});
+                s.sendHttp2StreamData(sid, chunk, False);
+                received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h2-floor-override": {
+                # handler attempts to disable the listener's minimum send rate floor (qore#9520)
+                s.setHttp2InputStreamSendBound(0, 1s, 30m);
+                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
+                s.sendHttp2StreamData(sid, chunk, False);
+                received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h3-floor-override": {
+                hash<auto> hi = cx."header-info";
+                # handler attempts to disable the listener's minimum send rate floor (qore#9520)
+                s.setQuicInputStreamSendBound(hi.session_id, 0, 1s, 30m);
+                # debug-builtin-guard: only testListenerFloorCannotBeLowered("h3") requests this path, which skips
+                # when Option::HAVE_LIBRARY_DEBUGGING is False
+                call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id, False, True);
+                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
+                    {"content-type": "application/octet-stream"});
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, binary(strmul("q", 4096)), False);
+                received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h3-direct-connect": {
+                hash<auto> hi = cx."header-info";
+                # debug-builtin-guard: only testH3ConnectDirectSendBound() requests this path, which skips when
+                # Option::HAVE_LIBRARY_DEBUGGING is False
+                call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id, False, True);
+                s.submitQuicConnectResponse(hi.session_id, hi.stream_id, 200, {});
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, binary(strmul("c", 4096)), False);
+                received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/serialized-chunk": {
+                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
+                received.push(cx.raw_path);
+                # the client has read the HEADERS, so the connection's output is empty when its writes are held
+                chunk2_gate.waitForZero(ClientTimeout);
+                # debug-builtin-guard: only the stall cases request this path, which skip when
+                # Option::HAVE_LIBRARY_DEBUGGING is False
+                call_function("dbg_socket_hold_h2_writes", real_sock, True);
+                s.sendHttp2StreamData(sid, binary(strmul("m", SerializedChunkSize)), False);
+                # serializes the chunk's DATA frame into the held output: only the connection's writes move it on
+                call_function("dbg_socket_hold_h2_writes", real_sock, True, True);
+                received.push("serialized");
+                end_gate.waitForZero(ClientTimeout);
+                try {
+                    s.sendHttp2StreamData(sid, NOTHING, True);
+                    received.push("ended");
+                } catch (hash<ExceptionInfo> ex) {
+                    received.push(ex.err);
+                }
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h3-paced": {
+                hash<auto> hi = cx."header-info";
+                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
+                    {"content-type": "application/octet-stream"});
+                received.push(hi.session_id);
+                binary b = binary(strmul("p", H3SmallWrite));
+                int sent = 0;
+                try {
+                    while (True) {
+                        *string m = pace.get(ClientTimeout);
+                        switch (m) {
+                            case "stage":
+                                # debug-builtin-guard: only the HTTP/3 paced cases request this path, which skip
+                                # when Option::HAVE_LIBRARY_DEBUGGING is False
+                                call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id, False,
+                                    True);
+                                s.submitQuicStreamData(hi.session_id, hi.stream_id, b, False);
+                                ++sent;
+                                received.push("staged");
+                                break;
+                            case "release":
+                                # debug-builtin-guard: see "stage"
+                                call_function("dbg_quic_release_stream_data");
+                                hi.io_wake();
+                                received.push("released");
+                                break;
+                            case "write":
+                                s.submitQuicStreamData(hi.session_id, hi.stream_id, b, False);
+                                ++sent;
+                                hi.io_wake();
+                                received.push("written");
+                                break;
+                            case "end":
+                                s.submitQuicStreamData(hi.session_id, hi.stream_id, NOTHING, True);
+                                hi.io_wake();
+                                received.push({"sent": sent});
+                                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+                            default:
+                                throw "PACE-ENDED", sprintf("client stopped after %d writes: %y", sent, m);
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    received.push({"sent": sent, "err": ex.err + ": " + ex.desc});
+                }
                 return <HttpResponseInfo>{"code": 200, "reply_sent": True};
             }
             case "/direct-stalled-writes": {
@@ -94,14 +212,31 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 received.push(cx.raw_path);
                 return <HttpResponseInfo>{"code": 200, "reply_sent": True};
             }
-            case "/h3-direct-idle-gap": {
-                hash<auto> hi = cx."header-info";
-                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
-                    {"content-type": "application/octet-stream"});
-                s.submitQuicStreamData(hi.session_id, hi.stream_id, chunk, False);
+            case "/h2-paced": {
+                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
                 received.push(cx.raw_path);
-                chunk2_gate.waitForZero(ClientTimeout);
-                s.submitQuicStreamData(hi.session_id, hi.stream_id, chunk, True);
+                binary b = binary(strmul("p", H2SmallWrite));
+                int sent = 0;
+                try {
+                    while (True) {
+                        *string m = pace.get(ClientTimeout);
+                        switch (m) {
+                            case "write":
+                                s.sendHttp2StreamData(sid, b, False);
+                                ++sent;
+                                received.push("written");
+                                break;
+                            case "end":
+                                s.sendHttp2StreamData(sid, NOTHING, True);
+                                received.push({"sent": sent});
+                                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+                            default:
+                                throw "PACE-ENDED", sprintf("client stopped after %d writes: %y", sent, m);
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    received.push({"sent": sent, "err": ex.err + ": " + ex.desc});
+                }
                 return <HttpResponseInfo>{"code": 200, "reply_sent": True};
             }
             case "/direct-idle-gap": {
@@ -153,6 +288,11 @@ class DirectSendServer inherits HttpServer {
 }
 
 class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
+    private {
+        #! the offset of the clock of the HTTP/2 send bounds set so far, which only moves forward
+        int h2_clock_offset_ms = 0;
+    }
+
     constructor() : QUnit::Test("HttpServerH2DirectSendBound", "1.0") {
         addTestCase("HTTP/2 direct sendHttp2StreamData (end_stream=False) resets stream when client grants no window",
             \testNoWindowUpdate(), "/direct-open");
@@ -160,13 +300,33 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             \testNoWindowUpdate(), "/direct-end");
         addTestCase("HTTP/2 SSE direct sendHttp2StreamData resets stream when client grants no window",
             \testNoWindowUpdate(), "/direct-sse");
+        addTestCase("HTTP/2 WebSocket direct sendHttp2StreamData resets stream when client grants no window",
+            \testH2WebSocketDirectSendBound());
+        addTestCase("HTTP/2 Connect direct sendHttp2StreamData resets stream when client grants no window",
+            \testH2ConnectDirectSendBound());
         addTestCase("HTTP/2 direct sendHttp2StreamData drops connection when serialized DATA writes are stalled",
             \testStalledSocketWritesDropConnection());
+        addTestCase("HTTP/2 a serialized handler-pushed chunk progresses with the connection's writes (MC)",
+            \testSerializedChunkProgressNotStalled());
+        addTestCase("HTTP/2 a serialized handler-pushed chunk that is not written is reset as stalled",
+            \testSerializedChunkNoProgressStalled());
         addTestCase("HTTP/2 direct sendHttp2StreamData does not charge idle time between drained chunks",
             \testIdleBetweenChunksNotCharged());
+        addTestCase("HTTP/2 a direct write's wait ends when its data is written",
+            \testH2WaitEndsWhenWritten());
+        addTestCase("HTTP/2 handler cannot lower listener send-rate floor",
+            \testListenerFloorCannotBeLowered(), "h2");
         addTestCase("HTTP/3 direct submitQuicStreamData resets stream when client takes no data",
             \testH3DirectSendBound());
-        addTestCase("HTTP/3 direct submitQuicStreamData does not charge idle time between drained chunks",
+        addTestCase("HTTP/3 Connect direct submitQuicStreamData resets stream when client takes no data",
+            \testH3ConnectDirectSendBound());
+        addTestCase("HTTP/3 handler cannot lower listener send-rate floor",
+            \testListenerFloorCannotBeLowered(), "h3");
+        addTestCase("HTTP/3 direct writes are not charged while they wait for acknowledgements (B1)",
+            \testH3AckWaitNotCharged());
+        addTestCase("HTTP/3 a direct write's wait ends when its data is sent",
+            \testH3StagedWaitEndsWhenSent());
+        addTestCase("HTTP/3 direct submitQuicStreamData does not charge idle time between writes",
             \testH3DirectIdleGap());
         set_return_value(main());
     }
@@ -241,6 +401,9 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
     }
 
     testIdleBetweenChunksNotCharged() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_http2_send_rate_clock_offset)");
+        }
         DirectSendHandler h();
         h.chunk2_gate.inc();
         hash<auto> srv = startServer(h);
@@ -251,15 +414,80 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
 
         int sid = c.get("/direct-idle-gap");
         assertEq("/direct-idle-gap", h.received.get(ClientTimeout), "handler received request");
-        # wait longer than MinRateWindow (1s) while the stream is open and idle after chunk 1 drained
-        usleep(1600000);
+        # the first chunk has been written: the stream waits for its handler, not for its client
+        int got = 0;
+        *hash<auto> df = c.readUntil(bool sub (hash<auto> f) {
+            if (f.type == FrameData && f.stream_id == sid) {
+                got += f.payload.size();
+            }
+            return got >= ChunkSize;
+        }, ClientTimeout);
+        assertEq(ChunkSize, got, "the first chunk arrived");
+        # twice the window passes on the clock of the bounds while the stream is idle, and the bounds are checked
+        moveH2Clock(2 * MinRateWindow);
+        runH2Checks(c);
         h.chunk2_gate.dec();
         hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
 
         assertTrue(r.ended, "stream completed with END_STREAM after idle gap");
         assertNothing(r.reset_code, "stream was not reset during idle gap");
         assertFalse(r.closed, "connection was not closed during idle gap");
-        assertEq(2 * ChunkSize, r.data_bytes, "both chunks arrived intact");
+        assertEq(ChunkSize, r.data_bytes, "the second chunk arrived intact");
+    }
+
+    #! an HTTP/2 direct write's wait for its client ends when its data has been written, so that the time until the
+    #! next write is not charged when the next check runs while that write waits
+    testH2WaitEndsWhenWritten() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_http2_send_rate_clock_offset)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+
+        # the window of the stream holds one write, and the client credits nothing by itself: each later write waits
+        # for the client's credit
+        RawHttp2Client c(srv.port, True, H2SmallWrite);
+        on_exit c.close();
+        c.credit_data = False;
+
+        int sid = c.get("/h2-paced");
+        assertEq("/h2-paced", h.received.get(ClientTimeout), "the handler received the request");
+        int got = 0;
+        # each round charges at most what one check charges if the wait does not end when the data is written: more
+        # than the window in all
+        int writes = 12;
+        for (int i = 0; i < writes; ++i) {
+            if (i) {
+                # time passes while nothing waits; no check runs, as no body waits and the client sends nothing
+                moveH2Clock(400ms);
+            }
+            h.pace.push("write");
+            assertEq("written", h.received.get(ClientTimeout), "the handler wrote");
+            if (i) {
+                # the write waits for the client's credit, and the bounds are checked while it waits
+                runH2Checks(c);
+                c.credit(sid, H2SmallWrite);
+            }
+            c.readUntil(bool sub (hash<auto> f) {
+                if (f.type == FrameData && f.stream_id == sid) {
+                    got += f.payload.size();
+                }
+                return got >= (i + 1) * H2SmallWrite;
+            }, ClientTimeout);
+            assertEq((i + 1) * H2SmallWrite, got, "the write arrived");
+        }
+        # a stream without window gets no DATA frame, not even the empty one that ends it
+        c.credit(sid, H2SmallWrite);
+        h.pace.push("end");
+        hash<auto> res = h.received.get(ClientTimeout);
+        assertNothing(res.err, "the handler's writes did not fail");
+        assertEq(writes, res.sent, "the handler made every write");
+        hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
+        assertTrue(r.ended, "the stream ended with END_STREAM");
+        assertNothing(r.reset_code, "the stream was not reset");
+        assertFalse(r.closed, "the connection was not closed");
+        assertEq(writes * H2SmallWrite, got + r.data_bytes, "every write arrived");
     }
 
     testH3DirectSendBound() {
@@ -295,9 +523,396 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             sprintf("H3 stream reset before client timeout (elapsed %d ms)", elapsed_ms));
     }
 
-    testH3DirectIdleGap() {
+    testH2WebSocketDirectSendBound() {
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+
+        RawHttp2Client c(srv.port, True, 0);
+        c.credit_data = False;
+        on_exit c.close();
+
+        int start_us = clock_get_monotonic_us();
+        int sid = c.connectWebSocket("/direct-ws");
+        assertEq("/direct-ws", h.received.get(ClientTimeout), "H2 WS handler received request");
+        hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+
+        assertEq(H2Cancel, r.reset_code, sprintf("H2 WS stalled stream was reset with CANCEL (elapsed %d ms)",
+            elapsed_ms));
+        assertFalse(r.ended, "H2 WS stream did not finish with END_STREAM");
+        assertGe(900, elapsed_ms, sprintf("H2 WS reset occurred after rate window (elapsed %d ms)", elapsed_ms));
+        assertLt(6000, elapsed_ms, sprintf("H2 WS stream reset within rate window (elapsed %d ms)", elapsed_ms));
+    }
+
+    testH2ConnectDirectSendBound() {
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+
+        RawHttp2Client c(srv.port, True, 0);
+        c.credit_data = False;
+        on_exit c.close();
+
+        int start_us = clock_get_monotonic_us();
+        int sid = c.connectWebSocket("/direct-connect");
+        assertEq("/direct-connect", h.received.get(ClientTimeout), "H2 Connect handler received request");
+        hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+
+        assertEq(H2Cancel, r.reset_code, sprintf("H2 Connect stalled stream was reset with CANCEL (elapsed %d ms)",
+            elapsed_ms));
+        assertFalse(r.ended, "H2 Connect stream did not finish with END_STREAM");
+        assertGe(900, elapsed_ms, sprintf("H2 Connect reset occurred after rate window (elapsed %d ms)", elapsed_ms));
+        assertLt(6000, elapsed_ms, sprintf("H2 Connect stream reset within rate window (elapsed %d ms)", elapsed_ms));
+    }
+
+    testH3ConnectDirectSendBound() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_hold_stream_data)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+
+        string url = "https://127.0.0.1:" + srv.port;
+        # Establish the H3 connection so SETTINGS_ENABLE_CONNECT_PROTOCOL is received before Extended CONNECT
+        assertEq(200, mgr.request(url, "GET", "/ping").status_code, "H3 Connect warm-up GET");
+
+        int start_us = clock_get_monotonic_us();
+        *string err;
+        try {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/h3-direct-connect");
+            stream.startStreaming("CONNECT", "/h3-direct-connect", {
+                ":protocol": "websocket",
+                "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+                "Sec-WebSocket-Version": "13",
+            }, True);
+            while (True) {
+                auto d = stream.readData(ClientTimeout);
+                if (!exists d) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq("/h3-direct-connect", h.received.get(ClientTimeout), "H3 Connect handler received request");
+        assertRegex("RESET|CANCEL|STREAM-CLOSED", err ?? "no error",
+            sprintf("H3 Connect direct stream was reset (elapsed %d ms)", elapsed_ms));
+        assertGe(900, elapsed_ms, sprintf("H3 Connect reset occurred after rate window (elapsed %d ms)", elapsed_ms));
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms,
+            sprintf("H3 Connect stream reset before client timeout (elapsed %d ms)", elapsed_ms));
+    }
+
+    testListenerFloorCannotBeLowered(string proto) {
+        if (proto == "h3" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_hold_stream_data)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit if (proto == "h3") {
+            call_function("dbg_quic_release_stream_data");
+        }
+
+        if (proto == "h2") {
+            RawHttp2Client c(srv.port, True, 0);
+            c.credit_data = False;
+            on_exit c.close();
+
+            int start_us = clock_get_monotonic_us();
+            int sid = c.get("/h2-floor-override");
+            assertEq("/h2-floor-override", h.received.get(ClientTimeout), "H2 floor handler received request");
+            hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
+            int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+            assertEq(H2Cancel, r.reset_code, sprintf("H2 listener floor still reset stream (elapsed %d ms)",
+                elapsed_ms));
+            assertGe(900, elapsed_ms, sprintf("H2 floor reset after window (elapsed %d ms)", elapsed_ms));
+            assertLt(6000, elapsed_ms, sprintf("H2 floor reset within window (elapsed %d ms)", elapsed_ms));
+            return;
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": 8s,
+            "connect_timeout": 8s,
+        });
+        on_exit delete mgr;
+
+        int start_us = clock_get_monotonic_us();
+        *string err;
+        try {
+            mgr.request("https://127.0.0.1:" + srv.port, "GET", "/h3-floor-override", NOTHING, NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq("/h3-floor-override", h.received.get(ClientTimeout), "H3 floor handler received request");
+        assertRegex("RESET|CANCEL", err ?? "no error",
+            sprintf("H3 listener floor still reset stream after override attempt (elapsed %d ms)", elapsed_ms));
+        assertGe(900, elapsed_ms, sprintf("H3 floor reset after window (elapsed %d ms)", elapsed_ms));
+        assertLt(7500, elapsed_ms, sprintf("H3 floor reset before client timeout (elapsed %d ms)", elapsed_ms));
+    }
+
+    # Kills mutant MC (by_written for serialized handler-pushed DATA frames in Http2Session::checkInputStreamSendBound):
+    # with min_rate=0 and stall_timeout=200ms, connect through a small-SO_RCVBUF (16 KiB) TCP proxy that throttles
+    # reads to 16 KiB every 60 ms so Linux TCP auto-tuning cannot swallow send_buffer. Queue ~192 KiB on sid1 + 1 KiB
+    # on sid2 into send_buffer: written advances every 60ms (< 200ms) for ~700ms while stream_taken_total[sid2] is
+    # frozen at 1 KiB. Real code (by_written=true) completes; MC (by_written=false) resets sid2 at 200ms.
+    #! moves the clock of the HTTP/2 send bounds of the process forward by the given time (qore#9520)
+    private moveH2Clock(timeout t) {
+        h2_clock_offset_ms += t;
+        # debug-builtin-guard: the callers skip when Option::HAVE_LIBRARY_DEBUGGING is False
+        call_function("dbg_http2_send_rate_clock_offset", h2_clock_offset_ms);
+    }
+
+    #! makes the server run the checks of the bounds of the client's connection after the clock was moved
+    /** Each PING frame is an event that runs the connection's operation, which checks the bounds.  Checks of one
+        connection run one at a time, so the second check waited for started after the clock was moved, even if the
+        first was already running then.
+    */
+    private runH2Checks(RawHttp2Client c) {
+        for (int i = 0; i < 2; ++i) {
+            # debug-builtin-guard: the callers skip when Option::HAVE_LIBRARY_DEBUGGING is False
+            int count = call_function("dbg_http2_bound_checks");
+            c.sendPing();
+            assertTrue(call_function("dbg_http2_wait_bound_checks", count + 1, ClientTimeout),
+                "the server checked the bounds of the connection");
+        }
+    }
+
+    #! starts a server whose listener has no minimum send rate, so that only the stall bound applies
+    private hash<auto> startStallServer(DirectSendHandler h) {
+        DirectSendServer hs(<HttpServerOptionInfo>{}, h);
+        hs.setDefaultHandler("direct", h);
+        hs.waitForAsyncIo();
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": 0,
+        }).port;
+        hs.waitForAsyncIo();
+        return {"server": hs, "port": port};
+    }
+
+    #! a handler-pushed chunk whose serialized DATA frame waits in the connection's held output; the connection writes
+    #! a step of it (or nothing) each time the clock of the bounds passes the given time; returns the stream's result
+    private hash<RawHttp2StreamResult> runSerializedChunk(bool progress, timeout step, int steps) {
         DirectSendHandler h();
         h.chunk2_gate.inc();
+        h.end_gate.inc();
+        hash<auto> srv = startStallServer(h);
+        on_exit srv.server.stop();
+        bool ended_gate;
+        on_exit if (!ended_gate) {
+            h.end_gate.dec();
+        }
+
+        RawHttp2Client c(srv.port, True, MaxWindow);
+        on_exit c.close();
+
+        int sid = c.get("/serialized-chunk");
+        assertEq("/serialized-chunk", h.received.get(ClientTimeout), "handler received request");
+        *hash<auto> hf = c.readUntil(bool sub (hash<auto> f) {
+            return f.type == FrameHeaders && f.stream_id == sid;
+        }, ClientTimeout);
+        assertTrue(exists hf, "received HEADERS before the writes are held");
+        h.chunk2_gate.dec();
+        assertEq("serialized", h.received.get(ClientTimeout), "the chunk is serialized in the held output");
+        Socket sock;
+        {
+            AutoLock al(h.m);
+            sock = h.socks."/serialized-chunk";
+        }
+        # the bounds see the chunk waiting in the connection's output
+        runH2Checks(c);
+        for (int i = 0; i < steps; ++i) {
+            if (progress) {
+                # debug-builtin-guard: the callers skip when Option::HAVE_LIBRARY_DEBUGGING is False
+                call_function("dbg_socket_allow_h2_writes", sock, WriteStep);
+            }
+            moveH2Clock(step);
+            runH2Checks(c);
+        }
+        # debug-builtin-guard: see above
+        call_function("dbg_socket_hold_h2_writes", sock, False);
+        ended_gate = True;
+        h.end_gate.dec();
+        return c.readStream(sid, ClientTimeout);
+    }
+
+    #! MC: the connection's writes of a serialized handler-pushed chunk are its progress (qore#9520)
+    testSerializedChunkProgressNotStalled() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_socket_allow_h2_writes)");
+        }
+        # 4 steps of 20 minutes each: 80 minutes in all against the stall bound of 30 minutes; each step writes a
+        # part of the chunk only, so that the chunk waits in the output throughout
+        assertGt(4 * WriteStep, SerializedChunkSize, "the steps do not write the whole chunk");
+        hash<RawHttp2StreamResult> r = runSerializedChunk(True, 20m, 4);
+        assertNothing(r.reset_code, "the stream was not reset as stalled while its DATA frame was being written");
+        assertFalse(r.closed, "the connection was not closed");
+        assertTrue(r.ended, "the stream ended with END_STREAM");
+        assertEq(SerializedChunkSize, r.data_bytes, "the chunk arrived intact");
+    }
+
+    #! the control of the MC case: a serialized chunk that the connection does not write is reset as stalled
+    testSerializedChunkNoProgressStalled() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_socket_allow_h2_writes)");
+        }
+        # the stall bound of 30 minutes ends the body at the second step; its RST_STREAM frame waits in the held output,
+        # so the body is still checked then
+        hash<RawHttp2StreamResult> r = runSerializedChunk(False, 20m, 2);
+        assertEq(H2Cancel, r.reset_code, "the stream was reset as stalled");
+        assertFalse(r.ended, "the stream did not end with END_STREAM");
+    }
+
+    #! starts an HTTP/3 request of /h3-paced; returns the stream, and the session ID of the server's connection
+    private hash<auto> startH3Paced(DirectSendHandler h, int port, HttpClientIo::HttpClientConnectionManager mgr) {
+        HttpClientIo::HttpClientResponseStream st = mgr.openStream("https://127.0.0.1:" + port + "/h3-paced");
+        int session_id = h.received.get(ClientTimeout);
+        return {"stream": st, "session_id": session_id};
+    }
+
+    #! reads the given number of bytes from an HTTP/3 response stream
+    private int readH3(HttpClientIo::HttpClientResponseStream st, int size) {
+        int got = 0;
+        while (got < size) {
+            *binary b = st.read(ClientTimeout);
+            if (!b) {
+                break;
+            }
+            got += b.size();
+        }
+        return got;
+    }
+
+    #! ends a paced HTTP/3 response and checks that all its writes arrived
+    private checkH3PacedEnd(DirectSendHandler h, HttpClientIo::HttpClientResponseStream st, int writes, int got) {
+        h.pace.push("end");
+        hash<auto> res = h.received.get(ClientTimeout);
+        assertNothing(res.err, "the handler's writes did not fail");
+        assertEq(writes, res.sent, "the handler made every write");
+        *string err;
+        try {
+            got += readH3(st, writes * H3SmallWrite + 1);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertNothing(err, "the response was not reset");
+        assertEq(writes * H3SmallWrite, got, "every write arrived");
+    }
+
+    #! B1: an HTTP/3 direct write that has been sent is not charged while it waits for its client's acknowledgement
+    testH3AckWaitNotCharged() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_drop_session_input)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Paced(h, srv.port, mgr);
+        on_exit call_function("dbg_quic_drop_session_input", p.session_id, False);
+        int got = 0;
+        int writes = 3;
+        for (int i = 0; i < writes; ++i) {
+            # the client's acknowledgements are lost from now on: each write's data waits for one
+            call_function("dbg_quic_drop_session_input", p.session_id, True);
+            h.pace.push("write");
+            assertEq("written", h.received.get(ClientTimeout), "the handler wrote");
+            got += readH3(p.stream, H3SmallWrite);
+            # twice the window passes in steps, each followed by a check of the bounds, while the data waits only for
+            # its acknowledgement; each step is less than the most that one check charges
+            for (int j = 0; j < 20; ++j) {
+                call_function("dbg_quic_advance_clock", 100);
+            }
+            call_function("dbg_quic_drop_session_input", p.session_id, False);
+        }
+        checkH3PacedEnd(h, p.stream, writes, got);
+    }
+
+    #! an HTTP/3 direct write's wait for its client ends when its data has been sent, even with no check then
+    testH3StagedWaitEndsWhenSent() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_pause_bound_checks)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Paced(h, srv.port, mgr);
+        on_exit call_function("dbg_quic_pause_bound_checks", p.session_id, False);
+        int got = 0;
+        # each round charges at most what one check charges if the wait does not end when the data is sent: more than
+        # the window in all
+        int writes = 12;
+        h.pace.push("stage");
+        assertEq("staged", h.received.get(ClientTimeout), "the handler staged a write");
+        for (int i = 0; i < writes; ++i) {
+            # a check of the bounds sees the data staged: the stream waits for its client; the second advance waits
+            # until the operation woken by the first has run
+            call_function("dbg_quic_advance_clock", 1);
+            call_function("dbg_quic_advance_clock", 1);
+            # no check runs from now on until the clock has moved
+            call_function("dbg_quic_pause_bound_checks", p.session_id, True);
+            h.pace.push("release");
+            assertEq("released", h.received.get(ClientTimeout), "the handler released the write");
+            got += readH3(p.stream, H3SmallWrite);
+            # time passes while nothing waits
+            call_function("dbg_quic_shift_clock", 400);
+            if (i < writes - 1) {
+                # the next write waits when the bounds are checked next, so that a charge of the time that passed
+                # would count
+                h.pace.push("stage");
+                assertEq("staged", h.received.get(ClientTimeout), "the handler staged a write");
+            }
+            call_function("dbg_quic_pause_bound_checks", p.session_id, False);
+        }
+        call_function("dbg_quic_advance_clock", 1);
+        call_function("dbg_quic_advance_clock", 1);
+        checkH3PacedEnd(h, p.stream, writes, got);
+    }
+
+    #! an HTTP/3 direct stream is not charged for the time between its writes
+    testH3DirectIdleGap() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_advance_clock)");
+        }
+        DirectSendHandler h();
         hash<auto> srv = startServer(h);
         on_exit srv.server.stop();
 
@@ -309,23 +924,19 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         });
         on_exit delete mgr;
 
-        Queue done();
-        background sub () {
-            try {
-                hash<auto> r = mgr.request("https://127.0.0.1:" + srv.port, "GET", "/h3-direct-idle-gap", NOTHING,
-                    NOTHING);
-                done.push({"resp": r});
-            } catch (hash<ExceptionInfo> ex) {
-                done.push({"ex": ex});
+        hash<auto> p = startH3Paced(h, srv.port, mgr);
+        int got = 0;
+        int writes = 4;
+        for (int i = 0; i < writes; ++i) {
+            h.pace.push("write");
+            assertEq("written", h.received.get(ClientTimeout), "the handler wrote");
+            got += readH3(p.stream, H3SmallWrite);
+            # twice the window passes in steps between the writes, with the client's acknowledgements
+            for (int j = 0; j < 20; ++j) {
+                call_function("dbg_quic_advance_clock", 100);
             }
-        }();
-        assertEq("/h3-direct-idle-gap", h.received.get(ClientTimeout), "H3 idle-gap handler received request");
-        # wait longer than MinRateWindow (1s) while the stream is open and idle after chunk 1 drained
-        usleep(1600000);
-        h.chunk2_gate.dec();
-        hash<auto> res = done.get(ClientTimeout);
-        assertNothing(res.ex, sprintf("H3 idle-gap request did not fail: %y", res.ex));
-        assertEq(200, res.resp.status_code, "H3 idle-gap status 200");
-        assertEq(2 * ChunkSize, res.resp.body.size(), "H3 idle-gap both chunks arrived intact");
+        }
+        checkH3PacedEnd(h, p.stream, writes, got);
     }
+
 }

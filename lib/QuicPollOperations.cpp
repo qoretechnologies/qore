@@ -2495,7 +2495,7 @@ void SocketQuicServerPollOperation::setInputStreamSendBoundDefault(int64_t min_r
     send_bound_window_ms_ = window_ms;
     send_bound_stall_ms_ = stall_ms;
     for (auto& [id, session] : sessions_) {
-        session->setInputStreamSendBound(min_rate, window_ms, stall_ms, true);
+        session->setInputStreamSendBound(min_rate, window_ms, stall_ms);
     }
 }
 
@@ -2905,8 +2905,7 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
         }
         // the listener's default bounds of the response bodies (qore#7653)
         if (send_bound_set_) {
-            new_session->setInputStreamSendBound(send_bound_min_rate_, send_bound_window_ms_, send_bound_stall_ms_,
-                true);
+            new_session->setInputStreamSendBound(send_bound_min_rate_, send_bound_window_ms_, send_bound_stall_ms_);
         }
 
         target_session = new_session.get();

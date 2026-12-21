@@ -727,6 +727,9 @@ public:
         the session's send buffer while staying unwritten on the socket
     */
     DLLLOCAL int dbgHoldH2Writes(bool hold, ExceptionSink* xsink, bool serialize = false);
+    //! Debug-only: lets the held writes of the HTTP/2 session (dbgHoldH2Writes()) write the given bytes, and writes
+    //! them on the calling thread (qore#9520)
+    DLLLOCAL int dbgAllowH2Writes(int64_t bytes, ExceptionSink* xsink);
 
     //! Debug-only: writes data on the TLS connection of the socket in the calling thread, without the I/O thread
     /** Called via the @c dbg_tls_answer_and_reset() debug builtin in @ref lib/ql_debug.cpp, so a test peer can answer

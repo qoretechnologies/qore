@@ -274,6 +274,14 @@ public class RawHttp2Client {
         }, read_timeout);
     }
 
+    #! Sends a PING frame without waiting for its acknowledgement, as an event that the server's connection processes
+    /** For a test that holds the server's writes, behind which the acknowledgement waits (qore#9520); the
+        acknowledgement is handled by a later read
+    */
+    sendPing() {
+        sock.send(frame(FramePing, 0, 0, <7177373730000002>), io_timeout);
+    }
+
     #! Credits data back to a stream and to the connection (WINDOW_UPDATE frames)
     /** @param stream_id the stream
         @param size the bytes to credit, at least 1

@@ -945,9 +945,32 @@ public:
         wake the session's operation: the held output is written with its next event
     */
     DLLLOCAL void dbgHoldWrites(bool hold) {
+        dbg_write_budget.store(0, std::memory_order_release);
         dbg_hold_writes.store(hold, std::memory_order_release);
     }
+
+    //! Debug-only: lets the held output (dbgHoldWrites()) be written up to the given number of bytes more (qore#9520)
+    /** The session then waits for the socket to be writable as without the hold until the bytes are written, so that a
+        test makes the connection's writes progress one step at a time
+    */
+    DLLLOCAL void dbgAllowHeldWrites(int64_t bytes) {
+        if (bytes > 0) {
+            dbg_write_budget.fetch_add(bytes, std::memory_order_acq_rel);
+        }
+    }
+
+    //! Debug-only: true if the session's writes are held with no bytes allowed (dbgHoldWrites(), dbgAllowHeldWrites())
+    DLLLOCAL bool dbgWritesHeld() const {
+        return dbg_hold_writes.load(std::memory_order_acquire)
+            && dbg_write_budget.load(std::memory_order_acquire) <= 0;
+    }
 #endif
+
+    //! The time of the send-rate and stall checks of the bounds, in milliseconds on a monotonic clock
+    /** In a DEBUG build it includes the offset set with dbg_http2_send_rate_clock_offset(), so that a test lets the
+        bounds' time pass instead of waiting for it (qore#9520)
+    */
+    DLLLOCAL static int64_t sendRateNowMs();
 
     //! Drains the stream IDs reset by the peer since the last call (one-shot)
     /** Lets the H2 server poll operation surface peer RST_STREAMs to the
@@ -1278,8 +1301,8 @@ public:
     */
     DLLLOCAL bool hasPendingData() const {
 #ifdef DEBUG
-        // held output waits for no event (dbgHoldWrites())
-        if (dbg_hold_writes.load(std::memory_order_acquire)) {
+        // held output waits for no event (dbgHoldWrites()), unless some of it may be written (dbgAllowHeldWrites())
+        if (dbgWritesHeld()) {
             return false;
         }
 #endif
@@ -1811,6 +1834,8 @@ private:
 #ifdef DEBUG
     //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
     std::atomic<bool> dbg_hold_writes{false};
+    //! Debug-only: the bytes of held output that may still be written (dbgAllowHeldWrites(); qore#9520)
+    std::atomic<int64_t> dbg_write_budget{0};
 #endif
 
     //! A response body that the bounds charge to its client until the client has taken it (qore#7653)

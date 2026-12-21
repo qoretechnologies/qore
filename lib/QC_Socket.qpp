@@ -10768,9 +10768,10 @@ int Socket::submitQuicStreamData(int session_id, int stream_id, *data body,
     timeout of its operation in an I/O controller, which then bounds the time without progress instead of the time
     of the whole response.
 
-    The bounds of a connection are set once, with its first body; later calls are ignored.  They replace the default
-    of the listener that the connection was accepted on
-    (@ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()"); the
+    The bounds of a connection are set once, with its first body, or by the default of the listener that the
+    connection was accepted on
+    (@ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()");
+    later calls are ignored, so that a handler cannot lower or disable the listener's bounds, as on HTTP/2.  The
     bodies submitted before the bounds are set are not bounded.  Without bounds, the minimum rate of a connection is
     set by the first check of a send that a handler thread makes (see @ref checkQuicStreamSendRate()); its stall time
     only by the bounds.

@@ -1253,6 +1253,14 @@ public:
     */
     DLLLOCAL static ngtcp2_tstamp timestamp();
 
+    //! The time of the send-rate and stall checks of the bounds, in milliseconds on the clock of timestamp()
+    /** In a DEBUG build it includes the advance of the QUIC test clock, so that a test lets the bounds' time pass with
+        dbg_quic_advance_clock() instead of waiting for it (qore#9520)
+    */
+    DLLLOCAL static int64_t sendRateNowMs() {
+        return static_cast<int64_t>(timestamp() / NGTCP2_MILLISECONDS);
+    }
+
     //! Copy the stored remote peer address into caller-provided buffers
     /** Thread-safe: acquires mtx_ to ensure the address and length are read
         atomically.  Copies only the actual address length, not the full
@@ -1782,15 +1790,12 @@ public:
         @param window_ms the window of the minimum rate in milliseconds
         @param stall_ms the time in milliseconds after which a body that the client acknowledges nothing of is ended
 
-        @param listener_default true for the default of the listener that the session was accepted on: it applies
-        only until the bounds are set by a call without it (qore#7653)
-
-        The bounds of a connection are set once, with its first such body; later calls are ignored, except that a
-        call without \a listener_default replaces a listener's default.  Without bounds, the minimum rate is set by
-        the first checkStreamSendRate() of a send of a handler thread.
+        The bounds of a connection are set once, by the first call, which is the default of the listener that the
+        session was accepted on if it has one; later calls are ignored, so that a handler cannot lower or disable the
+        listener's bounds, as on HTTP/2 (qore#9520).  Without bounds, the minimum rate is set by the first
+        checkStreamSendRate() of a send of a handler thread.
     */
-    DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
-        bool listener_default = false);
+    DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
 
     //! Checks the connection's minimum rate for a send on a handler thread that waits for the client (qore#7280)
     /** The connection's rate is measured across all its streams while one of them waits for the client, the bodies
@@ -2700,27 +2705,29 @@ private:
     //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
     //! which have not been told yet
     std::unordered_set<int64_t> send_rate_ended_;
-    //! true if the bounds were set by a call that is not a listener's default (qore#7653)
-    bool pump_bound_explicit_ = false;
 
     //! A response body that the bounds charge to its client until the client has acknowledged it (qore#7653)
     struct BoundBody {
-        //! the size of a buffered body, whose acknowledged bytes are counted in acked; 0 for a pumped body, whose
-        //! acknowledged bytes are those of its streaming_body_data_ entry
+        //! the size of a buffered body, whose acknowledged bytes are counted in acked; 0 for a pumped or
+        //! handler-pushed body, whose progress is tracked in streaming_body_data_
         uint64_t buffered_size = 0;
         uint64_t acked = 0;
-        //! the body's acknowledged bytes when it last made progress, and the time of it on the monotonic clock in ms
-        //! (0: not seen waiting yet)
+        //! the body's acknowledged/provided bytes when it last made progress, and the time of it on the monotonic
+        //! clock in ms (0: not seen waiting yet)
         int64_t bound_acked = -1;
         int64_t bound_progress_ms = 0;
+        //! true for direct handler-pushed writes (sendStreamData / SSE / WebSocket / Connect), which are charged only
+        //! while data waits staged in streaming_body_data_ (not while awaiting ACK in sent_bufs; qore#9520)
+        bool handler_pushed = false;
     };
     //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
     //! removed when its client has acknowledged all its data, when its stream is cancelled or closes, and when a bound
     //! ends it (qore#7653)
     std::unordered_map<int64_t, BoundBody> bound_bodies_;
 
-    //! Registers a response body for the bounds if they are set; \a buffered_size is 0 for a pumped body (qore#7653)
-    DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size);
+    //! Registers a response body for the bounds if they are set; \a buffered_size is 0 for a pumped or handler-pushed
+    //! body (qore#7653, qore#9520)
+    DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size, bool handler_pushed = false);
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int64_t stream_id);
 
@@ -3260,6 +3267,15 @@ DLLLOCAL bool qore_quic_test_wait_delivered_woken(int timeout_ms, const std::fun
 //! instead of calling ngtcp2_conn_read_pkt().
 using QuicReadPktTestHook = int (*)(QuicSession* session, int pkt_index, bool& handled);
 DLLLOCAL extern std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook;
+
+//! Debug-only, for tests: the ID of the server QUIC session whose received packets are dropped unread, as when its
+//! client's packets are lost, so that the data the session sent stays unacknowledged; 0: none (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_drop_input_session;
+//! Debug-only, for tests: the packets dropped for qore_dbg_quic_drop_input_session (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_dropped_input;
+//! Debug-only, for tests: the ID of the server QUIC session whose checks of the bounds of its response bodies do not
+//! run, as when no event wakes its connection; 0: none (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_pause_checks_session;
 
 //! Debug-only, for tests: exercises recvAndDispatchQuicPackets()'s handleDispatchReadError() helper (qore#8355)
 DLLLOCAL void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink,

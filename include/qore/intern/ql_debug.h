@@ -403,6 +403,17 @@ DLLLOCAL void qore_dbg_note_is_http2_poll();
 //! dbg_h2_fail_rst_submits() makes fail (qore#7280)
 DLLLOCAL bool qore_dbg_h2_take_rst_submit_failure();
 
+//! Sets the offset of the clock of the send-rate and stall bounds of HTTP/2 connections from the monotonic clock in
+//! milliseconds; see Http2Session::sendRateNowMs() (qore#9520)
+DLLLOCAL void qore_dbg_set_http2_send_rate_clock_offset(int64 offset_ms);
+
+//! Returns the number of checks of the bounds of HTTP/2 connections done in the process so far (qore#9520)
+DLLLOCAL int64 qore_dbg_http2_bound_checks();
+
+//! Waits until the checks of the bounds of HTTP/2 connections done in the process reach the given count; false if the
+//! wait timed out (qore#9520)
+DLLLOCAL bool qore_dbg_wait_http2_bound_checks(int64 count, int64 timeout_ms);
+
 //! Returns the bytes of progress that dbg_quic_simulate_stream_progress() adds to the acknowledged byte count of a
 //! stream for this read of the count (0 when no progress is simulated for the stream)
 DLLLOCAL int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id);

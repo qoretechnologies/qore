@@ -2792,7 +2792,12 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     int rv;
 #ifdef DEBUG
     bool hook_handled = false;
-    if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+    // dbg_quic_drop_session_input(): the client's packets are lost, so nothing it sent is processed (qore#9520)
+    if (is_server_ && qore_dbg_quic_drop_input_session.load(std::memory_order_acquire) == session_id_) {
+        qore_dbg_quic_dropped_input.fetch_add(1, std::memory_order_acq_rel);
+        rv = 0;
+        hook_handled = true;
+    } else if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
         rv = hook(this, 0, hook_handled);
     }
     if (!hook_handled) {
@@ -3000,6 +3005,9 @@ int QuicSession::readPacket(const uint8_t* data, size_t len,
 
 #ifdef DEBUG
 std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
+std::atomic<int64_t> qore_dbg_quic_drop_input_session{0};
+std::atomic<int64_t> qore_dbg_quic_dropped_input{0};
+std::atomic<int64_t> qore_dbg_quic_pause_checks_session{0};
 #endif
 
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
@@ -3032,7 +3040,12 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
         int rv;
 #ifdef DEBUG
         bool hook_handled = false;
-        if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+        // dbg_quic_drop_session_input(): the client's packets are lost, so nothing it sent is processed (qore#9520)
+        if (is_server_ && qore_dbg_quic_drop_input_session.load(std::memory_order_acquire) == session_id_) {
+            qore_dbg_quic_dropped_input.fetch_add(1, std::memory_order_acq_rel);
+            rv = 0;
+            hook_handled = true;
+        } else if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
             rv = hook(this, i, hook_handled);
         }
         if (!hook_handled) {
@@ -4641,10 +4654,11 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
     printd(5, "QuicSession::sendStreamData() stream_id=" QLLD " len=%d eof=%d pending=%d deferred=%d\n",
         (int64)stream_id, (int)len, end_stream, (int)sbd.data.size(), sbd.deferred);
     // Direct server-side HTTP/3 stream writes (submitQuicStreamData(), SSE, WebSocket, Connect) are charged against
-    // the connection's minimum send rate while their data waits in streaming_body_data_ (qore#9520)
-    if (is_server_ && pump_bound_set_ && (len > 0 || end_stream)
+    // the connection's minimum send rate only while their data waits staged in streaming_body_data_ (qore#9520); a
+    // submission of the end of the stream alone stages no data, so it never waits
+    if (is_server_ && pump_bound_set_ && len > 0
             && bound_bodies_.find(stream_id) == bound_bodies_.end()) {
-        addBoundBody(stream_id, 0);
+        addBoundBody(stream_id, 0, true);
     }
     pending_write_.store(true, std::memory_order_release);
 #ifdef DEBUG
@@ -8722,6 +8736,12 @@ nghttp3_ssize QuicSession::h3ReadDataCallback(nghttp3_conn* /* conn */, int64_t 
                 session->notifyStreamDrain();
 
                 sbd.provided += buf.size();
+                // A handler-pushed HTTP/3 stream stops waiting once its staged data has been handed to nghttp3/ngtcp2;
+                // close out the connection's wait window now so idle time until the next write is not charged
+                // (qore#9520).
+                if (sbd.data.empty() && !session->bound_bodies_.empty()) {
+                    session->endSendRateWaitIfIdleUnlocked();
+                }
                 if (sbd.eof) {
                     // content shorter than declared is not ended normally (qoretechnologies/qore#7212)
                     if (sbd.content_length >= 0 && sbd.provided != static_cast<uint64_t>(sbd.content_length)) {
@@ -8797,11 +8817,10 @@ int QuicSession::h3AckedStreamDataCallback(nghttp3_conn* /* conn */, int64_t str
         printd(5, "h3AckedStreamDataCallback() stream_id=" QLLD " datalen=%d remaining_bufs=%d\n",
             (int64)stream_id, (int)datalen, (int)sbd.sent_bufs.size());
         // a bounded body that has ended is done once its client has acknowledged all of it (qore#7653);
-        // a still-open handler-pushed stream that has drained closes out the connection's wait window (qore#9520)
+        // for a still-open body, hasActiveStreamInputStreams() stays true so processStreamInputStreams() ->
+        // checkInputStreamSendBound() closes out the wait window in the same continuePoll() cycle
         if (sbd.eof && sbd.data.empty() && sbd.sent_bufs.empty()) {
             session->eraseBoundBody(stream_id);
-        } else if (sbd.data.empty() && sbd.sent_bufs.empty()) {
-            session->endSendRateWaitIfIdleUnlocked();
         }
     } else if (!session->bound_bodies_.empty()) {
         // the data of a buffered body (qore#7653)
@@ -8883,15 +8902,15 @@ bool QuicSession::hasActiveStreamInputStreams() const {
     return has_active_input_streams_.load(std::memory_order_acquire);
 }
 
-void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
-        bool listener_default) {
+void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
-    // a listener's default applies until the bounds are set for the connection itself (qore#7653)
-    if (pump_bound_explicit_ || (listener_default && pump_bound_set_)) {
+    // First-set-wins (matching Http2Session::setInputStreamSendBound): once the listener's floor or an explicit
+    // bound has been installed on the session, a later call (e.g. from a handler) cannot lower or disable it
+    // (qore#7653, qore#9520).
+    if (pump_bound_set_) {
         return;
     }
     pump_bound_set_ = true;
-    pump_bound_explicit_ = !listener_default;
     pump_send_rate_ = SendRateWindow();
     pump_stall_ms_ = 30 * 60 * 1000;
     if (min_rate > 0 && window_ms > 0) {
@@ -8996,7 +9015,7 @@ bool QuicSession::checkStreamSendRate(int64_t stream_id, bool waiting, int64_t m
         send_rate_waiters_.insert(stream_id);
     }
     std::vector<int64_t> ended;
-    verdict = updateSendRateUnlocked(q_clock_getmicros_monotonic() / 1000, ended, waiting ? -1 : stream_id);
+    verdict = updateSendRateUnlocked(sendRateNowMs(), ended, waiting ? -1 : stream_id);
     if (!waiting) {
         send_rate_waiters_.erase(stream_id);
     }
@@ -9017,7 +9036,7 @@ void QuicSession::endSendRateWaitUnlocked(int64_t stream_id) {
         // a verdict is not reached here; with other waits it is reached by their next check, and without one the
         // debt is not left for a later, unrelated wait
         if (pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), waiting,
-                q_clock_getmicros_monotonic() / 1000) && !waiting) {
+                sendRateNowMs()) && !waiting) {
             pump_send_rate_.restart();
         }
     }
@@ -9029,7 +9048,7 @@ void QuicSession::updateActiveInputStreams() {
         std::memory_order_release);
 }
 
-void QuicSession::addBoundBody(int64_t stream_id, uint64_t buffered_size) {
+void QuicSession::addBoundBody(int64_t stream_id, uint64_t buffered_size, bool handler_pushed) {
     // a body is bounded only while the bounds are set: without them it is not bounded, as before (qore#7653)
     if (!pump_bound_set_ || !is_server_) {
         return;
@@ -9037,6 +9056,7 @@ void QuicSession::addBoundBody(int64_t stream_id, uint64_t buffered_size) {
     BoundBody& b = bound_bodies_[stream_id];
     b = BoundBody();
     b.buffered_size = buffered_size;
+    b.handler_pushed = handler_pushed;
     has_active_input_streams_.store(true, std::memory_order_release);
 }
 
@@ -9058,7 +9078,7 @@ void QuicSession::endSendRateWaitIfIdleUnlocked() {
         return;
     }
     if (pump_send_rate_.update(static_cast<int64_t>(conn_acked_total_), false,
-            q_clock_getmicros_monotonic() / 1000)) {
+            sendRateNowMs())) {
         pump_send_rate_.restart();
     }
 }
@@ -9068,7 +9088,10 @@ uint64_t QuicSession::getBoundBodyAcked(int64_t stream_id, const BoundBody& b) c
         return b.acked;
     }
     auto it = streaming_body_data_.find(stream_id);
-    return it == streaming_body_data_.end() ? 0 : it->second.acked_total;
+    if (it == streaming_body_data_.end()) {
+        return 0;
+    }
+    return b.handler_pushed ? it->second.provided : it->second.acked_total;
 }
 
 bool QuicSession::isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) const {
@@ -9076,10 +9099,20 @@ bool QuicSession::isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) cons
     if (b.buffered_size) {
         return b.acked < b.buffered_size;
     }
+    auto it = streaming_body_data_.find(stream_id);
+    if (it == streaming_body_data_.end()) {
+        return false;
+    }
+    if (b.handler_pushed) {
+        // A handler-pushed HTTP/3 stream (submitQuicStreamData, SSE, WebSocket, Connect) is charged only while data
+        // waits staged in streaming_body_data_ (not yet handed to nghttp3/ngtcp2), matching HTTP/2: charging the
+        // client's ACK wait in sent_bufs drains credit by RTT * min_rate on every small write and falsely resets
+        // healthy long-lived streams (qore#9520).
+        return !it->second.data.empty();
+    }
     // a pumped body waits while it has data that its client has not acknowledged, also after its source has ended
     // (qore#7653); with none, it waits for its source
-    auto it = streaming_body_data_.find(stream_id);
-    return it != streaming_body_data_.end() && (!it->second.data.empty() || !it->second.sent_bufs.empty());
+    return !it->second.data.empty() || !it->second.sent_bufs.empty();
 }
 
 int QuicSession::getInputStreamPollTimeoutMs() const {
@@ -9091,7 +9124,7 @@ int QuicSession::getInputStreamPollTimeoutMs() const {
     if (!pump_bound_set_) {
         return -1;
     }
-    int64_t now = q_clock_getmicros_monotonic() / 1000;
+    int64_t now = sendRateNowMs();
     int64_t rv = -1;
     for (auto& [stream_id, b] : bound_bodies_) {
         if (!isBoundBodyWaiting(stream_id, b)) {
@@ -9116,28 +9149,29 @@ void QuicSession::checkInputStreamSendBound() {
     if (!pump_bound_set_ && send_rate_waiters_.empty()) {
         return;
     }
-    int64_t now = q_clock_getmicros_monotonic() / 1000;
+#ifdef DEBUG
+    // dbg_quic_pause_bound_checks(): no check runs, as when no event wakes the connection (qore#9520)
+    if (qore_dbg_quic_pause_checks_session.load(std::memory_order_acquire) == session_id_) {
+        return;
+    }
+#endif
+    int64_t now = sendRateNowMs();
     // the streams whose bodies end, which are cancelled after the iterations
     std::vector<int64_t> ended;
     // a pumped body whose client acknowledged all its data before its source ended gets no more acknowledgements:
-    // it is done (qore#7653)
-    bool erased_done = false;
+    // it is done (qore#7653); updateSendRateUnlocked() below closes out the connection's wait if idle
     for (auto i = bound_bodies_.begin(); i != bound_bodies_.end();) {
         if (!i->second.buffered_size) {
             auto sit = streaming_body_data_.find(i->first);
             if (sit != streaming_body_data_.end() && sit->second.eof && sit->second.data.empty()
                     && sit->second.sent_bufs.empty()) {
                 i = bound_bodies_.erase(i);
-                erased_done = true;
                 continue;
             }
         }
         ++i;
     }
     updateActiveInputStreams();
-    if (erased_done) {
-        endSendRateWaitIfIdleUnlocked();
-    }
     for (auto& [stream_id, b] : bound_bodies_) {
         if (!isBoundBodyWaiting(stream_id, b)) {
             b.bound_progress_ms = 0;
