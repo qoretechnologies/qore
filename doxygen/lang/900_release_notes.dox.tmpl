@@ -4988,7 +4988,6 @@
       characters have NUL bytes (ex: \c "UTF-16LE") only up to its first NUL byte
       (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
 
-
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
       @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
       other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now
