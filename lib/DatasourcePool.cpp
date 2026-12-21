@@ -204,7 +204,7 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
     // share the pool's mutation observer context with every connection, so that an observer
     // registered on the pool applies to connections opened later and a per-thread declaration
     // survives connection allocation and release within a transaction
-    if (mctx) {
+    if (SqlMutationContext* mctx = getMutationContext()) {
         qore_datasource_ops(ds).setMutationContext(mctx->refSelf(), xsink);
     }
 
@@ -1377,8 +1377,13 @@ bool DatasourceConfig::appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsi
     }
     // also the observers that the pool inherits; the object that a registration walk reads is recorded in each
     // context, so that a change made through another object that shares or is the original of one is checked against
-    // it (qore#6948)
-    if (mctx && !mctx->appendValuesForCheck(rv, qore_private_data_visit_object())) {
+    // it (qore#6948).  The walk of a registration gives the pool its context if it has none yet (with values_m held,
+    // see DatasourcePool::getValuesForCheck()), so that a context that a copy made later shares is one in which it is
+    // recorded
+    QoreObject* guard = qore_private_data_visit_object();
+    SqlMutationContext* ctx = guard ? const_cast<DatasourceConfig*>(this)->getOrCreateMutationContext()
+        : getMutationContext();
+    if (ctx && !ctx->appendValuesForCheck(rv, guard)) {
         return false;
     }
     return true;
@@ -1417,10 +1422,11 @@ QoreListNode* qore_datasource_pool_check_values(AbstractPrivateData* pd) {
 
 SqlMutationContext* DatasourcePool::getOrCreateMutationContext() {
     // must be called with the pool lock held
-    SqlMutationContext* mctx = config.getMutationContext();
-    if (mctx) {
+    SqlMutationContext* mctx;
+    if (mctx_shared && (mctx = config.getMutationContext())) {
         return mctx;
     }
+    // a context that the registration walk of the pool created is not shared with the connections yet (qore#6948)
     {
         AutoLocker vl(values_m);
         mctx = config.getOrCreateMutationContext();
@@ -1432,6 +1438,7 @@ SqlMutationContext* DatasourcePool::getOrCreateMutationContext() {
         qore_datasource_ops(pool[i]).setMutationContext(mctx->refSelf(), &xsink);
     }
     assert(!xsink);
+    mctx_shared = true;
     return mctx;
 }
 

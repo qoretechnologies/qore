@@ -1207,12 +1207,29 @@ struct qore_ds_private : public QoreDbiForkObject {
         return ctx && ctx->observes(mask_bit);
     }
 
-    //! creates the mutation context if it does not yet exist; callers must serialize access
+    //! creates the mutation context if it does not yet exist
+    /** Also called by the registration walk of the datasource (ManagedDatasource::getValuesForCheck()), which holds
+        none of its locks: a registered datasource has a context, in which its registration recorded it, from then on,
+        so that a context shared later (Datasource::copy()) or inherited later (Datasource::newDatasource()) is its own
+        and a change through another object is checked against it (qore#6948).  It is therefore published with a
+        compare-and-swap; it is only replaced (setMutationContext()) in a datasource that no Qore object holds (a new
+        one, or a connection of a pool)
+
+        @throw std::bad_alloc if the context cannot be allocated
+    */
     DLLLOCAL SqlMutationContext* getOrCreateMutationContext() {
         SqlMutationContext* ctx = getMutationCtx();
         if (!ctx) {
-            ctx = new SqlMutationContext;
-            mutation_ctx.store(ctx, std::memory_order_release);
+            SqlMutationContext* nctx = new SqlMutationContext;
+            if (mutation_ctx.compare_exchange_strong(ctx, nctx, std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                ctx = nctx;
+            } else {
+                // another thread published one first; a new context has nothing to release
+                ExceptionSink xs;
+                nctx->deref(&xs);
+                assert(!xs);
+            }
         }
         return ctx;
     }

@@ -80,6 +80,11 @@ string sub push_decl_lent() {
 string sub push_decl_own() {
     return push_decl(mine);
 }
+
+#! the tenant copies the object that the host lends it
+object sub copy_lent() {
+    return host_lent().copy();
+}
 ";
     }
 
@@ -97,6 +102,8 @@ string sub push_decl_own() {
                 cls);
             addTestCase(cls + ": an object that reads the context is registered between the check and the change",
                 \registeredMeanwhileTest(), cls);
+            addTestCase(cls + ": (f) an object registered before it has a context is copied after its registration",
+                \contextAfterRegistrationTest(), cls);
         }
         set_return_value(main());
     }
@@ -350,6 +357,56 @@ string sub push_decl_own() {
             lent = c;
             assertEq("\"pushed\"", t.callFunction("push_decl_lent"), i.key + ": on the registered copy");
             lent = NOTHING;
+        }
+    }
+
+    #! (f) an object that has no mutation context when it is registered: a copy made after the registration shares a
+    #! context in which the registration recorded it, so a change through the copy is checked as a store into it
+    contextAfterRegistrationTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        {
+            hash<auto> i = classSpec(cls);
+            # the host copies the registered object
+            object r = newObject(i.key, i.value);
+            assertEq(NOTHING, tryRegister(i.key + "-f", r), i.key + ": registered");
+            object c = r.copy();
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { c.setMutationObserver(tcode); }),
+                i.key + ": tenant closure through a copy made after the registration refused");
+            assertFalse(r.hasMutationObserver(), i.key + ": registered object unchanged");
+            # control: the same store into the registered object
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { r.setMutationObserver(tcode); }),
+                i.key + ": control");
+
+            # the tenant copies the registered object that the host lends it
+            object r2 = newObject(i.key, i.value);
+            assertEq(NOTHING, tryRegister(i.key + "-f2", r2), i.key + ": registered (lent)");
+            lent = r2;
+            object tc = t.callFunction("copy_lent");
+            lent = NOTHING;
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { tc.setMutationObserver(tcode); }),
+                i.key + ": tenant closure through the tenant's copy refused");
+            assertFalse(r2.hasMutationObserver(), i.key + ": registered object unchanged (lent)");
+
+            # the host's own observer through the copy is accepted, and it observes the operations of the registered
+            # object, which shares the context: also a pool's connection that exists already
+            list<string> seen;
+            assertEq(NOTHING, tryCall(sub () {
+                c.setMutationObserver(sub (hash<SqlMutationEventInfo> e) { seen += "event"; });
+            }), i.key + ": host closure through the copy");
+            assertTrue(r.hasMutationObserver(), i.key + ": shared");
+            r.exec("insert into t values (1)");
+            r.rollback();
+            assertTrue(seen.size() > 0, i.key + ": the host observer observes the registered object");
+            c.clearMutationObserver();
+
+            # an object made with newDatasource() after the registration inherits the context: its own observer is not
+            # the registered object's
+            object n = r.newDatasource();
+            assertEq(NOTHING, tryCall(sub () { n.setMutationObserver(tcode); }),
+                i.key + ": tenant closure on an inheriting object of the host");
+            assertFalse(r.hasMutationObserver(), i.key + ": registered object unchanged (inheriting)");
+            n.clearMutationObserver();
         }
     }
 }

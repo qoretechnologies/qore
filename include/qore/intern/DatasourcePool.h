@@ -100,8 +100,10 @@ protected:
     Queue* q;
     // Queue argument
     QoreValue arg{};
-    // mutation observer context shared by every connection in the pool; nullptr = unmonitored
-    SqlMutationContext* mctx = nullptr;
+    // mutation observer context shared by every connection in the pool; nullptr = unmonitored.  Created with values_m
+    // held, also by the registration walk of the pool, which holds no other lock of it (qore#6948), so read
+    // atomically by the code that holds the pool lock only
+    std::atomic<SqlMutationContext*> mctx{nullptr};
 
 public:
     //! creates the configuration of a pool; the calling code is recorded as the setter of the options
@@ -202,8 +204,7 @@ public:
         arg = QoreValue();
         v.opts = opts;
         opts = nullptr;
-        v.mctx = mctx;
-        mctx = nullptr;
+        v.mctx = mctx.exchange(nullptr, std::memory_order_acq_rel);
     }
 
     // the first connection (opened in the DatasourcePool constructor) is passed with an xsink obj
@@ -238,15 +239,23 @@ public:
         observer registered on the pool apply to connections opened later, and what keeps a
         per-thread declaration valid across connection allocation and release
     */
+    /** Called with values_m of the pool held; also by the registration walk of the pool (qore#6948), which gives a
+        registered pool a context in which it is recorded, so that a context shared or inherited later by a copy is
+        one that its registration reads; DatasourcePool::getOrCreateMutationContext() shares it with the connections
+
+        @throw std::bad_alloc if the context cannot be allocated
+    */
     DLLLOCAL SqlMutationContext* getOrCreateMutationContext() {
-        if (!mctx) {
-            mctx = new SqlMutationContext;
+        SqlMutationContext* ctx = mctx.load(std::memory_order_acquire);
+        if (!ctx) {
+            ctx = new SqlMutationContext;
+            mctx.store(ctx, std::memory_order_release);
         }
-        return mctx;
+        return ctx;
     }
 
     DLLLOCAL SqlMutationContext* getMutationContext() const {
-        return mctx;
+        return mctx.load(std::memory_order_acquire);
     }
 
     DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const;
@@ -254,8 +263,8 @@ public:
     //! sets the mutation context of a configuration that has none, before its first connection is created; takes the
     //! reference passed (qore#9040)
     DLLLOCAL void setMutationContext(SqlMutationContext* ctx) {
-        assert(!mctx);
-        mctx = ctx;
+        assert(!getMutationContext());
+        mctx.store(ctx, std::memory_order_release);
     }
 };
 
@@ -331,6 +340,10 @@ protected:
     QoreDsConnectionName connection_name;
 
     bool valid;
+    //! true once the mutation context of the configuration is shared with the connections of the pool, with the pool
+    //! lock held (getOrCreateMutationContext()); the registration walk creates the context without sharing it
+    //! (qore#6948)
+    bool mctx_shared = false;
 
     //! the fork generation of the process that the pool's connections belong to; see forkCheckUnlocked()
     unsigned fork_generation = qore_fork_get_generation();
