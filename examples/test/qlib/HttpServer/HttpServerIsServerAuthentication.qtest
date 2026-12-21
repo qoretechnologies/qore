@@ -15,7 +15,6 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 20s;
 
-
 #! what the authenticators saw: the answers of isServerAuthentication(), by the name of the call site
 class Answers {
     public {
@@ -30,16 +29,19 @@ class Answers {
         Answers::captured = {"cx": cx, "hdr": hdr};
     }
 
+    #! clears the captured request context and header fields
     static clearCaptured() {
         AutoLock al(lock);
         Answers::captured = {};
     }
 
+    #! returns the captured request context and header fields
     static hash<auto> getCaptured() {
         AutoLock al(lock);
         return Answers::captured;
     }
 
+    #! records an answer
     static add(string name, bool answer) {
         AutoLock al(lock);
         Answers::answers{name} = (Answers::answers{name} ?? ()) + (answer,);
@@ -54,13 +56,13 @@ class Answers {
     }
 }
 
-#! the authenticator of the handlers: asks the module function from the server's own authentication of a request
 #! the genuine request context and header fields that the server's authentication gave to trusted code: a leak that
 #! restricted code gets from trusted code, as the credentials of a request are withheld from restricted code
 hash<auto> sub host_captured() {
     return Answers::getCaptured();
 }
 
+#! the authenticator of the handlers: asks the module function from the server's own authentication of a request
 /** Real module code (HttpServerUtil::isServerAuthentication()), called from a real server dispatch; a real
     authenticator, as the wrapper of a service is one
 */

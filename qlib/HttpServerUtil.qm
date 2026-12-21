@@ -2098,12 +2098,13 @@ public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
       the mark that
       @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
       reads, which exists while the dispatch calls the handler's authentication (its \c authenticateRequest(), an
-      override of it, or \c authenticateRestrictedRequest()) and which code of a restricted %Program that the
-      authentication calls invalidates for the rest of the call (while the dispatch calls the handler's own code, such
-      as \c preprocessRequest() or \c handleRequest(), and for any other code, a call is not the server's own
-      authentication), and the request of another handler is not being authenticated in the meantime (only the
-      innermost authentication of the thread counts: a request that is dispatched while another is authenticated has
-      its own);
+      override of it, or \c authenticateRestrictedRequest()) and which the server's own calls into code of a restricted
+      %Program (a restricted handler's \c authenticateRequest() or a restricted authenticator) invalidate for the rest
+      of the call — trusted code that itself calls restricted code while the mark is valid gives that code the server's
+      answer (while the dispatch calls the handler's own code, such as \c preprocessRequest() or \c handleRequest(),
+      and for any other code, a call is not the server's own authentication), and the request of another handler is not
+      being authenticated in the meantime (only the innermost authentication of the thread counts: a request that is
+      dispatched while another is authenticated has its own);
     - the authentication is that of the request whose context has the ID \c cx.id (the ID of the connection that
       the request arrived on, which the requests of one connection share); and
     - the credentials in \a hdr (the \c Authorization and \c Cookie header fields, the query string of the path and
@@ -2125,14 +2126,16 @@ public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
       another handler while this handler's authentication runs is not told apart from the server's call: for it the
       function answers @ref True for this handler's request, as the mark that it reads
       (@ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "serverAuthenticating()") also exists
-      then.  Only code that the handler's authentication runs can do that, and a restricted %Program's code
-      invalidates the mark first.
+      then.  Only code that the handler's authentication runs can do that, and the server's own calls into a restricted
+      %Program's code invalidate the mark first (trusted code that calls restricted code itself while the mark is valid
+      gives that code the server's answer).
     - The arguments are typed: @ref NOTHING or a deleted handler, or a value of another type for \a cx or \a hdr,
       raises the usual type error, as for any call with such an argument.
     - A request that the server dispatches without taking its credentials (a request that reaches the handler by
       another path than the server's dispatch of an HTTP request, or one whose carriers cannot be digested) has no
       digest: for it the function answers @ref False (fails closed).
-    - The server takes the credentials of a request only for a handler that has an authenticator (see
+    - The server takes the credentials of a request only for a handler that has an authenticator when the server
+      received the request (see
       @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "AbstractHttpRequestHandler::setAuthenticator()"):
       for a handler without one, also one that overrides \c authenticateRequest(), the function always answers
       @ref False (fails closed).
