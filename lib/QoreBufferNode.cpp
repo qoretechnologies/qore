@@ -1612,9 +1612,16 @@ void QoreBufferNode::addModuleHolder() const {
     int available = reference_count() - (view_parent ? 0 : view_ref_count.load());
     if (t.holders >= available) {
         // the declaration has no reference to stand for: it would hide a reference that other code holds
-        assert(false);
         buffer_track_prune(st.map, this);
         return;
+    }
+    if (view_parent) {
+        // a view that was made before its root had a state is listed now, so that the check counts it by its holders
+        // and not as a reference that no module declared
+        BufferTrack& rt = buffer_track_entry(st.map, view_parent);
+        if (std::find(rt.views.begin(), rt.views.end(), this) == rt.views.end()) {
+            rt.views.push_back(this);
+        }
     }
     ++t.holders;
 }

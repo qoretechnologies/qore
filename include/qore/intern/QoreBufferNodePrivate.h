@@ -70,7 +70,7 @@ public:
     }
 
     //! Returns true if a reference to \a root or to one of its live views is not declared by a module holder
-    /** The caller holds root->storage_mutex (qore#9576)
+    /** The caller holds the lock of the storage-sharing table in lib/QoreBufferNode.cpp (qore#9576)
     */
     DLLLOCAL static bool foreignHolderLocked(const QoreBufferNode* root);
 

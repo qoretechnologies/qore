@@ -136,6 +136,13 @@ static void test_view_before_state() {
     // the view holds a reference that no module declared
     CHECK(root->hasForeignHolder());
     CHECK(root->beginStorageWrite() == -1);
+    // a module that declares the view afterwards is counted for it: the view is no longer foreign
+    view->addModuleHolder();
+    CHECK(!root->hasForeignHolder());
+    view->ref();
+    CHECK(root->hasForeignHolder());
+    view->deref(&xsink);
+    view->removeModuleHolder();
     view->deref(&xsink);
     CHECK(!root->hasForeignHolder());
     // a view made while the root has a state is listed and goes away cleanly
