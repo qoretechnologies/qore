@@ -1,0 +1,534 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# StreamContextConnectionSendRate.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The minimum rate of the sends of an HTTP/2 or HTTP/3 stream context (the WebSocket streams of a server, and other
+# senders that use the contexts) applies to the stream's connection, across all its streams
+# (qoretechnologies/qore#7280): a send that waits checks the connection with Socket::checkHttp2StreamSendRate() /
+# checkQuicStreamSendRate() at least every check interval, and once more when it is done.  The socket is a fake whose
+# send buffer is full a given number of times and whose connection is a model of the connection's measurement, on a
+# virtual clock that the drain waits advance, so that no network and no timing is involved.
+#
+# The precedence of the rates: a connection whose listener rate is not set or is 0 has no rate, and the stream's own
+# rate applies (and sets the connection's); when both exist, the connection's rate governs; a stream rate of 0
+# exempts the stream only if it was set explicitly, and a stream whose rate was never set is covered by the rate of
+# its connection's bounds.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+
+%exec-class StreamContextConnectionSendRateTest
+
+#! a rate of exactly 1000 bytes per millisecond
+const Rate = 1024000;
+
+#! the window of the rate in milliseconds
+const WindowMs = 1000;
+
+#! the check interval of the rate: the window divided by 16
+const CheckMs = 62;
+
+#! a model of a connection's minimum rate, as Socket::checkHttp2StreamSendRate() and checkQuicStreamSendRate() keep it
+/** The rate is measured across the connection's streams while one of them waits; when the connection is found below
+    it, every waiting stream is ended, and a new measurement starts.  The rate of the connection is its bounds', if
+    they have one, or else the one given by the first check that brings a rate; a send without a rate of its own is
+    covered only by the rate of the bounds.
+*/
+class ModelConnection {
+    public {
+        #! the number of verdicts
+        int verdicts = 0;
+    }
+
+    private {
+        *SendRateMonitor rate;
+        int window_ms;
+        #! True if the rate is the bounds'
+        bool bounds;
+        hash<string, bool> waiters;
+        hash<string, bool> ended;
+    }
+
+    #! sets the bounds of the connection, as the server does when it accepts it; a rate of 0 leaves it without a rate
+    setBounds(int min_rate, int window_ms) {
+        if (min_rate) {
+            self.window_ms = window_ms;
+            rate = newRate(min_rate);
+            bounds = True;
+        }
+    }
+
+    #! returns the rate of the connection, or 0 if it has none
+    int getMinRate() {
+        return rate ? rate.getMinRate() : 0;
+    }
+
+    #! returns the check interval of the rate of the connection, or -1 if it has none
+    int getCheckInterval() {
+        return rate ? rate.getCheckInterval() : -1;
+    }
+
+    #! returns True if the send on the stream must end for the rate
+    bool check(int stream_id, bool waiting, int min_rate, int window_ms, int conn_taken, int now_ms) {
+        if (!rate && min_rate) {
+            self.window_ms = window_ms;
+            rate = newRate(min_rate);
+        }
+        string key = string(stream_id);
+        if (remove ended{key}) {
+            return True;
+        }
+        # a send without a rate of its own is covered only by the rate of the bounds
+        if (!min_rate && !bounds) {
+            remove waiters{key};
+            return False;
+        }
+        if (waiting) {
+            waiters{key} = True;
+        }
+        # a send that ends its wait waited until now; the time from now on is waiting time only if another one waits
+        bool was_waiting = !waiting && waiters{key};
+        bool waiting_on = waiters.size() > (was_waiting ? 1 : 0);
+        if (rate && rate.update(conn_taken, waiting_on, now_ms)) {
+            if (waiting_on || was_waiting) {
+                ++verdicts;
+                ended += waiters;
+                waiters = {};
+            }
+            rate = newRate(rate.getMinRate());
+        }
+        if (!waiting) {
+            remove waiters{key};
+        }
+        return exists remove ended{key};
+    }
+
+    private SendRateMonitor newRate(int min_rate) {
+        SendRateMonitor rv(min_rate, window_ms);
+        rv.enableProgressSteps();
+        rv.setMaxWaitCharge(2 * rv.getCheckInterval());
+        return rv;
+    }
+}
+
+#! a socket whose stream sends find a full buffer a given number of times, on a connection with a virtual clock
+class RateSocket inherits Socket {
+    public {
+        #! the number of sends refused for a full buffer before one is accepted; -1 refuses every send
+        int full_sends;
+        #! the rate in bytes per second at which the connection takes data, across its streams
+        int conn_rate = 0;
+        #! the time of the connection in milliseconds, which each drain wait advances by its time
+        int virtual_ms = 0;
+        #! the connection's measurement
+        ModelConnection conn();
+        #! the checks of the rate: stream, waiting, min_rate, window
+        list<hash<auto>> checks = ();
+        #! the time of each drain wait
+        list<int> drain_waits = ();
+        #! the data accepted
+        list<binary> sent = ();
+        #! an error raised by the first send after a drain wait, instead of a full buffer
+        *string error_after_wait;
+        #! an error raised by each check of the rate, as when the session is gone
+        *string check_error;
+        #! called by the first drain wait of the given stream, while the stream's send waits
+        *code on_first_wait;
+        #! the stream whose first drain wait calls on_first_wait
+        int on_first_wait_stream = -1;
+    }
+
+    constructor(int full_sends) {
+        self.full_sends = full_sends;
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    int submitQuicStreamData(int session_id, int stream_id, *data body, softbool end_stream = False) {
+        return trySend(binary(body)) ? 0 : 1;
+    }
+
+    int waitForHttp2StreamDrain(int stream_id, timeout timeout_ms = 5s) {
+        return drainWait(stream_id, timeout_ms);
+    }
+
+    int waitForQuicStreamDrain(int session_id, int stream_id, timeout timeout_ms = 5s) {
+        return drainWait(stream_id, timeout_ms);
+    }
+
+    #! the stream's own count: the client takes nothing of any single stream that a check could see
+    int getHttp2StreamTakenBytes(int stream_id) {
+        return 0;
+    }
+
+    int getQuicStreamAckedBytes(int session_id, int stream_id) {
+        return 0;
+    }
+
+    bool checkHttp2StreamSendRate(int stream_id, bool waiting, int min_rate, timeout window) {
+        return check(stream_id, waiting, min_rate, window);
+    }
+
+    bool checkQuicStreamSendRate(int session_id, int stream_id, bool waiting, int min_rate, timeout window) {
+        return check(stream_id, waiting, min_rate, window);
+    }
+
+    int getHttp2SendMinRate() {
+        return conn.getMinRate();
+    }
+
+    int getQuicSendMinRate(int session_id) {
+        return conn.getMinRate();
+    }
+
+    int getHttp2SendRateCheckInterval() {
+        return conn.getCheckInterval();
+    }
+
+    int getQuicSendRateCheckInterval(int session_id) {
+        return conn.getCheckInterval();
+    }
+
+    private bool check(int stream_id, bool waiting, int min_rate, int window) {
+        checks += {"stream": stream_id, "waiting": waiting, "min_rate": min_rate, "window": window};
+        if (check_error) {
+            throw check_error, "no session";
+        }
+        return conn.check(stream_id, waiting, min_rate, window, virtual_ms * conn_rate / 1000, virtual_ms);
+    }
+
+    #! returns True if the data is accepted; throws HTTP2-FLOW-CONTROL for HTTP/2 when the buffer is full
+    private bool trySend(*binary data) {
+        if (error_after_wait && drain_waits) {
+            throw error_after_wait, "the stream was reset";
+        }
+        if (full_sends) {
+            if (full_sends > 0) {
+                --full_sends;
+            }
+            return False;
+        }
+        sent += data;
+        return True;
+    }
+
+    private int drainWait(int stream_id, int timeout_ms) {
+        drain_waits += timeout_ms;
+        if (timeout_ms > 0) {
+            virtual_ms += timeout_ms;
+        }
+        if (on_first_wait && stream_id == on_first_wait_stream) {
+            code c = remove on_first_wait;
+            c();
+        }
+        return 1;
+    }
+}
+
+#! an HTTP/2 socket: a full buffer raises HTTP2-FLOW-CONTROL
+class H2RateSocket inherits RateSocket {
+    constructor(int full_sends) : RateSocket(full_sends) {
+    }
+
+    nothing sendHttp2StreamData(int stream_id, *binary data, softbool end_stream = False) {
+        if (!trySend(data)) {
+            throw "HTTP2-FLOW-CONTROL", sprintf("stream %d buffer full: data dropped", stream_id);
+        }
+    }
+}
+
+class StreamContextConnectionSendRateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StreamContextConnectionSendRate", "1.0") {
+        addTestCase("the settings of the rate are validated", \settingsTest());
+        foreach bool http3 in ((False, True)) {
+            string v = http3 ? "HTTP/3" : "HTTP/2";
+            addTestCase(v + ": a connection that takes nothing ends the send after a whole window", \belowTest(),
+                http3);
+            addTestCase(v + ": a fast connection keeps a send whose stream shows no progress of its own",
+                \connectionProgressTest(), http3);
+            addTestCase(v + ": a connection at exactly the minimum rate keeps the send", \atRateTest(), http3);
+            addTestCase(v + ": the waits are capped at the check interval", \checkIntervalTest(), http3);
+            addTestCase(v + ": a rate of 0 set explicitly does not exempt the stream from the connection's rate",
+                \disabledTest(), http3);
+            addTestCase(v + ": a rate of 0 set explicitly exempts the stream on a connection without a rate",
+                \disabledNoRateTest(), http3);
+            addTestCase(v + ": the rate of the connection governs when both exist", \connectionRateTest(), http3);
+            addTestCase(v + ": bounds without a rate (a listener rate of 0): the stream's rate is enforced",
+                \boundsWithoutRateTest(), http3);
+            addTestCase(v + ": a stream whose rate was never set is covered by the connection's rate",
+                \unsetStreamTest(), http3);
+            addTestCase(v + ": a stream whose rate was never set on a connection without a rate is not checked",
+                \unsetNoRateTest(), http3);
+            addTestCase(v + ": a send that does not wait is not checked", \noWaitTest(), http3);
+            addTestCase(v + ": a send that fails after a wait ends its wait", \errorAfterWaitTest(), http3);
+            addTestCase(v + ": a check that fails does not end the send", \checkErrorTest(), http3);
+            addTestCase(v + ": two streams sharing a fast connection both complete", \sharedFastTest(), http3);
+            addTestCase(v + ": a slow connection ends all its waiting streams at once", \sharedSlowTest(), http3);
+        }
+        set_return_value(main());
+    }
+
+    private RateSocket newSocket(bool http3, int full_sends) {
+        return http3 ? new RateSocket(full_sends) : new H2RateSocket(full_sends);
+    }
+
+    private AbstractStreamContext newContext(bool http3, RateSocket sock, int stream_id = 1, int min_rate = Rate) {
+        AbstractStreamContext ctx = newUnsetContext(http3, sock, stream_id);
+        ctx.setSendMinRate(min_rate, WindowMs);
+        return ctx;
+    }
+
+    #! returns a context whose rate is never set
+    private AbstractStreamContext newUnsetContext(bool http3, RateSocket sock, int stream_id = 1) {
+        return http3
+            ? new Http3StreamContext(sock, 1, stream_id, NOTHING, new Queue())
+            : new Http2StreamContext(sock, stream_id, new Queue());
+    }
+
+    private send(AbstractStreamContext ctx, timeout timeout_ms = 0) {
+        if (ctx instanceof Http3StreamContext) {
+            cast<Http3StreamContext>(ctx).sendDataWithTimeout(<0102>, timeout_ms);
+        } else {
+            cast<Http2StreamContext>(ctx).sendDataWithTimeout(<0102>, timeout_ms);
+        }
+    }
+
+    settingsTest() {
+        RateSocket sock(0);
+        Http2StreamContext ctx(sock, 1, new Queue());
+        assertThrows("SEND-RATE-ERROR", \ctx.setSendMinRate(), (-1, 1s));
+        assertThrows("SEND-RATE-ERROR", \ctx.setSendMinRate(), (1024, 0));
+        assertFalse(ctx.hasSendMinRate(), "an invalid setting sets nothing");
+        ctx.setSendMinRate(2048, 5s);
+        assertThrows("SEND-RATE-ERROR", \ctx.setSendMinRate(), (-1, 1s));
+        assertEq(2048, ctx.getSendMinRate(), "an invalid setting changes nothing");
+        # a rate of 0 needs no window, and is set explicitly
+        ctx.setSendMinRate(0, 0);
+        assertTrue(ctx.hasSendMinRate());
+        assertEq(0, ctx.getSendMinRate());
+    }
+
+    belowTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        AbstractStreamContext ctx = newContext(http3, sock);
+        assertThrows("STREAM-SEND-TIMEOUT", "less than the minimum rate of 1024000 bytes/s on its connection",
+            \send(), (ctx,));
+        assertEq((), sock.sent, "nothing is sent");
+        # the first check starts the measurement; each wait of one check interval is charged, until a whole window
+        assertEq(17 * CheckMs, sock.virtual_ms, "ended at the first check after a whole window of waiting");
+        assertEq(1, sock.conn.verdicts);
+        # every check while waiting, then the end of the wait
+        int n = sock.checks.size();
+        assertEq(19, n);
+        for (int i = 0; i < n - 1; ++i) {
+            assertEq({"stream": 1, "waiting": True, "min_rate": Rate, "window": WindowMs}, sock.checks[i]);
+        }
+        assertFalse(sock.checks[n - 1].waiting, "the wait is ended");
+    }
+
+    connectionProgressTest(bool http3) {
+        # 40 waits are far more than a window, in which the stream's own count shows nothing
+        RateSocket sock = newSocket(http3, 40);
+        sock.conn_rate = 2 * Rate;
+        AbstractStreamContext ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent, "the data is sent");
+        assertEq(0, sock.conn.verdicts);
+        assertEq(41, sock.checks.size(), "a check before each wait, and the end of the wait");
+        assertFalse(sock.checks.last().waiting);
+    }
+
+    atRateTest(bool http3) {
+        RateSocket sock = newSocket(http3, 100);
+        sock.conn_rate = Rate;
+        AbstractStreamContext ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent);
+        assertEq(0, sock.conn.verdicts);
+    }
+
+    checkIntervalTest(bool http3) {
+        RateSocket sock = newSocket(http3, 5);
+        sock.conn_rate = 2 * Rate;
+        AbstractStreamContext ctx = newContext(http3, sock);
+        # the send timeout is far longer: the waits are capped at the check interval
+        send(ctx, 1h);
+        assertEq((CheckMs, CheckMs, CheckMs, CheckMs, CheckMs), sock.drain_waits);
+        # without a send timeout as well
+        sock = newSocket(http3, 3);
+        sock.conn_rate = 2 * Rate;
+        ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((CheckMs, CheckMs, CheckMs), sock.drain_waits);
+    }
+
+    #! the connection's rate (its listener's) is a floor: a rate of 0 set explicitly does not exempt the stream from
+    #! it (qore#7280)
+    /** Fail-first: before qore#7280's floor, getSendRateCheckMs() returned -1 for a rate of 0 set explicitly, so the
+        connection was never asked and the send waited for its timeout only
+    */
+    disabledTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        sock.conn.setBounds(Rate, WindowMs);
+        AbstractStreamContext ctx = newContext(http3, sock, 1, 0);
+        assertTrue(ctx.hasSendMinRate(), "a rate of 0 is set explicitly");
+        assertThrows("STREAM-SEND-TIMEOUT", "minimum rate of 1024000 bytes/s on its connection", \send(), (ctx, 1h));
+        assertEq(17 * CheckMs, sock.virtual_ms, "after a whole window of the connection's rate");
+        assertEq(0, sock.checks[0].min_rate, "the stream brings no rate of its own");
+        assertTrue(sock.checks[0].waiting);
+        foreach int ms in (sock.drain_waits) {
+            assertEq(CheckMs, ms, "each wait is capped at the connection's check interval");
+        }
+    }
+
+    #! without a rate of the connection, a rate of 0 set explicitly exempts the stream
+    disabledNoRateTest(bool http3) {
+        RateSocket sock = newSocket(http3, 40);
+        sock.conn.setBounds(0, WindowMs);
+        AbstractStreamContext ctx = newContext(http3, sock, 1, 0);
+        send(ctx, 1h);
+        assertEq((<0102>,), sock.sent, "the data is sent");
+        assertEq((), sock.checks, "the connection is not asked");
+        assertEq(40, sock.drain_waits.size());
+        foreach int ms in (sock.drain_waits) {
+            assertGt(CheckMs, ms, "the waits are bounded by the send timeout only");
+        }
+    }
+
+    connectionRateTest(bool http3) {
+        # a connection rate of 1 byte/s: its credit lasts far longer than the send, whatever the stream's rate
+        RateSocket sock = newSocket(http3, 40);
+        sock.conn.setBounds(1, WindowMs);
+        AbstractStreamContext ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent, "a stream rate of 1000 bytes/ms does not end the send");
+        assertEq(0, sock.conn.verdicts);
+        assertEq(Rate, sock.checks[0].min_rate, "the stream's rate is given to the connection");
+
+        # a connection rate of 1000 bytes/ms ends the send of a stream whose own rate is 1 byte/s
+        sock = newSocket(http3, -1);
+        sock.conn.setBounds(Rate, WindowMs);
+        ctx = newContext(http3, sock, 1, 1);
+        assertThrows("STREAM-SEND-TIMEOUT", "minimum rate of 1024000 bytes/s on its connection", \send(), (ctx,),
+            "the rate that decided, the connection's, is reported");
+        assertEq(17 * CheckMs, sock.virtual_ms, "after a whole window of the connection's rate");
+    }
+
+    #! a listener rate of 0: the bounds of the connection have no rate, so the stream's rate sets it and is enforced
+    boundsWithoutRateTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        sock.conn.setBounds(0, WindowMs);
+        AbstractStreamContext ctx = newContext(http3, sock);
+        assertThrows("STREAM-SEND-TIMEOUT", "minimum rate of 1024000 bytes/s on its connection", \send(), (ctx,));
+        assertEq(17 * CheckMs, sock.virtual_ms, "after a whole window of the stream's rate");
+        assertEq(Rate, sock.conn.getMinRate(), "the stream's rate is the connection's");
+    }
+
+    #! the connection's rate (its listener's) covers a stream whose rate was never set; its waits are capped at the
+    #! connection's check interval
+    unsetStreamTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        sock.conn.setBounds(Rate, WindowMs);
+        AbstractStreamContext ctx = newUnsetContext(http3, sock);
+        assertFalse(ctx.hasSendMinRate());
+        assertThrows("STREAM-SEND-TIMEOUT", "minimum rate of 1024000 bytes/s on its connection", \send(), (ctx,));
+        assertEq(17 * CheckMs, sock.virtual_ms, "after a whole window of the connection's rate");
+        assertEq(0, sock.checks[0].min_rate, "the stream brings no rate of its own");
+        assertTrue(sock.checks[0].waiting);
+        foreach int ms in (sock.drain_waits) {
+            assertEq(CheckMs, ms, "each wait is capped at the connection's check interval");
+        }
+    }
+
+    #! without a rate of the connection, a stream whose rate was never set is not checked
+    unsetNoRateTest(bool http3) {
+        RateSocket sock = newSocket(http3, 40);
+        sock.conn.setBounds(0, WindowMs);
+        AbstractStreamContext ctx = newUnsetContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent, "the data is sent");
+        assertEq((), sock.checks, "the connection is not asked");
+        assertEq(40, sock.drain_waits.size(), "the waits are not capped by a rate");
+    }
+
+    noWaitTest(bool http3) {
+        RateSocket sock = newSocket(http3, 0);
+        AbstractStreamContext ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent);
+        assertEq((), sock.checks, "a send that the transport takes at once is not counted");
+        assertEq((), sock.drain_waits);
+    }
+
+    errorAfterWaitTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        sock.error_after_wait = http3 ? "QUIC-STREAM-RESET" : "HTTP2-STREAM-RESET";
+        AbstractStreamContext ctx = newContext(http3, sock);
+        assertThrows(sock.error_after_wait, \send(), (ctx,));
+        assertEq(2, sock.checks.size());
+        assertTrue(sock.checks[0].waiting);
+        assertFalse(sock.checks[1].waiting, "the wait that the connection counted is ended");
+    }
+
+    checkErrorTest(bool http3) {
+        RateSocket sock = newSocket(http3, 3);
+        sock.check_error = http3 ? "QUIC-SESSION-ERROR" : "HTTP2-ERROR";
+        AbstractStreamContext ctx = newContext(http3, sock);
+        send(ctx);
+        assertEq((<0102>,), sock.sent, "the send goes on, and its next attempt reports the state of the stream");
+        # three checks while waiting, and the end of the wait
+        assertEq(4, sock.checks.size());
+    }
+
+    sharedFastTest(bool http3) {
+        # each stream's own count shows nothing; the connection takes 1.5 times the rate, shared by both
+        RateSocket sock = newSocket(http3, 60);
+        sock.conn_rate = Rate * 3 / 2;
+        AbstractStreamContext a = newContext(http3, sock, 1);
+        AbstractStreamContext b = newContext(http3, sock, 3);
+        *hash<ExceptionInfo> b_error;
+        # stream 3 sends while stream 1 waits, so that both wait on the connection at the same time
+        sock.on_first_wait_stream = 1;
+        sock.on_first_wait = sub () {
+            try {
+                send(b);
+            } catch (hash<ExceptionInfo> ex) {
+                b_error = ex;
+            }
+        };
+        send(a);
+        assertNothing(b_error, "the stream that sent while the other waited completed");
+        assertEq((<0102>, <0102>), sock.sent, "both sends completed");
+        assertEq(0, sock.conn.verdicts);
+        assertTrue(sock.checks.size() > 60, "both streams were checked");
+    }
+
+    sharedSlowTest(bool http3) {
+        RateSocket sock = newSocket(http3, -1);
+        AbstractStreamContext a = newContext(http3, sock, 1);
+        AbstractStreamContext b = newContext(http3, sock, 3);
+        *hash<ExceptionInfo> b_error;
+        int a_checks_before;
+        sock.on_first_wait_stream = 1;
+        sock.on_first_wait = sub () {
+            try {
+                send(b);
+            } catch (hash<ExceptionInfo> ex) {
+                b_error = ex;
+            }
+            a_checks_before = (select sock.checks, $1.stream == 1).size();
+        };
+        assertThrows("STREAM-SEND-TIMEOUT", "on its connection", \send(), (a,));
+        assertEq("STREAM-SEND-TIMEOUT", b_error.err, "the stream that waited longer was ended by the verdict");
+        assertEq(1, sock.conn.verdicts, "one verdict ended both");
+        # stream 1 had waited one check interval only: the verdict of its connection ended it at its next check
+        list<hash<auto>> a_checks = select sock.checks, $1.stream == 1;
+        assertEq(a_checks_before + 2, a_checks.size(), "the check that ended it, and the end of its wait");
+        assertTrue(a_checks[a_checks_before].waiting);
+        assertFalse(a_checks.last().waiting);
+    }
+}

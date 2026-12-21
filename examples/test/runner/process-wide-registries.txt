@@ -565,7 +565,6 @@ entry never-handed-out+code qlib/HttpServer.qm HttpListener::dbgSetRefuseLendHoo
 entry never-handed-out+code qlib/HttpServer.qm HttpListener::dbgSetRequestHook
 entry never-handed-out+code qlib/HttpServer.qm HttpListener::dbgSetStopPhaseHook
 entry never-handed-out+code qlib/HttpServer.qm HttpListener::dbgSetStoppingHook
-gate - qlib/HttpServer.qm HttpListenerHandlerView::checkAnyOwner
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopBgFailHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopWaitHook
@@ -578,6 +577,7 @@ gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
+gate - qlib/HttpServer.qm http_owner_rules_apply  # the owner rules of restricted and tenant code, for HttpListenerHandlerView::checkAnyOwner() and the request sockets
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionSubmitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionUpdateHook

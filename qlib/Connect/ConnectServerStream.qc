@@ -69,6 +69,10 @@ public class ConnectServerStream {
         *int m_session_id;
         #! The time that an HTTP/3 send may make no progress (see ConnectHelper::sendQuicStreamData())
         timeout m_send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT;
+        #! The minimum rate of a send that waits for the client, in bytes per second; 0: no check
+        int m_send_min_rate = 0;
+        #! The window of the minimum rate
+        timeout m_send_min_rate_window = CONNECT_DEFAULT_SEND_MIN_RATE_WINDOW;
         #! Whether response headers have been sent
         bool m_headers_sent = False;
         #! Pre-parsed messages
@@ -97,6 +101,14 @@ public class ConnectServerStream {
     private:internal {
         #! True once the sends of the stream are bounded for restricted code (qore#9253)
         bool m_sends_restricted = False;
+
+        #! The sender of an HTTP/2 stream, which bounds its data by the minimum rate (qoretechnologies/qore#7280); not
+        #! visible to subclasses, which cannot change the checks of the rate
+        *ConnectPriv::ConnectHttp2StreamSender m_h2_sender;
+
+        #! The sender of an HTTP/3 stream, which bounds its data by the minimum rate also after the handler has
+        #! returned (qoretechnologies/qore#7280); not visible to subclasses
+        *ConnectPriv::ConnectHttp3StreamSender m_h3_sender;
     }
 
     #! Create a server stream
@@ -117,12 +129,34 @@ public class ConnectServerStream {
         promptly
         @param send_timeout the maximum time that an HTTP/3 send may wait with the peer acknowledging no data of the
         stream (see ConnectHelper::sendQuicStreamData()); a value less than or equal to zero waits without a limit
+        @param send_min_rate the minimum rate in bytes per second of the connection while the data of the stream waits
+        for the client: while data that was handed to the stream at least one check interval before has not been taken
+        by the client, and on HTTP/3 also while a send waits for the stream's full send buffer (see
+        @ref connect_send_min_rate and ConnectHelper::sendQuicStreamData(); since Connect 1.6); 0 (the default)
+        disables the check
+        @param send_min_rate_window the window of the minimum rate (since Connect 1.6)
+        @param warning_callback logs a warning of the checks of the minimum rate, such as an error adding the timer of
+        a check, after which the stream goes on without the checks until a later send arms them; if not set, the
+        warning is not logged (since Connect 1.6)
+
+        @throw SEND-RATE-ERROR \a send_min_rate is negative, or \a send_min_rate_window is not positive with a
+        non-zero \a send_min_rate
+        @throw CONNECT-ERROR \a http3 is set without a \a session_id
     */
     constructor(Socket socket, AbstractConnectCodec codec, int stream_id,
             bool http3, *int session_id, list<auto> messages = (),
             int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
             *string send_encoding, *string recv_encoding,
-            *code<nothing()> io_wake, timeout send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT) {
+            *code<nothing()> io_wake, timeout send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT, int send_min_rate = 0,
+            timeout send_min_rate_window = CONNECT_DEFAULT_SEND_MIN_RATE_WINDOW,
+            *code<nothing(string)> warning_callback) {
+        if (http3 && !exists session_id) {
+            throw "CONNECT-ERROR", sprintf("HTTP/3 stream %d: no session ID was given", stream_id);
+        }
+        if (send_min_rate) {
+            # validates the settings
+            SendRateMonitor rate(send_min_rate, send_min_rate_window);
+        }
         m_socket = socket;
         m_codec = codec;
         m_stream_id = stream_id;
@@ -134,6 +168,33 @@ public class ConnectServerStream {
         m_recv_encoding = recv_encoding;
         m_io_wake = io_wake;
         m_send_timeout = send_timeout;
+        m_send_min_rate = send_min_rate;
+        m_send_min_rate_window = send_min_rate_window;
+        if (!http3) {
+            m_h2_sender = new ConnectPriv::ConnectHttp2StreamSender(socket, stream_id, io_wake, send_min_rate,
+                send_min_rate_window, warning_callback);
+        } else {
+            # the session ID is set: checked above
+            m_h3_sender = new ConnectPriv::ConnectHttp3StreamSender(socket, session_id ?? 0, stream_id, send_min_rate,
+                send_min_rate_window, warning_callback);
+        }
+    }
+
+    #! Returns the minimum rate in bytes per second of the sends of the stream while their data waits for the client
+    /** The rate of the listener of the request, which the handler gives the stream (see
+        ConnectHandler::getSendMinRate() and @ref connect_send_min_rate); 0 if there is none
+
+        @since Connect 1.6
+    */
+    int getSendMinRate() {
+        return m_send_min_rate;
+    }
+
+    #! Returns the window of the minimum rate of the sends of the stream
+    /** @since Connect 1.6
+    */
+    timeout getSendMinRateWindow() {
+        return m_send_min_rate_window;
     }
 
     #! Returns the HTTP/2 or HTTP/3 stream ID of the request
@@ -184,6 +245,25 @@ public class ConnectServerStream {
         }
         binary framed = ConnectHelper::frameMessage(encoded, flags);
         sendStreamData(framed, False);
+    }
+
+    #! Sends a message that is already framed on the stream of the response
+    /** The handler of the request sends the end of the response with it: a framed message (see
+        ConnectHelper::frameMessage()) or the EndStreamResponse (see ConnectHelper::frameEndStream()), with
+        \a end_stream set for the last frame.  The response headers are sent first if they have not been.  The send is
+        bounded as those of @ref write() are (see @ref connect_send_min_rate).
+
+        @param frame the framed message
+        @param end_stream ends the stream after the frame
+
+        @throw STREAM-SEND-TIMEOUT the client took less than the minimum rate of its connection, or (on HTTP/3) took no
+        data for the send timeout; the frame was not sent, and the stream was reset (HTTP/2) or cancelled (HTTP/3)
+
+        @since Connect 1.6
+    */
+    sendFrame(binary frame, bool end_stream = False) {
+        ensureHeadersSent();
+        sendStreamData(frame, end_stream);
     }
 
     #! Check if all client messages have been consumed
@@ -254,16 +334,15 @@ public class ConnectServerStream {
     #! Send data on the transport stream
     private sendStreamData(binary data, bool end_stream) {
         if (m_http3) {
-            # bounded by the time without progress (qoretechnologies/qore#7282)
-            ConnectHelper::sendQuicStreamData(m_socket, m_session_id, m_stream_id, data, end_stream, m_send_timeout,
-                m_io_wake);
+            # bounded by the time without progress (qoretechnologies/qore#7282) and by the minimum rate of the
+            # connection while the send waits, and the data handed to the stream is charged to the client until the
+            # client has acknowledged it, also after the handler has returned (qoretechnologies/qore#7280)
+            m_h3_sender.send(data, end_stream, m_send_timeout, m_io_wake);
         } else {
-            # Async send — the I/O thread flushes on the next tick, or
-            # immediately if m_io_wake nudges it.
-            m_socket.sendHttp2StreamData(m_stream_id, data, end_stream);
-            if (m_io_wake) {
-                m_io_wake();
-            }
+            # Async send — the I/O thread flushes on the next tick, or immediately if m_io_wake nudges it; the data
+            # is charged to the client until the client has taken it, by the minimum rate of its connection
+            # (qoretechnologies/qore#7280)
+            m_h2_sender.send(data, end_stream);
         }
     }
 }

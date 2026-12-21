@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Connect
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerValueAccessTamperTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the minimum send rate of the listener, which differs from the default rate
+const ListenerRate = 4096;
+
+#! A handler of restricted code that changes the ID of its context gets none of its own values back as the server's
+#! (qore#9519)
+/** The trusted code of a handler's class (here ConnectHandler) reads the server's values of a request of a handler of
+    restricted code with HttpServerValueAccess::getContext(), which matches the request by the handler and the ID of
+    the context.  The tenant's handler puts values of its own in its copy of the context (a rate of 0 and code of its
+    own for the server's \c io_wake) and changes the context's ID, to one of its own or to the ID of a live request of
+    another handler: getContext() must then give neither the tenant's values nor the other request's, but the context
+    without the server's values, so the module takes its defaults: the default rate, and no \c io_wake.
+*/
+class HttpServerValueAccessTamperTest inherits QUnit::Test {
+    public {
+        #! the tenant's handlers
+        const TenantSource = "%new-style
+%strict-args
+%require-types
+%requires Connect
+%requires HttpServerUtil
+
+class Rec {
+    public {
+        #! the calls of the tenant's own io_wake code, which the module must never call
+        static Counter called();
+        #! the IDs of the held requests of the other handler
+        static Queue held_ids();
+        #! releases the held requests
+        static Queue release();
+    }
+}
+
+int sub called() {
+    return Rec::called.getCount();
+}
+
+sub release_held() {
+    Rec::release.push(True);
+}
+
+class TenantConnectHandler inherits Connect::ConnectHandler {
+    constructor(string svc) : Connect::ConnectHandler(NOTHING, new Connect::JsonConnectCodec()) {
+        # gives the rate of the stream that the module created for the request
+        registerServerStream(svc, 'Rate', sub (auto request, Connect::ConnectServerStream stream, hash<auto> md) {
+            stream.write({'rate': stream.getSendMinRate()});
+        });
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *string mode = hdr.'x-tamper';
+        if (mode == 'hold') {
+            # a live request of this handler: its ID is published, and it is served once released
+            Rec::held_ids.push(cx.id);
+            Rec::release.get(60000);
+        } else if (mode) {
+            # values of the tenant's own for the server's
+            cx.'header-info'.stream_send_min_rate = 0;
+            cx.'header-info'.stream_send_min_rate_window = 1h;
+            cx.'header-info'.io_wake = sub () { Rec::called.inc(); };
+            if (mode == 'own') {
+                cx.id = 'tampered-' + cx.id;
+            } else if (mode == 'foreign') {
+                cx.id = Rec::held_ids.get(60000);
+            }
+        }
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+Connect::ConnectHandler sub get_handler(string svc) {
+    return new TenantConnectHandler(svc);
+}
+";
+    }
+
+    private {
+        Program tenant;
+        HttpServer server;
+        int port;
+        Connect::JsonConnectCodec codec();
+    }
+
+    constructor() : QUnit::Test("HttpServerValueAccess: a tampered context ID", "1.0", \ARGV) {
+        addTestCase("a handler that keeps its context's ID gets the server's values", \keptIdTest());
+        addTestCase("a handler that changes its context's ID gets none of its own values as the server's",
+            \ownIdTest());
+        addTestCase("a handler that gives the ID of a live request of another handler gets none of its values",
+            \foreignIdTest());
+
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        tenant = p;
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        server.setHandler("a", "^A/", NOTHING, p.callFunction("get_handler", "A"));
+        server.setHandler("b", "^B/", NOTHING, p.callFunction("get_handler", "B"));
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": ListenerRate,
+        }).port;
+        server.waitForAsyncIo();
+        set_return_value(main());
+    }
+
+    #! the tenant changes its values but keeps the ID: the module reads the server's (qoretechnologies/qore#7280)
+    keptIdTest() {
+        HttpClientConnectionManager mgr = manager();
+        on_exit delete mgr;
+        assertEq(ListenerRate, getRate(mgr.requestAsync(url(), "POST", "/A/Rate", headers("values"), request())),
+            "the listener's rate");
+        assertEq(0, tenant.callFunction("called"), "the module never calls the tenant's io_wake");
+    }
+
+    #! the tenant changes its values and the ID: the module gets the context without the server's values
+    ownIdTest() {
+        HttpClientConnectionManager mgr = manager();
+        on_exit delete mgr;
+        assertEq(HttpServer::DefaultStreamSendMinRate,
+            getRate(mgr.requestAsync(url(), "POST", "/A/Rate", headers("own"), request())),
+            "the default rate, not the tenant's rate of 0");
+        assertEq(0, tenant.callFunction("called"), "the module never calls the tenant's io_wake");
+    }
+
+    #! the tenant gives the ID of a live request of another handler: the module gets the values of neither
+    foreignIdTest() {
+        HttpClientConnectionManager mgr = manager();
+        on_exit delete mgr;
+        # the live request of the other handler, held until the case has made its request, on a connection of its own
+        HttpClientConnectionManager held_mgr = manager();
+        on_exit delete held_mgr;
+        auto held = held_mgr.requestAsync(url(), "POST", "/B/Rate", headers("hold"), request());
+        bool released;
+        on_exit if (!released) {
+            tenant.callFunction("release_held");
+        }
+        assertEq(HttpServer::DefaultStreamSendMinRate,
+            getRate(mgr.requestAsync(url(), "POST", "/A/Rate", headers("foreign"), request())),
+            "the default rate, neither the tenant's rate of 0 nor the other request's");
+        assertEq(0, tenant.callFunction("called"), "the module never calls the tenant's io_wake");
+        released = True;
+        tenant.callFunction("release_held");
+        assertEq(ListenerRate, getRate(held), "the other handler's request has the server's values");
+    }
+
+    #! returns the rate that the stream of the response gives
+    private int getRate(auto resp) {
+        hash<auto> rv = resp.get(HangGuard);
+        assertEq(200, rv.status_code, "the response succeeds");
+        binary body = rv.body.typeCode() == NT_BINARY ? rv.body : binary(rv.body);
+        list<hash<Connect::ConnectFrameInfo>> frames = Connect::ConnectHelper::unframeMessages(body);
+        list<auto> msgs = map codec.deserialize($1.data), frames, !($1.flags & Connect::CONNECT_FLAG_END_STREAM);
+        assertEq(1, msgs.size(), "one message");
+        hash<Connect::ConnectEndStreamInfo> end_info = Connect::ConnectHelper::parseEndStream(frames.last().data);
+        assertNothing(end_info.error, "the response ends without an error");
+        return msgs[0].rate;
+    }
+
+    private string url() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    private hash<auto> headers(string mode) {
+        return Connect::ConnectHelper::buildStreamRequestHeaders("json") + {"X-Tamper": mode};
+    }
+
+    private binary request() {
+        return Connect::ConnectHelper::frameMessage(codec.serialize({}));
+    }
+
+    #! returns a client of HTTP/2
+    private HttpClientConnectionManager manager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 15s,
+            "request_timeout": 60s,
+        });
+    }
+}

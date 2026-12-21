@@ -19,10 +19,13 @@
     sandboxed one loads it first, the builtins' \c MODULE_OWNED check lets the module's own code run as timers, while
     the caller's own code is refused.
 
-    The service starts an HTTP/2 WebSocket stream of a handler with an idle timeout, which the handler's own idle timer
-    ends; a module that arms its timers in the same way and declares the same domain is checked as well, with a
-    closure of the service, which is refused, and a module that does not declare the domain, whose own timer runs as
-    well, as a library module is parsed with its own options whatever Program loads it first (qore#6874).  Each check
+    The child starts an HTTP/2 WebSocket stream of the service's handler with an idle timeout, which the handler's own
+    idle timer ends; it starts it with the server's context of the stream current, with a host's dispatch capability,
+    as the HTTP server does, as the trusted code of WebSocketHandler takes the server's values (the code of the
+    stream's I/O) only from such a context (qore#9519); a module that arms its timers in the same way and declares
+    the same domain is checked as well, with a closure of the service, which is refused, and a module that does not
+    declare the domain, whose own timer runs as well, as a library module is parsed with its own options whatever
+    Program loads it first (qore#6874).  Each check
     runs in a child process of its own (a module is loaded once in a process), in every execution mode and in a
     qcc-compiled executable; the code of the service is in WebSocketHandlerRestrictedTimersService.q.
 */
@@ -32,6 +35,46 @@ class WebSocketHandlerRestrictedTimersTest inherits QUnit::Test {
 
         #! the child: parses the code of the service in a sandboxed Program with the restrictions of a Qorus service
         const Child = "%modern
+%requires HttpServerUtil
+
+# returns the result of the code, or the code of the exception that it raises
+string sub result(code c) {
+    try {
+        return sprintf(\"%y\", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# starts an HTTP/2 WebSocket stream of the service's handler with the server's context of the stream current, as the
+# HTTP server does; returns \"ended\" when the idle timer of the stream has ended it
+string sub stream_idle_timeout(object h, Socket peer) {
+    Queue ended();
+    hash<auto> cx = {
+        \"id\": 1,
+        \"header-info\": {
+            \"http2\": True,
+            \"is_websocket_connect\": True,
+            \"stream_id\": 1,
+            \"stream_data_queue\": new Queue(),
+            \"register_stream_listener\": sub (object listener) {},
+            # the server's end of the stream, which the handler runs when the stream ends
+            \"ws_end\": sub () { ended.push(\"ended\"); },
+            \"ws_submit\": sub (code<nothing()> end) { end(); },
+            \"ws_accept_end\": sub () {},
+        },
+        \"peer-info\": {\"hostname_desc\": \"test\", \"port\": 1},
+    };
+    hash<auto> hdr = {\"method\": \"CONNECT\", \":protocol\": \"websocket\"};
+    # the host's dispatch capability makes the server's context of the stream current while the handler starts
+    object cap = HttpServer::AbstractHttpRequestHandler::claimHostDispatch();
+    # the handler arms the heartbeat and idle timers of the stream and returns at once
+    if (!cap.startHandler(h, cx, bool sub () { return h.startImpl(\"1\", cx, hdr, peer); })) {
+        return \"not externally managed\";
+    }
+    return ended.get(60000);
+}
+
 Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
 p.setSandboxManager(new SandboxManager());
 try {
@@ -44,7 +87,10 @@ try {
     client.connect(\"127.0.0.1:\" + listener.getSocketInfo().port, 5s);
     Socket peer = listener.accept(5s);
     listener.close();
-    map printf(\"%s\\n\", $1), p.callFunction(\"test\", peer);
+    object h = p.callFunction(\"get_handler\");
+    printf(\"WebSocketHandler stream idle timer: %s\\n\",
+        result(string sub () { return stream_idle_timeout(h, peer); }));
+    map printf(\"%s\\n\", $1), p.callFunction(\"test\");
 } catch (hash<ExceptionInfo> ex) {
     printf(\"%s: %s: %s\\n\", get_ex_pos(ex), ex.err, ex.desc);
 }

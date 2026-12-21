@@ -195,14 +195,14 @@ public class Http2StreamContext inherits AbstractStreamContext {
         int last_taken = -1;
         # the waits in a row that found the stream ended, with the send still refused
         int ended_waits = 0;
-        # True once this send has waited with a minimum rate set: the time after it is not waiting for the peer
+        # True once this send has waited with a minimum rate set: the connection counts the wait until it is ended
         bool rate_wait;
+        # the longest wait between two checks of the minimum rate, or -1 if the send is not checked; read at the
+        # first wait
+        int rate_check_ms = -1;
+        bool rate_check_read;
         on_error if (rate_wait) {
-            try {
-                send_rate.update(getTakenBytes(), False);
-            } catch () {
-                # the stream or its session is gone: nothing more is measured
-            }
+            abandonRateWait();
         }
         while (True) {
             try {
@@ -218,10 +218,15 @@ public class Http2StreamContext inherits AbstractStreamContext {
                 wake_callback();
             }
             int wait_ms = -1;
-            if (timeout_ms > 0 || send_rate) {
-                int now = clock_get_monotonic_us() / 1000;
-                int taken = getTakenBytes();
+            # the stream's rate, or its connection's for a stream whose rate was never set (#7280)
+            if (!rate_check_read) {
+                rate_check_ms = getSendRateCheckMs();
+                rate_check_read = True;
+            }
+            if (timeout_ms > 0 || rate_check_ms > 0) {
                 if (timeout_ms > 0) {
+                    int now = clock_get_monotonic_us() / 1000;
+                    int taken = getTakenBytes();
                     if (!stall_deadline || taken > last_taken) {
                         last_taken = taken;
                         stall_deadline = now + timeout_ms;
@@ -233,16 +238,21 @@ public class Http2StreamContext inherits AbstractStreamContext {
                             timeout_ms, data.size());
                     }
                 }
-                # the rate of the peer over the window, which the waits of all the sends on the stream share (#7280)
-                if (send_rate) {
+                # the minimum rate of the connection, across its streams, while this send waits for the peer (#7280)
+                if (rate_check_ms > 0) {
                     rate_wait = True;
-                    if (send_rate.update(taken, True, now)) {
-                        throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the peer took less than the minimum "
-                            "rate of %d bytes/s; %d bytes were not sent", stream_id,
-                            send_rate.getMinRate(), data.size());
+                    bool below;
+                    try {
+                        below = checkConnectionSendRate(True);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the stream or its session is gone: the next send reports the state of the stream
                     }
-                    int check_ms = send_rate.getCheckInterval();
-                    wait_ms = wait_ms < 0 ? check_ms : min(wait_ms, check_ms);
+                    if (below) {
+                        throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the peer took less than the minimum "
+                            "rate of %d bytes/s on its connection; %d bytes were not sent", stream_id,
+                            getDecidingSendMinRate(), data.size());
+                    }
+                    wait_ms = wait_ms < 0 ? rate_check_ms : min(wait_ms, rate_check_ms);
                 }
             }
             # 0: drained, 1: timed out, -1: the stream has no data buffered any more (sent or closed); the send is
@@ -255,13 +265,7 @@ public class Http2StreamContext inherits AbstractStreamContext {
             }
         }
         if (rate_wait) {
-            int taken = -1;
-            try {
-                taken = getTakenBytes();
-            } catch () {
-                # the stream or its session is gone: nothing more is measured
-            }
-            endRateWait(taken, end_stream, sprintf("HTTP/2 stream %d", stream_id));
+            endRateWait(end_stream, sprintf("HTTP/2 stream %d", stream_id));
         }
         # the stream was ended with the data: it is not ended again
         if (end_stream) {
@@ -270,6 +274,33 @@ public class Http2StreamContext inherits AbstractStreamContext {
         if (wake_callback) {
             wake_callback();
         }
+    }
+
+    #! Checks the minimum rate of the stream's connection for a send; returns @ref True if the send must end for it
+    /** See @ref Qore::Socket::checkHttp2StreamSendRate() "Socket::checkHttp2StreamSendRate()"
+
+        @since AsyncSocketIo 3.2
+    */
+    private bool checkConnectionSendRate(bool waiting) {
+        return sock.checkHttp2StreamSendRate(stream_id, waiting, send_min_rate, send_min_rate_window_ms);
+    }
+
+    #! Returns the minimum rate of the stream's connection in bytes per second, or 0 if it has none
+    /** See @ref Qore::Socket::getHttp2SendMinRate() "Socket::getHttp2SendMinRate()"
+
+        @since AsyncSocketIo 3.2
+    */
+    private int getConnectionSendMinRate() {
+        return sock.getHttp2SendMinRate();
+    }
+
+    #! Returns the check interval of the minimum rate of the stream's connection in milliseconds, or -1 if none
+    /** See @ref Qore::Socket::getHttp2SendRateCheckInterval() "Socket::getHttp2SendRateCheckInterval()"
+
+        @since AsyncSocketIo 3.2
+    */
+    private int getConnectionSendRateCheckInterval() {
+        return sock.getHttp2SendRateCheckInterval();
     }
 
     #! Returns the bytes of the stream's buffered data that the connection has taken, or -1 if that is not known

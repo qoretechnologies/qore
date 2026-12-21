@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.13";
+    version = "1.14";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+    @section httputil1_14 HttpServerUtil 1.14
+    - the \c stream_send_min_rate and \c stream_send_min_rate_window listener options
+      (@ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate")
+      also bound the Server-Sent Events streams of the listener on HTTP/1.x, HTTP/2 and HTTP/3, and the WebSocket and
+      \c Connect streams of its HTTP/2 and HTTP/3 connections: a listener rate that is not set or is 0 means that the
+      connection has no rate and the stream's own rate applies; when both exist, the listener's rate is a floor,
+      which a lower stream rate or a stream rate of 0 does not lower or disable
+      (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @section httputil1_13 HttpServerUtil 1.13
     - added @ref HttpServer::isServerAuthentication(), which tells trusted code that the HTTP server's own dispatch is
@@ -1913,12 +1921,41 @@ public hashdecl HttpListenerOptionInfo {
         frame has been sent is in the connection's send buffer, which a reset does not free: a client that does not
         take it has its connection closed.
 
+        The rate also bounds the Server-Sent Events streams of the listener whose handler sets no rate of its own
+        (see @ref httpserverasyncio_sse_send_rate): on HTTP/1.x, a send that waits for the client; on HTTP/2 and
+        HTTP/3, a stream whose data waits for the client, which the connection's rate covers with its other streams.
+        The waits of the WebSocket streams on HTTP/2 and HTTP/3 connections are covered by the connection's rate as
+        well, and so is the data of the streams of a \c Connect handler while data handed to a stream has not been
+        taken by the client, also after the handler has returned (since HttpServerUtil 1.14), with this precedence
+        between the listener's rate and the rate of a stream that its handler sets:
+        - a listener rate that is not set or is 0 means that the connection has no rate: the stream's own rate
+          applies, so that a rate that a handler sets is never disabled by a listener without one (this option
+          defaults to 1 KiB/s, so only a rate of 0 leaves a connection of the listener without a rate; the rate of a
+          stream then covers the streams that bring a rate, not the listener's responses)
+        - when both exist, the connection's rate governs: the listener's rate is a floor, which a lower stream rate
+          or a stream rate of 0 does not lower or disable; on HTTP/2 and HTTP/3 the connection's rate is the rate
+          that is enforced, and on HTTP/1.x a higher stream rate replaces it only in a window that is not longer; a
+          handler cannot change the bounds of the connection through the socket of its HTTP/2 or HTTP/3 request if it
+          is restricted or the code of a tenant
+        - a stream rate of 0 exempts the stream only if the listener has no rate
+
+        The streams of an SSE or \c Connect handler on HTTP/2 and HTTP/3 are checked every check interval (the window
+        divided by 16) while data handed to the transport at least one check interval before has not been taken by the
+        client: see \c stream_send_min_rate_window for the window that this needs.
+
         @since HttpServerUtil 1.6
     */
     int stream_send_min_rate = 1024;
 
     #! The sliding window of \c stream_send_min_rate; must be at least one millisecond
-    /** @since HttpServerUtil 1.6
+    /** On HTTP/2 and HTTP/3, a client takes data only when its flow-control credit (HTTP/2) or its acknowledgement
+        (HTTP/3) reaches the server, one round trip after the data was written to the socket: a client of an SSE or
+        \c Connect stream whose round trip, with the time that the server takes to write the data, is longer than one
+        check interval (the window divided by 16) is charged for data that it takes as fast as it can, and can be found
+        below the rate.  The window must therefore be well above 16 times the round-trip time of the clients plus the
+        server's write latency; the default of 60 seconds (a check interval of 3.75 seconds) is.
+
+        @since HttpServerUtil 1.6
     */
     date stream_send_min_rate_window = 60s;
 
@@ -4572,6 +4609,16 @@ const HttpPlainDataTypes = map {$1.toString(): True}, (NT_NOTHING, NT_INT, NT_FL
     or the raw request that the HTTP server's dispatch makes current while the handler serves it.
 */
 class HttpServerContextScope {
+    public {
+        #! The plain values of \c "header-info" that the server sets for a request, and that the trusted code of a
+        #! handler's class reads with HttpServerValueAccess::getContext(): get() does not give them from a context
+        #! of the handler's own (qore#9519)
+        /** The minimum send rate of the listener of the request (\c stream_send_min_rate, read by the \c Connect
+            module, qoretechnologies/qore#7280) and its window
+        */
+        const ServerInfoDataKeys = ("stream_send_min_rate", "stream_send_min_rate_window");
+    }
+
     #! runs the code with the context of the connection current on the thread for the handler
     static auto run(object handler, hash<auto> cx, code c) {
         # the context that the server made current for the request is kept: start() runs with it when the server
@@ -4590,8 +4637,14 @@ class HttpServerContextScope {
     }
 
     #! returns the context with the server's values of the request or connection of the handler; the context as
-    #! given if the handler's class is trusted, or no such context is current on the thread
+    #! given if the handler's class is trusted
     /** Only through HttpServerValueAccess, which only trusted code holds
+
+        For a handler of restricted code with no such context current on the thread (its code changed the \c id of
+        the context, gave the \c id of a request of another handler, or calls from a thread or at a time when the
+        server does not serve the request or connection), the context as given without any of the server's values
+        (see withoutServerValues()): the context is the handler's own, whose code can have put values of its own in
+        it, which the trusted code must not take for the server's (fails closed, qore#9519)
     */
     static hash<auto> get(object handler, hash<auto> cx) {
         if (!HttpRawRequestScope::isRestricted(handler)) {
@@ -4614,7 +4667,20 @@ class HttpServerContextScope {
                 }
             }
         }
-        return scx ?? cx;
+        return scx ?? HttpServerContextScope::withoutServerValues(cx);
+    }
+
+    #! returns the context of a handler of restricted code without any of the server's values (qore#9519)
+    /** Without the objects and code of the server in the context and in its \c "header-info" and \c "peer-info"
+        (AbstractStreamRequest::withholdServerValues() for code that is not the handler's), nor the plain values of
+        @ref ServerInfoDataKeys: the trusted caller then takes its defaults, or reports that the values are missing
+    */
+    static hash<auto> withoutServerValues(hash<auto> cx) {
+        hash<auto> rv = AbstractStreamRequest::withholdServerValues(cx);
+        if (rv."header-info".typeCode() == NT_HASH) {
+            rv."header-info" -= ServerInfoDataKeys;
+        }
+        return rv;
     }
 }
 
@@ -4662,9 +4728,14 @@ public final class HttpServerValueAccess {
     /** @param handler the handler that serves the request
         @param cx the request context that the handler's code got
 
-        @return the request context with the server's values; \a cx itself for a handler of a trusted class, or if no
-        context with the server's values of the request or connection of the handler with the same ID is current on
-        the thread
+        @return the request context with the server's values; \a cx itself for a handler of a trusted class; for a
+        handler of restricted code with no context with the server's values of a request or connection of the same
+        handler with the same ID current on the thread (its code changed the \c id, or gave the \c id of a request
+        of another handler, or the call is made on another thread or after the request was served), \a cx without
+        any of the server's values: without the objects and code of the server, and without the minimum send rate
+        of the listener in \c "header-info" (\c stream_send_min_rate and \c stream_send_min_rate_window), as the
+        handler's code can have put values of its own there; the caller then takes its defaults (fails closed,
+        qore#9519)
     */
     hash<auto> getContext(AbstractHttpRequestHandler handler, hash<auto> cx) {
         return HttpServerContextScope::get(handler, cx);
@@ -11369,9 +11440,11 @@ public class AbstractHttpSocketHandlerInterface {
         @ref Qore::Socket::close() "close()" end the stream.
 
         The listener is taken from the server's context of the connection that start() runs with, if any, else
-        from \a cx (since HttpServerUtil 1.7; qore#9161).
+        from \a cx (since HttpServerUtil 1.7; qore#9161); for a handler of restricted code, only from the server's
+        context, never from its own \a cx, whose code can have put an object of its own there (qore#9519).
 
-        @throw REQUEST-ERROR neither \a cx nor the server's context of the connection has a listener
+        @throw REQUEST-ERROR neither \a cx nor the server's context of the connection has a listener (for a handler of
+        restricted code: no server's context of the connection is current)
     */
     code setExternallyManaged(softstring lid, hash<auto> cx, Socket s) {
         # get local vars that will be bound in the closure; the startImpl() of a handler of restricted code gets the

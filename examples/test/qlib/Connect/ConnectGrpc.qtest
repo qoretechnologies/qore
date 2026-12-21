@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 flow control and stream resets of the gRPC responses of the Connect server
 
 %modern
 
@@ -11,12 +12,56 @@
 %requires yaml
 %requires Connect
 %requires QUnit
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
 
 %try-module grpc
 %define NoGrpc
 %endtry
 
 %exec-class ConnectGrpcTest
+
+%ifndef NoGrpc
+#! a raw HTTP/2 client that sends gRPC requests
+class GrpcRawClient inherits RawHttp2TestClient::RawHttp2Client {
+    #! Connects with TLS and a stream window of \a window
+    constructor(int port, int window) : RawHttp2TestClient::RawHttp2Client(port, True, window) {
+    }
+
+    #! Sends a gRPC POST request with the given body; returns its stream ID
+    /** The header block uses the static table and literals without Huffman coding: @c :method @c POST (static index
+        3), @c :scheme @c https, @c :path, @c :authority @c localhost, @c content-type and @c te
+    */
+    int postGrpc(string path, binary body) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = <8387> + <04> + RawHttp2Client::literalLength(path) + binary(path)
+            + <01> + RawHttp2Client::literalLength("localhost") + binary("localhost")
+            + RawHttp2Client::literalHeader("content-type", "application/grpc+json")
+            + RawHttp2Client::literalHeader("te", "trailers");
+        sock.send(RawHttp2Client::frame(RawHttp2TestClient::FrameHeaders, RawHttp2TestClient::FlagEndHeaders,
+                stream_id, block)
+            + RawHttp2Client::frame(RawHttp2TestClient::FrameData, RawHttp2TestClient::FlagEndStream, stream_id, body),
+            io_timeout);
+        return stream_id;
+    }
+}
+
+#! a handler that answers every request as a unary gRPC call that echoes its request
+class GrpcEchoHandler inherits Connect::ConnectHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return Connect::GrpcProtocolAdapter::handleGrpcRequest(s, cx, hdr, body,
+            <Connect::ConnectServerMethodInfo>{
+                "service": "Test",
+                "method": "Echo",
+                "path": "/Test/Echo",
+                "handler": auto sub (auto request, hash<auto> metadata) { return request; },
+                "rpc_type": Connect::CONNECT_RPC_UNARY,
+            }, new Connect::JsonConnectCodec(), NOTHING, self);
+    }
+}
+%endif
 
 class ConnectGrpcTest inherits QUnit::Test {
     constructor() : Test("ConnectGrpc test", "1.0") {
@@ -34,6 +79,8 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
+        addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
+            \testGrpcSendMinRate());
 %endif
         set_return_value(main());
     }
@@ -318,6 +365,48 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("grpc-status: 13", trailers[0]);
         assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
         assertEq(0, calls);
+    }
+
+    #! the data of a gRPC response on HTTP/2 is charged to a client that takes none of it, by the minimum send rate of
+    #! its connection, also after the handler has returned: the stream is reset within the rate's window
+    testGrpcSendMinRate() {
+        # the minimum rate of the listener: high, so that the credit of the connection is one window, not one TCP step
+        # (128 KiB) at the rate
+        int listener_rate = 1024000;
+        date window = 1s;
+        # the time that the raw client waits for each frame, far longer than the window: without the bound, the
+        # stream is never reset
+        date client_timeout = 20s;
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("grpc", new GrpcEchoHandler());
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": listener_rate,
+            "stream_send_min_rate_window": window,
+        }).port;
+        server.waitForAsyncIo();
+
+        # a client that grants the connection's default window but no window to the stream
+        GrpcRawClient c(port, 0);
+        c.credit_data = False;
+        on_exit c.close();
+        int start_us = clock_get_monotonic_us();
+        int stream_id = c.postGrpc("/Test/Echo",
+            Connect::ConnectHelper::frameMessage(new Connect::JsonConnectCodec().serialize({"a": strmul("x", 1024)})));
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, client_timeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq(8, r.reset_code, "the stream is reset with CANCEL");
+        assertEq(0, r.data_bytes, "the client took no data");
+        assertFalse(r.ended, "the response did not end");
+        assertGe(window.durationMilliseconds(), elapsed_ms,
+            "the client is dropped once it has been below the rate for a window");
+        assertLt(client_timeout.durationMilliseconds(), elapsed_ms, "the client is dropped within the bound");
     }
 
     testProtobufCodec() {

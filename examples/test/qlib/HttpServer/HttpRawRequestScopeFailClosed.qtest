@@ -229,7 +229,8 @@ public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
                 "HttpServerValueAccess::getContext() resolves server raw context when isRestricted() is True");
         }
 
-        # Active raw request scope for the trusted handler h
+        # Active raw request scope for the trusted handler h: a decoy for the probe below, whose fail-closed path must
+        # take the server's context ("ctxval") and not this raw request ("rawval")
         auto scope = cap.enter({"id": 42, "server_only": "rawval"}, {"method": "GET"}, NOTHING, h);
 
         # Positive control (premise): with unlimited stack, h is trusted so HttpServerContextScope::get() takes the
@@ -242,105 +243,95 @@ public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
         hash<auto> ctrl_noid = p.callFunction("call_get_context", acc, h, {"xx": 42});
         assertEq({"xx": 42}, ctrl_noid, "no-id context returns unchanged when stack is sufficient");
 
-        # Warm up both call shapes so tiered/JIT frame sizes settle before binary search
-        for (int i = 0; i < WarmupCalls; ++i) {
-            p.callFunction("call_get_context", acc, h, {"xx": 42});
-            p.callFunction("call_get_context", acc, h, {"id": 42});
-        }
+        # The probe runs with a context of the server current for the handler's request (as when the server starts
+        # it): the fail-closed path of HttpServerContextScope::get() then finds that context with no call beyond the
+        # builtin reverse(), which runs shallower than the check, while the context of a request without one current
+        # is made without the server's values, which needs more stack than the check itself (qore#9519)
+        hash<auto> server_cx = {"id": 42, "server_only": "ctxval"};
+        cap.startHandler(h, server_cx, sub () {
+            on_exit sm.setMaxStackSize(0);
+            assertEq({"id": 42}, p.callFunction("call_get_context", acc, h, {"id": 42}),
+                "trusted handler gets cx unchanged with a server context current");
 
-        # Negative control (below window): tiny stack fails before isRestricted() returns
-        sm.setMaxStackSize(256);
-        *string low_err;
-        try {
-            p.callFunction("call_get_context", acc, h, {"xx": 42});
-        } catch (hash<ExceptionInfo> ex) {
-            low_err = ex.err;
-        }
-        assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED");
+            # Warm up so tiered/JIT frame sizes settle before the binary search
+            for (int i = 0; i < WarmupCalls; ++i) {
+                p.callFunction("call_get_context", acc, h, {"id": 42});
+            }
 
-        # Find upper bound where call_get_context(acc, h, {"xx": 42}) succeeds
-        *int hi;
-        for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
-            sm.setMaxStackSize(sz);
+            # Negative control (below window): a tiny stack fails before isRestricted() returns
+            sm.setMaxStackSize(256);
+            *string low_err;
             try {
-                p.callFunction("call_get_context", acc, h, {"xx": 42});
-                hi = sz;
-                break;
+                p.callFunction("call_get_context", acc, h, {"id": 42});
             } catch (hash<ExceptionInfo> ex) {
-                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                    sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+                low_err = ex.err;
             }
-        }
-        assertTrue(exists hi, "found working stack limit upper bound for getContext()");
+            assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED");
 
-        # Binary search the smallest stack limit (to 16-byte resolution) where getContext(h, {"xx": 42}) returns.
-        # At this boundary, HttpRawRequestScope::isRestricted(h) enters and SandboxManager::isFromRestrictedProgram(h)
-        # raises STACK-LIMIT-EXCEEDED inside its try/catch:
-        # - Real code (catch returns True): skips `if (!isRestricted) return cx;`, sees `!exists cx.id` for {"xx": 42}
-        #   so {"xx": 42} returns without further calls, while {"id": 42} enters `if (exists cx.id)` and either hits
-        #   STACK-LIMIT-EXCEEDED in reverse()/HttpRawRequestScope::current() or returns raw.cx with server_only.
-        # - Fail-open mutant (catch returns False) or removed try/catch: takes `if (!isRestricted) return cx;` for
-        #   both {"xx": 42} and {"id": 42}, returning plain {"id": 42} without server_only and without throwing.
-        int lo = 256;
-        while (hi - lo > 16) {
-            int mid = (lo + hi) / 2;
-            sm.setMaxStackSize(mid);
-            try {
-                p.callFunction("call_get_context", acc, h, {"xx": 42});
-                hi = mid;
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                    sprintf("binary-search probe at sz=%d got unexpected %s: %s", mid, ex.err, ex.desc));
-                lo = mid;
-            }
-        }
-        int first_noid_ok = hi;
-
-        # Verify at sz = first_noid_ok that {"xx": 42} returns cleanly (proving isRestricted() caught the exception)
-        sm.setMaxStackSize(first_noid_ok);
-        hash<auto> noid_rv = p.callFunction("call_get_context", acc, h, {"xx": 42});
-        assertEq({"xx": 42}, noid_rv,
-            sprintf("getContext(h, {xx: 42}) succeeds at sz=%d because isRestricted() caught STACK-LIMIT-EXCEEDED",
-                first_noid_ok));
-
-        # At the exact same sz = first_noid_ok, {"id": 42} must NOT take the trusted early return `return cx;`
-        bool took_fail_closed_branch = False;
-        *string id_err;
-        *hash<auto> id_rv;
-        try {
-            id_rv = p.callFunction("call_get_context", acc, h, {"id": 42});
-            if (exists id_rv.server_only && id_rv.server_only == "rawval") {
-                took_fail_closed_branch = True;
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            id_err = ex.err;
-            assertEq("STACK-LIMIT-EXCEEDED", id_err,
-                "fail-closed cx.id lookup may only fail with STACK-LIMIT-EXCEEDED, not another error");
-            took_fail_closed_branch = True;
-        }
-        assertTrue(took_fail_closed_branch,
-            sprintf("HttpRawRequestScope::isRestricted(object) must return True on exception (fail closed) at sz=%d; "
-                "got plain return=%y err=%y", first_noid_ok, id_rv, id_err));
-
-        # Post-control: a higher stack limit allows SandboxManager::isFromRestrictedProgram(h) to succeed and return
-        # False, so getContext(h, {"id": 42}) takes the trusted early return again
-        *int hi_plain;
-        for (int sz = first_noid_ok * 2; sz <= MaxSearchStackBytes; sz *= 2) {
-            sm.setMaxStackSize(sz);
-            try {
-                hash<auto> rv = p.callFunction("call_get_context", acc, h, {"id": 42});
-                if (!exists rv.server_only) {
-                    assertEq({"id": 42}, rv, "trusted early return gives exact caller cx");
-                    hi_plain = sz;
+            # Find an upper bound where getContext(h, {"id": 42}) returns
+            *int hi;
+            for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
+                sm.setMaxStackSize(sz);
+                try {
+                    p.callFunction("call_get_context", acc, h, {"id": 42});
+                    hi = sz;
                     break;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                        sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
                 }
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                    sprintf("post-control probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
             }
-        }
-        assertTrue(exists hi_plain && hi_plain > first_noid_ok,
-            sprintf("higher stack limit restores trusted early return (first_noid_ok=%d, hi_plain=%y)",
-                first_noid_ok, hi_plain));
+            assertTrue(exists hi, "found working stack limit upper bound for getContext()");
+
+            # Binary search the smallest stack limit (to 16-byte resolution) where getContext(h, {"id": 42}) returns.
+            # At this boundary, HttpRawRequestScope::isRestricted(h) enters and
+            # SandboxManager::isFromRestrictedProgram(h) raises STACK-LIMIT-EXCEEDED inside its try/catch:
+            # - Real code (catch returns True): skips `if (!isRestricted) return cx;` and returns the server's context
+            #   of the request, which is current, with server_only
+            # - Fail-open mutant (catch returns False): takes the trusted early return, giving plain {"id": 42}
+            # - Removed try/catch: raises below the limit at which isFromRestrictedProgram() returns, so the boundary
+            #   is the trusted early return as well
+            int lo = 256;
+            while (hi - lo > 16) {
+                int mid = (lo + hi) / 2;
+                sm.setMaxStackSize(mid);
+                try {
+                    p.callFunction("call_get_context", acc, h, {"id": 42});
+                    hi = mid;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                        sprintf("binary-search probe at sz=%d got unexpected %s: %s", mid, ex.err, ex.desc));
+                    lo = mid;
+                }
+            }
+            int first_ok = hi;
+
+            sm.setMaxStackSize(first_ok);
+            hash<auto> rv = p.callFunction("call_get_context", acc, h, {"id": 42});
+            assertEq(server_cx, rv,
+                sprintf("HttpRawRequestScope::isRestricted(object) must return True on exception (fail closed) at "
+                    "sz=%d", first_ok));
+
+            # Post-control: a higher stack limit allows SandboxManager::isFromRestrictedProgram(h) to succeed and
+            # return False, so getContext(h, {"id": 42}) takes the trusted early return again
+            *int hi_plain;
+            for (int sz = first_ok * 2; sz <= MaxSearchStackBytes; sz *= 2) {
+                sm.setMaxStackSize(sz);
+                try {
+                    hash<auto> prv = p.callFunction("call_get_context", acc, h, {"id": 42});
+                    if (!exists prv.server_only) {
+                        assertEq({"id": 42}, prv, "trusted early return gives exact caller cx");
+                        hi_plain = sz;
+                        break;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                        sprintf("post-control probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+                }
+            }
+            assertTrue(exists hi_plain && hi_plain > first_ok,
+                sprintf("higher stack limit restores trusted early return (first_ok=%d, hi_plain=%y)", first_ok,
+                    hi_plain));
+        });
     }
 }
