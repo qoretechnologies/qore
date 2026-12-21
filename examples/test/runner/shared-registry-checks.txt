@@ -7,6 +7,7 @@ delegates qlib/BitbucketDataProvider/BitbucketCodecs.qc BitbucketCodecs::registe
 delegates qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 delegates qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
 module-load qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerLazyValue
+caller-check qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::registerScopeOwner
 delegates qlib/DbDataProvider/DbDataProvider.qm registerDbVendorApp
 delegates qlib/DeepSeekDataProvider/DeepSeekActions.qc DeepSeekActions::registerActions
 delegates qlib/GroqDataProvider/GroqActions.qc GroqActions::registerActions

@@ -214,6 +214,7 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::checkRestrictedSend
 gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCaFileOption
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
 entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetHeaderRedactionBuildFault header-redaction-debug
@@ -250,6 +251,7 @@ gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::r
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInitFor  # runs a pending initialization in the scope of keepRegistrations() for a sandboxed or process-control-restricted caller, or any caller outside a module load (qore#9062)
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::trustedSchemeInit
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
@@ -537,6 +539,8 @@ entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setField
 entry frozen-on-publish qlib/DataProvider/ListDataType.qc ListDataType::setElementTypeIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::updateFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/QoreUnionDataType.qc QoreUnionDataType::setUnionTypes data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
+gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
@@ -616,6 +620,8 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
 gate - qlib/HttpServer.qm HttpServer::handleRequest
+gate - qlib/HttpServer.qm HttpServer::init
+gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
@@ -774,7 +780,6 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
-gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec

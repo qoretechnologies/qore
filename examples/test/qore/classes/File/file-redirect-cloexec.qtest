@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - File::redirect() without dup3() (dup2() and then fcntl()), and the inheritance of the redirected descriptor by a program started meanwhile with fork() and exec() or posix_spawn()
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class FileRedirectCloexecTest
+
+#! The descriptor of a File redirected to another file is close-on-exec without dup3() (qore#8844)
+/** dup2() clears the close-on-exec flag of the descriptor that it replaces.  Where the system has no dup3() (macOS),
+    File::redirect() sets the flag again with fcntl() right after dup2(), within the close-on-exec window that fork()
+    and the library's own program starts wait for, as for a socket without SOCK_CLOEXEC.  A debug switch
+    (dbg_sock_cloexec_fallback()) makes the library take that path on any system (debug builds).
+*/
+class FileRedirectCloexecTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FileRedirectCloexecTest", "1.0") {
+        addTestCase("a program started while a redirected descriptor is in its close-on-exec window",
+            \windowTest());
+        addTestCase("a file redirected without dup3() is close-on-exec and refers to the other file",
+            \fallbackTest());
+        addTestCase("the replaced descriptor's file is closed after the close-on-exec window, not in it",
+            \keepTest());
+        set_return_value(main());
+    }
+
+    #! a program that another thread starts while the redirected descriptor is between dup2() and fcntl() does not
+    #! inherit it: fork() (its fork handler) and the library's program starts wait until it is close-on-exec
+    /** A debug hook holds the redirect in its window; the other thread starts a shell that lists its descriptors, with
+        fork() and execl() (as code outside the library does) or as the library starts programs, and the redirect is
+        released once that thread waits
+    */
+    windowTest() {
+        checkDebug();
+        foreach string method in (("fork", "spawn")) {
+            TmpDir dir();
+            File a();
+            a.open2(dir.path + "/a.txt", O_CREAT | O_WRONLY | O_TRUNC);
+            File b();
+            b.open2(dir.path + "/b.txt", O_CREAT | O_WRONLY | O_TRUNC);
+            hash<auto> h = call_function("dbg_cloexec_window_check", dir.path, method, "code", sub () {
+                a.redirect(b);
+            });
+            assertTrue(h.entered, method + ": the redirected descriptor was held in its close-on-exec window");
+            list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+            list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+            assertEq(before, during, method + ": the program inherited no redirected descriptor");
+            assertTrue(h.waited, method + ": the program start waited for the window");
+            # the redirect was made: the file writes to the other file
+            a.write("redirected");
+            a.close();
+            b.close();
+            assertEq("redirected", ReadOnlyFile::readTextFile(dir.path + "/b.txt"),
+                method + ": the redirected file writes to the other file");
+            assertEq("", ReadOnlyFile::readTextFile(dir.path + "/a.txt"), method + ": nothing went to the first file");
+        }
+    }
+
+    #! after a redirect without dup3(), a program that the process starts inherits no descriptor of either file
+    fallbackTest() {
+        checkDebug();
+        bool old = call_function("dbg_sock_cloexec_fallback", True);
+        on_exit call_function("dbg_sock_cloexec_fallback", old);
+        TmpDir dir();
+        list<string> before = listFds();
+        File a();
+        a.open2(dir.path + "/a.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        File b();
+        b.open2(dir.path + "/b.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        a.redirect(b);
+        assertEq(before, listFds(), "the program inherited no descriptor of the files");
+        a.write("x");
+        assertEq("x", ReadOnlyFile::readTextFile(dir.path + "/b.txt"), "the redirected file writes to the other file");
+    }
+
+    #! dup2() never makes the final close of the file that the number referred to while the close-on-exec window
+    #! is held: that close can wait (a flush to an unreachable NFS server, a terminal under flow control), and fork()
+    #! and the library's program starts would wait with it; the file keeps a reference until the window is released
+    /** The number is the write end of a pipe: its read end has its end of file only once the write end's file is
+        closed.  A debug hook reads the pipe while the window is held, after dup2()
+    */
+    keepTest() {
+        checkDebug();
+        hash<auto> h = call_function("dbg_dup2_cloexec_keep_check");
+        assertTrue(h.rc, "the descriptor was duplicated");
+        assertTrue(h.hooked, "the pipe was checked while the window was held");
+        assertFalse(h.eof_in_window, "the replaced file was not closed while the window was held");
+        assertTrue(h.eof_after, "the replaced file was closed when the call returned");
+        assertTrue(h.cloexec, "the descriptor is close-on-exec");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
+    }
+}

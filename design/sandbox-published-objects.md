@@ -54,12 +54,19 @@ Publication mode of `QoreDetachedValueCheck`:
 - members are read with `getMemberValuesForCheck(..., try_lock=true)`; `QRMV_BUSY` fails the walk as busy; a closure's
   captured variables are read with the `busy` out-parameter; a private-data visitor that returns nullptr with
   `qore_private_data_values_busy()` set fails as busy
-- the shared count of **graph nodes** (lists, hashes, objects, and call references/closures — each counted once on
-  first visit; scalars are not counted against the node limit) is bounded (1M) across both governed and host/trusted
-  publication walks, while a separate step counter over all visited values (scalars included) has an absolute bound
-  (`MaxSteps`, 16M, independent of the caller's sandbox limits; see `module-sandboxing-audit-guide.md`) and triggers
-  the cancellation/interrupt check every 4096 values (host: `qore_check_cancel_no_limits()`, governed:
-  `qore_check_cancel()`); a stop refuses.
+- the nesting is bounded (`MaxDepth`, 256 levels below the value itself, which is at depth 0), and so is the shared
+  count of **graph nodes** (lists, hashes, objects, and call references/closures, each counted once on first visit;
+  scalars are not counted against the node limit; `MaxNodes`, 1M) across both governed and host/trusted publication
+  walks, while a separate step counter over all visited values (scalars included, the value itself included) has an
+  absolute bound (`MaxSteps`, 16M, independent of the caller's sandbox limits; see `module-sandboxing-audit-guide.md`);
+  a value beyond any of them is refused with a description that names the limits and the remedy
+  (`qore_value_limit_desc()` with `QoreValueLimit::Depth`, `Nodes` or `Values`; also used by the registered-value
+  check and the drop rule of a change of a registered object, which bound the values at 1M and no nodes, and whose
+  description names the member's current value as the cause, or the current values of several members together with
+  the remedy of changing fewer members at a time, by the marking walk and by the check of a lazy shared value, whose
+  remedy is to split the value), and every 4096 values the cancellation and interrupts of the thread (host:
+  `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
+  checked; a stop refuses.
   Shared schema graphs (such as `RestSchemaActionSet` action sets and deferred output types in
   `DataProviderActionCatalog::resolveOutputTypes()`) are published **once per set** (`registerActions()` / batched
   `publishForCatalog()`) rather than re-walking the shared graph per action

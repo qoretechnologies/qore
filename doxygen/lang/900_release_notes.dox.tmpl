@@ -91,6 +91,11 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
 
+    @par SQLStatement Executions Start a Server Transaction
+    An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
+    transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
+    nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
@@ -101,10 +106,10 @@
     once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
 
     @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
-    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
-    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
-    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
-    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+    @ref Qore::parse_url() "parse_url()" and URL-configured clients/connections now refuse raw backslashes and ASCII
+    control characters in user information (percent-encode as \c "%5C") and in hosts with a non-\c file scheme,
+    userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
+    characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -329,10 +334,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
     @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
-    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
-    where a module would have been loaded; the host loads the modules that its sandboxes use (see
-    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
-    9062</a>).
+    Lookups and DPQL load no module for sandboxed code: the <tt>...Ex()</tt> lookups and the bulk loads raise an
+    exception, and \c getScheme(), \c getFactory() and the module checks return no value; the host loads the modules
+    that its sandboxes use (see @ref sandbox_process_wide_registries;
+    <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>).
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
@@ -2223,6 +2228,11 @@
     @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
     and error from a Program and its background threads on a queue.
 
+    @par In-Memory TLS Identities
+    @ref Qore::SSLPrivateKey::generate() "SSLPrivateKey::generate()" and
+    @ref Qore::SSLCertificate::createSelfSigned() "SSLCertificate::createSelfSigned()" create private keys,
+    self-signed certificates and CA-signed leaf certificates in memory.
+
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
     @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and
@@ -2234,6 +2244,11 @@
     that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured
     requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
     @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
+    @par Detecting Private Keys in PEM Data
+    @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
+    reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
@@ -3114,6 +3129,12 @@
     @ref Qore::SandboxManager::isTerminalIoAllowed() "isTerminalIoAllowed()" whether it may use the terminal for it (see
     @ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>).
 
+    @par Asking Whether a Callback's Code Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()"
+    tells library code whether a closure or call reference runs code of a Program that a restricting sandbox governs or
+    that its parse options restrict from any of the functional domains given as its \c domain argument, also without a
+    sandbox (<a href="https://github.com/qoretechnologies/qore/issues/9492">issue 9492</a>).
+
     @par Asking Whether the Calling Code May Read the Host's Environment or Receive Its Secrets
     @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()",
     @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()" and their C++ functions tell
@@ -3394,6 +3415,10 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
+      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
+      (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -3498,7 +3523,7 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8,
+      - see @ref connectionprovider_3_10, @ref connectionprovider_3_9, @ref connectionprovider_3_8,
         @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
         @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
         @ref connectionprovider_3_1 for all changes
@@ -4712,6 +4737,17 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
+      no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
+      error, which keeps its code and names the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
+      <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - @ref Qore::StreamReader::readLine() "Line readers" and @ref Qore::ReadOnlyFile::readLine() "file reads"
+      skip a leading UTF-8 byte order mark so that it does not count towards the first fixed-length record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9163">issue 9163</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
@@ -4746,6 +4782,9 @@
       one copy under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
       @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" cannot combine one URL's target with another's credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
+    - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
+      when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
       (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
       raises an exception, where its construction aborted a debug build and left a null pointer in a release build

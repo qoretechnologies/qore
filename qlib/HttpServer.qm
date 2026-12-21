@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.11
+%requires(reexport) HttpServerUtil >= 1.13
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.11";
+    version = "1.12";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -542,6 +542,12 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
+    @section http1_12 HttpServer 1.12
+    - a server that restricted code creates, and to which only the code of its own %Program adds listeners and
+      handlers, gives the handlers of that %Program the \c Authorization field of their requests (see
+      @ref httpserverutil_own_program_credentials,
+      <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+
     @section http1_11 HttpServer 1.11
     - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
       are logged masked, as they can carry credentials
@@ -573,6 +579,8 @@ log("started listener on %s", lh.desc);
     - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
       not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
       socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
+    - the server takes a digest of the credentials of a request when it receives it, before any code of the handler runs
+      for it, for @ref HttpServer::isServerAuthentication() "isServerAuthentication()" (requires HttpServerUtil 1.13)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -1991,6 +1999,17 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! the ID of the restricted %Program that created the server, if restricted code created it (qore#9583)
+        /** Set once when the server is created; see @ref httpserverutil_own_program_credentials
+        */
+        *int restricted_owner_pgm_id;
+
+        #! True once a handler or a listener that is not of the restricted %Program that created the server was added
+        /** Never cleared: such a server never gives the handlers of that %Program the \c Authorization field of their
+            requests by default (see @ref httpserverutil_own_program_credentials, qore#9583)
+        */
+        bool foreign_parts = False;
+
         #! the filter of the responses of the handlers, or NOTHING (see setResponseFilter()); read once for a response
         *code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>, *HttpServer::AbstractHttpRequestHandler)> response_filter;
 
@@ -2299,7 +2318,13 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             "route": \HttpServer::routeRequestFor(),
             "submit": \HttpServer::startThreadFor(),
             "loan": \HttpServer::dispatchLoanCallsFor(),
+            "own_credentials": \HttpServer::ownProgramCredentialsFor(),
         };
+    }
+
+    #! Returns @ref True if the handler of a request of the given server gets the \c Authorization field of its request by default; see ownProgramCredentials() (qore#9583)
+    private:internal static bool ownProgramCredentialsFor(HttpServer server, AbstractHttpRequestHandler handler) {
+        return server.ownProgramCredentials(handler);
     }
 
     #! Returns the calls of the async I/O controller of the given server that lend the dispatch of a thread, if any
@@ -3169,6 +3194,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (opts.additional_info) {
             listener_opts.additional_info = opts.additional_info;
         }
+        noteListener(listener_opts);
         HttpListener http_listener = getListener(self, lid, listener_opts);
         http_listener.setServerCalls(HttpServer::getListenerServerCalls());
         # its requests share the QUIC socket of its sessions: their handlers get a socket of their own (qore#6953)
@@ -4852,8 +4878,58 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
 
+    #! Records a handler added to the server that is not of the restricted %Program that created the server, or that other code adds (qore#9583)
+    /** See @ref httpserverutil_own_program_credentials; a server that trusted code created records nothing
+    */
+    private:internal noteHandler(auto handler) {
+        if (exists restricted_owner_pgm_id && !foreign_parts && !isOwnProgramPart(handler)) {
+            foreign_parts = True;
+        }
+    }
+
+    #! Records a listener added to the server by other code than the restricted %Program that created it, or with a handler that is not of that %Program (qore#9583)
+    private:internal noteListener(hash<HttpListenerOptionInfo> info) {
+        noteHandler(NOTHING);
+        foreach hash<HttpHandlerConfigInfo> hi in (info.handler_info.iterator()) {
+            noteHandler(hi.handler);
+        }
+    }
+
+    #! Returns @ref True if the restricted %Program that created the server calls, with an object of its own or none; fails closed
+    private:internal bool isOwnProgramPart(auto obj) {
+        try {
+            if (!SandboxManager::isRestricted() || SandboxManager::getCallerProgramId() !== restricted_owner_pgm_id) {
+                return False;
+            }
+            return !exists obj
+                || (obj.typeCode() == NT_OBJECT
+                    && SandboxManager::getSandboxedProgramId(obj) === restricted_owner_pgm_id);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! Returns @ref True if the handler of a request gets the \c Authorization field of its request by default (qore#9583)
+    /** The server was created by restricted code, every listener and handler of the server was added by the
+        %Program of that code with a handler of its own, and the handler is of that %Program (the scope of the request
+        also requires its authenticator for the request, if any, to be of that %Program): the %Program owns the listener and could read the field from the socket, so withholding it protects
+        nothing (see @ref httpserverutil_own_program_credentials); fails closed
+    */
+    private:internal bool ownProgramCredentials(AbstractHttpRequestHandler handler) {
+        if (!exists restricted_owner_pgm_id || foreign_parts) {
+            return False;
+        }
+        try {
+            # the scope of the request checks the authenticator that it reads for the request
+            return SandboxManager::getSandboxedProgramId(handler) === restricted_owner_pgm_id;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
     #! sets the default request handler when no other handler can be matched
     setDefaultHandler(string name, HttpServer::AbstractHttpRequestHandler obj) {
+        noteHandler(obj);
         defaultHandler = new HandlerInfo(name, <HttpHandlerConfigInfo>{
             "handler": obj,
         });
@@ -4865,6 +4941,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
     setHandler(string name, hash<HttpHandlerConfigInfo> info) {
+        noteHandler(info.handler);
         handlers.setHandler(name, info);
     }
 
@@ -4874,6 +4951,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
     setHandler(string name, string path, *softlist<softstring> content_types, HttpServer::AbstractHttpRequestHandler obj, *softlist<softstring> special_headers, bool isregex = True) {
+        noteHandler(obj);
         handlers.setHandler(name, <HttpHandlerConfigInfo>{
             "path": path,
             "isregex": isregex,
@@ -4889,6 +4967,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
     setDynamicHandler(string name, hash<HttpHandlerConfigInfo> info) {
+        noteHandler(info.handler);
         dhandlers.setHandler(name, info);
     }
 
@@ -4899,6 +4978,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     setDynamicHandler(string name, string path, *softlist<softstring> content_types,
             HttpServer::AbstractHttpRequestHandler obj, *softlist<softstring> special_headers, bool isregex = True) {
+        noteHandler(obj);
         dhandlers.setHandler(name, <HttpHandlerConfigInfo>{
             "path": path,
             "isregex": isregex,
@@ -4910,6 +4990,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! sets a request handler according to the arguments given
     setHandler(string name, HttpServer::AbstractUrlHandler obj) {
+        noteHandler(obj);
         handlers.setHandler(name, <HttpHandlerConfigInfo>{
             "path": obj.url_root,
             "isregex": False,
@@ -4941,6 +5022,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! sets a dynamic request handler according to the arguments given
     setDynamicHandler(string name, HttpServer::AbstractUrlHandler obj) {
+        noteHandler(obj);
         dhandlers.setHandler(name, <HttpHandlerConfigInfo>{
             "path": obj.url_root,
             "isregex": False,
@@ -4984,6 +5066,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
 
+        noteHandler(info.handler);
         listeners{id}.addHandlers({name: info});
 
         # propagate handler to the paired QUIC/HTTP3 listener if one exists
@@ -5053,6 +5136,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "handler": obj,
             },
         };
+        noteHandler(obj);
         listeners{id}.addHandlers(h);
 
         # propagate handler to the paired QUIC/HTTP3 listener if one exists
@@ -5882,7 +5966,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
         \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
         stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
-        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started and before
+        it was ended (a complete response, whose end of the stream the handler queued, is sent).
         After a refused send on a started stream, the request's \c send_stream_data callback raises
         \c HTTP-STREAM-RESET instead of sending data or ending the stream ahead of the reset.
         Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
@@ -6511,6 +6596,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
     #! Common constructor code
     private init(hash<HttpServerOptionInfo> opts) {
+        # a server that restricted code creates is that code's own: see @ref httpserverutil_own_program_credentials
+        # (qore#9583); unknown callers own nothing
+        if (SandboxManager::isRestricted()) {
+            restricted_owner_pgm_id = SandboxManager::getCallerProgramId();
+        }
         # the hostname is external information: it is decided when the server is created (qore#7586)
         show_hostname = SandboxManager::callerMayReadExternalInfo();
         drain_timeout = opts.drain_timeout ?? opts.quic_drain_timeout ?? DefaultDrainTimeout;
@@ -6974,6 +7064,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
             HttpListener l;
             try {
+                noteListener(info);
                 l = getListener(self, id, info);
                 l.setServerCalls(HttpServer::getListenerServerCalls());
             } catch (hash<ExceptionInfo> ex) {
@@ -8244,6 +8335,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ? dispatch_capability.beginRequest(handler, {
                     "id": cx.id,
                     "raw_path": cx.raw_path,
+                    # the credentials as received, before any code of the handler runs (isServerAuthentication())
+                    "hdr": hdr,
+                    "cx": cx,
+                    # the handler gets the Authorization field of its request by default (qore#9583)
+                    "own_credentials": ownProgramCredentials(handler),
                     "mask_path": string sub (string target) {
                         return http_mask_request_path(maskRequestTarget(target), \maskData());
                     },
@@ -8624,7 +8720,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
             # a handler whose socket refused a send on the stream whose response it started (a filter that was set
             # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
-            # the stream is reset, so that the client does not wait for a stream that is never ended
+            # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
+            # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
+            # client as a complete one
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
                     && request_helper.hs_state.stream_response_started
                     && request_helper.handlerResponseSendsRefused()) {
@@ -8804,10 +8902,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # on_exit after the routing above; qore#7011)
 
             # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
-            # response on it would be a second response, which the connection refuses, and the stream would never be
-            # ended; it is reset instead, so that the client gets an error (qore#9253)
+            # response on it would be a second response, which the connection refuses (qore#9253)
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.stream_response_started) {
+                    && request_helper.hs_state.isStreamResponseStarted()) {
+                # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
+                # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
+                # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
+                # that waits for flow control, is dropped with it); the stream is left to the connection
+                if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
+                    if (async_response_out) {
+                        async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                    }
+                    logHandlerException(listener, cx, ex, log_str);
+                    return;
+                }
+                # a response that was not ended would never be: the stream is reset instead, so that the client gets
+                # an error
                 request_helper.stream_error_sender.resetStream(s);
             }
 
@@ -11641,7 +11751,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # the authenticator that the request starts with is read once for canHandleInline() and the request (the
         # request is processed on this thread)
         *object request_scope = handler && inline_capability
-            ? inline_capability.beginRequest(handler)
+            ? inline_capability.beginRequest(handler, {
+                # the handler gets the Authorization field of its request by default as in the full path (qore#9583)
+                "own_credentials": server_hold && server_calls
+                    ? server_calls.own_credentials(server_hold, handler)
+                    : False,
+            })
             : NOTHING;
         on_exit delete request_scope;
         # a request is answered inline only by a handler without an authenticator: the inline path does not

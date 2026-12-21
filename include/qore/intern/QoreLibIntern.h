@@ -730,7 +730,17 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
     ordering is enough: a thread that gets a container from another gets it through something that orders the
     creation of a weak reference to it before (a lock of an lvalue, a queue)
 */
+//! set, once, by the first pin of a list or a hash as the target of a weak reference, and never cleared: a store into a
+//! registered member or captured variable marks the pinned containers of the value that it stores only if it is set
+//! (qore#8936)
+DLLLOCAL extern std::atomic<bool> qore_weak_ever_pinned;
 DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
+
+//! Replaces in \a v each list and hash that a weak reference designates, and each container on the path to one, with a
+//! copy, so that a value that is stored in a registered graph holds no container that a write through a weak reference
+//! made outside the graph reaches without the rule of its owner (qore#8936); a top-level container is shared by the
+//! rule of qore#7342, this makes it hold for the nested ones; returns -1 with the exception raised, and \a v unchanged
+DLLLOCAL int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink);
 
 //! returns true if \a v is a list or hash that a new holder other than a local variable takes as a copy of its own: a
 //! weak reference designates it (David, qore#7342: every share point copies it, also when nothing else holds it); the
@@ -795,8 +805,22 @@ DLLLOCAL void qore_weak_target_pin(const QoreValue& v);
     of another type is returned with a new reference.
 */
 DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v);
-//! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318)
-DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy);
+//! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318); marks it as part of a
+//! registered graph if \a orig is and \a registered_path is true, as the copy then replaces \a orig in that graph
+//! (qore#8936): a copy that code made of a container of the graph for itself is not part of it
+DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy,
+    bool registered_path);
+//! returns true if \a n is a list or a hash that a weak reference pinned (qore#7318)
+DLLLOCAL bool qore_weak_target_is_pinned(const AbstractQoreNode* n);
+//! marks every pinned list and hash of the value \a v as part of a registered graph (qore#8936), not following
+//! objects or weak references; may throw std::bad_alloc, with the containers that it reached marked
+DLLLOCAL void qore_weak_target_mark_pinned_graph(const QoreValue& v);
+//! marks the pinned list or hash \a v as part of a registered graph (qore#8936): a write through a weak reference to
+//! it applies the rule of its owner (see LValueHelper::lockWeakList()); another value is left as it is
+DLLLOCAL void qore_weak_target_mark_registered(const QoreValue& v);
+//! marks the list or hash \a v as part of a registered graph if a weak reference pinned it (qore#8936): the walk that
+//! marks a registered graph reaches it; another value is left as it is
+DLLLOCAL void qore_weak_target_mark_registered_if_pinned(const QoreValue& v);
 //! Whether retaining a replaced return could postpone an object destructor (#5992, #7022).
 DLLLOCAL bool qore_return_release_observable(const QoreValue& value);
 
@@ -2277,8 +2301,9 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
 
-//! debug builds, tests: true to make the library create and accept sockets as on a system without \c SOCK_CLOEXEC
-//! and \c accept4() (macOS): with qore_socket_cloexec_fallback() and qore_accept_cloexec_fallback() (qore#8844)
+//! debug builds, tests: true to make the library create and accept sockets and duplicate descriptors as on a system
+//! without \c SOCK_CLOEXEC, \c accept4() and \c dup3() (macOS): with qore_socket_cloexec_fallback(),
+//! qore_accept_cloexec_fallback() and the fallback of qore_dup2_cloexec() (qore#8844)
 DLLLOCAL extern std::atomic<bool> qore_dbg_sock_cloexec_fallback;
 #endif
 
@@ -2292,17 +2317,22 @@ DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
 //! Accepts a connection and makes its socket close-on-exec, for a system without \c accept4() (macOS); returns the
 //! socket, or -1 with errno set and nothing open (qore#8844)
 /** The flag is set right after \c accept(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper), so
-    \a fd must be non-blocking: the window is never held while \c accept() waits.  The descriptor is not moved off the
-    standard descriptor numbers; the callers do that.
+    \a fd must be non-blocking: the window is never held while \c accept() waits.  A blocking \a fd is refused in every
+    build (-1, \c EINVAL), and nothing is accepted.  The descriptor is not moved off the standard descriptor numbers;
+    the callers do that.
 */
 DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
 
 //! Duplicates \a fd onto the number \a target, which is close-on-exec afterwards; returns \a target, or -1 with errno
-//! set and nothing changed (qore#8844)
-/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; elsewhere
-    (macOS) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
-    QoreCloexecWindowSpawnHelper).  Retried on \c EINTR.  A failure of the \c fcntl() call leaves \a target as
-    \c dup2() made it (the number is the caller's, so it is not closed).
+//! set (qore#8844)
+/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; on other systems
+    (macOS, the BSDs) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
+    QoreCloexecWindowSpawnHelper).  There, the open file description that \a target referred to keeps a reference
+    until the window is released, so that \c dup2() never makes its final close (which can wait) while fork() and the
+    library's program starts wait for the window; the reference is closed afterwards.  Retried on \c EINTR.
+
+    Errors: nothing is changed if the window or the reference cannot be taken or \c dup2() fails; if the \c fcntl()
+    call fails, -1 is returned with \a target as \c dup2() made it (the number is the caller's, so it is not closed).
 */
 DLLLOCAL int qore_dup2_cloexec(int fd, int target);
 #endif

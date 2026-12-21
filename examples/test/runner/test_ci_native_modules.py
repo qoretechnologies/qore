@@ -96,6 +96,83 @@ class NativeModuleFarmTest(unittest.TestCase):
     def linked(self):
         return {p.name: os.readlink(p) for p in self.farm.iterdir()}
 
+    def test_gate_companion_sources(self):
+        """A compatible native module brings its installed sources, never the image's compiled user modules."""
+        self.fake_qore("2.4\n")
+        prefix = self.root / "installed prefix"
+        native = prefix / "lib" / "x86_64-linux-gnu" / "qore-modules"
+        native.mkdir(parents=True)
+        user = prefix / "share" / "qore-modules"
+        provider = user / "PdfDataProvider"
+        provider.mkdir(parents=True)
+        for name in ("PdfDataProvider.qm", "Action.qc", "PdfDataProvider.qmod", "pdf-logo.svg"):
+            (provider / name).touch()
+        (user / "PdfUtil.qm").touch()
+        (user / "PdfUtil.qmod").touch()
+        (self.root / "qore-external-module-dirs.txt").write_text(str(native) + "\n")
+        env = os.environ.copy()
+        env.pop("QORE_MODULE_DIR_ONLY", None)
+        env.update(TMPDIR=str(self.root), QORE_CI_NATIVE_MODULE_API_TRANSITION="1")
+        command = """
+            set -eu
+            farm=${QORE_MODULE_DIR##*:}
+            test "$QORE_MODULE_DIR_ONLY" = 1
+            case "$QORE_MODULE_DIR" in *":$PWD/qlib:"*"$farm") ;; *) exit 2 ;; esac
+            if [ ! -e "$farm/pdf-api-2.4.qmod" ]; then
+                test ! -e "$farm/PdfDataProvider"
+                echo "skip: no compatible pdf"
+                exit 0
+            fi
+            test -f "$farm/PdfDataProvider/PdfDataProvider.qm"
+            test -f "$farm/PdfDataProvider/Action.qc"
+            test -f "$farm/PdfDataProvider/pdf-logo.svg"
+            test -f "$farm/PdfUtil.qm"
+            test ! -e "$farm/PdfUtil.qmod"
+            test ! -e "$farm/PdfDataProvider/PdfDataProvider.qmod"
+            echo "found PdfDataProvider"
+        """
+        for api in (None, "2.3", "2.4"):
+            with self.subTest(api=api):
+                if api:
+                    (native / f"pdf-api-{api}.qmod").touch()
+                result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, "sh", "-c", command],
+                                        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                expected = "found PdfDataProvider" if api == "2.4" else "skip: no compatible pdf"
+                self.assertIn(expected, result.stdout)
+                self.assertEqual([], list(self.root.glob("qore-gate-modules.*")))
+
+    def test_explicit_source_directories(self):
+        native = self.module_dir("native", ("addon-api-2.4.qmod",))
+        first = self.module_dir("user modules", ("Addon.qm", "Addon.qmod"))
+        (first / "Addon").mkdir()
+        (first / "Addon" / "Addon.qm").touch()
+        second = self.module_dir("other modules", ("Addon.qm", "Extra.qm"))
+        result = self.run_farm(self.fake_qore("2.4"), native, first, second)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.farm / "Addon.qm").samefile(first / "Addon.qm"))
+        self.assertTrue((self.farm / "Extra.qm").samefile(second / "Extra.qm"))
+        self.assertFalse((self.farm / "Addon").exists())
+        self.assertFalse((self.farm / "Addon.qmod").exists())
+
+    def test_declared_user_module_dir(self):
+        native = self.module_dir("custom-lib", ("addon-api-2.4.qmod",))
+        user = self.module_dir("custom-data", ("Addon.qm", "Addon.qmod"))
+        qore = self.root / "qore"
+        qore.write_text("""#!/bin/sh
+case "$1" in
+    --module-apis) echo 2.4 ;;
+    --module-dir) echo "${0%/*}/custom-lib" ;;
+    --user-module-dir) echo "${0%/*}/custom-data" ;;
+    *) exit 2 ;;
+esac
+""")
+        qore.chmod(0o755)
+        result = self.run_farm(qore, native)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.farm / "Addon.qm").samefile(user / "Addon.qm"))
+        self.assertFalse((self.farm / "Addon.qmod").exists())
+
     def test_gate_command_sees_build_and_compatible_external_drivers(self):
         self.fake_qore("2.4\n")
         host = self.module_dir("installed modules", ("pgsql-api-2.3.qmod", "mysql-api-2.3.qmod",

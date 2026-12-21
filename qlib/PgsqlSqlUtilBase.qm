@@ -261,8 +261,10 @@ $function$
     During schema alignment (@ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()"), when both the template
     trigger and the existing database trigger have a <tt>WHEN</tt> clause that does not match textually,
     %PgsqlSqlUtilBase deparses the template's <tt>WHEN</tt> expression on the PostgreSQL server in a rolled-back
-    savepoint (when already in a transaction) or a rolled-back transaction (when outside a transaction, temporarily
-    suspending autocommit on an autocommit \c Datasource, which affects other threads that share it meanwhile), using
+    savepoint in the caller's transaction or a rolled-back transaction otherwise.  An autocommit \c Datasource
+    requires a separate connection for this transaction so concurrent statements keep their autocommit behavior.
+    The connection uses the caller's search path and must have the same effective role.  For expressions that depend
+    on other session-local state, use an explicit transaction on the original connection.  The deparse uses
     a temporary table with the target table's current row type.  This requires <tt>TEMP</tt> privilege on the database
     and a writable session: if the role lacks the privilege (SQLSTATE \c 42501, which includes a missing
     \c SELECT privilege on the table), the session is read-only
@@ -315,6 +317,9 @@ $function$
     @section pgsqlsqlutilbasev1_23 PgsqlSqlUtilBase v1.23
     - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
       from database access (see @ref sandbox_lent_ownership)
+    - @ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable" now excludes the indexes backing primary keys and unique
+      constraints from the ordinary indexes in every load order and reads each unique constraint's tablespace
+      from its backing index (<a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
 
     @section pgsqlsqlutilbasev1_22 PgsqlSqlUtilBase v1.22
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -8857,8 +8862,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         string nulls_distinct = server_version_major >= 15 ? "d.indnullsnotdistinct" : "false";
         # get index descriptions; join pg_am to read the access method and use pg_get_indexdef to
         # recover the non-default opclass and WITH (storage option) clauses so that indexes using
-        # pgvector access methods (ivfflat / hnsw) round-trip correctly through align / diff
-        *hash<auto> qh = ds.select("SELECT i.relname index_name, d.indisunique, d.indisprimary, "
+        # pgvector access methods (ivfflat / hnsw) round-trip correctly through align / diff.
+        # Exclude primary key and unique constraint backing indexes directly via pg_catalog so index
+        # discovery does not depend on whether primaryKey or constraints were loaded first (qore#9377).
+        *hash<auto> qh = ds.select("SELECT i.relname index_name, d.indisunique, "
             "pg_catalog.pg_get_indexdef(i.oid, a.attnum, false) column_name, ts.spcname tablespace, "
             "am.amname access_method, pg_catalog.pg_get_indexdef(i.oid, 0, false) indexdef, "
             "pg_catalog.pg_get_expr(d.indpred, d.indrelid, false) predicate, "
@@ -8875,7 +8882,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             # 'i' for ordinary indexes. Both are logical indexes on the table
             # and must round-trip through the portable SqlUtil API.
             "WHERE i.relkind in ('i', 'I') and n.nspname = %v and t.relnamespace = i.relnamespace "
-            "and t.relname = %v ORDER BY i.relname, a.attnum", schema, getRelationName());
+            "and t.relname = %v and not d.indisprimary "
+            "and not exists (select 1 from pg_catalog.pg_constraint c "
+            "where c.conrelid = t.oid and c.conindid = d.indexrelid and c.contype in ('p', 'u')) "
+            "ORDER BY i.relname, a.attnum", schema, getRelationName());
 
         if (qh.index_name) {
             hash<auto> ih;
@@ -8884,7 +8894,6 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     ih.(row.index_name) = (
                         "unique": row.indisunique,
                         "tablespace": row.tablespace,
-                        "primary": row.indisprimary,
                         "access_method": row.access_method,
                         "indexdef": row.indexdef,
                         "where": row.predicate,
@@ -8910,24 +8919,6 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
 
             foreach hash<auto> i in (ih.pairIterator()) {
-                # check primary key index and add tablespace to primary key definition
-                if (i.value.primary && !primaryKey.empty()) {
-                    PgsqlPrimaryKey pk = cast<PgsqlPrimaryKey>(primaryKey);
-                    if (i.value.tablespace && !pk.getTablespace())
-                        pk.setTablespace(i.value.tablespace);
-                    continue;
-                }
-                # check unique indexes to make sure they are not matched with a unique constraint
-                if (i.value.unique && constraints.hasKey(i.key) && (constraints{i.key} instanceof AbstractUniqueConstraint)) {
-                    PgsqlUniqueConstraint uk = cast<PgsqlUniqueConstraint>(constraints{i.key});
-                    if (uk.matchKeys(i.value.columns)) {
-                        # set tablespace in constraint
-                        if (i.value.tablespace && !uk.getTablespace())
-                            uk.setTablespace(i.value.tablespace);
-                        continue;
-                    }
-                }
-
                 # parse the reconstructed DDL to recover opclass and WITH clause info
                 hash<auto> extra = PgsqlTable::parsePgIndexDef(i.value.indexdef);
 
@@ -9229,20 +9220,25 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         Constraints c = new Constraints(rv);
 
-        # get unique constraints
-        qh = ds.select("select tc.constraint_name, kcu.column_name from information_schema.table_constraints tc "
-            "join information_schema.key_column_usage kcu on (tc.table_schema = kcu.table_schema and "
-            "tc.table_name = kcu.table_name and tc.constraint_name = kcu.constraint_name) where "
-            "constraint_type = 'UNIQUE' and tc.table_schema = %v and tc.table_name = %v order by "
-            "ordinal_position", schema, getRelationName());
+        # get unique constraints directly from pg_catalog.pg_constraint so tablespace metadata is
+        # populated without depending on getIndexesImpl() load order (qore#9377)
+        qh = ds.select("select c.conname as constraint_name, a.attname as column_name, ts.spcname as tablespace "
+            "from pg_catalog.pg_constraint c "
+            "join pg_catalog.pg_class t on (c.conrelid = t.oid) "
+            "join pg_catalog.pg_namespace n on (n.oid = t.relnamespace) "
+            "cross join lateral pg_catalog.generate_subscripts(c.conkey, 1) as pos(i) "
+            "join pg_catalog.pg_attribute a on (a.attrelid = t.oid and a.attnum = c.conkey[pos.i]) "
+            "left join pg_catalog.pg_class ci on (ci.oid = c.conindid) "
+            "left join pg_catalog.pg_tablespace ts on (ts.oid = ci.reltablespace) "
+            "where c.contype = 'u' and n.nspname = %v and t.relname = %v and not a.attisdropped "
+            "order by c.conname, pos.i", schema, getRelationName());
         delete rv;
         foreach hash<auto> row in (qh.contextIterator()) {
-            reference<PgsqlUniqueConstraint> ch = \rv.(row.constraint_name);
+            reference<PgsqlUniqueConstraint> ch = \rv{row.constraint_name};
             if (!ch) {
-                ch = new PgsqlUniqueConstraint(row.constraint_name, {}, row.status == "ENABLED");
+                ch = new PgsqlUniqueConstraint(row.constraint_name, {}, True,
+                    row.tablespace ? row.tablespace : NOTHING);
             }
-            # issue #4348: strip quotes from columns using reserved words
-            row.column_name =~ s/^"(.*)"$/$1/g;
             ch.add(row.column_name, columns{row.column_name});
         }
 
@@ -9541,17 +9537,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR the deparse failed for another reason (qore#8848)
     */
     private *string canonicalizeTriggerWhenOnServer(string trigger_name, hash<auto> tparts) {
-        bool in_tx = ds.inTransaction();
-        bool toggled_autocommit = False;
-        if (!in_tx && (ds instanceof Datasource) && cast<Datasource>(ds).getAutoCommit()) {
-            cast<Datasource>(ds).setAutoCommit(False);
-            toggled_autocommit = True;
-        }
-        on_exit {
-            if (toggled_autocommit) {
-                cast<Datasource>(ds).setAutoCommit(True);
-            }
-        }
+        # A transaction held by another thread cannot supply our savepoint (qore#9218).
+        bool in_tx = ds instanceof Datasource ? ds.currentThreadInTransaction() : ds.inTransaction();
+        AbstractDatasource work = ds;
         # unique for the names of the objects that the deparse creates in the transaction, which roll back with it;
         # random, not the PID, which is external information that the calling code may not read (qore#9153)
         string id = sprintf("%s_%d", get_random_bytes(8).toHex(), gettid());
@@ -9564,35 +9552,60 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # whether the statement that is running is the CREATE TRIGGER of the template's WHEN expression: only an error
         # of that statement can be an error of the expression (qore#8848)
         bool in_create_trigger = False;
+        *hash<auto> session;
         try {
             if (in_tx) {
-                ds.execRaw("savepoint " + sp);
+                work.execRaw("savepoint " + sp);
                 sp_created = True;
             } else {
-                ds.beginTransaction();
+                # beginTransaction() rejects autocommit.  Never disable it on a shared datasource, even
+                # briefly: a concurrent exec() could acquire and retain its transaction lock.
+                if (ds instanceof Datasource && cast<Datasource>(ds).getAutoCommit()) {
+                    session = ds.selectRow("select current_user as usr, "
+                        "pg_catalog.current_setting('search_path') as path, "
+                        "pg_catalog.current_setting('transaction_read_only') as ro");
+                    AbstractDatasource candidate = ds.newDatasource();
+                    if (!(candidate instanceof Datasource) || candidate === ds) {
+                        throw "TRIGGER-WHEN-NORMALIZATION-ERROR", sprintf("table %y: expected a separate "
+                            "connection for trigger normalization", getSqlName());
+                    }
+                    cast<Datasource>(candidate).setAutoCommit(False);
+                    work = candidate;
+                }
+                work.beginTransaction();
                 tx_started = True;
             }
             on_exit {
                 try {
                     if (sp_created) {
-                        ds.execRaw("rollback to savepoint " + sp);
-                        ds.execRaw("release savepoint " + sp);
+                        work.execRaw("rollback to savepoint " + sp);
+                        work.execRaw("release savepoint " + sp);
                     } else if (tx_started) {
-                        ds.rollback();
+                        work.rollback();
                     }
                 } catch () {
                     # ignore cleanup errors
                 }
             }
-            ds.execRaw(sprintf("create temp table %s (like %s)", tmp_tbl, getSqlName()));
-            ds.execRaw(sprintf("create function pg_temp.%s() returns trigger language plpgsql as "
+            if (session) {
+                if (session.ro == "on") {
+                    work.execRaw("set transaction read only");
+                }
+                if (work.selectRow("select current_user as usr").usr != session.usr) {
+                    throw "TRIGGER-WHEN-NORMALIZATION-ERROR", sprintf("table %y: the dedicated connection "
+                        "must have the same effective role", getSqlName());
+                }
+                work.selectRow("select pg_catalog.set_config('search_path', %v, true)", session.path);
+            }
+            work.execRaw(sprintf("create temp table %s (like %s)", tmp_tbl, getSqlName()));
+            work.execRaw(sprintf("create function pg_temp.%s() returns trigger language plpgsql as "
                 "$$ begin return new; end $$", tmp_fn));
             in_create_trigger = True;
-            ds.execRaw(sprintf("create trigger %s %s on pg_temp.%s "
+            work.execRaw(sprintf("create trigger %s %s on pg_temp.%s "
                 "for each %s %s execute function pg_temp.%s()",
                 tmp_tr, tparts.header_before_on, tmp_tbl, tparts.orientation, tparts.when_clause, tmp_fn));
             in_create_trigger = False;
-            *hash<auto> row = ds.selectRow("select pg_catalog.pg_get_triggerdef(oid) as triggerdef "
+            *hash<auto> row = work.selectRow("select pg_catalog.pg_get_triggerdef(oid) as triggerdef "
                 "from pg_catalog.pg_trigger "
                 "where tgrelid = %v::regclass and tgname = %v", "pg_temp." + tmp_tbl, tmp_tr);
             if (!row.triggerdef) {

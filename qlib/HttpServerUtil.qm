@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -321,8 +321,25 @@ list<string> types = http_split_list(accept);
       has no authenticator, or a @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator", and it opts in
       to receive the field
       (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()",
-      which only trusted code can call: it refuses restricted callers); a credential that the platform consumed is
-      never given
+      which only trusted code can call: it refuses restricted callers), or the server is the restricted %Program's own
+      (see @ref httpserverutil_own_program_credentials); a credential that the platform consumed is never given
+
+    @anchor httpserverutil_own_program_credentials
+    <b>The Server of a Restricted %Program</b>
+
+    A handler of a restricted %Program gets the \c Authorization field of its requests by default, as if trusted code
+    had opted it in with
+    @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()", when
+    the %Program owns the whole server: the server was created by the restricted code of that %Program, every
+    listener and handler of the server was added by the code of that %Program with handlers whose classes are of that
+    %Program, and the handler has no authenticator, or an authenticator whose class is of that %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).  The %Program owns the listener
+    and could read the field from the socket, so withholding it protects nothing, and its own clients (such as a
+    @ref restclientintro "RestClient" with an OAuth2 token) can authenticate to its own server.  Once a listener or a
+    handler is added to the server by other code, or with a handler of another class, the server withholds the field
+    as described above for good; so does a server that trusted code created, and the handler of the request with an
+    authenticator of trusted code.  Only the dispatch of the server itself gives a handler the field this way: a host
+    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders().
 
     The trusted code of the hierarchy of a request handler gets the raw request of the request that it serves with
     @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()", and a handler that dispatches
@@ -492,6 +509,15 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+
+    @section httputil1_13 HttpServerUtil 1.13
+    - added @ref HttpServer::isServerAuthentication(), which tells trusted code that the HTTP server's own dispatch is
+      authenticating the request that the code is given (the credentials of the request are those that the server
+      received, not changed by code of the handler)
+    - the handler of a restricted %Program gets the \c Authorization field of its requests by default when the
+      server's dispatch says that the server is that %Program's own (see
+      @ref httpserverutil_own_program_credentials,
+      <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
 
     @section httputil1_12 HttpServerUtil 1.12
     - the masking functions are implemented by the masking functions of the \c Logger module, with the same
@@ -2060,6 +2086,91 @@ bool sub http_is_exception_info(auto v) {
 public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
     return cx."header-info".is_extended_connect
         || (hdr.method == "CONNECT" && http_get_field(hdr, ":protocol").val());
+}
+
+#! Tells whether the HTTP server's own dispatch is authenticating the request of the handler on this thread
+/** Meant for the trusted authenticator of a handler of restricted code (a sandboxed service, for example), which the
+    server calls to authenticate a request, and which other code can also call directly: the authenticator can then
+    refuse the calls that are not the server's own authentication of a request, before it calls any verifier.
+
+    It answers @ref True only when all of these hold:
+    - the server's dispatch is running the authentication of the handler for a request of the handler on this thread:
+      the mark that
+      @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
+      reads, which exists while the dispatch calls the handler's authentication (its \c authenticateRequest(), an
+      override of it, or \c authenticateRestrictedRequest()) and which code of a restricted %Program that the
+      authentication calls invalidates for the rest of the call (while the dispatch calls the handler's own code, such
+      as \c preprocessRequest() or \c handleRequest(), and for any other code, a call is not the server's own
+      authentication), and the request of another handler is not being authenticated in the meantime (only the
+      innermost authentication of the thread counts: a request that is dispatched while another is authenticated has
+      its own);
+    - the authentication is that of the request whose context has the ID \c cx.id (the ID of the connection that
+      the request arrived on, which the requests of one connection share); and
+    - the credentials in \a hdr (the \c Authorization and \c Cookie header fields, the query string of the path and
+      the header fields that the handler's trusted authenticator declares as credentials of the platform) and in
+      \a cx (the peer's address \c cx."peer-info", \c cx.peer, \c cx.ssl and the peer's certificate
+      \c cx."client-cert") are those that the server received with the request, before any code of the handler ran
+      for it: credentials that code of the handler changed or added, or that the caller made up, do not match.
+
+    The server takes the credentials of the request (as a digest, which nothing can read) when it receives the request,
+    and only the server's dispatch can create, keep or change the mark of the authentication.  The function is no
+    method of the handler, so that no subclass can override it (an answer of @ref True from code of a handler would
+    defeat it).  It changes no state and gives no part of the credentials.
+
+    @note
+    - The digest covers the credentials only: the request's method, its path before the query string and the header
+      fields that the authenticator does not declare are not part of it, so an authenticator that decides by one of
+      them must not rely on this function for them.
+    - An authenticator that the handler's own authentication (or its trusted authenticator) calls directly for
+      another handler while this handler's authentication runs is not told apart from the server's call: for it the
+      function answers @ref True for this handler's request, as the mark that it reads
+      (@ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "serverAuthenticating()") also exists
+      then.  Only code that the handler's authentication runs can do that, and a restricted %Program's code
+      invalidates the mark first.
+    - The arguments are typed: @ref NOTHING or a deleted handler, or a value of another type for \a cx or \a hdr,
+      raises the usual type error, as for any call with such an argument.
+    - A request that the server dispatches without taking its credentials (a request that reaches the handler by
+      another path than the server's dispatch of an HTTP request, or one whose carriers cannot be digested) has no
+      digest: for it the function answers @ref False (fails closed).
+    - The server takes the credentials of a request only for a handler that has an authenticator (see
+      @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "AbstractHttpRequestHandler::setAuthenticator()"):
+      for a handler without one, also one that overrides \c authenticateRequest(), the function always answers
+      @ref False (fails closed).
+    - The handler of the authenticator and the authenticator reference each other in the example below; delete the
+      authenticator (or pass a @ref weak_references "weak reference") when the handler is discarded.
+
+    @param handler the handler whose authenticator is called; compared by identity, so a handler cannot give the
+    identity of another as its own
+    @param cx the request context: its \c id, \c "peer-info", \c peer, \c ssl and \c "client-cert" are compared with
+    those that the server received
+    @param hdr the header fields of the request that are given to the authenticator
+
+    @return @ref True if the call is the server's own authentication of the request as described above; @ref False
+    for any other call, and when the dispatch gave no request ID or no snapshot (it fails closed)
+
+    @par Example:
+    @code{.py}
+class MyAuthenticator inherits AbstractAuthenticator {
+    private AbstractHttpRequestHandler handler;
+
+    constructor(AbstractHttpRequestHandler handler) {
+        self.handler = handler;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        if (!isServerAuthentication(handler, cx, hdr)) {
+            return <HttpResponseInfo>{"code": 401, "body": "refused"};
+        }
+        # ... verify the credentials
+    }
+}
+    @endcode
+
+    @since %HttpServerUtil 1.13
+*/
+public bool sub isServerAuthentication(AbstractHttpRequestHandler handler, hash<auto> cx, hash<auto> hdr) {
+    return HttpServerAuthenticationMark::matches(handler, cx, hdr);
 }
 
 #! Returns @ref True if the request is an HTTP/2 or HTTP/3 extended CONNECT for WebSocket
@@ -4664,7 +4775,10 @@ class HttpServerDispatchCapability {
         filter (AbstractStreamRequest::filterRequest()) never uses it: the target holds the credentials of the request.
 
         @param handler the handler that the request is dispatched to
-        @param request the request's target: \c id: the ID of the request (the \c id key of its context), \c raw_path:
+        @param request the request's target: \c hdr: the header fields of the request as received, of which the scope
+        keeps the digest of the credentials only (see isServerAuthentication(); no value gives the request no
+        digest, so that it is never the server's own authentication), \c cx: the request context as received (read
+        for the digest only), \c id: the ID of the request (the \c id key of its context), \c raw_path:
         the raw request target as received, \c mask_path: the code that makes the masked path of a raw target as the
         dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>)
 
@@ -7151,6 +7265,78 @@ class HttpRequestTarget {
     }
 }
 
+#! The digest of the credentials of a request as the server received them (qore#2370)
+/** Not public: a digest of the raw carriers of the credentials of a request (the \c Authorization and \c Cookie header
+    fields, the query string of the request's path, and the header fields that the handler's trusted authenticator
+    declares with AbstractAuthenticator::getPlatformCredentialHeaders()), which the dispatch takes when it receives the
+    request, before any code of the handler runs for it.  Only the digest is kept (by HttpRequestAuthScope), and only
+    HttpServerAuthentication compares it, so no part of the credentials leaves the module
+*/
+class HttpCredentialSnapshot {
+    #! Takes the snapshot of the request
+    /** @param headers the lower-case names of the header fields that the handler's trusted authenticators declare as
+        platform credentials (AbstractHttpRequestHandler::platformDeclaration(), the declaration that the dispatch
+        itself withholds from the code of the handler)
+        @param hdr the header fields of the request
+        @param cx the context of the request
+
+        @return a hash with the keys \c headers (the declared header fields) and \c digest, or no value if a value
+        cannot be digested (fails closed: the request has no snapshot)
+    */
+    static *hash<auto> take(*list<string> headers, hash<auto> hdr, hash<auto> cx) {
+        # a value that cannot be digested (an unexpected type of a carrier) gives the request no snapshot: it is then
+        # never the server's own authentication (fails closed), and the request is still served
+        try {
+            return {"headers": headers ?? (), "digest": HttpCredentialSnapshot::digest(headers ?? (), hdr, cx)};
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+    }
+
+    #! Returns the digest of the credential carriers of the request header fields
+    static string digest(list<string> headers, hash<auto> hdr, hash<auto> cx) {
+        # the carriers, each with its name: a value is not mistaken for a value of another carrier
+        string str = sprintf("authorization=%y\ncookie=%y\nquery=%y\n", hdr.authorization, hdr.cookie,
+            HttpCredentialSnapshot::getQuery(hdr));
+        # the credentials of the transport that the context carries (the peer's address, TLS, the peer's certificate),
+        # which the code of a handler of restricted code can change in preprocessRequest() before the authentication
+        str += sprintf("peer-info=%y\npeer=%y\nssl=%y\nclient-cert=%y\n", cx."peer-info", cx.peer, cx.ssl,
+            HttpCredentialSnapshot::getCertificate(cx."client-cert"));
+        foreach string name in (sort(headers)) {
+            str += sprintf("header:%s=%y\n", name, hdr{name});
+        }
+        return str.toSHA256();
+    }
+
+    #! Returns a description of the peer's certificate that identifies it, or its type if it cannot be described
+    private:internal static auto getCertificate(auto cert) {
+        if (cert.typeCode() != NT_OBJECT) {
+            return cert;
+        }
+        # only a certificate object of the server's own class is asked for its info: an object of another class (a
+        # subclass that overrides getInfo() runs code of its own here) is digested by the name of its class
+        try {
+            if (get_class_name(cert) == "SSLCertificate" && !SandboxManager::isFromRestrictedProgram(cert)) {
+                return cast<SSLCertificate>(cert).getInfo();
+            }
+            return get_class_name(cert);
+        } catch (hash<ExceptionInfo> ex) {
+            return get_class_name(cert);
+        }
+    }
+
+    #! Returns the query string of the path of the request, if any
+    private:internal static *string getQuery(hash<auto> hdr) {
+        if (hdr.path.typeCode() != NT_STRING) {
+            return;
+        }
+        int i = index(hdr.path, "?");
+        if (i >= 0) {
+            return substr(hdr.path, i + 1);
+        }
+    }
+}
+
 #! The requests whose authentication the server's dispatch runs on the thread, the innermost last (qore#8965)
 /** Not public: only HttpServerAuthenticationMark changes it; see there.  A thread starts without a value, so a thread
     that an authenticator starts has no mark
@@ -7208,11 +7394,23 @@ class HttpServerAuthenticationMark {
         @param keep values that restricted code changed earlier in the request; they are released only after the
         mark's entry was removed (the members of an object are released after its destructor ran), so no object
         that restricted code left in them is destroyed while the request is marked
+        @param handler_hash the unique hash (@ref Qore::get_object_unique_hash()) of the handler whose authentication
+        the dispatch runs: it identifies the handler for isServerAuthentication() without a reference to it, so that an
+        entry that stays in the list of a thread (see the destructor) never keeps a handler alive
+        @param snapshot the snapshot of the credentials of the request as received (see HttpCredentialSnapshot), if any
+        (a request without one is never the server's own authentication for isServerAuthentication())
     */
-    constructor(hash<auto> cx, auto keep) {
+    constructor(hash<auto> cx, auto keep, *string handler_hash, *hash<auto> snapshot) {
         self.keep = keep;
-        # no object per request: the entry is a plain hash of the thread's list, and taint() changes it in place
-        push http_server_authentications, {"token": token, "id": cx.id, "valid": True};
+        # no object per request: the entry is a plain hash of the thread's list, and taint() changes it in place;
+        # the handler and the snapshot of the credentials are for isServerAuthentication() (qore#2370)
+        push http_server_authentications, {
+            "token": token,
+            "id": cx.id,
+            "valid": True,
+            "handler": handler_hash,
+            "snapshot": snapshot,
+        };
     }
 
     #! Invalidates the innermost mark of this thread until it is deleted, if the thread has one
@@ -7244,21 +7442,46 @@ class HttpServerAuthenticationMark {
         }
     }
 
-    #! Returns @ref True if the innermost mark of this thread is that of the request with the given context
-    static bool isCurrent(hash<auto> cx) {
+    #! Returns the innermost mark of this thread if it is that of the request with the given context
+    private:internal static *hash<auto> getCurrent(hash<auto> cx) {
         if (!http_server_authentications || !exists cx.id) {
-            return False;
+            return;
         }
         hash<auto> top = http_server_authentications.last();
         if (!top.valid || top.id !== cx.id) {
-            return False;
+            return;
         }
         # a mark deleted on another thread (not by the dispatch)
         if (revoked) {
             AutoLock al(revoked_lock);
-            return !revoked{sprintf("%d:%d", gettid(), top.token)};
+            if (revoked{sprintf("%d:%d", gettid(), top.token)}) {
+                return;
+            }
         }
-        return True;
+        return top;
+    }
+
+    #! Returns @ref True if the innermost mark of this thread is that of the request with the given context
+    static bool isCurrent(hash<auto> cx) {
+        return exists HttpServerAuthenticationMark::getCurrent(cx);
+    }
+
+    #! Returns @ref True if the innermost mark of this thread is that of the request of the handler, and the credentials
+    #! of the header fields and the context are those that the server received (qore#2370)
+    /** A mark without a snapshot of the credentials matches nothing (fails closed); the mark is the one that
+        isCurrent() reads, so the invalidation of the mark by restricted code (taint()) applies to it too
+    */
+    static bool matches(object handler, hash<auto> cx, hash<auto> hdr) {
+        *hash<auto> top = HttpServerAuthenticationMark::getCurrent(cx);
+        if (!top || !top.snapshot || top.handler !== get_object_unique_hash(handler)) {
+            return False;
+        }
+        # a value that cannot be digested is not the request's credentials
+        try {
+            return top.snapshot.digest == HttpCredentialSnapshot::digest(top.snapshot.headers, hdr, cx);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 }
 
@@ -7287,6 +7510,13 @@ class HttpRequestAuthScope {
         #! that it is (it is falsy, and fails closed where it authenticates)
         auto configured;
 
+        #! the unique hash of the handler that the request is dispatched to
+        string handler_hash;
+
+        #! the snapshot of the credentials of the request as received, before any code of the handler runs for it
+        #! (qore#2370); none if the dispatch gives no header fields or no ID of the request
+        *hash<auto> snapshot;
+
         #! the state of the scope's entry: invalid once the scope ended on another thread
         HttpRawRequestState state();
 
@@ -7298,13 +7528,38 @@ class HttpRequestAuthScope {
     #! Creates the scope on this thread: reads the handler's authenticator once, and keeps the request's target
     constructor(AbstractHttpRequestHandler handler, *hash<auto> request) {
         configured = handler.getAuthenticator();
+        handler_hash = get_object_unique_hash(handler);
+        # a handler without an authenticator has nothing that asks isServerAuthentication(): no snapshot is taken
+        if (configured && exists request.id && request.hdr.typeCode() == NT_HASH) {
+            try {
+                # the declaration that the dispatch itself withholds from the handler's code (cumulative)
+                snapshot = HttpCredentialSnapshot::take(handler.getPlatformDeclaredHeaders(),
+                    request.hdr, request.cx ?? {});
+            } catch (hash<ExceptionInfo> ex) {
+                # the declaration cannot be determined (the dispatch refuses the request): no snapshot, fails closed
+            }
+        }
         *HttpRequestTarget target;
         if (exists request.id && request.raw_path.typeCode() == NT_STRING) {
             target = new HttpRequestTarget(request.id, request.raw_path,
                 request.mask_path.callp() ? request.mask_path : NOTHING);
         }
+        # the server gives the handler the Authorization field of its request by default only with no authenticator
+        # or one of the handler's own Program (qore#9583)
+        bool own_credentials = request.own_credentials === True
+            && (!exists configured || HttpRequestAuthScope::isOfProgramOf(configured, handler));
         push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state,
-            "target": target};
+            "target": target, "own_credentials": own_credentials};
+    }
+
+    #! Returns @ref True if an object is of the sandboxed %Program of the handler; fails closed
+    private:internal static bool isOfProgramOf(auto obj, AbstractHttpRequestHandler handler) {
+        try {
+            *int own = SandboxManager::getSandboxedProgramId(handler);
+            return exists own && obj.typeCode() == NT_OBJECT && own === SandboxManager::getSandboxedProgramId(obj);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Returns the target of the request of the handler with the ID of the request context that is dispatched on this
@@ -7380,7 +7635,7 @@ class HttpRequestAuthScope {
         @return an object of a class that is not public
     */
     object markServerAuthentication(hash<auto> cx, auto keep) {
-        return new HttpServerAuthenticationMark(cx, keep);
+        return new HttpServerAuthenticationMark(cx, keep, handler_hash, snapshot);
     }
 
     #! Tells the authenticator that the request started with that the request ended
@@ -7393,14 +7648,19 @@ class HttpRequestAuthScope {
     }
 
     #! Returns the authenticator of the request that this thread serves for the handler, if any
-    /** @return a hash with the key \c authenticator (which can be no value, or a deleted object), or no value if no
-        request of the handler has a scope on this thread
+    /** @return a hash with the key \c authenticator (which can be no value, or a deleted object) and the key
+        \c own_credentials (@ref True if the server gives the handler the \c Authorization field of its request by
+        default, see @ref httpserverutil_own_program_credentials), or no value if no request of the handler has a scope
+        on this thread
     */
     static *hash<auto> get(AbstractHttpRequestHandler handler) {
         HttpRequestAuthScope::dropInvalid();
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
             if (http_request_auths[i].handler === handler) {
-                return {"authenticator": http_request_auths[i].authenticator};
+                return {
+                    "authenticator": http_request_auths[i].authenticator,
+                    "own_credentials": http_request_auths[i].own_credentials,
+                };
             }
         }
     }
@@ -8487,7 +8747,7 @@ public class AbstractHttpRequestHandler {
             <HttpRequestFilterOptions>{
                 # the authenticator consumes the credentials: none was consumed before it
                 "platform_authenticated": False,
-                "own_headers": request_credential_headers,
+                "own_headers": requestCredentialHeaders(),
                 "platform_headers": declared.headers,
                 "platform_query_params": declared.query_params,
             });
@@ -9670,6 +9930,22 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return auth;
     }
 
+    #! returns the credential header fields addressed to this handler that the code serving its request gets
+    /** Those that trusted code set with setRequestCredentialHeaders(); without them, the
+        @ref AbstractStreamRequest::OwnCredentialHeaders "OwnCredentialHeaders" (the \c Authorization field) when the
+        server that dispatches the request on this thread gives them to the handler by default: a handler of the
+        restricted %Program that created the server, on a server with no part of other code (see
+        @ref httpserverutil_own_program_credentials, qore#9583)
+    */
+    private:internal *list<string> requestCredentialHeaders() {
+        if (request_credential_headers) {
+            return request_credential_headers;
+        }
+        if (HttpRequestAuthScope::get(self).own_credentials) {
+            return AbstractStreamRequest::OwnCredentialHeaders;
+        }
+    }
+
     #! returns the options of the filter of this handler with the given authenticator, which is read once
     /** The argument is not of a class type: a deleted authenticator is no value for one, and counts as an
         authenticator here (its credentials are withheld), as it fails closed when it authenticates
@@ -9680,7 +9956,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             # the handler's authenticator consumed the credentials that it reads, unless it accepts every request; a
             # deleted one (no value for the class type of authenticator) counts as one
             "platform_authenticated": exists configured && !(authenticator instanceof PermissiveAuthenticator),
-            "own_headers": request_credential_headers,
+            "own_headers": requestCredentialHeaders(),
         };
         # the authorization context that the authenticator of trusted code sets
         if (authenticator && !HttpRawRequestScope::isRestricted(authenticator)) {
@@ -9886,11 +10162,12 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     private:internal *hash<string, bool> getTrailerKeep() {
         # the handler's authenticator consumed the credentials that it reads, unless it accepts every request
         auto configured = requestAuthenticator();
-        if ((exists configured && !(configured instanceof PermissiveAuthenticator)) || !request_credential_headers) {
+        *list<string> own_headers = requestCredentialHeaders();
+        if ((exists configured && !(configured instanceof PermissiveAuthenticator)) || !own_headers) {
             return;
         }
         hash<string, bool> rv;
-        foreach string name in (request_credential_headers) {
+        foreach string name in (own_headers) {
             name = name.lwr();
             if (inlist(name, AbstractStreamRequest::OwnCredentialHeaders)) {
                 rv{name} = True;
@@ -9905,6 +10182,22 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return *hash<string, bool> sub (AbstractHttpRequestHandler handler, bool withheld = False) {
             return withheld ? handler.getTrailerWithheld() : handler.getTrailerKeep();
         };
+    }
+
+    #! Returns the lower-case names of the header fields that the trusted authenticators of this handler declare as
+    #! credentials of the platform, the declaration that the dispatch itself withholds from the handler's code
+    /** The server's dispatch digests these header fields of a request when it receives it (see
+        @ref HttpServer::isServerAuthentication()).  The declaration is cumulative: it also holds the names that an
+        authenticator that the handler had before declared.  It changes nothing for the caller and gives no value of a
+        request.
+
+        @throw HTTP-AUTHENTICATOR-ERROR the declaration of the handler's authenticator cannot be determined (the
+        dispatch refuses the requests of the handler then)
+
+        @since %HttpServerUtil 1.13
+    */
+    final *list<string> getPlatformDeclaredHeaders() {
+        return platformDeclaration(getAuthenticator()).headers;
     }
 
     #! returns the trailer fields that the code serving a filtered request of this handler never gets, whatever the

@@ -1,0 +1,81 @@
+untyped: [1, 12, 23]
+auto: [2, "a1", 3.5]
+float: [1.5, 3.0, 4.5]
+untyped-assign: [-1, 0, 1]
+float-assign: [0.25, 1.25, 2.25]
+auto-assign: ["0", "1", "2"]
+assign-value: 7
+compound-value: 12
+compound-value-list: [-1, 12, 1]
+operators: [5, 24, 4, 2, 11, 8, 16, 4, "st"]
+operators-index: 9
+hash-value: {a: [3.0, 6.0]}
+hash-value-typed: {a: [101, 102], b: ["y0", "y1"]}
+hash-in-hash: {a: {1: 3}}
+hash-deep: {a: {b: [1, -8, "z"]}}
+vivify: [null, null, null, 3]
+vivify-auto: [null, null, null, 1]
+vivify-hash-value: {a: [null, null, null, "x"]}
+vivify-float: EXCEPTION RUNTIME-TYPE-ERROR: cannot assign element 3 of a list with 1 elements of type 'list<float>': the elements between the end of the list and the index would have no value (NOTHING), which the element type 'float' does not take; push the elements in order, or declare the element type to take NOTHING (ex: list<*int>)
+negative-assign: [1, 2, 9]
+negative-compound: [1, 2, 18]
+negative-first: [2, 2, 18]
+negative-out-of-range-assign: EXCEPTION NEGATIVE-LIST-INDEX: list index -4 is invalid (index must evaluate to a non-negative integer)
+negative-out-of-range-compound: EXCEPTION NEGATIVE-LIST-INDEX: list index -4 is invalid (index must evaluate to a non-negative integer)
+negative-empty: EXCEPTION NEGATIVE-LIST-INDEX: list index -1 is invalid (index must evaluate to a non-negative integer)
+list-index-assign: EXCEPTION ILLEGAL-SLICE: slices are not supported in internal lvalue expressions
+list-index-compound: EXCEPTION ILLEGAL-SLICE: slices are not supported in internal lvalue expressions
+list-index-hash-value: EXCEPTION ILLEGAL-SLICE: slices are not supported in internal lvalue expressions
+list-index-unchanged: [1, 2, 3]
+string-index: [1, 2, 13]
+float-index: [1, 7, 13]
+nothing-index: [101, 7, 13]
+hash-string-index: {1: 6, x: 1}
+hash-int-index: {1: 7, x: 1}
+hash-new-key: {1: 7, x: 1, new: 3}
+hash-typed: {a: 5}
+hash-typed-string: EXCEPTION RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned
+number-index: [1, 12, 3]
+enum-index: [1, 12, 9]
+big-negative-index: EXCEPTION NEGATIVE-LIST-INDEX: list index -4503599627370496 is invalid (index must evaluate to a non-negative integer)
+cast-root: EXCEPTION RUNTIME-CAST-ERROR: cannot modify lvalue type from 'list<int>' in assignment with the cast<> operator to type 'list'
+cast-root-untyped: [5, 9]
+cow-l: [11, 12, 13]
+cow-copy: [1, 2, 3]
+cow-h: {a: [0, -1]}
+cow-hcopy: {a: [1, 2]}
+reference-root: [2, 3, 0, 1]
+reference-root-hash: {a: [10, 20]}
+global: [1, 3, 5]
+thread-local: [9, 19]
+closure: [7, 14]
+object-member: [2, 3]
+typed-int-float: [2, 2]
+typed-int-string: EXCEPTION RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned
+typed-float-string: EXCEPTION RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'string' instead; this type is the declared value type of the list holding the target; review the container declaration and the value being assigned
+typed-float-compound-string: [1.0, 2.0]
+typed-string: ["az", "bz"]
+binary-index: [null, 65]
+string-target: [null, "x"]
+int-target: [null, 1]
+nested-list: [[1, 2], [103, 4]]
+weak-elem-type: "hash"
+weak-elem-value: 2
+bind-retry: [2, 2, "integer", 1, "integer", 2]
+bind-retry-store: [40, 2]
+index-from-list: [0, 11, 2]
+index-call: [[0, 11, 6], 1]
+unary: [[12, 22, 32], {a: [-0.5, 0.5, 1.5]}]
+unary-values: [32, 34, 34, 32, -32]
+unary-list: [12, 22, 32]
+subst: ["ax", "bx", "cx"]
+trans: ["ax", "bx", "Cx"]
+push-unshift: {l: [[0, 1, 0], [-1, 2, 10], [-2, 3, 20]]}
+splice: [[1, 2, 3], ["x", "y", 5, 6], [7, 8, 9]]
+extract: [8]
+extract-list: [[1, 2, 3], ["x", "y", 5, 6], [7, 9]]
+splice-tail: [[1], ["x", "y", 5, 6], [7, 9]]
+splice-string: {a: ["abc", "dXf"]}
+remove: [12, null, 32]
+delete: [[1], ["x", "y", 5, 6], null]
+concurrent: [[20000, 0, 0, 0], [0, 20000, 0, 0], [0, 0, 20000, 0], [0, 0, 0, 20000]]

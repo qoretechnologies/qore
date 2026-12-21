@@ -97,6 +97,11 @@
       closures when code that a sandbox governs created the object or its builder, or the builder is the code of a
       sandboxed %Program, see @ref sandbox_lazy_shared_values), but not objects that are not marked and that their
       callers can change
+    - the check of the value of a process-shared object walks it whole: a value with more than 256 levels of nesting
+      below it, or one that holds more than 1000000 graph nodes (lists, hashes, objects, closures and call references)
+      or more than 16000000 values in all (scalars included; the value itself included), is refused with
+      \c SHARED-INIT-ERROR, whatever code built it, and nothing is stored; a large value is split into smaller values
+      that are built separately, for example the entries of a @ref Qore::Thread::LazySharedMap "LazySharedMap"
     - a thread that waits for a value that another thread builds holds the locks that it holds: a builder must not
       take a lock that a caller of get() can hold while it calls get(), or the two threads wait for each other
 
@@ -161,7 +166,8 @@ LazySharedValue::copy() {
     @return the value
 
     @throw SHARED-INIT-ERROR the value is needed by its own builder, or the builder returned an object or callable
-    value that sandboxed or restricted code created
+    value that sandboxed or restricted code created, or a value nested too deeply or holding too many values to be
+    checked (see the class description for the limits)
     @throw SHARED-INIT-CYCLE the wait for another thread's build would close a cycle of waits of builders, also
     through the waits for the loads of modules (see the class description)
     @throw SHARED-INIT-TIMEOUT the timeout ran out while another thread built the value

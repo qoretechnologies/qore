@@ -10593,8 +10593,6 @@ void ProgramThreadCountContextHelper::set(ExceptionSink* xsink, QoreProgram* pgm
     }
 }
 
-static QoreParseOptions qore_restricting_domain_options();
-
 std::atomic<bool> qore_program_restrictions_seen{false};
 
 //! the domains that a host grant lends: those of the system resources that trusted code uses for a restricted caller
@@ -13703,8 +13701,7 @@ bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm) 
     return frame && frame->getCallType() == CT_USER;
 }
 
-//! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
-static QoreParseOptions qore_restricting_domain_options() {
+QoreParseOptions qore_restricting_domain_options() {
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     return restricting;
@@ -19731,6 +19728,18 @@ QoreParseOptions runtime_get_parse_options(void* thread_data_ptr) {
     ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
     assert(td == thread_data.get());
     return td->runtime_po_state.po;
+}
+
+QoreParseOptions runtime_get_parse_options_current(const QoreProgram* pgm) {
+    ThreadData* td = thread_data.get();
+    QoreParseOptions po = td->runtime_po_state.po;
+    if (pgm) {
+        // only the restrictions (the options that forbid a domain) are added; the positive options of the Program
+        // grant nothing here; the Program's own options, as the language's checks read them, not the parse overlay
+        // of a parse that this thread is running into it (qore#9366)
+        po |= qore_program_private::getParseOptions(*pgm) & ~QoreParseOptions::POSITIVE_OPTIONS;
+    }
+    return po;
 }
 
 bool runtime_no_external_info() {

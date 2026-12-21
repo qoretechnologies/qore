@@ -91,6 +91,16 @@ echo "Publishing local p2 repository and installing into Eclipse..."
     -source "${OUT_DIR}/p2-src" \
     -publishArtifacts
 
+# Uninstall any previously installed singleton version before installing the new one
+roots="$("$ECLIPSE_BIN" -nosplash \
+    -application org.eclipse.equinox.p2.director \
+    -listInstalledRoots)"
+if grep -q '^org\.qore\.eclipse[=/]' <<<"$roots"; then
+    "$ECLIPSE_BIN" -nosplash \
+        -application org.eclipse.equinox.p2.director \
+        -uninstallIU org.qore.eclipse
+fi
+
 "$ECLIPSE_BIN" -nosplash \
     -application org.eclipse.equinox.p2.director \
     -repository "file://${OUT_DIR}/p2-repo" \

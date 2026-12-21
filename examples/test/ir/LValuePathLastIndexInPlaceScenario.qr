@@ -1,0 +1,435 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The scenario of LValuePathLastIndexInPlace.qtest: assignments and compound assignments to an lvalue path whose only
+# dynamic step is its last step, a list index (l[i] = v, l[i] += v, h.a[i] *= v), which the IR interpreter and native
+# code read in place with the value of the index given separately (qore#9521).  Every tier and every compiled
+# executable must print what the AST interpreter prints.
+
+%modern
+%allow-weak-references
+
+class Obj {
+    public {
+        list l = (1, 2);
+    }
+}
+
+# a list whose elements are references: a store into it binds the reference after the object's lock is released and
+# makes the store again (qore#7391)
+class RefHolder {
+    public {
+        auto v = "1";
+        auto w = "2";
+        list<reference<softint>> l = ();
+    }
+}
+
+#! an enum whose values are list indexes
+enum Idx {
+    One = 1,
+    Two = 2,
+}
+
+our list g_list = (1, 2, 3);
+thread_local list t_list = (10, 20);
+
+sub show(string label, auto v) {
+    printf("%s: %y\n", label, v);
+}
+
+sub tryit(string label, code c) {
+    try {
+        show(label, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: EXCEPTION %s: %s\n", label, ex.err, ex.desc);
+    }
+}
+
+# untyped, auto and float lists with a variable index
+sub listTypes() {
+    list l = (1, 2, 3);
+    list<auto> a = (1, "a", 2.5);
+    list<float> f = (1.0, 2.0, 3.0);
+    for (int i = 0; i < 3; ++i) {
+        l[i] += i * 10;
+        a[i] += 1;
+        f[i] *= 1.5;
+    }
+    show("untyped", l);
+    show("auto", a);
+    show("float", f);
+    for (int i = 0; i < 3; ++i) {
+        l[i] = i - 1;
+        f[i] = i + 0.25;
+        a[i] = sprintf("%d", i);
+    }
+    show("untyped-assign", l);
+    show("float-assign", f);
+    show("auto-assign", a);
+    # the value of the assignment and of the compound assignment
+    int i = 1;
+    show("assign-value", l[i] = 7);
+    show("compound-value", l[i] += 5);
+    show("compound-value-list", l);
+    # other compound operators
+    list<auto> ops = (8, 8, 8, 8, 8, 8, 8, 8, "s");
+    int j = 0;
+    ops[j++] -= 3;
+    ops[j++] *= 3;
+    ops[j++] /= 2;
+    ops[j++] %= 3;
+    ops[j++] |= 3;
+    ops[j++] &= 12;
+    ops[j++] <<= 1;
+    ops[j++] >>= 1;
+    ops[j++] += "t";
+    show("operators", ops);
+    show("operators-index", j);
+}
+
+# a list held by a hash value: h.a[i]
+sub hashValueLists() {
+    hash h = {"a": (1.0, 2.0)};
+    for (int i = 0; i < 2; ++i) {
+        h.a[i] *= 3;
+    }
+    show("hash-value", h);
+    hash<string, list<auto>> h2 = {"a": (1, 2), "b": ("x",)};
+    for (int i = 0; i < 2; ++i) {
+        h2.a[i] += 100;
+        h2.b[i] = sprintf("y%d", i);
+    }
+    show("hash-value-typed", h2);
+    hash h3 = {"a": {"1": 2}};
+    int i = 1;
+    h3.a[i] += 1;
+    show("hash-in-hash", h3);
+    hash h4 = {"a": {"b": (1, 2, 3)}};
+    i = 2;
+    h4.a.b[i] = "z";
+    h4.a.b[i - 1] -= 10;
+    show("hash-deep", h4);
+}
+
+# assignments past the end vivify the list
+sub vivify() {
+    list l;
+    int i = 3;
+    l[i] = 1;
+    l[i] += 2.5;
+    show("vivify", l);
+    auto a;
+    a[i] += 1;
+    show("vivify-auto", a);
+    hash h;
+    h.a[i] = "x";
+    show("vivify-hash-value", h);
+    list<float> f = (1.0,);
+    tryit("vivify-float", auto sub () { f[i] += 2; return f; });
+}
+
+# negative indexes count from the end of the list (%modern enables %negative-offsets)
+sub negative() {
+    list l = (1, 2, 3);
+    int i = -1;
+    tryit("negative-assign", auto sub () { l[i] = 9; return l; });
+    tryit("negative-compound", auto sub () { l[i] += 9; return l; });
+    i = -3;
+    tryit("negative-first", auto sub () { l[i] *= 2; return l; });
+    i = -4;
+    tryit("negative-out-of-range-assign", auto sub () { l[i] = 9; return l; });
+    tryit("negative-out-of-range-compound", auto sub () { l[i] += 9; return l; });
+    list e = ();
+    i = -1;
+    tryit("negative-empty", auto sub () { e[i] += 1; return e; });
+}
+
+# a list used as an index is a slice, which an assignment does not take
+sub listIndexValue() {
+    auto l = (1, 2, 3);
+    auto i = (0, 1);
+    tryit("list-index-assign", auto sub () { l[i] = 9; return l; });
+    tryit("list-index-compound", auto sub () { l[i] += 9; return l; });
+    hash h = {"a": (1, 2)};
+    tryit("list-index-hash-value", auto sub () { h.a[i] -= 9; return h; });
+    show("list-index-unchanged", l);
+}
+
+# indexes of other types, and a hash as the target of an index
+sub otherIndexes() {
+    list l = (1, 2, 3);
+    string i = "2";
+    l[i] += 10;
+    show("string-index", l);
+    float f = 1.9;
+    l[f] = 7;
+    show("float-index", l);
+    auto n;
+    l[n] += 100;
+    show("nothing-index", l);
+    auto h = {"1": 5, "x": 1};
+    string k = "1";
+    h[k] += 1;
+    show("hash-string-index", h);
+    int j = 1;
+    tryit("hash-int-index", auto sub () { h[j] += 1; return h; });
+    k = "new";
+    h[k] = 3;
+    show("hash-new-key", h);
+    auto hi = cast<hash<string, int>>({"a": 1});
+    k = "a";
+    tryit("hash-typed", auto sub () { hi[k] *= 5; return hi; });
+    tryit("hash-typed-string", auto sub () { hi[k] = "x"; return hi; });
+    list m = (1, 2, 3);
+    number num = 1n;
+    m[num] += 10;
+    show("number-index", m);
+    enum<Idx> e = Idx::Two;
+    m[e] *= 3;
+    show("enum-index", m);
+    # an int outside the range of an int held in the value itself
+    int big = -(1 << 52);
+    tryit("big-negative-index", auto sub () { m[big] += 1; return m; });
+    auto x = (5, 6);
+    int ci = 1;
+    tryit("cast-root", auto sub () { cast<list>(x)[ci] = 9; return x; });
+    list ux = (5, 6);
+    cast<list>(ux)[ci] = 9;
+    show("cast-root-untyped", ux);
+}
+
+#! adds 1 to the element of a list of its own at the given index n times
+list sub bumpAt(int i, int n) {
+    list l = (0, 0, 0, 0);
+    for (int k = 0; k < n; ++k) {
+        l[i] += 1;
+    }
+    return l;
+}
+
+# threads that run the same function at once, each with an index of its own: the instruction and its path are
+# shared by every execution and read in place, while the value of the index is kept per execution
+sub concurrent() {
+    Queue q();
+    # the threads start their loops together, so that their executions overlap
+    Counter ready(4);
+    for (int t = 0; t < 4; ++t) {
+        int i = t;
+        background sub () {
+            ready.dec();
+            ready.waitForZero(60000);
+            q.push((i, bumpAt(i, 20000)));
+        }();
+    }
+    hash<string, list> r();
+    for (int t = 0; t < 4; ++t) {
+        list p = q.get(60000);
+        r{p[0]} = p[1];
+    }
+    show("concurrent", map r{$1}, sort(keys r));
+}
+
+# a copy of the list keeps its values: the list is copied on write
+sub copyOnWrite() {
+    list l = (1, 2, 3);
+    list copy = l;
+    for (int i = 0; i < 3; ++i) {
+        l[i] += 10;
+    }
+    show("cow-l", l);
+    show("cow-copy", copy);
+    hash h = {"a": (1, 2)};
+    hash hcopy = h;
+    for (int i = 0; i < 2; ++i) {
+        h.a[i] = -i;
+    }
+    show("cow-h", h);
+    show("cow-hcopy", hcopy);
+}
+
+sub refRoot(reference<list> r) {
+    for (int i = 0; i < 2; ++i) {
+        r[i] += 1;
+        r[i + 2] = i;
+    }
+}
+
+sub refRootHash(reference<hash> r) {
+    for (int i = 0; i < 2; ++i) {
+        r.a[i] *= 10;
+    }
+}
+
+# a reference as the root of the path
+sub referenceRoot() {
+    list l = (1, 2);
+    refRoot(\l);
+    show("reference-root", l);
+    hash h = {"a": (1, 2)};
+    refRootHash(\h);
+    show("reference-root-hash", h);
+}
+
+# other roots: a global, a thread-local, a closure-captured local and an object member
+sub otherRoots() {
+    for (int i = 0; i < 3; ++i) {
+        g_list[i] += i;
+    }
+    show("global", g_list);
+    for (int i = 0; i < 2; ++i) {
+        t_list[i] -= 1;
+    }
+    show("thread-local", t_list);
+    list cl = (1, 2);
+    code c = sub (int i) { cl[i] *= 7; };
+    c(0);
+    c(1);
+    show("closure", cl);
+    object o = new Obj();
+    for (int i = 0; i < 2; ++i) {
+        o.l[i] += 1;
+    }
+    show("object-member", o.l);
+}
+
+# a typed list checks the value assigned
+sub typed() {
+    list<int> l = (1, 2);
+    int i = 0;
+    tryit("typed-int-float", auto sub () { l[i] += 1.5; return l; });
+    auto x = "x";
+    tryit("typed-int-string", auto sub () { l[i] = x; return l; });
+    list<float> f = (1.0, 2.0);
+    tryit("typed-float-string", auto sub () { f[i] = x; return f; });
+    tryit("typed-float-compound-string", auto sub () { f[i] += x; return f; });
+    list<string> s = ("a", "b");
+    for (int j = 0; j < 2; ++j) {
+        s[j] += "z";
+    }
+    show("typed-string", s);
+}
+
+# other values as the target of the index
+sub otherTargets() {
+    auto b = binary("abc");
+    int i = 1;
+    tryit("binary-index", auto sub () { b[i] = 65; return b; });
+    auto s = "abc";
+    tryit("string-target", auto sub () { s[i] = "x"; return s; });
+    auto n = 5;
+    tryit("int-target", auto sub () { n[i] += 1; return n; });
+    list l = ((1, 2), (3, 4));
+    l[i][0] += 100;
+    show("nested-list", l);
+}
+
+# a weak assignment to an element
+sub weakElements() {
+    list l = (1, 2);
+    hash h = {"x": 1};
+    int i = 0;
+    l[i] := h;
+    show("weak-elem-type", l[0].type());
+    h.x = 2;
+    show("weak-elem-value", l[0].x);
+}
+
+# a store that binds a reference to a member of the object whose lock it holds is made again after the reference
+# has been bound, with the index evaluated once (qore#7391)
+sub bindRetry() {
+    RefHolder o();
+    int i = 0;
+    o.l[i++] = \o.v;
+    o.l[i++] = \o.w;
+    show("bind-retry", (i, o.l.size(), o.v.type(), o.v, o.w.type(), o.w));
+    i = 0;
+    o.l[i] = 40;
+    show("bind-retry-store", (o.v, o.w));
+    # breaks the cycle
+    o.l = ();
+}
+
+# an index taken from an element of the list itself, and a call in the index
+int sub idx(reference<int> calls, int i) {
+    ++calls;
+    return i;
+}
+
+sub indexExpressions() {
+    list l = (0, 1, 2);
+    l[l[1]] += 10;
+    show("index-from-list", l);
+    int calls = 0;
+    l[idx(\calls, 2)] *= 3;
+    show("index-call", (l, calls));
+}
+
+# the other operators on a path with a dynamic last index (the unary, binary-mut and ternary instructions), which
+# keep a private copy of the path: the values differ by index, so that an element read with another index shows
+sub otherOperators() {
+    list l = (10, 20, 30);
+    hash h = {"a": (1.5, 2.5, 3.5)};
+    for (int i = 0; i < 3; ++i) {
+        l[i]++;
+        ++l[i];
+        --h.a[i];
+        h.a[i]--;
+    }
+    show("unary", (l, h));
+    int i = 2;
+    show("unary-values", (l[i]++, ++l[i], l[i]--, --l[i], -l[i]));
+    show("unary-list", l);
+    list s = ("aa", "ba", "ca");
+    for (i = 0; i < 3; ++i) {
+        s[i] =~ s/a$/x/;
+    }
+    show("subst", s);
+    s[i - 1] =~ tr/c/C/;
+    show("trans", s);
+    hash hl = {"l": ((1,), (2,), (3,))};
+    for (i = 0; i < 3; ++i) {
+        push hl.l[i], i * 10;
+        unshift hl.l[i], -i;
+    }
+    show("push-unshift", hl);
+    list ll = ((1, 2, 3), (4, 5, 6), (7, 8, 9));
+    i = 1;
+    splice ll[i], 0, 1, ("x", "y");
+    show("splice", ll);
+    i = 2;
+    show("extract", extract ll[i], 1, 1);
+    show("extract-list", ll);
+    i = 0;
+    splice ll[i], 1;
+    show("splice-tail", ll);
+    hash hs = {"a": ("abc", "def")};
+    i = 1;
+    splice hs.a[i], 1, 1, "X";
+    show("splice-string", hs);
+    i = 1;
+    remove l[i];
+    show("remove", l);
+    i = 2;
+    delete ll[i];
+    show("delete", ll);
+}
+
+listTypes();
+hashValueLists();
+vivify();
+negative();
+listIndexValue();
+otherIndexes();
+copyOnWrite();
+referenceRoot();
+otherRoots();
+typed();
+otherTargets();
+weakElements();
+bindRetry();
+indexExpressions();
+otherOperators();
+concurrent();

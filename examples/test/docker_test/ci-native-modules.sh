@@ -4,9 +4,9 @@
 # Sourced by the CI test scripts (test-ubuntu.sh, test-alpine.sh, test-macos.sh): the native modules of the image
 # that the tests may load.
 #
-# The tests need native modules from the image (for example yaml, xml and the DBI drivers), but must not see the
-# image's user modules, which were compiled by the image's older Qore; native modules carry their module API in their
-# file name (<name>-api-<major>.<minor>.qmod), so the scripts expose only those, through a link farm of the run's own.
+# The tests need the image's native modules (for example yaml, xml and the DBI drivers) and companion
+# user-module sources. The farm selects native modules by the API in their name (<name>-api-<major>.<minor>.qmod)
+# and excludes user modules compiled by the image's older Qore.
 #
 # A module built for a module API that this qore does not load is left out, as the loader would refuse it.  A module of
 # the image that is left out without a build for a module API that this qore loads fails the job, naming the module
@@ -26,6 +26,73 @@ qore_ci_nmf_restore_glob() {
     else
         set +f
     fi
+}
+
+# The image's AOT user modules can be stale even when the native API matches. Expose the source
+# form of installed modules through the same farm, after the checkout's qlib (qore#9087).
+# Infer paths only for installations that contributed a compatible binary. Also honor explicit source paths.
+qore_ci_companion_sources() {
+    python3 -I - "$@" <<'PY'
+import os
+from pathlib import Path
+import shutil
+import sys
+
+farm = Path(sys.argv[1])
+binary, user = sys.argv[2:4]
+selected = {Path(os.readlink(link)).parent for link in farm.glob("*-api-*.qmod") if link.is_symlink()}
+
+
+def source_dir(native):
+    # The build knows its own layout, including a custom CMAKE_INSTALL_DATADIR. Other
+    # prefixes (notably the macOS package manager) use lib[64]/[triplet/]qore-modules.
+    if binary and user and native == Path(binary):
+        return Path(user)
+    if binary and user and native.parent == Path(binary):
+        return Path(user) / native.name
+    base = native if native.name == "qore-modules" else native.parent
+    if base.name != "qore-modules":
+        return None
+    lib = base.parent
+    if lib.name not in ("lib", "lib64"):
+        lib = lib.parent
+    if lib.name not in ("lib", "lib64"):
+        return None
+    return lib.parent / "share" / "qore-modules" / native.relative_to(base)
+
+
+# A gate path may also list a separate user-module directory with a nonstandard layout.
+# Process it in place. A native directory rejected by the API filter cannot contribute sources.
+paths = [Path(arg) for arg in sys.argv[4:] if arg]
+roots = []
+for path in paths:
+    if path in selected:
+        companion = source_dir(path)
+        if companion and companion not in paths:
+            roots.append(companion)
+    elif any(path.glob("*-api-*.qmod")):
+        continue
+    roots.append(path)
+
+for root in dict.fromkeys(roots):
+    if not root.is_dir():
+        continue
+    # Match the loader's preference for Foo.qm over Foo/Foo.qm in the same directory.
+    for entry in sorted(root.iterdir(), key=lambda p: p.is_dir()):
+        # A split module needs its .qc files and resources, but a sibling .qmod
+        # would take precedence over the .qm. Never link the whole directory.
+        split = entry.is_dir() and (entry / (entry.name + ".qm")).is_file()
+        if not split and not (entry.suffix == ".qm" and entry.is_file()):
+            continue
+        name = entry.name if split else entry.stem
+        if (farm / name).exists() or (farm / (name + ".qm")).exists():
+            continue
+        target = farm / entry.name
+        if split:
+            shutil.copytree(entry, target, copy_function=os.symlink, ignore=shutil.ignore_patterns("*.qmod"))
+        else:
+            target.symlink_to(entry)
+PY
 }
 
 # Links the native modules of the given directories that the given qore loads into the given directory
@@ -177,6 +244,11 @@ qore_ci_native_module_farm() {
         unset IFS
     fi
     qore_ci_nmf_restore_glob
+    if [ "$qore_ci_nmf_linked" -gt 0 ]; then
+        qore_ci_companion_sources "$qore_ci_nmf_farm" \
+            "$("$qore_ci_nmf_qore" --module-dir 2>/dev/null || :)" \
+            "$("$qore_ci_nmf_qore" --user-module-dir 2>/dev/null || :)" "$@" || return 1
+    fi
     # the coverage of the run: the tests of the modules left out are skipped
     echo "-- native modules: ${qore_ci_nmf_linked} exposed, ${qore_ci_nmf_skipped} left out (built for another" \
         "module API)${qore_ci_nmf_skipped_names:+:${qore_ci_nmf_skipped_names}} --"

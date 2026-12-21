@@ -15,8 +15,10 @@
 /** Code that a trusted (governed) sandbox of code-safety enforcement governs, without an isolation domain, sets a
     lookup that records no sandbox provenance and runs no code of its sandboxed Program; under the default enforcement
     level, tenant isolation, it is refused, as the lookups get or choose the host's datasources (qore#9385); a lookup of its own Program, also one held in a member of an
-    object that the lookup calls, is refused, as is every change by restricted code and by code under an isolation
-    domain.  The host's code plays the library.
+    object that the lookup calls, is refused, as is a lookup that is a method reference bound to an object, whatever
+    the object holds (qore#8245), and every change by restricted code and by code under an isolation domain.  A lookup
+    that is a closure of the host holding a value without code that the governed code gave it is set.  The host's code
+    plays the library.
 */
 
 #! a host class whose private member holds a value that its caller gives it
@@ -57,6 +59,11 @@ code sub host_holder_ref(HostHolder h) {
     return \h.run();
 }
 
+#! the host creates a lookup, a closure bound to no object, that holds the value that its caller gives it
+code sub host_data_closure(auto v) {
+    return sub (*auto a, *auto b) { throw "Q7838-HOLDER-LOOKUP", sprintf("%y", v); };
+}
+
 class DbDataProviderProcessWideRegistrationsTest inherits QUnit::Test {
     public {
         #! the registration sites
@@ -93,6 +100,8 @@ code sub value(string kind) {
                 h.setPrivate({'a': (1, 'two')});
                 return host_holder_ref(h);
             });
+        case 'closure_data':
+            return SandboxManager::callDetached(sub () { return host_data_closure({'a': (1, 'two')}); });
     }
     throw 'UNKNOWN-KIND', kind;
 }
@@ -138,7 +147,7 @@ string sub register(string site, string kind) {
     #! returns a new tenant Program with the host's functions and \a sm
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_fixed", "host_holder", "host_holder_ref")) {
+        foreach string f in (("host_fixed", "host_holder", "host_holder_ref", "host_data_closure")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -155,8 +164,14 @@ string sub register(string site, string kind) {
     trustedTest() {
         Program p = tenant(manager(True, NOTHING, True));
         foreach string site in (Sites) {
-            # a value without code passes in the member of an object that the lookup calls
-            assertEq("registered", p.callFunction("register", site, "member_data"), site + ": member data");
+            # a method reference bound to an object is refused to governed code whatever the object holds, also a
+            # value without code (qore#8245)
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member_data"),
+                site + ": member data");
+        }
+        foreach string site in (Sites) {
+            # a value without code passes in a closure of the host that the lookup is
+            assertEq("registered", p.callFunction("register", site, "closure_data"), site + ": closure data");
         }
         checkLookups("Q7838-HOLDER-LOOKUP");
         foreach string site in (Sites) {
@@ -173,6 +188,8 @@ string sub register(string site, string kind) {
             assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "fixed"), site);
             assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member_data"),
                 site + ": member data");
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "closure_data"),
+                site + ": closure data");
         }
         checkLookups("Q7838-HOST-LOOKUP");
     }

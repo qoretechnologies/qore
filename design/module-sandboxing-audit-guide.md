@@ -702,7 +702,47 @@ module-init wrapper that the registry creates for it would otherwise record the 
 The initialization of a pending scheme that the lookup of such a caller runs (`ConnectionSchemeCache::runPendingInit()`)
 runs detached in the same way, and what it registers is checked as that caller's registration; for restricted code
 and under an isolation domain, which cannot detach, it runs as the deferred initialization of trusted code.
-The caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
+For any sandboxed caller, for code restricted from process control, and for any caller outside a module load (no
+savepoint open on the thread: `ImplicitModuleTransaction::hasOpenSavepoint()`; this covers a lookup that restricted code
+makes through a function of the host on a thread that it started, for which the nearest non-module Program is the
+host's), it runs in a scope of `ImplicitModuleTransaction::keepRegistrations()`, so that its registrations leave no
+rollback closure on the caller's thread, which would run when the caller ends the thread with an exception
+(qore#9062).  Only the code of the `ConnectionProvider` module may open a scope, and the scope is a capability of a
+token, not of the immediate caller: its initialization calls `ConnectionSchemeCache::initScopeOwner()`, which takes the
+token that `ImplicitModuleTransaction::registerScopeOwner()` gives its Program and keeps it in a `private:internal`
+member, and `keepRegistrations(token)` accepts only that token, from an immediate caller that is the code of a module
+named `ConnectionProvider` in the Program that the token was given to.  The immediate caller alone does not suffice: a
+public function of the module that calls code that its caller gives
+(`ConnectionSchemeCache::publishStableRegistrySnapshot()` calls a publisher) makes the module's code the immediate
+caller of a call reference to `keepRegistrations()`, so sandboxed and restricted code opened and kept a scope through
+it in an earlier version; the relay cannot give the token.
+`registerScopeOwner()` answers only the first call of each Program, which the module's initialization makes before any
+other code can call the module's code, refuses a restricted immediate caller, and gives a later call nothing, so a relay
+of it (or of `initScopeOwner()`) through the module's code gets nothing; the token that other trusted code is given for
+its own Program opens no scope, as that Program has no code of a module named `ConnectionProvider`; and a module named
+`ConnectionProvider` that restricted code loads (a sandbox that may read a directory can load one by its path when no
+module of that name is in the module path) is given none, as its initialization is restricted.  The other checks of the
+chain that read the immediate caller cannot be relayed into a capability: `savepoint()`, `commit()` and `rollback()`
+refuse code that a sandbox governs outside a scope whoever the immediate caller is, and in a scope they reach only the
+closures that the end of the scope discards; and `add()` checks the call chain (`SandboxManager::isCallerRestricted()`)
+and the code of the closure, which a relay does not hide.  This
+holds wherever the module was loaded from: `SandboxManager::isImmediateCallerModule()`, which an earlier version used,
+is True only for a library module, so with the module loaded from a path that the host prepended every sandboxed or
+restricted lookup of a pending scheme was refused; and the restriction of the immediate caller is not checked when the
+scope is opened, as the code of a module that is not library code is restricted on a thread that sandboxed code
+started.  The scope is an object that the call holds in a local variable: it ends when the object is released, on every
+path, in a destructor of a `DataProvider` class, which runs with cancellation and interrupts deferred, and ending it has
+no check point (no loop, lock or wait) and raises no exception (no assertion): sandbox limits are not deferred in a
+trusted destructor, so for them the absence of a check point is what counts.  So no scope outlives that call, also when
+a cancellation, an interrupt or a sandbox limit is pending when the run ends (an `on_exit` call of the end was raised at
+the loop of the end, and the thread's death then rolled the host's registration back); the transaction object keeps the
+bases of the open scopes, and its destructor keeps the closures of a scope still open when the thread ends.  Sandboxed
+code is refused the savepoints also in a scope, where only the trusted code that the scope runs (`getImmediateCaller()`
+not restricted) reaches the closures added in it.  `ConnectionSchemeCache` calls the initialization directly: when the
+run was called through a closure that module code created for the restricted caller, the host initialization's
+registrations failed with `INVALID-FUNCTION-ACCESS` for a sandbox restricted by `PO_NO_PROCESS_CONTROL` (an engine
+issue: such a closure records the caller's restrictions, and the trusted closure called inside it inherits them). The
+caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
 manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
 uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
 that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
@@ -837,12 +877,16 @@ chains, at most 256 hops each, are bounded with the values.  The walks and their
   `qore_registered_object_is_detached()`) visit a few values and reach no checkpoint.
 
 So no walk is left with only the checkpoint, and code that no sandbox limits cannot drive a walk past 16M values.
-Each bound refuses a value with an error of its own, which names the bound, its value and the walk that reached it
-(`qore_walk_bound_desc()`: rc 13 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES`
-and `QRMR_TOO_MANY_VALUES`).  A stop at a checkpoint refuses the value: it is not a C++ exception in the walk, the
-decision returns the stopped code, and every caller raises it; nothing is registered.  A stop of the first walk of a
-governed registration comes before any mark; a stop of its walk after the marks leaves the objects that the first
-walk marked pending (fails closed), and the next walk that reaches them reads them.
+Each bound refuses a value with an error that names the limit that it exceeds and the limits of the walk
+(`qore_value_limit_desc()` with `QoreValueLimit::Depth`, `Nodes` or `Values`, the one form of every limit of these
+walks: rc 13 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES` and
+`QRMR_TOO_MANY_VALUES`, the change checks; ex: "a value that holds too many graph nodes to be checked (the check follows
+at most 256 levels of nesting below the value itself, visits at most 1000000 graph nodes (lists, hashes, objects,
+closures and call references) and at most 16000000 values in all; ...)"). A stop at a checkpoint refuses the value: it
+is not a C++ exception in the walk, the decision returns the stopped code, and every caller raises it; nothing is
+registered. A stop of the first walk of a governed registration comes before any mark; a stop of its walk after the
+marks leaves the objects that the first walk marked pending (fails closed), and the next walk that reaches them reads
+them.
 
 A registration of code that no sandbox governs marks its graph with `QoreRegisteredGraphMarker`, which does not walk
 a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  Every

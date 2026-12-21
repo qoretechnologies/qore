@@ -2176,6 +2176,7 @@ string str = DSS("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
 */
 string DSS(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the DSS1 message digest (based on <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2200,6 +2201,7 @@ string str = DSS1("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
  */
 string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a hex string
@@ -2543,6 +2545,7 @@ binary bin = DSS_bin("hello");
 */
 binary DSS_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the DSS1 message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2567,6 +2570,7 @@ binary bin = DSS1_bin("hello");
 */
 binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a binary value
@@ -2967,6 +2971,7 @@ string str = DSS_hmac("Hello There This is a Test - 1234567890", "a key");
 string DSS_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     (void)key;
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the DSS1 (SHA-1 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string
@@ -2992,6 +2997,7 @@ string str = DSS1_hmac("Hello There This is a Test - 1234567890", "a key");
 string DSS1_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     (void)key;
     missing_openssl_feature("DSS", xsink);
+    return QoreValue();
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2</a> based HMAC of the supplied argument as a hex string

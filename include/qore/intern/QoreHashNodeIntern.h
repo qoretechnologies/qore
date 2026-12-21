@@ -45,6 +45,7 @@
 DLLLOCAL int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink);
 
 #include <unordered_map>
+#include <vector>
 #include "qore/intern/xxhash.h"
 #include "qore/intern/qore_container_free.h"
 #include "qore/intern/QoreKeyCompare.h"
@@ -653,6 +654,14 @@ public:
     //! whatever it holds (needsScan()), so that the counts of its holders do not change with the values stored in it
     //! through a weak reference, as the holders off the path of such a write are not known (qore#7318); never cleared
     std::atomic<bool> weak_pinned{false};
+    //! set on a pinned hash that a registered object or a variable that a closure of a registered graph captured holds
+    //! (or held): a write through a weak reference to it applies the rule of its owner, which the write does not
+    //! resolve (see LValueHelper::lockWeakHash(), qore#8936); never cleared
+    std::atomic<bool> weak_registered{false};
+    //! the number of the commits of changes made to the hash through weak references while it is part of a registered
+    //! graph (LValueHelper::commitWeakRegistered(), qore#8936), modulo 2^16: a commit that waited with the lvalue's lock
+    //! released tells by it that another one was made meanwhile; in the padding before weak_holders
+    std::atomic<uint16_t> weak_commits{0};
     //! the number of weak references (:=) that designate the hash: raised and released by the weak reference nodes
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a hash that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a hash is shared (David)
@@ -1919,6 +1928,85 @@ public:
     //! returns true if the hash is pinned (see weak_pinned)
     DLLLOCAL static bool isPinned(const QoreHashNode& h) {
         return h.priv->weak_pinned.load(std::memory_order_relaxed);
+    }
+
+    //! marks the pinned hash as part of a registered graph (see weak_registered); release: a thread that sees the mark
+    //! sees the registration that made it
+    DLLLOCAL static void markWeakRegistered(const QoreHashNode& h) {
+        assert(h.priv->weak_pinned.load(std::memory_order_relaxed));
+        h.priv->weak_registered.store(true, std::memory_order_release);
+    }
+
+    //! returns true if the hash is part of a registered graph (see weak_registered)
+    DLLLOCAL static bool isWeakRegistered(const QoreHashNode& h) {
+        return h.priv->weak_registered.load(std::memory_order_acquire);
+    }
+
+    //! returns the count of the commits of changes made to the hash through weak references (see weak_commits)
+    DLLLOCAL static uint16_t weakCommits(const QoreHashNode& h) {
+        return h.priv->weak_commits.load(std::memory_order_acquire);
+    }
+
+    //! counts a commit of a change made to the hash through weak references (see weak_commits)
+    DLLLOCAL static void noteWeakCommit(const QoreHashNode& h) {
+        h.priv->weak_commits.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    //! gives \a h the members of \a c, a copy of \a h that a change made through a weak reference changed (the commit
+    //! of LValueHelper::WeakRegisteredWrite, qore#8936), in place, as the change would have made them in \a h
+    /** A member of \a h whose key \a c has takes the value of \a c and keeps its address (a stable iterator of the
+        hash), a member whose key \a c lacks is removed, and the members of the keys that only \a c has are added in
+        the order of \a c, after the others.  A member for which \a keep(<value in \a c>, <value in \a h>) returns
+        true is left as it is: a list or hash that the change copied from the one that \a h holds under the same
+        key, which the caller changes in place in turn, so \a h keeps holding it.  \a h takes references of its own
+        to the other values of \a c, which keeps them (the value of the operation).  The
+        values that \a h no longer holds are appended to \a released, which the caller releases with no lock held;
+        \a released has room for every value of \a h.  May throw std::bad_alloc when a member is added
+    */
+    template <typename K>
+    DLLLOCAL static void applyContents(QoreHashNode& h, const QoreHashNode& c, K&& keep,
+            std::vector<QoreValue>& released) {
+        qore_hash_private* a = h.priv;
+        const qore_hash_private* b = c.priv;
+        assert(a->hashdecl == b->hashdecl);
+        assert(released.capacity() - released.size() >= a->size());
+        int dt = 0;
+        for (HashMember* m = a->member_list.front(); m;) {
+            HashMember* next = m->next;
+            if (const HashMember* cm = b->findMember(m->key.c_str(), m->key.size())) {
+                const QoreValue nv = cm->val;
+                if (nv.rawBits() != m->val.rawBits() && !keep(nv, m->val)) {
+                    QoreValue old = m->val;
+                    m->val = nv.needsRef() ? nv.refSelf() : nv;
+                    dt += (needs_scan(m->val) ? 1 : 0) - (needs_scan(old) ? 1 : 0);
+                    released.push_back(old);
+                }
+            } else {
+                QoreValue old = m->val;
+                m->val = QoreValue();
+                if (needs_scan(old)) {
+                    --dt;
+                }
+                a->internDeleteKey(m);
+                released.push_back(old);
+            }
+            m = next;
+        }
+        if (dt) {
+            a->incScanCount(dt);
+            dt = 0;
+        }
+        for (const HashMember* cm : b->member_list) {
+            if (a->findMember(cm->key.c_str(), cm->key.size())) {
+                continue;
+            }
+            HashMember* m = a->createMemberKnownAbsent(cm->key.c_str());
+            const QoreValue nv = cm->val;
+            m->val = nv.needsRef() ? nv.refSelf() : nv;
+            if (needs_scan(m->val)) {
+                a->incScanCount(1);
+            }
+        }
     }
 
     DLLLOCAL static unsigned getScanCount(const QoreHashNode& h) {

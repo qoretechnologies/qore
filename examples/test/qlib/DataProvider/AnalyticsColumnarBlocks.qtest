@@ -1,0 +1,353 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+#
+# analytics processors add the values of each block that they read by column to their windows exactly once, also
+# when the block emits no event (a block smaller than the window, or one that only adds to the carry): the events
+# of every block shape are the events of the same values given row by row
+
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+
+%exec-class AnalyticsColumnarBlocksTest
+
+public class AnalyticsColumnarBlocksTest inherits QUnit::Test {
+    public {
+        #! the block shapes read by column
+        const ColumnarShapes = (
+            "HashOfLists",
+            "BufferColumns-buffers",
+            "BufferColumns-ColumnarResult",
+            "DataFrameBlock",
+        );
+    }
+
+    constructor() : Test("AnalyticsColumnarBlocks", "1.0", \ARGV) {
+        addTestCase("window 3, blocks [1,2] and [3,4]", \smallBlocksTest());
+        addTestCase("block sizes below, at and above the window, carry and flush", \blockSizesTest());
+        addTestCase("blocks that emit no event before and after events", \noEventBlocksTest());
+        addTestCase("two fields, null and non-numeric values", \twoFieldsTest());
+        addTestCase("a field missing from a block (row fallback)", \missingFieldTest());
+        addTestCase("two fields, a block with only one of the columns", \partialColumnsTest());
+        addTestCase("a nested field path (row fallback)", \nestedFieldTest());
+        addTestCase("an empty block", \emptyBlockTest());
+        addTestCase("record-level processor over small blocks", \recordLevelTest());
+        set_return_value(main());
+    }
+
+    #! the reported case: window 3 over [1,2] then [3,4] gives one event (1, 2, 3) and the carry (4)
+    smallBlocksTest() {
+        list<list<float>> blocks = ((1.0, 2.0), (3.0, 4.0));
+        list<hash<auto>> expected = runRows("value", 3, blocks, \newRunningStats());
+        assertEq(2, expected.size(), "row events (one window and the flushed carry)");
+        assertEq(6.0, expected[0].sum);
+        assertEq(3.0, expected[0].max_val);
+        assertEq(4.0, expected[1].sum);
+        foreach string shape in (ColumnarShapes) {
+            list<hash<auto>> events = runBlocks(shape, "value", 3, blocks, \newRunningStats());
+            assertEq(expected, events, shape);
+        }
+    }
+
+    #! many block layouts of the same 12 values: every layout gives the row events, flush included
+    blockSizesTest() {
+        list<float> values = map $1.toFloat() * 1.5 - 4.0, range(1, 12);
+        list<list<int>> layouts = (
+            (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+            (2, 2, 2, 2, 2, 2),
+            (3, 3, 3, 3),
+            (4, 4, 4),
+            (5, 7),
+            (12,),
+            (1, 4, 2, 5),
+            (3, 1, 3, 1, 3, 1),
+        );
+        foreach int window in ((1, 2, 3, 4, 5, 13)) {
+            list<hash<auto>> expected = runRows("value", window, (values,), \newRunningStats());
+            foreach list<int> layout in (layouts) {
+                list<list<float>> blocks = split(values, layout);
+                foreach string shape in (ColumnarShapes) {
+                    assertEq(expected, runBlocks(shape, "value", window, blocks, \newRunningStats()),
+                        sprintf("%s, window %d, blocks %y", shape, window, layout));
+                }
+            }
+        }
+    }
+
+    #! blocks that only add to the carry before and after blocks that emit events
+    noEventBlocksTest() {
+        list<list<float>> blocks = ((1.0,), (2.0,), (3.0, 4.0, 5.0, 6.0, 7.0), (8.0,), (9.0,), (10.0,));
+        list<hash<auto>> expected = runRows("value", 4, blocks, \newRunningStats());
+        assertEq((4, 4, 2), map $1.count, expected, "two windows and a flushed carry of 2");
+        assertEq((10.0, 26.0, 19.0), map $1.sum, expected);
+        foreach string shape in (ColumnarShapes) {
+            assertEq(expected, runBlocks(shape, "value", 4, blocks, \newRunningStats()), shape);
+        }
+    }
+
+    #! two fields with nulls and non-numeric strings, which are skipped, so their windows end at other rows
+    twoFieldsTest() {
+        list<hash<auto>> rows = (
+            {"a": 1.0, "b": "x"},
+            {"a": NOTHING, "b": 2.0},
+            {"a": 3.0, "b": 4.0},
+            {"a": "5", "b": NOTHING},
+            {"a": 7.0, "b": 8.0},
+            {"a": 9.0, "b": "1e1"},
+            {"a": NOTHING, "b": 11.0},
+            {"a": 12.0, "b": NOTHING},
+        );
+        foreach list<int> layout in (((1, 1, 1, 1, 1, 1, 1, 1), (2, 2, 2, 2), (3, 3, 2), (8,))) {
+            list<hash<auto>> expected = runRowsHashes(("a", "b"), 2, rows);
+            # a: 1, 3, "5", 7, 9, 12 (3 windows); b: 2, 4, 8, "1e1", 11 (2 windows and a carry of 1), in the order of the rows at which the windows end
+            assertEq(6, expected.size(), "row events of both fields, flush included");
+            assertEq((4.0, 6.0, 12.0, 18.0, 21.0, 11.0), map $1.sum, expected, "row event order and values");
+            list<hash<auto>> events = runHashOfListsBlocks(("a", "b"), 2, splitRows(rows, layout));
+            assertEq(expected, events, sprintf("HashOfLists, blocks %y", layout));
+        }
+    }
+
+    #! a block without the configured column is processed row by row (it has no values), once, in every shape
+    missingFieldTest() {
+        QoreRunningStatsProcessor rows = newRunningStats("value", 3);
+        list<hash<auto>> expected = runRowList(rows, ({"value": 1.0}, {"other": 5.0}, {"value": 2.0},
+            {"value": 3.0}));
+        assertEq(1, expected.size());
+        assertEq(6.0, expected[0].sum);
+        foreach string shape in (ColumnarShapes) {
+            QoreRunningStatsProcessor blocks = newRunningStats("value", 3);
+            list<hash<auto>> events = ();
+            foreach hash<auto> blk in (({"value": (1.0,)}, {"other": (5.0,)}, {"value": (2.0, 3.0)})) {
+                events += runShaped(blocks, shape, blk);
+            }
+            events += AnalyticsColumnarBlocksTest::flushed(blocks);
+            assertEq(expected, events, shape);
+        }
+    }
+
+    #! two fields where a block has only one of the columns: the block is read by column, once
+    partialColumnsTest() {
+        hash<auto> opts = {"fields": ("a", "b"), "window_size": 2};
+        list<hash<auto>> expected = runRowList(new QoreRunningStatsProcessor(opts), ({"a": 1.0, "b": 10.0},
+            {"a": 2.0}, {"a": 3.0}, {"a": 4.0, "b": 20.0}, {"b": 30.0}));
+        # a: (1, 2), (3, 4); b: (10, 20), then 30 flushed
+        assertEq((3.0, 7.0, 30.0, 30.0), map $1.sum, expected, "row events");
+        foreach string shape in (ColumnarShapes) {
+            QoreRunningStatsProcessor blocks(opts);
+            list<hash<auto>> events = ();
+            foreach hash<auto> blk in (({"a": (1.0,), "b": (10.0,)}, {"a": (2.0, 3.0)}, {"a": (4.0,), "b": (20.0,)},
+                    {"b": (30.0,)})) {
+                events += runShaped(blocks, shape, blk);
+            }
+            events += AnalyticsColumnarBlocksTest::flushed(blocks);
+            assertEq(expected, events, shape);
+        }
+    }
+
+    #! a nested field path cannot be read by column: the block is processed row by row, once
+    nestedFieldTest() {
+        hash<auto> opts = {"fields": ("m.v",), "window_size": 3};
+        QoreRunningStatsProcessor rows(opts);
+        list<hash<auto>> expected = runRowList(rows, ({"m": {"v": 1.0}}, {"m": {"v": 2.0}}, {"m": {"v": 3.0}},
+            {"m": {"v": 4.0}}));
+        QoreRunningStatsProcessor blocks(opts);
+        list<hash<auto>> events = ();
+        foreach list<float> blk in (((1.0, 2.0), (3.0, 4.0))) {
+            list<hash<auto>> m = ();
+            foreach float v in (blk) {
+                push m, {"v": v};
+            }
+            events += toRows(blocks.processRecordsShape({"m": m}, DataProviderShape::HashOfLists),
+                DataProviderShape::HashOfLists);
+        }
+        events += AnalyticsColumnarBlocksTest::flushed(blocks);
+        assertEq((6.0, 4.0), map $1.sum, expected);
+        assertEq(expected, events);
+    }
+
+    #! an empty block changes nothing
+    emptyBlockTest() {
+        list<list<float>> blocks = ((1.0, 2.0), (), (3.0,));
+        list<hash<auto>> expected = runRows("value", 3, blocks, \newRunningStats());
+        assertEq((6.0,), map $1.sum, expected);
+        foreach string shape in (ColumnarShapes) {
+            assertEq(expected, runBlocks(shape, "value", 3, blocks, \newRunningStats()), shape);
+        }
+    }
+
+    #! a record-level processor emits an event per value, so it was not affected: it stays the same
+    recordLevelTest() {
+        list<list<float>> blocks = ((1.0,), (2.0, 3.0), (4.0,));
+        code factory = QoreMovingAverageProcessor sub (string field, int window) {
+            return new QoreMovingAverageProcessor({"fields": (field,), "window_size": window});
+        };
+        list<hash<auto>> expected = runRows("value", 2, blocks, factory);
+        assertEq(5, expected.size(), "an event per value and the flushed window");
+        foreach string shape in (ColumnarShapes) {
+            assertEq(expected, runBlocks(shape, "value", 2, blocks, factory), shape);
+        }
+    }
+
+    static QoreRunningStatsProcessor newRunningStats(string field, int window) {
+        return new QoreRunningStatsProcessor({"fields": (field,), "window_size": window});
+    }
+
+    #! returns the events of the values given one record at a time, then the flushed events
+    private list<hash<auto>> runRows(string field, int window, list<list<float>> blocks, code factory) {
+        AbstractDataProcessor proc = factory(field, window);
+        list<hash<auto>> rows = ();
+        foreach list<float> blk in (blocks) {
+            foreach float v in (blk) {
+                push rows, {field: v};
+            }
+        }
+        return runRowList(proc, rows);
+    }
+
+    private list<hash<auto>> runRowList(AbstractDataProcessor proc, list<hash<auto>> rows) {
+        list<hash<auto>> events = ();
+        foreach hash<auto> row in (rows) {
+            *auto r = proc.processRecord(row);
+            if (r.typeCode() == NT_LIST) {
+                events += r;
+            } else if (exists r) {
+                push events, r;
+            }
+        }
+        events += AnalyticsColumnarBlocksTest::flushed(proc);
+        return events;
+    }
+
+    private list<hash<auto>> runRowsHashes(list<string> fields, int window, list<hash<auto>> rows) {
+        return runRowList(new QoreRunningStatsProcessor({"fields": fields, "window_size": window}), rows);
+    }
+
+    #! returns the events of the blocks given in a shape, then the flushed events
+    private list<hash<auto>> runBlocks(string shape_name, string field, int window, list<list<float>> blocks,
+            code factory) {
+        AbstractDataProcessor proc = factory(field, window);
+        list<hash<auto>> events = ();
+        foreach list<float> blk in (blocks) {
+            events += runShaped(proc, shape_name, {field: blk});
+        }
+        events += AnalyticsColumnarBlocksTest::flushed(proc);
+        return events;
+    }
+
+    #! processes a block of float columns in a shape and returns its events as row records
+    private list<hash<auto>> runShaped(AbstractDataProcessor proc, string shape_name, hash<auto> cols) {
+        DataProviderShape shape;
+        auto data;
+        switch (shape_name) {
+            case "HashOfLists":
+                shape = DataProviderShape::HashOfLists;
+                data = cols;
+                break;
+            case "BufferColumns-buffers":
+                shape = DataProviderShape::BufferColumns;
+                data = AnalyticsColumnarBlocksTest::buffers(cols);
+                break;
+            case "BufferColumns-ColumnarResult":
+                shape = DataProviderShape::BufferColumns;
+                data = new DataFrame::DataFrame(AnalyticsColumnarBlocksTest::buffers(cols)).toColumnarResult();
+                break;
+            case "DataFrameBlock":
+                shape = DataProviderShape::DataFrameBlock;
+                data = new DataFrame::DataFrame(AnalyticsColumnarBlocksTest::buffers(cols));
+                break;
+            default:
+                throw "TEST-ERROR", sprintf("unknown shape %y", shape_name);
+        }
+        return toRows(proc.processRecordsShape(data, shape), shape);
+    }
+
+    #! returns a hash of float64 buffers for a hash of float lists
+    static hash<auto> buffers(hash<auto> cols) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (cols.pairIterator()) {
+            list<float> vals = i.value;
+            rv{i.key} = new buffer<float64>(vals);
+        }
+        return rv;
+    }
+
+    private list<hash<auto>> runHashOfListsBlocks(list<string> fields, int window, list<list<hash<auto>>> blocks) {
+        QoreRunningStatsProcessor proc({"fields": fields, "window_size": window});
+        list<hash<auto>> events = ();
+        foreach list<hash<auto>> blk in (blocks) {
+            hash<auto> data = {};
+            foreach string field in (fields) {
+                data{field} = map $1{field}, blk;
+            }
+            events += toRows(proc.processRecordsShape(data, DataProviderShape::HashOfLists),
+                DataProviderShape::HashOfLists);
+        }
+        events += AnalyticsColumnarBlocksTest::flushed(proc);
+        return events;
+    }
+
+    #! converts a shaped result to row records
+    static list<hash<auto>> toRows(auto result, DataProviderShape shape) {
+        if (!exists result) {
+            return ();
+        }
+        list<hash<auto>> rows = ();
+        foreach hash<auto> row in (AbstractDataProcessor::convertShape(result, shape, DataProviderShape::RowRecords)) {
+            push rows, row;
+        }
+        return rows;
+    }
+
+    #! returns the events of a flush
+    static list<hash<auto>> flushed(AbstractDataProcessor proc) {
+        list<hash<auto>> rows = ();
+        foreach hash<auto> row in (proc.flushRecords()) {
+            push rows, row;
+        }
+        return rows;
+    }
+
+    static list<list<float>> split(list<float> values, list<int> layout) {
+        list<list<float>> rv = ();
+        foreach int n in (layout) {
+            push rv, extract values, 0, n;
+        }
+        if (values) {
+            throw "TEST-ERROR", sprintf("layout %y leaves %d values", layout, values.size());
+        }
+        return rv;
+    }
+
+    static list<list<hash<auto>>> splitRows(list<hash<auto>> rows, list<int> layout) {
+        list<list<hash<auto>>> rv = ();
+        foreach int n in (layout) {
+            push rv, extract rows, 0, n;
+        }
+        if (rows) {
+            throw "TEST-ERROR", sprintf("layout %y leaves %d rows", layout, rows.size());
+        }
+        return rv;
+    }
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - metadata worker synchronization and threaded LSP stream handling
 
 /*  ServerLoop.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -56,6 +57,9 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("exit before initialize through reader", \testEarlyExitThroughReader());
         addTestCase("main loop over streams", \testMainLoop());
         addTestCase("main loop ends at the end of the input", \testMainLoopEof());
+        addTestCase("main loop exits cleanly on broken output pipe", \testMainLoopBrokenPipe());
+        addTestCase("hover does not block on standard module indexing in background mode", \testNonBlockingStdModuleHover());
+        addTestCase("initialize replies during cold metadata loading", \testColdMetadata());
         addTestCase("logging from the server thread", \testLoggingThread());
 
         on_exit {
@@ -516,5 +520,167 @@ class ServerLoopTest inherits QUnit::Test {
         input.getOutputStream().close();
         done.waitForZero();
         assertEq(0, exitCode, "the server ends when the client closes the input");
+    }
+
+    testMainLoopBrokenPipe() {
+        StreamPipe input(False);
+        FailingWriteConnection conn(input.getInputStream());
+        QLS::QLSServer server();
+        Counter done(1);
+        int exitCode = -1;
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            exitCode = server.main(conn);
+        }();
+        QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
+        client.send(makeRequest("initialize", {"processId": getpid(), "capabilities": {}}, 1));
+        input.getOutputStream().close();
+        done.waitForZero();
+        assertEq(0, exitCode, "broken output pipe exits cleanly without uncaught exception");
+    }
+
+    testNonBlockingStdModuleHover() {
+        string dir = makeTmpDir();
+        string first = dir + "/first.qm";
+        string last = dir + "/last.qm";
+        ServerLoopTest::writeFile(first, "#! Partial index documentation\nclass PartialBase {}\n"
+            + "class PartialChild inherits FixtureParent {}\n");
+        ServerLoopTest::writeFile(last, "class PendingChild inherits FixtureParent {}\n");
+
+        LoopServer server();
+        server.setBackgroundIndexing(True);
+        request(server, "initialize", {"processId": getpid(), "capabilities": {}});
+        notify(server, "initialized");
+        server.queueFixture((QLS::Document::getFileUri(first), QLS::Document::getFileUri(last)));
+        assertTrue(server.indexPendingFile());
+        string uri = QLS::Document::getFileUri(dir + "/sample.q");
+        server.handleRequest(makeNotification("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore",
+            "version": 1, "text": "%modern\nclass Probe inherits PartialBase {}\n"}}));
+        hash<auto> pos = {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 24}};
+        assertEq(1, server.getIndexInfo().pendingFiles);
+        assertFalse(server.getIndexInfo().stdModulesLoaded);
+        assertEq(QLS::Document::getFileUri(first), request(server, "textDocument/definition", pos).result[0].uri);
+        assertEq(1, server.getIndexInfo().pendingFiles);
+        hash<auto> hover = request(server, "textDocument/hover", pos).result;
+        assertRegex("PartialBase", make_json(hover.contents));
+        assertEq(1, server.getIndexInfo().pendingFiles);
+        assertFalse(server.getIndexInfo().stdModulesLoaded);
+        list<auto> children = request(server, "typeHierarchy/subtypes", {"item": {"name": "FixtureParent"}}).result;
+        assertEq(("PartialChild",), map $1.name, children);
+        assertEq(1, server.getIndexInfo().pendingFiles);
+        assertFalse(server.getIndexInfo().stdModulesLoaded);
+    }
+
+    testColdMetadata() {
+        ColdServer server();
+        server.clearCache();
+        StreamPipe input(False);
+        Queue replies();
+        Counter done(1);
+        int status = -1;
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            status = server.main(new ReplyConnection(input.getInputStream(), replies));
+        }();
+        on_exit {
+            server.releaseLoader();
+            input.getOutputStream().close();
+            done.waitForZero();
+        }
+        QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
+        client.send(makeRequest("initialize", {"processId": getpid(), "capabilities": {}}, 1));
+        # Queue timeouts only guard against deadlock. The worker must still be outstanding at the reply.
+        hash<auto> init = replies.get(30s);
+        assertEq(1, init.id);
+        assertTrue(exists init.result.capabilities);
+        assertTrue(server.loading(), "initialize replied before the cold metadata build completed");
+        server.releaseLoader();
+        server.waitForMetadata();
+        client.send(makeNotification("initialized"));
+        string uri = QLS::Document::getFileUri(makeTmpDir() + "/sample.qc");
+        client.send(makeNotification("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1,
+            "languageId": "qore", "text": "%modern\nprintf(\"ok\");\n"}}));
+        client.send(makeRequest("textDocument/hover", {"textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 3}}, 2));
+        hash<auto> hover = replies.get(30s);
+        assertEq(2, hover.id);
+        assertRegex("printf", make_json(hover.result.contents));
+        client.send(makeRequest("shutdown", NOTHING, 3));
+        assertEq(3, replies.get(30s).id);
+        client.send(makeNotification("exit"));
+        done.waitForZero();
+        assertEq(0, status);
+    }
+}
+
+class LoopServer inherits QLS::QLSServer {
+    queueFixture(list<string> uris) {
+        stdModuleUris = uris;
+        pendingStdFiles = uris;
+        stdModuleIndexLoaded = False;
+        stdModuleIndex = {};
+    }
+}
+
+class ColdServer inherits QLS::QLSServer {
+    private {
+        Counter gate(1);
+        Counter entered(1);
+    }
+
+    # main() on every previous server has joined its worker.
+    clearCache() {
+        builtinMetadataCache = {};
+    }
+
+    private loadBuiltinMetadataBackground(*string metadir, string key) {
+        entered.dec();
+        gate.waitForZero();
+        QLS::QLSServer::loadBuiltinMetadataBackground(metadir, key);
+    }
+
+    bool loading() {
+        return metadataLoadingCounter.getCount() == 1 && !entered.waitForZero(30s);
+    }
+
+    releaseLoader() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+
+    waitForMetadata() {
+        metadataLoadingCounter.waitForZero();
+    }
+}
+
+class ReplyConnection inherits QLS::LspConnection {
+    private {
+        Queue replies;
+    }
+
+    constructor(InputStream input, Queue q) : QLS::LspConnection(input, new StringOutputStream()) {
+        replies = q;
+    }
+
+    send(string msg) {
+        hash<auto> response = parse_json(msg);
+        if (exists response.id) {
+            replies.push(response);
+        }
+    }
+}
+
+#! LspConnection whose send() simulates a broken client pipe (FILE-WRITE-ERROR)
+class FailingWriteConnection inherits QLS::LspConnection {
+    constructor(InputStream input) : QLS::LspConnection(input, new StringOutputStream()) {
+    }
+
+    send(string msg) {
+        throw "FILE-WRITE-ERROR", "Broken pipe";
     }
 }

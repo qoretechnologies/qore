@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.13
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -252,6 +252,10 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_4 Version 1.4
+    - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
+      of the read with a message that names the option and the cause but not the location, which is a path of the
+      system that runs the client; the error number of a system error is kept as the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - a client no longer sets the base path of its options in its schema validator, which can be shared or published
       and immutable: the validator uses it in the client's view of it (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
@@ -7290,9 +7294,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             *data cert_data;
             if (opts.ssl_cert_path) {
-                cert_data = opts.ssl_cert_der
-                    ? FileLocationHandler::getBinaryFileFromLocation(opts.ssl_cert_path)
-                    : FileLocationHandler::getTextFileFromLocation(opts.ssl_cert_path);
+                cert_data = RestClientIo::readSslFile("ssl_cert_path", opts.ssl_cert_path, opts.ssl_cert_der);
             } else if (exists opts.ssl_cert_data) {
                 cert_data = opts.ssl_cert_data;
             } else {
@@ -7316,15 +7318,37 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             *data key_data;
             if (opts.ssl_key_path) {
-                key_data = opts.ssl_key_der
-                    ? FileLocationHandler::getBinaryFileFromLocation(opts.ssl_key_path)
-                    : FileLocationHandler::getTextFileFromLocation(opts.ssl_key_path);
+                key_data = RestClientIo::readSslFile("ssl_key_path", opts.ssl_key_path, opts.ssl_key_der);
             } else if (exists opts.ssl_key_data) {
                 key_data = opts.ssl_key_data;
             } else {
                 return;
             }
             return new SSLPrivateKey(key_data, opts.ssl_key_password);
+        }
+
+        #! Reads the location of a client certificate or key option
+        /** @param opt the name of the option that gives the location
+            @param location the location
+            @param binary @ref True to read binary data
+
+            @return the data read
+
+            @throw an error of the read: its code is that of the read, and its message names the option and the
+            cause, but not the location, which is a path of the system that runs the client (qore#9124)
+        */
+        private:internal static data readSslFile(string opt, string location, *bool binary) {
+            try {
+                return binary
+                    ? FileLocationHandler::getBinaryFileFromLocation(location)
+                    : FileLocationHandler::getTextFileFromLocation(location);
+            } catch (hash<ExceptionInfo> ex) {
+                # the cause is given by the error number of a system error, which is kept as the argument, as by
+                # HTTPClient, and by the error code otherwise
+                bool have_errno = ex.arg.typeCode() == NT_INT;
+                throw ex.err, sprintf("the location of the %y option cannot be read: %s", opt,
+                    have_errno ? strerror(ex.arg) : ex.err), have_errno ? ex.arg : NOTHING;
+            }
         }
 
         #! Creates an SSE Observable for the given REST endpoint

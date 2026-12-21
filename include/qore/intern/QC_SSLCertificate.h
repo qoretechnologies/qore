@@ -36,6 +36,10 @@
 DLLEXPORT extern qore_classid_t CID_SSLCERTIFICATE;
 DLLEXPORT extern QoreClass* QC_SSLCERTIFICATE;
 DLLLOCAL QoreClass* initSSLCertificateClass(QoreNamespace& ns);
+DLLLOCAL void preinitSSLCertificateClass();
+DLLLOCAL X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, ExceptionSink* xsink);
+DLLLOCAL TypedHashDecl* init_hashdecl_SSLCertificateOptions(QoreNamespace& ns);
+DLLLOCAL extern const TypedHashDecl* hashdeclSSLCertificateOptions;
 
 #include <qore/QoreSSLCertificate.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"

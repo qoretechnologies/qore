@@ -938,6 +938,9 @@ DLLLOCAL const QoreProgram* qore_reflection_get_module_application_program(const
 */
 DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 
+//! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
+DLLLOCAL QoreParseOptions qore_restricting_domain_options();
+
 //! returns the effective parse options of the caller of a user call that is about to be made
 /** These are the options returned by runtime_get_effective_program_parse_options(), except for the first call made
     in the scope of a QoreCallbackCallerHelper while the Program that was running when it was created still runs:
@@ -2716,6 +2719,18 @@ DLLLOCAL QoreParseOptions parse_get_parse_options();
 DLLLOCAL QoreParseOptions runtime_get_parse_options();
 //! runtime_get_parse_options() with the current thread's data (qore_get_thread_data(); qore#5725)
 DLLLOCAL QoreParseOptions runtime_get_parse_options(void* thread_data_ptr);
+
+//! returns the runtime parse options with the restrictions that the code's Program has now (qore#9366)
+/** the options of the running statement are those that the Program had when the statement was parsed; a restriction
+    that was added to the Program afterwards (QoreProgram::setParseOptions()) is in the Program's own options, which
+    the language's own checks of a call or access read as they are now.  Code that decides what its caller may do
+    (reflection) must apply the same restrictions.  The restricting domains of \a pgm, the Program of the running code,
+    are added to the options of the statement; the code of a library module runs in the module's own Program, so the
+    restrictions of the Program that imports the module are not added to it.
+
+    @param pgm the Program of the running code, or nullptr
+*/
+DLLLOCAL QoreParseOptions runtime_get_parse_options_current(const QoreProgram* pgm);
 
 //! returns the Program that the thread runs in if it is also the call Program context and its parse options are the
 //! thread's runtime parse options and those of \a rc, the thread's RuntimeConfig; nullptr otherwise

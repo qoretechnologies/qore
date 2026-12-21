@@ -249,7 +249,7 @@ DLLLOCAL void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNo
 DLLLOCAL void qore_dbg_set_registration_check_hook(ResolvedCallReferenceNode* hook);
 //! Makes the next checkpoint of a check of the values of a governed change in the calling thread stop it, as a limit
 //! of the sandbox would (DEBUG-CHANGE-CHECK-STOP; tests, qore#7882)
-DLLLOCAL void qore_dbg_registered_change_check_stop_next();
+DLLLOCAL void qore_dbg_registered_change_check_stop_next(int skip = 0);
 //! Returns the checks of the changes of registered objects that the calling thread made (tests, qore#7882)
 DLLLOCAL int64 qore_dbg_registered_change_check_count_get();
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it

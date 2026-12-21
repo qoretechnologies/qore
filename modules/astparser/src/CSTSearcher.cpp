@@ -538,6 +538,49 @@ bool CSTSearcher::isNameOfDeclaration(TSNode node, TSNode parent) {
     return start >= nameStart && end <= nameEnd;
 }
 
+//! Returns the usage of a name in a type annotation, or ASUK_None if the node is not in one
+/** @param ancestors the node at a position and its ancestors, from the innermost node
+
+    A name in a type, such as the \c float of <tt>float x = 1.0;</tt> or the \c Item of
+    <tt>hash<string, Item> h;</tt>, is the name of a type and not of a variable or a function; its usage is given by
+    the outermost type, as types nest in the types of generics and typed hashes.
+*/
+static ASTSymbolUsageKind get_type_usage_kind(const std::vector<TSNode>& ancestors) {
+    // the outermost type node in the ancestors
+    size_t outer = ancestors.size();
+    for (size_t i = 0; i < ancestors.size(); ++i) {
+        if (strcmp(ts_node_type(ancestors[i]), "type") == 0) {
+            outer = i;
+        }
+    }
+    if (outer == ancestors.size()) {
+        return ASUK_None;
+    }
+    if (outer + 1 >= ancestors.size()) {
+        return ASUK_VarDeclTypeName;
+    }
+    TSNode type = ancestors[outer];
+    TSNode parent = ancestors[outer + 1];
+    const char* parentType = ts_node_type(parent);
+    if (strcmp(parentType, "cast_expression") == 0) {
+        return ASUK_CastType;
+    }
+    if (strcmp(parentType, "typedef_declaration") == 0) {
+        return ASUK_TypedefTypeName;
+    }
+    // the return type before the name or after "returns"
+    TSNode returnType = ts_node_child_by_field_name(parent, "return_type", 11);
+    if (!ts_node_is_null(returnType) && ts_node_eq(returnType, type)) {
+        return ASUK_FuncReturnType;
+    }
+    TSNode returns = ts_node_child_by_field_name(parent, "returns", 7);
+    if (!ts_node_is_null(returns) && ts_node_eq(returns, type)) {
+        return ASUK_ReturnsType;
+    }
+    // the types of variables, parameters, members and constants
+    return ASUK_VarDeclTypeName;
+}
+
 CSTSymbolInfo CSTSearcher::findSymbolInfo(
     const AstParseResult* result,
     uint32_t line, uint32_t col,
@@ -574,9 +617,13 @@ CSTSymbolInfo CSTSearcher::findSymbolInfo(
             si.endLine = end.row;
             si.endCol = end.column;
 
-            // Determine usage kind from the innermost node's relationship to its parent
+            // Determine usage kind from the innermost node's relationship to its parent; a name in a type is the
+            // name of a type in any declaration
             if (i > 0) {
-                si.usage = determineUsageKind(ancestors[0], ancestors[1]);
+                si.usage = get_type_usage_kind(ancestors);
+                if (si.usage == ASUK_None) {
+                    si.usage = determineUsageKind(ancestors[0], ancestors[1]);
+                }
             }
             // If the node itself is a declaration, get the name from the declaration
             if (i == 0) {
@@ -599,7 +646,8 @@ CSTSymbolInfo CSTSearcher::findSymbolInfo(
     si.endCol = end.column;
 
     // Try to determine usage from parent
-    if (ancestors.size() >= 2) {
+    si.usage = get_type_usage_kind(ancestors);
+    if (si.usage == ASUK_None && ancestors.size() >= 2) {
         si.usage = determineUsageKind(ancestors[0], ancestors[1]);
     }
 
@@ -819,6 +867,9 @@ void CSTSearcher::collectScopeSymbolsFromAncestors(
 
     int scopeLevel = 0;
     bool inFunction = false;
+    // whether the position is in a declaration of a function, method, class or namespace, where the local variables
+    // of the top-level code are not visible
+    bool inDeclaration = false;
 
     for (size_t i = 0; i < ancestors.size(); i++) {
         if (cancel()) {
@@ -853,6 +904,11 @@ void CSTSearcher::collectScopeSymbolsFromAncestors(
                     collectParameters(ancestors[i + 1], result, scopeLevel, vec, cancel);
                     inFunction = true;
                     scopeLevel++;
+                } else {
+                    // the block of a statement, such as an if or a loop, has its own locals, and the locals of the
+                    // enclosing code stay visible
+                    collectLocalsBeforePosition(ancestors[i], result, line, col, scopeLevel, vec, cancel);
+                    scopeLevel++;
                 }
             }
         } else if (strcmp(type, "function_declaration") == 0 ||
@@ -866,15 +922,23 @@ void CSTSearcher::collectScopeSymbolsFromAncestors(
                 inFunction = true;
                 scopeLevel++;
             }
+            inDeclaration = true;
         } else if (strcmp(type, "class_declaration") == 0) {
             // Collect class members
             collectDeclarationsInScope(ancestors[i], result, scopeLevel, vec, cancel);
             scopeLevel++;
+            inDeclaration = true;
         } else if (strcmp(type, "namespace_declaration") == 0) {
             // Collect namespace declarations
             collectDeclarationsInScope(ancestors[i], result, scopeLevel, vec, cancel);
             scopeLevel++;
+            inDeclaration = true;
         } else if (strcmp(type, "source_file") == 0) {
+            // the local variables of the top-level code are visible in the top-level code after their declarations,
+            // also in its closures, but not in functions, methods and classes
+            if (!inDeclaration) {
+                collectLocalsBeforePosition(ancestors[i], result, line, col, scopeLevel, vec, cancel);
+            }
             // Collect top-level declarations
             collectDeclarationsInScope(ancestors[i], result, scopeLevel, vec, cancel);
         }
@@ -1185,8 +1249,9 @@ std::string CSTSearcher::getSymbolType(
             return std::string();
         }
         const char* type = ts_node_type(ancestors[i]);
-        // "self" keyword → find enclosing class
-        if (strcmp(type, "self") == 0) {
+        // "self" → find enclosing class; it is an identifier in the grammar
+        if (strcmp(type, "self") == 0
+                || (strcmp(type, "identifier") == 0 && result->getNodeText(ancestors[i]) == "self")) {
             for (size_t j = i + 1; j < ancestors.size(); j++) {
                 if (strcmp(ts_node_type(ancestors[j]), "class_declaration") == 0) {
                     return getNodeName(ancestors[j], result);

@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+%requires ProviderIndexUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ConnectionSchemeLoadAllResetTest
+
+#! a removal of a scheme ends the fully loaded state of the scheme registry (qore#9062)
+/** ConnectionSchemeCache::getLoadAll() returns the registry without its passes once a call has certified it as fully
+    loaded; a deregistration of a scheme, or the rollback of its registration, ends that state, so that the next
+    getLoadAll() of trusted code makes the pass over the schemes of
+    @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap" again, and resolves the removed scheme
+    through the provider index.  Each case runs in a child process with a provider index of its own, which names a
+    fixture module of the test for the \c rest scheme: the module registers a marker scheme when it is loaded, so the
+    marker tells whether the pass looked the removed scheme up.
+*/
+class ConnectionSchemeLoadAllResetTest inherits QUnit::Test {
+    private {
+        string qlib_dir;
+        string exec_mode_flag;
+
+        #! the scheme that the fixture module registers when the index loads it
+        const Marker = "loadall-reset-marker";
+
+        #! the fixture module, which the index names for the \c rest scheme
+        const FixtureSource = "%modern
+%requires ConnectionProvider
+module LoadAllResetFixture {
+    version = \"1.0\";
+    desc = \"qore#9062 test fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        ConnectionSchemeCache::registerScheme(\"" + Marker + "\", HttpConnection::ConnectionScheme);
+    };
+}
+";
+    }
+
+    constructor() : Test("ConnectionSchemeLoadAllResetTest", "1.0", \ARGV) {
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists mode ? "--exec-mode=" + shellQuote(mode) : "";
+
+        addTestCase("a deregistration ends the fully loaded state of getLoadAll()",
+            sub () { removalTest("deregister"); });
+        addTestCase("a rollback of a registration ends the fully loaded state of getLoadAll()",
+            sub () { removalTest("rollback"); });
+        set_return_value(main());
+    }
+
+    #! the trusted child certifies the registry with getLoadAll(), removes the \c rest scheme, and calls getLoadAll()
+    #! again: the second call looks \c rest up through the index, which loads the fixture module
+    /** @param how \c deregister (deregisterScheme()) or \c rollback (the rollback of a registration that the child
+        made in a savepoint after the first call)
+    */
+    private removalTest(string how) {
+        TmpDir dir("qore-9062-loadall-");
+        string mod_dir = dir.path + "/mods";
+        mkdir(mod_dir);
+        writeFile(mod_dir + "/LoadAllResetFixture.qm", FixtureSource);
+        string idx_dir = dir.path + "/index";
+        mkdir(idx_dir);
+        writeIndex(idx_dir);
+
+        string removal = how == "deregister"
+            ? "ConnectionSchemeCache::deregisterScheme(\"rest\");"
+            : "ImplicitModuleTransaction::rollback(sp);";
+        string script = sprintf("%%modern
+%%prepend-module-path %s
+%%prepend-module-path %s
+%%requires ConnectionProvider
+%%requires DataProvider
+%%requires RestClient
+hash<ConnectionSchemeInfo> rest = ConnectionSchemeCache::getScheme(\"rest\");
+int sp;
+if (%y == \"rollback\") {
+    # the registration whose rollback removes the scheme, made before the registry is certified
+    ConnectionSchemeCache::deregisterScheme(\"rest\");
+    sp = ImplicitModuleTransaction::savepoint();
+    ConnectionSchemeCache::registerScheme(\"rest\", rest);
+}
+ConnectionSchemeCache::getLoadAll();
+bool first = inlist(%y, ConnectionSchemeCache::listSchemes());
+%s
+bool removed = !inlist(\"rest\", ConnectionSchemeCache::listSchemes());
+ConnectionSchemeCache::getLoadAll();
+bool second = inlist(%y, ConnectionSchemeCache::listSchemes());
+printf(\"first=%%y removed=%%y second=%%y\\n\", first, removed, second);
+", qlib_dir, mod_dir, how, Marker, removal, Marker);
+        string script_path = dir.path + "/child.q";
+        writeFile(script_path, script);
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env -u QORE_DATA_PROVIDERS %s=%s %s --enable-debug %s %s > %s 2> %s < /dev/null",
+            ProviderIndexEnvVar, shellQuote(idx_dir), shellQuote(TestInterpreter::qore_interpreter()),
+            exec_mode_flag, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+        int rc = system(cmd);
+        string out = trim(ReadOnlyFile::readTextFile(out_path) ?? "");
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, how + ": the child ends normally: " + err);
+        assertEq("first=False removed=True second=True", out, how + ": the second getLoadAll() looks the removed "
+            "scheme up through the index; stderr: " + err);
+    }
+
+    #! writes the provider index of the children: the fixture module for the \c rest scheme
+    private writeIndex(string idx_dir) {
+        *string prev = ENV{ProviderIndexEnvVar};
+        ProviderIndexUtil::setEnvironmentVariable(idx_dir);
+        on_exit {
+            ProviderIndexUtil::setEnvironmentVariable(prev ?? "");
+            if (!exists prev) {
+                unsetenv(ProviderIndexEnvVar);
+                remove ENV{ProviderIndexEnvVar};
+            }
+            ProviderIndexUtil::setBuildMode(True);
+            ProviderIndexUtil::setBuildMode(False);
+        }
+        ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
+            "schememap": {
+                "rest": {"LoadAllResetFixture": True},
+            },
+        }, 0ms, {}, True);
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

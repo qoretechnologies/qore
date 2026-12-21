@@ -51,3 +51,7 @@ If `qls` is not on your `PATH`, customize `qore-ts-mode-qls-command`:
 ```elisp
 (setq qore-ts-mode-qls-command '("/usr/local/bin/qls"))
 ```
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

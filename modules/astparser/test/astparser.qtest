@@ -515,6 +515,7 @@ sub test() {
         addTestCase("Hover doc comments", \testHoverDocComments());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
+        addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
 %endif
         set_return_value(main());
     }
@@ -3744,6 +3745,90 @@ class MyClass {
 
         *string unknownType = searcher.getSymbolType(tree, 9, 8);
         assertNothing(unknownType, "keyword has no symbol type");
+    }
+
+    #! The usage of type names, the local variables of top-level code and statement blocks, and the type of self
+    testTypeNamesLocalsAndSelf() {
+        string testCode = "class Item {
+    public {
+        float price;
+    }
+    float twice() {
+        return self.price * 2;
+    }
+    hash<string, Item> index() {
+        return {};
+    }
+}
+sub mk() returns hash<string, Item> {
+    return {};
+}
+float tax = 0.2;
+Item it();
+Item it2 = new Item();
+auto v = cast<Item>(it);
+code f = sub () {
+    if (tax) {
+        string label = \"x\";
+        label;
+    }
+};
+sub g() {
+    it;
+}
+";
+        AstParser parser();
+        *AstTree tree = parser.parseString(testCode);
+        assertEq(0, parser.getErrorCount(), "no parse errors");
+        AstTreeSearcher searcher();
+
+        # names in types are type names, also in the types of generics and as return types
+        assertEq(astparser::ASUK_VarDeclTypeName, searcher.findSymbolInfo(tree, 14, 1).usage,
+            "float of a top-level local");
+        assertEq("float", searcher.findSymbolInfo(tree, 14, 1).name);
+        assertEq(astparser::ASUK_VarDeclTypeName, searcher.findSymbolInfo(tree, 2, 9).usage, "float of a member");
+        assertEq(astparser::ASUK_VarDeclTypeName, searcher.findSymbolInfo(tree, 15, 1).usage,
+            "class of a local");
+        assertEq(astparser::ASUK_FuncReturnType, searcher.findSymbolInfo(tree, 4, 5).usage,
+            "return type of a method");
+        assertEq(astparser::ASUK_FuncReturnType, searcher.findSymbolInfo(tree, 7, 20).usage,
+            "type argument of a return type");
+        assertEq("Item", searcher.findSymbolInfo(tree, 7, 20).name);
+        assertEq(astparser::ASUK_ReturnsType, searcher.findSymbolInfo(tree, 11, 31).usage,
+            "type argument of a returns type");
+        assertEq(astparser::ASUK_CastType, searcher.findSymbolInfo(tree, 17, 15).usage, "type of a cast");
+        # names that are not in types keep their usages
+        assertNeq(astparser::ASUK_VarDeclTypeName, searcher.findSymbolInfo(tree, 14, 7).usage,
+            "name of a variable");
+        assertNeq(astparser::ASUK_CastType, searcher.findSymbolInfo(tree, 17, 21).usage, "value of a cast");
+
+        # the locals of the top-level code are in scope in the top-level code after their declarations
+        list<string> names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 17, 21) ?? ();
+        foreach string name in (("tax", "it", "it2")) {
+            assertTrue(names.contains(name), name + " in top-level scope");
+        }
+        assertFalse(names.contains("label"), "the locals of a block are not in scope outside of it");
+        names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 15, 1) ?? ();
+        assertFalse(names.contains("it2"), "a local declared after the position is not in scope");
+        assertEq("Item", searcher.getSymbolType(tree, 17, 21), "the type of a top-level local");
+        assertEq("Item", searcher.getSymbolType(tree, 15, 6), "the type of a top-level local with a constructor");
+
+        # and in its closures, with the locals of the blocks of statements
+        names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 21, 9) ?? ();
+        foreach string name in (("tax", "it", "label")) {
+            assertTrue(names.contains(name), name + " in the scope of a block in a closure");
+        }
+        assertEq("string", searcher.getSymbolType(tree, 21, 9), "the type of a local of an if block");
+
+        # but not in functions and methods
+        names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 25, 4) ?? ();
+        assertFalse(names.contains("it"), "top-level locals are not in the scope of a function");
+        assertTrue(names.contains("g"), "functions are in the scope of a function");
+        names = map $1.name, searcher.findScopeSymbols(tree, "test.q", 5, 15) ?? ();
+        assertFalse(names.contains("tax"), "top-level locals are not in the scope of a method");
+
+        # self is an object of the class of the method
+        assertEq("Item", searcher.getSymbolType(tree, 5, 16), "the type of self");
     }
 
     testFindTypeMembersClass() {

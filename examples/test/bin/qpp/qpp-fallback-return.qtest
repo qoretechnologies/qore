@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class QppFallbackReturnTest
+
+#! qpp must emit a fallback `return QoreValue();` only for bodies returning nothing (empty or explicit `nothing`),
+#! leaving typed and `auto` bodies to the C++ compiler's `-Werror=return-type` check (qore#9319)
+class QppFallbackReturnTest inherits QUnit::Test {
+    private {
+        string qpp_bin;
+
+        const FuncGroupStart = "/** @defgroup test_functions Test Functions
+    Test functions
+*/
+///@{
+";
+        const GroupEnd = "///@}
+";
+        const ClassStart = "//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore];
+";
+    }
+
+    constructor() : QUnit::Test("QppFallbackReturnTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string bin_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qpp_bin = ENV.QPP ?? ENV.QORE_QPP
+            ?? (is_file(bin_dir + "/qpp") ? bin_dir + "/qpp" : dirname(qore_bin) + "/qpp");
+
+        addTestCase("typed and auto functions omit fallback return", \testTypedAndAutoFunctions());
+        addTestCase("nothing functions emit fallback return", \testNothingFunctions());
+        addTestCase("typed and auto normal and static methods omit fallback return", \testTypedAndAutoMethods());
+        addTestCase("nothing normal and static methods emit fallback return", \testNothingMethods());
+        addTestCase("constructor, destructor, and copy methods remain void", \testLifecycleMethods());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> runQpp(string source) {
+        if (!is_file(qpp_bin)) {
+            testSkip("qpp binary not found at %y; set QPP or QORE_LIBDIR", qpp_bin);
+        }
+
+        TmpDir tmp("qore-qpp-ret-");
+        string qpp_path = tmp.path + "/rettest.qpp";
+        string cpp_path = tmp.path + "/rettest.cpp";
+
+        {
+            File f();
+            f.open2(qpp_path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(source);
+        }
+
+        int rc;
+        string out = backquote(sprintf("%s -o %s %s 2>&1", qpp_bin, cpp_path, qpp_path), \rc);
+        return {
+            "status": rc,
+            "out": out,
+            "cpp": is_file(cpp_path) ? ReadOnlyFile::readTextFile(cpp_path) : NOTHING,
+        };
+    }
+
+    private string extractFunctionBody(string cpp, string sig_fragment) {
+        int pos = cpp.find(sig_fragment);
+        assertGe(0, pos, sprintf("generated C++ must contain %y", sig_fragment));
+        int open_brace = cpp.find("{", pos);
+        assertGe(0, open_brace, sprintf("function %y must have opening brace", sig_fragment));
+        int depth = 0;
+        for (int i = open_brace; i < cpp.size(); ++i) {
+            if (cpp[i] == "{") {
+                ++depth;
+            } else if (cpp[i] == "}") {
+                --depth;
+                if (depth == 0) {
+                    return cpp.substr(open_brace, i - open_brace + 1);
+                }
+            }
+        }
+        fail(sprintf("unbalanced braces for %y", sig_fragment));
+        return "";
+    }
+
+    testTypedAndAutoFunctions() {
+        string src = FuncGroupStart + "
+//! int func
+int f_int() {
+    int x = 1;
+    (void)x;
+}
+
+//! optional string func
+*string f_opt_str() {
+    int x = 2;
+    (void)x;
+}
+
+//! hash func
+hash<auto> f_hash() {
+    int x = 3;
+    (void)x;
+}
+
+//! auto func
+auto f_auto() {
+    int x = 4;
+    (void)x;
+}
+" + GroupEnd;
+        hash<auto> r = runQpp(src);
+        assertEq(0, r.status, sprintf("qpp must succeed: %s", r.out));
+        foreach string fn in (("f_f_int(", "f_f_opt_str(", "f_f_hash(", "f_f_auto(")) {
+            string body = extractFunctionBody(r.cpp, fn);
+            assertEq(-1, body.find("return QoreValue();"),
+                sprintf("%s must NOT have generated fallback return", fn));
+        }
+    }
+
+    testNothingFunctions() {
+        string src = FuncGroupStart + "
+//! implicit nothing func
+f_implicit() {
+    int x = 1;
+    (void)x;
+}
+
+//! explicit nothing func
+nothing f_explicit() {
+    int x = 2;
+    (void)x;
+}
+
+//! explicit nothing func that already returns
+nothing f_explicit_ret() {
+    return QoreValue();
+}
+" + GroupEnd;
+        hash<auto> r = runQpp(src);
+        assertEq(0, r.status, sprintf("qpp must succeed: %s", r.out));
+        foreach string fn in (("f_f_implicit(", "f_f_explicit(")) {
+            string body = extractFunctionBody(r.cpp, fn);
+            assertGe(0, body.find("return QoreValue();"),
+                sprintf("%s must have generated fallback return", fn));
+        }
+        string ret_body = extractFunctionBody(r.cpp, "f_f_explicit_ret(");
+        int first = ret_body.find("return QoreValue();");
+        assertGe(0, first, "f_explicit_ret must keep its explicit return");
+        assertEq(-1, ret_body.find("return QoreValue();", first + 1),
+            "f_explicit_ret must not duplicate fallback return");
+    }
+
+    testTypedAndAutoMethods() {
+        string src = ClassStart + "
+//! typed normal method
+/**
+ */
+int TestCls::m_int() {
+    int x = 1;
+    (void)x;
+}
+
+//! optional normal method
+/**
+ */
+*string TestCls::m_opt() {
+    int x = 2;
+    (void)x;
+}
+
+//! auto normal method
+/**
+ */
+auto TestCls::m_auto() {
+    int x = 3;
+    (void)x;
+}
+
+//! typed static method
+/**
+ */
+static int TestCls::s_int() {
+    int x = 4;
+    (void)x;
+}
+
+//! auto static method
+/**
+ */
+static auto TestCls::s_auto() {
+    int x = 5;
+    (void)x;
+}
+";
+        hash<auto> r = runQpp(src);
+        assertEq(0, r.status, sprintf("qpp must succeed: %s", r.out));
+        foreach string fn in (("TestCls_m_int(", "TestCls_m_opt(", "TestCls_m_auto(",
+                "static_TestCls_s_int(", "static_TestCls_s_auto(")) {
+            string body = extractFunctionBody(r.cpp, fn);
+            assertEq(-1, body.find("return QoreValue();"),
+                sprintf("%s must NOT have generated fallback return", fn));
+        }
+    }
+
+    testNothingMethods() {
+        string src = ClassStart + "
+//! implicit nothing normal method
+/**
+ */
+TestCls::m_implicit() {
+    int x = 1;
+    (void)x;
+}
+
+//! explicit nothing normal method
+/**
+ */
+nothing TestCls::m_explicit() {
+    int x = 2;
+    (void)x;
+}
+
+//! implicit nothing static method
+/**
+ */
+static TestCls::s_implicit() {
+    int x = 3;
+    (void)x;
+}
+
+//! explicit nothing static method
+/**
+ */
+static nothing TestCls::s_explicit() {
+    int x = 4;
+    (void)x;
+}
+";
+        hash<auto> r = runQpp(src);
+        assertEq(0, r.status, sprintf("qpp must succeed: %s", r.out));
+        foreach string fn in (("TestCls_m_implicit(", "TestCls_m_explicit(",
+                "static_TestCls_s_implicit(", "static_TestCls_s_explicit(")) {
+            string body = extractFunctionBody(r.cpp, fn);
+            assertGe(0, body.find("return QoreValue();"),
+                sprintf("%s must have generated fallback return", fn));
+        }
+    }
+
+    testLifecycleMethods() {
+        string src = ClassStart + "
+//! constructor
+/**
+ */
+TestCls::constructor() {
+    (void)self;
+}
+
+//! destructor
+/**
+ */
+TestCls::destructor() {
+    (void)self;
+}
+
+//! copy
+/**
+ */
+TestCls::copy() {
+    (void)self;
+}
+";
+        hash<auto> r = runQpp(src);
+        assertEq(0, r.status, sprintf("qpp must succeed: %s", r.out));
+        foreach string fn in (("TestCls_constructor(", "TestCls_destructor(", "TestCls_copy(")) {
+            string body = extractFunctionBody(r.cpp, fn);
+            assertEq(-1, body.find("return QoreValue();"),
+                sprintf("%s (void lifecycle method) must not emit return QoreValue()", fn));
+        }
+    }
+}

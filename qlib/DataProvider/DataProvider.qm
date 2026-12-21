@@ -2328,7 +2328,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
       @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
-    @section dataprovider_v3_24 DataProvider v3.24
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
       them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
@@ -2346,6 +2345,29 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
       initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the savepoints of @ref DataProvider::ImplicitModuleTransaction "ImplicitModuleTransaction" raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED for code that a sandbox governs, so that it cannot remove or keep the
+      host's registrations through them; the initialization of a pending connection scheme that a lookup of such
+      code, or of code restricted from process control, runs registers in a scope of the new
+      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()", which only the
+      \c ConnectionProvider module may open, wherever it was loaded from, with the token that the new
+      @ref DataProvider::ImplicitModuleTransaction::registerScopeOwner() "registerScopeOwner()" gives it, also for
+      any lookup outside a module load, which the new
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()" tells; the scope ends
+      when the object that it returns is released, also with a cancellation or interrupt pending (see
+      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+      9062</a>)
+    - @ref DataProvider::ImplicitModuleTransaction::add() "ImplicitModuleTransaction::add()" records no closure,
+      outside a scope, that restricted code adds or that module code adds while serving code restricted from process
+      control, so that no such closure runs in the host's rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the pending app registrations that trusted code made and that run on the thread of a reader outside a module
+      load, or on the catalog worker, leave no rollback closure on the thread, so that its death with an exception
+      does not remove the apps for the whole process (see
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+
+    @section dataprovider_v3_24 DataProvider v3.24
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change
@@ -2464,6 +2486,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       value next to large values that cancel is kept; a subclass of either processor gets the history list in
       \c analyzeRecord() as before unless it overrides \c usesWindowStats()
       (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
+    - a DPQL list or hash literal holds only literal values: an item that is a field reference (\c \@a) or a function
+      call is a parse error that says so, where it was read as the text of its characters
+      (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
+    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n, \c \\",
+      \c \\' and the others), so that a value in a list that
+      @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
+      quote can be written in it; a backslash in such a string was doubled on every round trip
+      (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
     - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
       expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
       "serializeDpqlExpression()" is read back unchanged
@@ -2523,9 +2553,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
       host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
       (@ref DataProvider::DataProvider::registerKnownFactories() "registerKnownFactories()" and the others) raise
-      \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
-      raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
-      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      \c DATA-PROVIDER-REGISTRATION-DENIED, and for a factory whose module is not loaded
+      @ref DataProvider::DataProvider::getFactoryEx() "getFactoryEx()" raises \c PROVIDER-ERROR, while
+      @ref DataProvider::DataProvider::getFactory() "getFactory()" returns no value (see
+      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+      9062</a>)
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
       itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
       @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)

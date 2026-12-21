@@ -151,7 +151,7 @@ rc.bulkJobClose(h.id);
     @subsection salesforcerestclientv2_3 SalesforceRestClient v2.3
     - code that is lent a client or connection now gets its options and OAuth2 options and may compare its credential
       options instead of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership)
-    - server-supplied Salesforce \c instance_url values with user information are now refused with
+    - server-supplied and option-supplied Salesforce \c instance_url values with user information are now refused with
       \c SALESFORCE-INSTANCE-ERROR across
       @ref SalesforceRestClient::SalesforceRestClient "SalesforceRestClient",
       @ref SalesforceRestClient::SalesforceRestConnection "SalesforceRestConnection", and

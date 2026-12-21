@@ -100,6 +100,8 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
     */
     constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Creates the connection object from a hash
@@ -107,6 +109,8 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
         @param attr optional connection attributes
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Returns the connection type

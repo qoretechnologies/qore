@@ -145,8 +145,8 @@ string sub lookup(string scheme) {
         fixed_init = make_fixed_init();
         addTestCase("a trusted governed caller registers a scheme without sandbox code", \trustedTest());
         addTestCase("the registration of a trusted governed caller runs detached", \detachedTest());
-        addTestCase("a pending scheme that a trusted governed caller's lookup initializes is registered detached",
-            \pendingDetachedTest());
+        addTestCase("a pending scheme that a trusted governed caller's lookup initializes is registered for the host, "
+            "with nothing left on the thread that a rollback runs", \pendingDetachedTest());
         addTestCase("a scheme with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());
         addTestCase("a caller with an isolation domain is refused", \domainTest());
@@ -213,8 +213,9 @@ string sub lookup(string scheme) {
         assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()));
     }
 
-    #! the host registers a pending scheme; the lookup of a trusted governed caller runs its initialization, and
-    #! what the registry creates for the registration (its rollback) does not record the caller's sandbox
+    #! the host registers a pending scheme; the lookup of a trusted governed caller runs its initialization, which
+    #! registers the scheme for the host: the registration leaves no rollback on the thread (qore#9062), so neither the
+    #! caller's interrupt nor a rollback of a savepoint that the thread opened before reaches it
     pendingDetachedTest() {
         SandboxManager sm = manager(True);
         Program p = tenant(sm);
@@ -227,7 +228,8 @@ string sub lookup(string scheme) {
         sm.requestInterrupt();
         on_exit sm.clearInterrupt();
         ImplicitModuleTransaction::rollback(sp);
-        assertFalse(inlist(pending_scheme, ConnectionSchemeCache::listSchemes()));
+        assertTrue(inlist(pending_scheme, ConnectionSchemeCache::listSchemes()),
+            "the registration of the host's initialization stands after the rollback");
     }
 
     ownCodeTest() {

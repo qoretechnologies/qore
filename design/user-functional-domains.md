@@ -370,14 +370,18 @@ rest (class domain, builtins) is checked as before.
   `DataProviderActionCatalog::removeAppFileApi()` (the rollback of a file API registration), and SqlUtil
   `TableCache::getCached()`.  Review findings fixed: `ImplicitModuleTransaction::savepoint()`, `rollback()` and
   `commit()` act on the rollback closures of other loads and declare PROCESS_CONTROL (a rollback runs every closure,
-  even if one raises an exception); the module's loads use `DataProviderModuleLoader::loadModule()`, which rolls back
-  only its own failed load (a public `loadModule()` would load any module or path for restricted code); the table
-  cache key is the description that a datasource gives, which a subclass chooses, so `TableCache::get()` declares
-  PROCESS_CONTROL as `put()` does and `getCached()` gives code restricted from the domain only tables of its own
-  datasource and does not cache what it resolves; `ProviderIndexUtil::writeDataProviderIndex*()` declare
-  PROCESS_CONTROL as the index builder does, as restricted code could make the index name a module path of its choice
-  (they declare PROCESS_CONTROL only, not FILESYSTEM, which the modules' headers do not declare; code restricted only
-  by PO_NO_FILESYSTEM can still call them: follow-up).  Test: `qlib-restricted-callers.qtest`.
+  even if one raises an exception), and they refuse code that a sandbox governs (`DATA-PROVIDER-REGISTRATION-DENIED`,
+  qore#9062); the scopes of `keepRegistrations()` (an object that ends the scope when it is released) declare no
+  domain but only the `ConnectionProvider` module may open them (a scope reaches no closure added before it); the
+  module's loads use `DataProviderModuleLoader::loadModule()`, which rolls back only its own failed load (a public
+  `loadModule()` would load any module or path for restricted code); the table cache key is the description that a
+  datasource gives, which a subclass chooses, so `TableCache::get()` declares PROCESS_CONTROL as `put()` does and
+  `getCached()` gives code restricted from the domain only tables of its own datasource and does not cache what it
+  resolves;
+  `ProviderIndexUtil::writeDataProviderIndex*()` declare PROCESS_CONTROL as the index builder does, as restricted code
+  could make the index name a module path of its choice (they declare PROCESS_CONTROL only, not FILESYSTEM, which the
+  modules' headers do not declare; code restricted only by PO_NO_FILESYSTEM can still call them: follow-up). Test:
+  `qlib-restricted-callers.qtest`.
 - The thread's module definition context (`ThreadData::qmd`) applies only while its module's Program is parsed
   (`QoreModuleDefContext::getDefinitionProgram()`, `get_module_def_context()`): a Program that a module's `init`
   closure parses applied its own `module` block to the loading module (qore#5938: a nested `version` key raised

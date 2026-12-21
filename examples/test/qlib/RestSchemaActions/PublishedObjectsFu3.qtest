@@ -172,10 +172,14 @@ class PublishedObjectsFu3Test inherits QUnit::Test {
 
         # 2. > 10 graph nodes fails host publication (hashes AND objects)
         list<hash<auto>> big_nodes = makeBigNodes(15);
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            "holds too many graph nodes to be (checked|marked as registered) "
+            ".*visits at most 10 graph nodes",
             sub () { SandboxManager::freezePublishedObjects(big_nodes, ("PubHolder",)); });
         list<PubHolder> big_objs = map new PubHolder($1), xrange(15);
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            "holds too many graph nodes to be (checked|marked as registered) "
+            ".*visits at most 10 graph nodes",
             sub () { SandboxManager::freezePublishedObjects(big_objs, ("PubHolder",)); });
 
         # 3. > 10 graph nodes fails governed publication (trusted sandbox, detached value)
@@ -200,7 +204,9 @@ sub run_big() {
 }
 ", "gov-node-limit");
             gov.callFunction("run_scalar");
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
+            assertThrows("SANDBOX-REGISTRATION-ERROR",
+                "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
                 sub () { gov.callFunction("run_big"); });
         }
 
@@ -225,7 +231,9 @@ sub run_big() {
 auto sub read_lsv(LazySharedValue lsv) { return lsv.get(); }
 ", "reader-node-limit");
             assertEq(100, reader.callFunction("read_lsv", lsv_ok).size());
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
+            assertThrows("SANDBOX-REGISTRATION-ERROR",
+                "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
                 sub () { reader.callFunction("read_lsv", lsv_big); });
         }
 
@@ -251,7 +259,8 @@ LazySharedValue sub make_lsv(bool big) {
             LazySharedValue ok_pre = gov_b.callFunction("make_lsv", False);
             assertEq(100, ok_pre.get().size());
             LazySharedValue big_pre = gov_b.callFunction("make_lsv", True);
-            assertThrows("SHARED-INIT-ERROR", "holds more than 10 graph nodes .*the node bound of",
+            assertThrows("SHARED-INIT-ERROR", "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
                 sub () { big_pre.get(); });
         }
 %else
