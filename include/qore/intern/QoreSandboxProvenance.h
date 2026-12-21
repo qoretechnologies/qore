@@ -251,7 +251,7 @@ private:
     not know (the rule of a registration of such code)
     @param bound_callback if not nullptr, set to true if the value was refused for such a callback
 
-    @return true if the value passes
+    @return true if the value passes; may throw std::bad_alloc
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
         bool governed = false, bool* bound_callback = nullptr);
@@ -263,18 +263,21 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     @param desc set to a description of the value that does not pass, if it does not
     @param deep also what objects, closures and the private data of builtin classes hold
     @param limit_remedy the remedy that the description of a value that exceeds a limit of the check (it is nested too
-    deeply or holds too many values) names after the limits; not nullptr
+    deeply, or holds too many graph nodes or values; qore#6947) names after the limits; not nullptr
     @param provenance_failure if not nullptr, set to true when the check failed because of sandbox or restriction
     provenance (and false otherwise, including when it passed or failed for a limit, reference, or unreadable/busy
     state)
     @param governed true if code that a sandbox governs makes the value process-wide (a lazy shared value that it
     created): a callback is then also refused if it is bound to an object or of a kind that the check does not know
     @param bound_callback if not nullptr, set to true if the value was refused for such a callback
+    @param stopped if not nullptr, set to true if the check was stopped at a checkpoint (a cancellation or an
+    interrupt of the thread, or a limit of the sandbox of the calling code), rather than refusing the value itself
+    (qore#6947)
 
     @return true if the value passes; may throw std::bad_alloc
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
-    bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr);
+    bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr, bool* stopped = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
@@ -322,6 +325,11 @@ DLLLOCAL int qore_resolve_publication_classes(const QoreListNode* paths, std::ve
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
 DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
+
+//! Returns the decision of qore_check_process_wide_registration_of() for \a values, without an exception: 0 if it
+//! would allow the registration, 8 if the check of the values was stopped, 10 if a value was refused at a bound of the
+//! check (\a desc set for both), another code if it refuses the registration otherwise; fails closed (qore#6947)
+DLLLOCAL int qore_process_wide_registration_of_decision(const QoreValue* values, size_t count, std::string& desc);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the

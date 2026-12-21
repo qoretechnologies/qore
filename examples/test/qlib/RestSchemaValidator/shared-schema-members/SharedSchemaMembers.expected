@@ -62,12 +62,12 @@ AsyncAPI:
   reads of a shared schema: "test" "a thing" ["name"]
 Stripe:
   basePath: shared: SHARED-OBJECT-ERROR, unchanged
-  setBasePath(): shared: SHARED-OBJECT-ERROR, unchanged
-  setTimeZoneLocale(): shared: SHARED-OBJECT-ERROR, unchanged
+  setBasePath(): shared: SCHEMA-PUBLISHED-ERROR, unchanged
+  setTimeZoneLocale(): shared: SCHEMA-PUBLISHED-ERROR, unchanged
   host: shared: SHARED-OBJECT-ERROR, unchanged
   info.title: shared: SHARED-OBJECT-ERROR, unchanged
   info object's title: shared: SHARED-OBJECT-ERROR, unchanged
-  addParameter(): shared: SHARED-OBJECT-ERROR, unchanged
+  addParameter(): shared: SCHEMA-PUBLISHED-ERROR, unchanged
   schema object's desc: shared: SHARED-OBJECT-ERROR, unchanged
   schema object's dataType: shared: PRIVATE-MEMBER, unchanged
   schema object's orNothingDataType: shared: PRIVATE-MEMBER, unchanged
@@ -80,8 +80,8 @@ Stripe:
   Reflection NormalMember::setValue(): shared: SHARED-OBJECT-ERROR, unchanged
   PathItemObject::merge(): shared: METHOD-DOES-NOT-EXIST, unchanged
   AbstractObjectBase::initialize(): shared: SHARED-OBJECT-ERROR, unchanged
-  LoggerWrapper::setLogger(): shared: SHARED-OBJECT-ERROR, unchanged
-  cacheSchemaObject(): shared: SHARED-OBJECT-ERROR, unchanged
+  LoggerWrapper::setLogger(): shared: SCHEMA-PUBLISHED-ERROR, unchanged
+  cacheSchemaObject(): shared: SCHEMA-PUBLISHED-ERROR, unchanged
   runTypeBuild(): shared: SHARED-OBJECT-ERROR, unchanged
   recordTypeBuildWrite(): shared: SHARED-OBJECT-ERROR, unchanged
 a tenant holds the type build lock of a shared schema: SHARED-OBJECT-ERROR

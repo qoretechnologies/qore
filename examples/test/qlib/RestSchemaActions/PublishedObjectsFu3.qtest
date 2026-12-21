@@ -1,0 +1,599 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires RestSchemaActions
+
+%exec-class PublishedObjectsFu3Test
+
+#! Holds the sandboxed Program's readers that N2's trusted deferred initializations call
+/** A static member, read when the initialization runs, so that the initialization that trusted code registers holds
+    nothing of the sandboxed Program: the registration of a deferred initialization refuses one that captures a
+    closure of a sandboxed Program (DataProviderSandboxState::checkTrustedInitialization(), qore#8245), while trusted
+    code may still call sandboxed code when it runs (qore#6947)
+*/
+class N2Slot {
+    public {
+        static *code reader;
+        static *code reader2;
+    }
+}
+
+class PubHolder {
+    public {
+        auto val;
+    }
+
+    constructor(auto v) {
+        val = v;
+    }
+}
+
+class PubInternalHolder {
+    private:internal {
+        auto secret;
+    }
+
+    constructor(auto v) {
+        secret = v;
+    }
+
+    setSecret(auto v) {
+        secret = v;
+    }
+
+    auto getSecret() {
+        return secret;
+    }
+}
+
+class PublishedObjectsFu3Test inherits QUnit::Test {
+    constructor() : Test("PublishedObjectsFu3Test", "1.0") {
+        addTestCase("node limit refusal across host, governed, trusted build, and pre-check",
+            \nodeLimitRefusalTest());
+        addTestCase("case E: closure-captured value and private:internal member on already-shared object",
+            \caseEClosureAndPrivateInternalTest());
+        addTestCase("failed RestSchemaActionSet constructor leaves schema unshared and unregistered",
+            \failedConstructorLeavesSchemaUnsharedTest());
+        addTestCase("trusted governed builder with large scalar-heavy eager set",
+            \trustedGovernedLargeEagerSetTest());
+        addTestCase("stop inside host publication walk at 4096-value checkpoint",
+            \stopInsideHostWalkTest());
+        addTestCase("publish-once walk count for multi-action RestSchemaActionSet",
+            \publishOnceWalkCountTest());
+        addTestCase("N2: trusted deferred host thread start() failure does not hang or leak",
+            \n2StartFailureTest());
+
+        set_return_value(main());
+    }
+
+    private static string makeSchemaJson(int num_ops, int num_fields = 4) {
+        hash<auto> props = {};
+        for (int f = 0; f < num_fields; ++f) {
+            props{sprintf("field_%d", f)} = {
+                "type": "string",
+                "description": sprintf("Description for field %d", f),
+            };
+        }
+        hash<auto> paths = {};
+        for (int i = 0; i < num_ops; ++i) {
+            paths{sprintf("/items/%d", i)} = {
+                "get": {
+                    "operationId": sprintf("getItem%d", i),
+                    "summary": sprintf("Get item %d", i),
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": props,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+        }
+        return sprintf("{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"Test\",\"version\":\"1.0\"},"
+            "\"servers\":[{\"url\":\"https://example.invalid\"}],\"paths\":%s}",
+            make_json(paths));
+    }
+
+    private static SandboxManager makeTrustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static list<hash<RestSchemaActionInfo>> makeManifest(int num_ops) {
+        list<hash<RestSchemaActionInfo>> rv = ();
+        for (int i = 0; i < num_ops; ++i) {
+            rv += <RestSchemaActionInfo>{
+                "action": sprintf("get-item-%d", i),
+                "display_name": sprintf("Get Item %d", i),
+                "short_desc": sprintf("Get item %d", i),
+                "desc": sprintf("Get item %d", i),
+                "method": "GET",
+                "path": sprintf("/items/%d", i),
+            };
+        }
+        return rv;
+    }
+
+    private static string registerTempApp(string prefix) {
+        string name = sprintf("%s_%d_%d", prefix, getpid(), clock_getnanos());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        return name;
+    }
+
+    private static list<hash<auto>> makeBigNodes(int n) {
+        list<hash<auto>> rv = ();
+        for (int i = 0; i < n; ++i) {
+            rv += {"idx": i};
+        }
+        return rv;
+    }
+
+    nodeLimitRefusalTest() {
+%ifdef QoreDebug
+        on_exit dbg_publication_node_limit(0);
+        dbg_publication_node_limit(10);
+
+        # 1. Scalars do not count toward the graph-node limit: an object and a list of 100 strings (2 nodes) are
+        #    published under the 10-node limit
+        PubHolder scalar_heavy(map sprintf("s%d", $1), xrange(100));
+        SandboxManager::freezePublishedObjects(scalar_heavy, ("PubHolder",));
+        assertTrue(SandboxManager::isSharedObject(scalar_heavy), "scalar-heavy 2-node value is published (shared)");
+        assertTrue(SandboxManager::isRegisteredObject(scalar_heavy),
+            "scalar-heavy 2-node value is published (registered)");
+
+        # 2. > 10 graph nodes fails host publication (hashes AND objects)
+        list<hash<auto>> big_nodes = makeBigNodes(15);
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            "holds too many graph nodes to be (checked|marked as registered) "
+            ".*visits at most 10 graph nodes",
+            sub () { SandboxManager::freezePublishedObjects(big_nodes, ("PubHolder",)); });
+        list<PubHolder> big_objs = map new PubHolder($1), xrange(15);
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            "holds too many graph nodes to be (checked|marked as registered) "
+            ".*visits at most 10 graph nodes",
+            sub () { SandboxManager::freezePublishedObjects(big_objs, ("PubHolder",)); });
+
+        # 3. > 10 graph nodes fails governed publication (trusted sandbox, detached value)
+        {
+            Program gov(PO_NEW_STYLE);
+            gov.setSandboxManager(makeTrustedManager());
+            gov.parse("
+%modern
+sub run_scalar() {
+    auto v = SandboxManager::callDetached(auto sub () {
+        return map sprintf(\"s%d\", $1), xrange(100);
+    });
+    SandboxManager::freezePublishedObjects(v, ());
+}
+sub run_big() {
+    auto v = SandboxManager::callDetached(auto sub () {
+        list<hash<auto>> rv = ();
+        for (int i = 0; i < 15; ++i) { rv += {\"idx\": i}; }
+        return rv;
+    });
+    SandboxManager::freezePublishedObjects(v, ());
+}
+", "gov-node-limit");
+            gov.callFunction("run_scalar");
+            assertThrows("SANDBOX-REGISTRATION-ERROR",
+                "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
+                sub () { gov.callFunction("run_big"); });
+        }
+
+        # 4. > 10 graph nodes fails sandboxed-reader trusted build (LazySharedValue with publication classes)
+        {
+            LazySharedValue lsv_ok(auto sub () {
+                return map sprintf("s%d", $1), xrange(100);
+            });
+            lsv_ok.setPublicationClasses(("PubHolder",));
+            LazySharedValue lsv_big(auto sub () {
+                # Wrapped in PubHolder so shallow lazy_shared_check_value(deep=False) passes
+                # and the deep trusted-build publication walk enforces the node limit
+                return new PubHolder(PublishedObjectsFu3Test::makeBigNodes(15));
+            });
+            lsv_big.setPublicationClasses(("PubHolder",));
+
+            Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+            SandboxManager rsm();
+            reader.setSandboxManager(rsm);
+            reader.parse("
+%modern
+auto sub read_lsv(LazySharedValue lsv) { return lsv.get(); }
+", "reader-node-limit");
+            assertEq(100, reader.callFunction("read_lsv", lsv_ok).size());
+            assertThrows("SANDBOX-REGISTRATION-ERROR",
+                "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
+                sub () { reader.callFunction("read_lsv", lsv_big); });
+        }
+
+        # 5. > 10 graph nodes fails lazy_shared_check_value() builder pre-check (governed builder)
+        {
+            Program gov_b(PO_NEW_STYLE);
+            gov_b.setSandboxManager(makeTrustedManager());
+            gov_b.parse("
+%modern
+LazySharedValue sub make_lsv(bool big) {
+    return new LazySharedValue(auto sub () {
+        return SandboxManager::callDetached(auto sub () {
+            if (big) {
+                list<hash<auto>> rv = ();
+                for (int i = 0; i < 15; ++i) { rv += {\"idx\": i}; }
+                return rv;
+            }
+            return map sprintf(\"s%d\", $1), xrange(100);
+        });
+    });
+}
+", "gov-builder-precheck");
+            LazySharedValue ok_pre = gov_b.callFunction("make_lsv", False);
+            assertEq(100, ok_pre.get().size());
+            LazySharedValue big_pre = gov_b.callFunction("make_lsv", True);
+            assertThrows("SHARED-INIT-ERROR", "holds too many graph nodes to be (checked|marked as registered) "
+                ".*visits at most 10 graph nodes",
+                sub () { big_pre.get(); });
+        }
+%else
+        testSkip("requires DEBUG build (dbg_publication_node_limit)");
+%endif
+    }
+
+    caseEClosureAndPrivateInternalTest() {
+        # Create an object with sandbox provenance inside a restricted sandbox
+        Program sb(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        SandboxManager sm();
+        sb.setSandboxManager(sm);
+        sb.parse("
+%modern
+class SbObj {}
+object sub make_sb_obj() { return new SbObj(); }
+", "case-e-sandbox");
+        object sb_obj = sb.callFunction("make_sb_obj");
+
+        # Case E1: closure-captured mutable container attached to an already-published shared object
+        list<auto> bag = ();
+        code cap_closure = auto sub () { return bag; };
+        PubHolder holder(cap_closure);
+        # First publication succeeds: holder is now registered (done) and shared
+        SandboxManager::freezePublishedObjects(holder, ("PubHolder",));
+        assertTrue(SandboxManager::isSharedObject(holder), "holder is shared after first publication");
+        # Host mutates the captured container to hold a sandboxed object
+        bag += sb_obj;
+        # Re-publishing holder MUST walk inside holder and refuse the sandboxed object in the closure capture
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            sub () { SandboxManager::freezePublishedObjects(holder, ("PubHolder",)); });
+
+        # Case E2: private:internal member mutated on an already-published shared object
+        PubInternalHolder ih("clean");
+        SandboxManager::freezePublishedObjects(ih, ("PubInternalHolder",));
+        assertTrue(SandboxManager::isSharedObject(ih), "ih is shared after first publication");
+        # Host mutates the private:internal member to hold a sandboxed object
+        ih.setSecret(sb_obj);
+        # Re-publishing ih MUST walk inside ih's private:internal member and refuse the sandboxed object
+        assertThrows("SANDBOX-REGISTRATION-ERROR",
+            sub () { SandboxManager::freezePublishedObjects(ih, ("PubInternalHolder",)); });
+    }
+
+    failedConstructorLeavesSchemaUnsharedTest() {
+        list<hash<RestSchemaActionInfo>> bad_manifest = (
+            <RestSchemaActionInfo>{
+                "action": "get-item-0",
+                "display_name": "Get Item 0",
+                "short_desc": "Get item 0",
+                "desc": "Get item 0",
+                "method": "GET",
+                "path": "/items/0",
+            },
+            # Nonexistent path causes constructor failure after first op is built
+            <RestSchemaActionInfo>{
+                "action": "get-missing",
+                "display_name": "Get Missing",
+                "short_desc": "Get missing",
+                "desc": "Get missing",
+                "method": "GET",
+                "path": "/does-not-exist",
+            },
+        );
+
+        # 1. Host schema: OpenApi3Schema::constructor marks itself shared on host, NOT registered;
+        #    a failed RestSchemaActionSet constructor must NOT register it (fu2's premature freeze did).
+        OpenApi3Schema host_schema("test", parse_json(makeSchemaJson(2)));
+        assertFalse(SandboxManager::isRegisteredObject(host_schema), "fresh host schema is not registered");
+        assertThrows("REST-SCHEMA-ACTION-ERROR", sub () {
+            new RestSchemaActionSet(host_schema, bad_manifest);
+        });
+        assertFalse(SandboxManager::isRegisteredObject(host_schema),
+            "failed RestSchemaActionSet constructor must leave host schema unregistered");
+
+        # 2. Private/restricted caller schema: neither shared nor registered before or after failed constructor
+        Program caller(PO_NEW_STYLE);
+        SandboxManager rsm();
+        caller.setSandboxManager(rsm);
+        caller.parse("
+%modern
+%requires json
+%requires OpenApi3
+OpenApi3Schema sub make_schema(string j) {
+    return new OpenApi3Schema(\"test\", parse_json(j));
+}
+", "failed-ctor-schema");
+        OpenApi3Schema caller_schema = caller.callFunction("make_schema", makeSchemaJson(2));
+        assertFalse(SandboxManager::isSharedObject(caller_schema), "fresh caller schema is not shared");
+        assertFalse(SandboxManager::isRegisteredObject(caller_schema), "fresh caller schema is not registered");
+        assertThrows("REST-SCHEMA-ACTION-ERROR", sub () {
+            new RestSchemaActionSet(caller_schema, bad_manifest);
+        });
+        assertFalse(SandboxManager::isSharedObject(caller_schema),
+            "failed RestSchemaActionSet constructor must leave caller schema unshared");
+        assertFalse(SandboxManager::isRegisteredObject(caller_schema),
+            "failed RestSchemaActionSet constructor must leave caller schema unregistered");
+    }
+
+    trustedGovernedLargeEagerSetTest() {
+        string app = registerTempApp("GovEagerSet");
+        string schema_json = makeSchemaJson(12, 20);
+        list<hash<RestSchemaActionInfo>> manifest = makeManifest(12);
+
+        Program gov(PO_NEW_STYLE);
+        gov.setSandboxManager(makeTrustedManager());
+        gov.parse("
+%modern
+%requires DataProvider
+%requires OpenApi3
+%requires RestSchemaActions
+sub build_and_register(string app, string schema_json, list<hash<RestSchemaActionInfo>> manifest) {
+    RestSchemaActionSet aset = SandboxManager::callDetached(RestSchemaActionSet sub () {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(schema_json);
+        return new RestSchemaActionSet(schema, manifest);
+    });
+    aset.registerActions(app);
+}
+", "gov-large-eager-set");
+        gov.callFunction("build_and_register", app, schema_json, manifest);
+        *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app);
+        assertEq(12, acts.size(), "all 12 eager actions registered by trusted governed builder");
+    }
+
+%ifdef QoreDebug
+    #! loads the module of an app and checks the publication walks of the app's getApp()
+    private checkAppWalks(string mod, string app, int max) {
+        load_module(mod);
+        dbg_publication_walk_count(True);
+        *hash<DataProviderAppInfo> info = DataProviderActionCatalog::getApp(app);
+        int walks = dbg_publication_walk_count(False);
+        assertEq(app, info.name, sprintf("%s loaded", app));
+        assertTrue(DataProviderActionCatalog::getActions(app).size() > 0, sprintf("%s has actions", app));
+        assertTrue(walks > 0 && walks <= max,
+            sprintf("expected <= %d publication walks for %s getApp(), got %d", max, app, walks));
+    }
+%endif
+
+    stopInsideHostWalkTest() {
+%ifdef QoreDebug
+        # 1 graph node (list), 5000 scalar values -> crosses the 4096-value checkpoint
+        list<int> big_scalars = xrange(5000);
+        dbg_registered_change_check_stop();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "stopped",
+            sub () { SandboxManager::freezePublishedObjects(big_scalars, ("PubHolder",)); });
+%else
+        testSkip("requires DEBUG build (dbg_registered_change_check_stop)");
+%endif
+    }
+
+    publishOnceWalkCountTest() {
+%ifdef QoreDebug
+        string app = registerTempApp("WalkCountSet");
+        OpenApi3Schema schema = OpenApi3Loader::fromString(makeSchemaJson(10, 4));
+        RestSchemaActionSet aset(schema, makeManifest(10));
+
+        dbg_publication_walk_count(True);
+        aset.registerActions(app);
+        int walks = dbg_publication_walk_count(False);
+        assertEq(10, DataProviderActionCatalog::getActions(app).size());
+        # 1 preflight walk + 2 host publication walks (check + mark + check) = 3 walks total, not 30+
+        assertTrue(walks > 0 && walks <= 4,
+            sprintf("expected <= 4 publication walks for 10-action set, got %d", walks));
+
+        # 2. Batched deferred output-type publication in getActions() publishes once per app, not per action
+        string ot_app = registerTempApp("WalkCountOutputTypes");
+        AbstractDataProviderType shared_ot = new HashDataType("SharedOutType");
+        list<hash<DataProviderActionInfo>> ot_actions = ();
+        for (int i = 0; i < 10; ++i) {
+            push ot_actions, <DataProviderActionInfo>{
+                "app": ot_app,
+                "action": sprintf("ot-act-%d", i),
+                "display_name": sprintf("OT %d", i),
+                "short_desc": sprintf("OT %d", i),
+                "desc": sprintf("OT %d", i),
+                "path": sprintf("/ot/%d", i),
+                "action_code": DPAT_API,
+                "get_output_type": AbstractDataProviderType sub () { return shared_ot; },
+            };
+        }
+        DataProviderActionCatalog::registerActions(ot_actions);
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> resolved = DataProviderActionCatalog::getActions(ot_app, True);
+        int ot_walks = dbg_publication_walk_count(False);
+        assertEq(10, resolved.size(), "all 10 deferred output types resolved");
+        assertTrue(ot_walks > 0 && ot_walks <= 4,
+            sprintf("expected <= 4 publication walks for batched getActions() output types, got %d", ot_walks));
+
+        # 3. Converted REST-schema modules: Stripe getApp() and getActions() + MistralAi getActions()
+        load_module("StripeDataProvider");
+        dbg_publication_walk_count(True);
+        *hash<DataProviderAppInfo> stripe_app = DataProviderActionCatalog::getApp("Stripe");
+        int stripe_app_walks = dbg_publication_walk_count(False);
+        assertTrue(exists stripe_app, "Stripe app loaded");
+        # Before fu4: 170 walks for 57 actions (~3/action); now 8: 2 for the app and 3 for each of its two
+        # registerActions() lists (the actions and the record actions): the check of the whole list before its
+        # callbacks run, and the check walks of its publication
+        assertTrue(stripe_app_walks > 0 && stripe_app_walks <= 8,
+            sprintf("expected <= 8 publication walks for Stripe getApp(), got %d", stripe_app_walks));
+
+        # the hand-written and event actions of Paddle and Klaviyo are registered in the list of their schema actions:
+        # one walk per action before (54 and 45 walks), now as many as for Stripe
+        map checkAppWalks($1.module, $1.app, 8), (
+            {"module": "PaddleDataProvider", "app": "Paddle"},
+            {"module": "KlaviyoDataProvider", "app": "Klaviyo"},
+        );
+
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> stripe_acts = DataProviderActionCatalog::getActions("Stripe");
+        int stripe_act_walks = dbg_publication_walk_count(False);
+        assertTrue(stripe_acts.size() >= 50, sprintf("Stripe actions loaded (%d)", stripe_acts.size()));
+        # Before fu4: 152 walks; now batched in resolveOutputTypes()
+        assertTrue(stripe_act_walks <= 6,
+            sprintf("expected <= 6 publication walks for Stripe getActions(), got %d", stripe_act_walks));
+
+        load_module("MistralDataProvider");
+        DataProviderActionCatalog::getApp("MistralAi");
+        dbg_publication_walk_count(True);
+        *list<hash<DataProviderActionInfo>> mistral_acts = DataProviderActionCatalog::getActions("MistralAi");
+        int mistral_act_walks = dbg_publication_walk_count(False);
+        assertTrue(mistral_acts.size() >= 300, sprintf("MistralAi actions loaded (%d)", mistral_acts.size()));
+        # Before fu4: 1,256 walks; now batched in resolveOutputTypes()
+        assertTrue(mistral_act_walks <= 6,
+            sprintf("expected <= 6 publication walks for MistralAi getActions(), got %d", mistral_act_walks));
+%else
+        testSkip("requires DEBUG build (dbg_publication_walk_count)");
+%endif
+    }
+
+    n2StartFailureTest() {
+%ifdef QoreDebug
+        # Trigger the lazy-worker -> sandboxed-closure -> initPending() -> trusted_deferred_host_start path
+        string outer_app = registerTempApp("N2Outer");
+        string inner_app = registerTempApp("N2Inner");
+
+        # Inner app is a trusted deferred app registered by host
+        DataProviderActionCatalog::registerLazyAppActions(inner_app, sub () {
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": inner_app,
+                "action": "inner-act",
+                "display_name": "Inner Action",
+                "short_desc": "Inner Action",
+                "desc": "Inner Action",
+                "path": "/",
+                "action_code": DPAT_API,
+            });
+        });
+
+        # Sandboxed closure that reads inner_app (forces initPending(inner_app) under sandbox provenance)
+        Program sb(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        SandboxManager sm();
+        sb.setSandboxManager(sm);
+        sb.parse("
+%modern
+%requires DataProvider
+auto sub read_app(string a) {
+    return DataProviderActionCatalog::getActions(a, False);
+}
+code sub make_inner_reader(string a) {
+    return auto sub () { return DataProviderActionCatalog::getActions(a, False); };
+}
+", "n2-sandbox");
+        N2Slot::reader = sb.callFunction("make_inner_reader", inner_app);
+        on_exit remove N2Slot::reader;
+
+        DataProviderActionCatalog::registerLazyAppActions(outer_app, sub () {
+            N2Slot::reader();
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": outer_app,
+                "action": "outer-act",
+                "display_name": "Outer Action",
+                "short_desc": "Outer Action",
+                "desc": "Outer Action",
+                "path": "/",
+                "action_code": DPAT_API,
+            });
+        });
+
+        # 1. Inject start() failure: must report failure cleanly without hanging or leaking any job
+        int start_calls = 0;
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(int sub () {
+            ++start_calls;
+            throw "THREAD-CREATION-ERROR", "simulated start() failure (N2)";
+        });
+        {
+            on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(NOTHING);
+            # getActions(outer_app, False) triggers the lazy worker -> inner_reader() -> start() failure;
+            # doInit() catches and records the failure without hanging
+            sb.callFunction("read_app", outer_app);
+            assertEq(1, start_calls, "overridden start() was invoked once");
+            # inner_app failed to initialize (no actions registered) and job map is empty
+            assertEq((), DataProviderActionCatalog::getActions(inner_app, False) ?? ());
+            assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
+                "no stale N2 jobs left after start() failure");
+        }
+
+        # 2. After clearing the override, a fresh re-entrant pair succeeds cleanly with zero leaked state
+        string outer_app2 = registerTempApp("N2OuterOk");
+        string inner_app2 = registerTempApp("N2InnerOk");
+        DataProviderActionCatalog::registerLazyAppActions(inner_app2, sub () {
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": inner_app2,
+                "action": "inner-act-2",
+                "display_name": "Inner Action 2",
+                "short_desc": "Inner Action 2",
+                "desc": "Inner Action 2",
+                "path": "/",
+                "action_code": DPAT_API,
+            });
+        });
+        N2Slot::reader2 = sb.callFunction("make_inner_reader", inner_app2);
+        on_exit remove N2Slot::reader2;
+        DataProviderActionCatalog::registerLazyAppActions(outer_app2, sub () {
+            N2Slot::reader2();
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": outer_app2,
+                "action": "outer-act-2",
+                "display_name": "Outer Action 2",
+                "short_desc": "Outer Action 2",
+                "desc": "Outer Action 2",
+                "path": "/",
+                "action_code": DPAT_API,
+            });
+        });
+        *list<hash<DataProviderActionInfo>> acts = sb.callFunction("read_app", outer_app2);
+        assertEq(1, acts.size(), "outer_app2 initializes cleanly after prior start() failure");
+        assertEq("outer-act-2", acts[0].action);
+        *list<hash<DataProviderActionInfo>> inner_acts = DataProviderActionCatalog::getActions(inner_app2, False);
+        assertEq(1, inner_acts.size(), "inner_app2 initialized cleanly on host thread");
+        assertEq("inner-act-2", inner_acts[0].action);
+        assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
+            "N2 job map is empty after successful handoff");
+%else
+        testSkip("requires DEBUG build (dbgSetTrustedDeferredHostStart)");
+%endif
+    }
+}

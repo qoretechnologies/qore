@@ -4698,6 +4698,26 @@ function(_QORE_DOC_MODULE_REQUIRES _mod _out_var)
     set(${_out_var} "${_requires}" PARENT_SCOPE)
 endfunction()
 
+# The modules that a module requires directly or through other modules (its %requires, then theirs), each once, from
+# the sources of the user modules in qlib; a module whose sources are not there (a binary module) ends its path.
+function(_QORE_MODULE_REQUIRES_CLOSURE _mod _out_var)
+    _qore_doc_module_requires(${_mod} _pending)
+    set(_seen "${_mod}")
+    set(_closure "")
+    while(_pending)
+        list(GET _pending 0 _dep)
+        list(REMOVE_AT _pending 0)
+        if (_dep IN_LIST _seen)
+            continue()
+        endif()
+        list(APPEND _seen "${_dep}")
+        list(APPEND _closure "${_dep}")
+        _qore_doc_module_requires(${_dep} _children)
+        list(APPEND _pending ${_children})
+    endwhile()
+    set(${_out_var} "${_closure}" PARENT_SCOPE)
+endfunction()
+
 function(_QORE_COLLECT_MODULE_DOC_TAGS _mod _out_var)
     _qore_doc_module_requires(${_mod} _pending)
     # Optional documentation-only roots are used by the final rendering pass.
@@ -4826,6 +4846,19 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
                 QORE_QMOD_ADD_MODULE_DEPENDENCY(${_mod} ${_dep_name})
             endif()
         endforeach()
+        # a variant of the module (compiled without an optional module) loads the same variant of each module that
+        # it requires, directly or through modules that have no variants (ex: AwsS3DataProvider.without-xml.qmod
+        # loads RestClient.without-xml.qmod through AwsRestClient), so the variants follow the variants of every
+        # module in the closure of its requirements: otherwise an incremental build can compile a variant against a
+        # stale variant of a dependency, which fails if a module on the path requires a newer version of it
+        if (TARGET ${_mod}-qmod-variants)
+            _qore_module_requires_closure(${_mod} _closure)
+            foreach(_dep_name IN LISTS _closure)
+                if (TARGET ${_dep_name}-qmod-variants)
+                    add_dependencies(${_mod}-qmod-variants ${_dep_name}-qmod-variants)
+                endif()
+            endforeach()
+        endif()
     endforeach()
 endfunction()
 

@@ -60835,6 +60835,15 @@ static QoreValue f_dbg_file_with_io_lock(const QoreListNode* params, RuntimeConf
     return QoreValue();
 }
 
+//! Runs the code with the member lock of the object held for writing, as a member write of another thread holds it;
+//! for tests only: a publication walk in another thread then finds the object's members locked (qore#6947)
+static QoreValue f_dbg_object_with_write_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    qore_dbg_object_with_write_lock(obj, code, xsink);
+    return QoreValue();
+}
+
 //! Makes the next marking walk that runs with a lock held take the lock of the first object that it reads as held
 //! by another thread, once (qore#7882)
 static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, RuntimeConfig& rc,
@@ -60857,6 +60866,26 @@ static QoreValue f_dbg_publication_resolve_fail_next(const QoreListNode* params,
         ExceptionSink* xsink) {
     qore_dbg_publication_resolve_fail_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
+}
+
+//! Overrides the graph-node limit of publication and detached-value walks; 0 restores the default (1,000,000)
+//! (qore#6947)
+static QoreValue f_dbg_publication_node_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_publication_node_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Overrides the value bound of the registration and publication walks; 0 restores the default (qore#6947)
+static QoreValue f_dbg_registration_step_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_registration_step_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
+//! (qore#6947)
+static QoreValue f_dbg_publication_walk_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_publication_walk_count(get_param_value(params, 0).getAsBool());
 }
 
 //! Runs the code with the write lock of the member storage of the object held, the lock that the walk of a publication
@@ -62703,6 +62732,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_file_with_io_lock", f_dbg_file_with_io_lock, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "file", codeTypeInfo,
         QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_object_with_write_lock", f_dbg_object_with_write_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_registration_closure_busy", f_dbg_registration_closure_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "index", codeOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "code");
@@ -62714,6 +62746,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
+    qns.addBuiltinVariant("dbg_publication_node_limit", f_dbg_publication_node_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_registration_step_limit", f_dbg_registration_step_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_publication_walk_count", f_dbg_publication_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_with_object_storage_locked", f_dbg_with_object_storage_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
         QORE_PARAM_NO_ARG, "c");

@@ -1,0 +1,1393 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The publication of a list of actions and of a batch of deferred output types (qore#6947): the check of the list in
+# a deferred initialization, a list of several apps registered all or nothing, the reservations of its apps against
+# writers in other threads, the release of the values that a registration replaces or removes after the catalog lock,
+# the fallback of a refused batch, the deferred values of a callback and their commits
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+# the code that LazyAppActionsFailedLoad.qm runs while it is loaded
+%requires ./LazyAppActionsHooks.qm
+
+%exec-class ActionPublicationBatchTest
+
+#! State that the lazy registrations and the callbacks of the test read when they run
+class Slot {
+    public {
+        #! The output-type callback that a lazy registration registers; read when it runs, not captured
+        static *code cb;
+
+        #! The values that the commits of deferred values stored, by name
+        static hash<string, AbstractDataProviderType> committed = {};
+
+        #! The number of commits run, by name
+        static hash<string, int> commits = {};
+
+        #! The return values of DataProvider::deferPublishedObject(), by name
+        static hash<string, bool> deferred = {};
+
+        #! The number of calls of a callback, by name
+        static hash<string, int> calls = {};
+
+        #! A restricted Program and its sandbox, which created sb_obj
+        static Program sb;
+        static SandboxManager sb_sm;
+
+        #! An object that a sandboxed Program created: a value that holds it cannot be published
+        static object sb_obj;
+
+        #! A Program that a trusted (governed) sandbox governs
+        static Program gov;
+
+        #! A type that cannot be published, for a lazy registration
+        static AbstractDataProviderType bad;
+
+        #! The values deferred, by name
+        static hash<string, AbstractDataProviderType> values = {};
+
+        #! The value whose publication a test makes busy, and how often a check walk has read it
+        static *AbstractDataProviderType busy_marker;
+        static int busy_sightings = 0;
+
+        #! True once a deferred registration has armed the busy publication
+        static bool busy_armed = False;
+
+        #! The value whose publication walk runs the code of a hold-point test, and the code (run once)
+        static *AbstractDataProviderType hold_marker;
+        static *code hold_code;
+        static int hold_sightings = 0;
+
+        #! The runs of the deferred registration of the release test
+        static int rel_runs = 0;
+
+        #! True until the destructor of the release test's probe has run
+        static bool probe_armed = False;
+
+        #! The name of the probe whose destructor reports, and the app whose actions it reads and registers
+        static *string probe_name;
+        static *string probe_app;
+
+        #! What the probe's destructor found: the actions of the app, or the error that reading them raised
+        static auto probe_saw;
+
+        #! The result of the probe destructor's registration: "OK" or the error
+        static *string probe_reg;
+
+        #! What the destructors of ReleaseProbe objects found, by name: the actions of their app, or the error that
+        #! reading them raised
+        static hash<string, auto> rel_saw = {};
+
+        #! The results of the registrations of the destructors of ReleaseProbe objects, by name: "OK" or the error
+        static hash<string, string> rel_reg = {};
+
+        #! The results of the reads of the catalog workers by the destructors of LazyReleaseProbe objects, by name:
+        #! "OK" or the error
+        static hash<string, string> lazy_read = {};
+
+        #! The calls of the output-type callback of the replaced-failure test
+        static int otf_calls = 0;
+    }
+
+    #! Builds a value in a callback and defers it with a commit that stores it, as a shared schema object does
+    /** The value is created here, so that no callback captures it: a closure's captured values are published with
+        the action that holds it
+    */
+    static defer(string name) {
+        HashDataType v("PubBatchDeferred-" + name);
+        Slot::values{name} = v;
+        Slot::deferred{name} = DataProvider::deferPublishedObject(v, sub () {
+            ++Slot::commits{name};
+            Slot::committed{name} = v;
+        });
+    }
+
+    #! Builds a value in a callback and defers it with the given owner, as a schema object of that schema does
+    static deferOwned(string name, PublishedSchemaObject owner) {
+        HashDataType v("PubBatchDeferred-" + name);
+        Slot::values{name} = v;
+        Slot::deferred{name} = DataProvider::deferPublishedObject(v, sub () {
+            ++Slot::commits{name};
+            Slot::committed{name} = v;
+        }, owner);
+    }
+}
+
+#! An owner of deferred values that records the publications run with its lock
+class RecordingOwner inherits PublishedSchemaObject {
+    public {
+        #! The number of publications run with the owner's lock
+        int runs = 0;
+    }
+
+    auto runPublication(code publish) {
+        ++runs;
+        return publish();
+    }
+}
+
+#! A type whose destructor reads and registers actions of an app, then raises an exception (qore#6947, n1 of the fu6
+#! review): it runs when the catalog releases the last reference to it
+class ReleaseProbeType inherits HashDataType {
+    constructor(string name) : HashDataType(name) {
+    }
+
+    destructor() {
+        if (!Slot::probe_armed || getName() != Slot::probe_name) {
+            return;
+        }
+        Slot::probe_armed = False;
+        try {
+            Slot::probe_saw = ActionPublicationBatchTest::registered(Slot::probe_app);
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::probe_saw = ex.err;
+        }
+        try {
+            DataProviderActionCatalog::registerAction(ActionPublicationBatchTest::action(Slot::probe_app, "b2"));
+            Slot::probe_reg = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::probe_reg = ex.err;
+        }
+        throw "PUB-BATCH-PROBE-DESTRUCTOR", "the destructor of a replaced value raises an exception";
+    }
+}
+
+#! An object whose destructor reads the actions of an app, registers an action of its own there, and can raise an
+#! exception (qore#6947): the catalog holds it in a pending registration's closure or a retained failure
+class ReleaseProbe {
+    private {
+        string name;
+        string app;
+        bool fail;
+    }
+
+    constructor(string name, string app, bool fail = False) {
+        self.name = name;
+        self.app = app;
+        self.fail = fail;
+    }
+
+    #! For a closure that holds the object
+    touch() {
+    }
+
+    destructor() {
+        try {
+            Slot::rel_saw{name} = ActionPublicationBatchTest::registered(app);
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::rel_saw{name} = ex.err;
+        }
+        try {
+            DataProviderActionCatalog::registerAction(ActionPublicationBatchTest::action(app, name + "-d"));
+            Slot::rel_reg{name} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::rel_reg{name} = ex.err;
+        }
+        if (fail) {
+            throw "PUB-BATCH-RELEASE-PROBE", name;
+        }
+    }
+}
+
+#! A ReleaseProbe whose destructor also reads the catalog workers, which takes the lock of the lazy values
+/** The catalog holds it in the builder of a lazy value (qore#6947)
+*/
+class LazyReleaseProbe inherits ReleaseProbe {
+    private {
+        string lazy_name;
+    }
+
+    constructor(string name, string app) : ReleaseProbe(name, app) {
+        lazy_name = name;
+    }
+
+    destructor() {
+        # getLazyWorkers() exists only in debug builds
+%ifdef QoreDebug
+        try {
+            DataProviderActionCatalog::getLazyWorkers();
+            Slot::lazy_read{lazy_name} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::lazy_read{lazy_name} = ex.err;
+        }
+%endif
+    }
+}
+
+# the sandboxed values are kept in statics, not in the test object, which the test's closures are bound to
+class ActionPublicationBatchTest inherits QUnit::Test {
+    constructor() : Test("ActionPublicationBatchTest", "1.0") {
+        Slot::sb_sm = new SandboxManager();
+        Slot::sb = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        Slot::sb.setSandboxManager(Slot::sb_sm);
+        Slot::sb.parse("%modern\nclass SbObj {}\nobject sub mk() { return new SbObj(); }\n", "pub-batch-sandbox");
+        Slot::sb_obj = Slot::sb.callFunction("mk");
+
+        SandboxManager gov_sm();
+        gov_sm.setFilesystemDefaultPolicy(True);
+        gov_sm.setNetworkDefaultPolicy(True);
+        gov_sm.setUncontrolledApiPolicy(True);
+        Slot::gov = new Program(PO_NEW_STYLE);
+        Slot::gov.setSandboxManager(gov_sm);
+        Slot::gov.parse("
+%modern
+%requires DataProvider
+our *int calls;
+int sub get_calls() { return calls ?? 0; }
+# passes its own closure to the library code given, which registers it in a lazy registration
+sub run(code reg, string app, bool batch, bool dup) {
+    reg(app, auto sub () {
+        ++calls;
+        return SandboxManager::callDetached(auto sub () { return new HashDataType(\"GovType\"); });
+    }, batch, dup);
+}
+", "pub-batch-governed");
+        Slot::gov.run();
+
+        addTestCase("a governed Program's callback in a deferred registerActions() list", \governedCallbackTest());
+        addTestCase("a duplicated action in a deferred registerActions() list", \duplicateActionTest());
+        addTestCase("a deferred registerActions() list of several apps is refused as a whole", \multiAppTest());
+        addTestCase("a list of several apps with a conflicting action registers nothing",
+            \multiAppConflictDirectTest());
+        addTestCase("a deferred list of several apps with a conflicting action registers nothing",
+            \multiAppConflictDeferredTest());
+        addTestCase("a list of several apps whose publication is refused registers nothing",
+            \multiAppRefusedDirectTest());
+        addTestCase("a deferred list of several apps whose publication is refused registers nothing",
+            \multiAppRefusedDeferredTest());
+        addTestCase("the apps of a list stay reserved while it is published", \multiAppReservedTest());
+        addTestCase("a list waits for each of its apps that is reserved, also after a wait",
+            \publicationRecheckTest());
+        addTestCase("a list that waited for a later app waits for an earlier app reserved meanwhile",
+            \publicationRecheckBackwardTest());
+        addTestCase("writers in other threads wait for the apps of a list until it is stored",
+            \crossThreadWritersTest());
+        addTestCase("the values that a list replaces are released after it is registered", \replacedValueTest());
+        addTestCase("a pending registration that a list registers is released after it", \listPendingTest());
+        addTestCase("a failure retained for an action of a list is released after it", \listFailureTest());
+        addTestCase("a pending registration that registerAction() registers is released after it",
+            \singlePendingTest());
+        addTestCase("a failure retained for an action that registerAction() registers is released after it",
+            \singleFailureTest());
+        addTestCase("an action that registerAction() replaces is released after it", \singleReplaceTest());
+        addTestCase("an exception of a released pending registration leaves the action registered",
+            \singlePendingThrowTest());
+        addTestCase("the pending registrations of a deregistered app are released after the catalog lock",
+            \deregisterReleaseTest());
+        addTestCase("a retained failure that another one replaces is released after the catalog lock",
+            \failureReplaceTest());
+        addTestCase("the pending registration of an app that registerApp() registers is released after the lock",
+            \appPendingReleaseTest());
+        addTestCase("an output-type failure that another one replaces is released after the catalog lock",
+            \outputTypeFailureReplaceTest());
+        addTestCase("a lazy value that a failed module load removes is released after its lock",
+            \lazyValueRollbackTest());
+        addTestCase("code that a sandbox governs cannot set the catalog's test hooks", \governedTestHookTest());
+        addTestCase("a refused batch of deferred output types falls back to one at a time", \refusedBatchTest());
+        addTestCase("the deferred values of a callback are published with the batch", \deferredValueTest());
+        addTestCase("an action resolved while its callback ran commits nothing", \resolvedDuringCallbackTest());
+        addTestCase("a stopped or busy batch publication is raised", \busyBatchTest());
+        addTestCase("the batch of a callback holds the values of one owner", \oneOwnerBatchTest());
+
+        set_return_value(main());
+    }
+
+    #! Registers a dynamic app of its own for a test
+    private static string registerTempApp(string prefix) {
+        string name = sprintf("%s_%d_%d", prefix, getpid(), clock_getnanos());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        return name;
+    }
+
+    #! Returns an action definition
+    static hash<DataProviderActionInfo> action(string app, string action, *hash<auto> attr) {
+        return cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": action,
+            "desc": action,
+            "action_code": DPAT_API,
+        } + attr);
+    }
+
+    #! Returns a type that holds the object of the sandboxed Program as the default value of a field
+    private static AbstractDataProviderType sandboxType(string name) {
+        HashDataType rv(name);
+        rv.addField(new QoreDataField("f", "f", new Type("auto"), Slot::sb_obj));
+        return rv;
+    }
+
+    #! Library code that a governed Program calls with its own closure
+    /** Registers an action with the closure as its output-type callback in a lazy registration that reads it from a
+        static when it runs, so that the registration captures nothing of the governed Program
+    */
+    static libraryRegister(string app, code cb, bool batch, bool dup) {
+        Slot::cb = cb;
+        SandboxManager::callDetached(sub () {
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                hash<DataProviderActionInfo> a = ActionPublicationBatchTest::action(app, "a1",
+                    {"get_output_type": Slot::cb});
+                if (!batch) {
+                    DataProviderActionCatalog::registerAction(a);
+                } else if (dup) {
+                    DataProviderActionCatalog::registerActions((ActionPublicationBatchTest::action(app, "a1"), a));
+                } else {
+                    DataProviderActionCatalog::registerActions((a,));
+                }
+            });
+        });
+    }
+
+    #! Runs the governed Program's registration; returns the error code, or "OK"
+    private string runGoverned(string app, bool batch, bool dup = False) {
+        try {
+            Slot::gov.callFunction("run", \ActionPublicationBatchTest::libraryRegister(), app, batch, dup);
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! B1: registerActions() checks the list before prepareAction() calls a callback of it (qore#6947, qore#7745)
+    governedCallbackTest() {
+        # the control: registerAction() refuses the governed Program's closure without calling it
+        string app = registerTempApp("PubBatchGov1");
+        int before = Slot::gov.callFunction("get_calls");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", runGoverned(app, False));
+        assertEq(0, Slot::gov.callFunction("get_calls") - before, "registerAction() calls no governed callback");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+
+        # registerActions() refuses the same value the same way
+        app = registerTempApp("PubBatchGov2");
+        before = Slot::gov.callFunction("get_calls");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", runGoverned(app, True));
+        assertEq(0, Slot::gov.callFunction("get_calls") - before, "registerActions() calls no governed callback");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! B1: a duplicated action is refused, and the list is checked before a callback of it is called
+    duplicateActionTest() {
+        # the control: a list that duplicates an action, with no callback, registered in a deferred registration
+        string app = registerTempApp("PubBatchDup1");
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProviderActionCatalog::registerActions((action(app, "a1"), action(app, "a1")));
+        });
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(app), "the registration is deferred");
+        DataProviderActionCatalog::getActions(app);
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? (), "nothing of the list is registered");
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(1, failures.size());
+        assertEq("ACTION-ERROR", failures[0].error);
+        assertRegex("duplicated", failures[0].description);
+
+        # a duplicated action whose second definition has the governed Program's callback
+        app = registerTempApp("PubBatchDup2");
+        int before = Slot::gov.callFunction("get_calls");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", runGoverned(app, True, True));
+        assertEq(0, Slot::gov.callFunction("get_calls") - before, "no governed callback is called");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! B1: a deferred list that spans several apps is refused as a whole when a value of one app cannot be published
+    multiAppTest() {
+        string a_app = registerTempApp("PubBatchMultiA");
+        string b_app = registerTempApp("PubBatchMultiB");
+        Slot::bad = sandboxType("PubBatchMultiBad");
+        DataProviderActionCatalog::registerLazyAppActions(a_app, sub () {
+            DataProviderActionCatalog::registerActions((action(a_app, "a1"), action(b_app, "b1",
+                {"output_type": Slot::bad})));
+        });
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(a_app), "the registration is deferred");
+        DataProviderActionCatalog::getActions(a_app);
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(a_app) ?? (), "the publishable app gets nothing");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(b_app) ?? ());
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((a_app,));
+        assertEq(1, failures.size());
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", failures[0].error);
+
+        # the control: the same list without the value that cannot be published is registered
+        string c_app = registerTempApp("PubBatchMultiC");
+        string d_app = registerTempApp("PubBatchMultiD");
+        DataProviderActionCatalog::registerLazyAppActions(c_app, sub () {
+            DataProviderActionCatalog::registerActions((action(c_app, "a1"),
+                action(d_app, "b1", {"output_type": new HashDataType("PubBatchMultiGood")})));
+        });
+        assertEq(("a1",), map $1.action, DataProviderActionCatalog::getActions(c_app));
+        assertEq(("b1",), map $1.action, DataProviderActionCatalog::getActions(d_app));
+    }
+
+    #! Returns the names of the actions of an app that the catalog holds, without running a deferred registration
+    static list<string> registered(string app) {
+        return map $1.action, (DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! Makes the publication walk that reads the given value for the second time find a lock busy
+    /** The first walk that reads it is the check of the whole list before its callbacks run; the second is the first
+        check of the walk that publishes what the list adds (qore#6947, M1 of the fu5 review); a lock that another
+        thread holds refuses a publication after the check of the list, as a stop or a limit does
+    */
+    private static setBusyOnSecondCheck(AbstractDataProviderType marker) {
+%ifdef QoreDebug
+        Slot::busy_marker = marker;
+        Slot::busy_sightings = 0;
+        dbg_registration_check_hook(sub (object o) {
+            if (o == Slot::busy_marker && ++Slot::busy_sightings == 2) {
+                dbg_publication_busy_next(1);
+            }
+        });
+%endif
+    }
+
+    #! Clears the hook of setBusyOnSecondCheck()
+    private static clearBusyOnSecondCheck() {
+%ifdef QoreDebug
+        dbg_registration_check_hook();
+        remove Slot::busy_marker;
+%endif
+    }
+
+    #! M1: an action of the list that conflicts with a registered one refuses the list for all of its apps
+    multiAppConflictDirectTest() {
+        string a_app = registerTempApp("PubBatchConflA");
+        string b_app = registerTempApp("PubBatchConflB");
+        DataProviderActionCatalog::registerAction(action(b_app, "b1"));
+        assertThrows("ACTION-ERROR", "already registered", \DataProviderActionCatalog::registerActions(),
+            ((action(a_app, "a1"), action(b_app, "b1", {"desc": "another"})),));
+        assertEq((), registered(a_app), "direct: the app before the conflicting one gets nothing");
+        assertEq("b1", DataProviderActionCatalog::getActionsNoInit(b_app)[0].desc,
+            "direct: the registered action is unchanged");
+        # the control: the list without the conflicting action is registered
+        DataProviderActionCatalog::registerActions((action(a_app, "a1"), action(b_app, "b2")));
+        assertEq(("a1",), registered(a_app));
+        assertEq(("b1", "b2"), sort(registered(b_app)));
+    }
+
+    #! M1: the same in a deferred registration
+    multiAppConflictDeferredTest() {
+        string c_app = registerTempApp("PubBatchConflC");
+        string d_app = registerTempApp("PubBatchConflD");
+        DataProviderActionCatalog::registerAction(action(d_app, "d1"));
+        DataProviderActionCatalog::registerLazyAppActions(c_app, sub () {
+            DataProviderActionCatalog::registerActions((action(c_app, "c1"), action(d_app, "d1",
+                {"desc": "another"})));
+        });
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(c_app), "the registration is deferred");
+        DataProviderActionCatalog::getActions(c_app);
+        assertEq((), registered(c_app), "deferred: the app before the conflicting one gets nothing");
+        assertEq("d1", DataProviderActionCatalog::getActionsNoInit(d_app)[0].desc,
+            "deferred: the registered action is unchanged");
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((c_app,));
+        assertEq(1, failures.size());
+        assertEq("ACTION-ERROR", failures[0].error);
+        assertRegex("already registered", failures[0].description);
+    }
+
+    #! M1: a publication of the list refused after its check (a busy lock) registers nothing for any of its apps
+    multiAppRefusedDirectTest() {
+%ifdef QoreDebug
+        string a_app = registerTempApp("PubBatchRefA");
+        string b_app = registerTempApp("PubBatchRefB");
+        HashDataType marker("PubBatchRefMarker");
+        marker.addField(new QoreDataField("f", "f", new HashDataType("PubBatchRefChild")));
+        list<hash<DataProviderActionInfo>> l = (action(a_app, "a1"), action(b_app, "b1", {"output_type": marker}));
+        setBusyOnSecondCheck(marker);
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::registerActions(l);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        clearBusyOnSecondCheck();
+        assertEq(2, Slot::busy_sightings, "direct: the premise: the check of the list and the publication read it");
+        assertEq("SANDBOX-REGISTRATION-BUSY", ex.err, "direct: the busy publication is raised");
+        assertEq((), registered(a_app), "direct: the app before the refused one gets nothing");
+        assertEq((), registered(b_app), "direct: the refused app gets nothing");
+        # the control: the same list is registered when its publication is not refused
+        DataProviderActionCatalog::registerActions(l);
+        assertEq(("a1",), registered(a_app));
+        assertEq(("b1",), registered(b_app));
+        assertTrue(SandboxManager::isSharedObject(marker), "direct: what the list adds is published");
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! M1: the same in a deferred registration, which arms the busy publication once, in the thread that runs it
+    multiAppRefusedDeferredTest() {
+%ifdef QoreDebug
+        string c_app = registerTempApp("PubBatchRefC");
+        string d_app = registerTempApp("PubBatchRefD");
+        HashDataType marker2("PubBatchRefMarker2");
+        marker2.addField(new QoreDataField("f", "f", new HashDataType("PubBatchRefChild2")));
+        Slot::busy_marker = marker2;
+        Slot::busy_armed = False;
+        DataProviderActionCatalog::registerLazyAppActions(c_app, sub () {
+            bool arm = !Slot::busy_armed;
+            if (arm) {
+                Slot::busy_armed = True;
+                ActionPublicationBatchTest::setBusyOnSecondCheck(Slot::busy_marker);
+            }
+            on_exit if (arm) {
+                ActionPublicationBatchTest::clearBusyOnSecondCheck();
+            }
+            DataProviderActionCatalog::registerActions((action(c_app, "c1"), action(d_app, "d1",
+                {"output_type": Slot::busy_marker})));
+        });
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(c_app), "the registration is deferred");
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(c_app);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertTrue(Slot::busy_armed, "deferred: the premise: the registration ran");
+        assertEq(2, Slot::busy_sightings, "deferred: the premise: the check of the list and the publication read it");
+        assertEq((), registered(c_app), "deferred: the app before the refused one gets nothing");
+        assertEq((), registered(d_app), "deferred: the refused app gets nothing");
+        # the busy publication stops the registration: it is raised to the reader, or retained as its failure
+        string err = ex.err ?? DataProviderActionCatalog::getInitializationFailures((c_app,))[0].error;
+        assertEq("SANDBOX-REGISTRATION-BUSY", err, "deferred: the busy publication refuses the registration");
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! Runs code once, in the walk that reads the given value for the second time (see setBusyOnSecondCheck())
+    private static setHoldOnSecondCheck(AbstractDataProviderType marker, code hold) {
+%ifdef QoreDebug
+        Slot::hold_marker = marker;
+        Slot::hold_code = hold;
+        Slot::hold_sightings = 0;
+        dbg_registration_check_hook(sub (object o) {
+            if (o == Slot::hold_marker && ++Slot::hold_sightings == 2) {
+                call_function(Slot::hold_code);
+            }
+        });
+%endif
+    }
+
+    #! Clears the hook of setHoldOnSecondCheck()
+    private static clearHoldOnSecondCheck() {
+%ifdef QoreDebug
+        dbg_registration_check_hook();
+        remove Slot::hold_marker;
+        remove Slot::hold_code;
+%endif
+    }
+
+    #! M1: while a list is published, with the catalog lock released, every app of the list stays reserved
+    /** A registration of one of its apps that the walk of the list runs (in the same thread, so that it cannot wait)
+        finds the app reserved; in another thread it would wait until the list is stored
+    */
+    multiAppReservedTest() {
+%ifdef QoreDebug
+        string a_app = registerTempApp("PubBatchResA");
+        string b_app = registerTempApp("PubBatchResB");
+        string c_app = registerTempApp("PubBatchResC");
+        HashDataType marker("PubBatchResMarker");
+        marker.addField(new QoreDataField("f", "f", new HashDataType("PubBatchResChild")));
+        hash<string, string> nested = {};
+        setHoldOnSecondCheck(marker, sub () {
+            # a writer of the second app of the list
+            try {
+                DataProviderActionCatalog::registerAction(action(b_app, "b1", {"desc": "nested"}));
+                nested.single = "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                nested.single = ex.err;
+            }
+            # a list whose first app is free and whose second app is the list's
+            try {
+                DataProviderActionCatalog::registerActions((action(c_app, "c1"), action(b_app, "b2")));
+                nested.list = "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                nested.list = ex.err;
+            }
+        });
+        on_exit clearHoldOnSecondCheck();
+        DataProviderActionCatalog::registerActions((action(a_app, "a1", {"output_type": marker}),
+            action(b_app, "b1")));
+        assertTrue(Slot::hold_sightings >= 2, "the premise: the hold point ran in the publication of the list");
+        assertEq("SANDBOX-REGISTRATION-BUSY", nested.single, "a registration of the second app finds it reserved");
+        assertEq("SANDBOX-REGISTRATION-BUSY", nested.list,
+            "a list with the second app finds it reserved, also when its first app is free");
+        assertEq(("a1",), registered(a_app));
+        assertEq(("b1",), registered(b_app));
+        assertEq("b1", DataProviderActionCatalog::getActionsNoInit(b_app)[0].desc, "the list's action is stored");
+        assertEq((), registered(c_app), "the refused nested list registers nothing");
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! Returns a type with a child type, which a publication walk reads as a node of its own
+    private static HashDataType markerType(string name) {
+        HashDataType rv(name);
+        rv.addField(new QoreDataField("f", "f", new HashDataType(name + "Child")));
+        return rv;
+    }
+
+    #! Runs a registration in this thread; pushes "<name>:OK" or "<name>:<error>" when it ends
+    static runWriter(string name, code reg, Queue out) {
+        string res = "OK";
+        try {
+            reg();
+        } catch (hash<ExceptionInfo> ex) {
+            res = ex.err;
+        }
+        out.push(name + ":" + res);
+    }
+
+    #! Registers a list in a thread of its own whose publication walk stops at the given value until go is given
+    /** Pushes the name to held when the walk stops there, with the apps of the list reserved and the catalog lock
+        released, and "<name>:<result>" to done when the registration ends
+    */
+    private static holdList(string name, list<hash<DataProviderActionInfo>> l, AbstractDataProviderType marker,
+            Queue held, Queue go, Queue done) {
+%ifdef QoreDebug
+        background ActionPublicationBatchTest::runWriter(name, sub () {
+            # the hook is thread-local: it runs only in the walks of this thread
+            int sightings = 0;
+            dbg_registration_check_hook(sub (object o) {
+                if (o == marker && ++sightings == 2) {
+                    held.push(name);
+                    go.get();
+                }
+            });
+            on_exit dbg_registration_check_hook();
+            DataProviderActionCatalog::registerActions(l);
+        }, done);
+%endif
+    }
+
+    #! n3 of the fu6 review: a list that waited for one of its apps checks all of them again
+    /** The list (X, Y) waits for X, whose list is published; Y is reserved by another list meanwhile; when X ends, the
+        list waits for Y too, and then finds Y's action registered
+    */
+    publicationRecheckTest() {
+%ifdef QoreDebug
+        string x_app = registerTempApp("PubBatchRecheckX");
+        string y_app = registerTempApp("PubBatchRecheckY");
+        HashDataType x_marker = markerType("PubBatchRecheckMx");
+        HashDataType y_marker = markerType("PubBatchRecheckMy");
+        Queue held();
+        Queue go_x();
+        Queue go_y();
+        Queue done();
+        # the waits for a reservation, and the end of the list's registration, in the order that they happen
+        Queue events();
+        DataProviderActionCatalog::dbgSetPublicationHooks(sub (string app) { events.push(app); });
+        on_exit {
+            DataProviderActionCatalog::dbgSetPublicationHooks();
+            # the held walks end also when an assertion failed
+            go_x.push(True);
+            go_y.push(True);
+        }
+        holdList("x", (action(x_app, "x1", {"output_type": x_marker}),), x_marker, held, go_x, done);
+        assertEq("x", held.get(), "the premise: X is reserved");
+        holdList("y", (action(y_app, "y1", {"desc": "y-writer", "output_type": y_marker}),), y_marker, held, go_y,
+            done);
+        assertEq("y", held.get(), "the premise: Y is reserved");
+
+        background ActionPublicationBatchTest::runWriter("list", sub () {
+            DataProviderActionCatalog::registerActions((action(x_app, "x2"), action(y_app, "y1", {"desc": "list"})));
+        }, events);
+        assertEq(x_app, events.get(), "the list waits for its first app");
+        go_x.push(True);
+        assertEq("x:OK", done.get());
+        assertEq(y_app, events.get(), "after the wait, the list finds its second app reserved and waits for it");
+        go_y.push(True);
+        assertEq("y:OK", done.get());
+        assertEq("list:ACTION-ERROR", events.get(), "the list then finds the action that the other list stored");
+        assertEq(("x1",), registered(x_app), "the refused list registers nothing");
+        assertEq("y-writer", DataProviderActionCatalog::getActionsNoInit(y_app)[0].desc);
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! A list that waited for a later app checks the earlier ones again (qore#6947)
+    /** The list (X, Y) waits for Y; X is reserved by another list meanwhile; when Y ends, the list waits for X too,
+        and then finds X's action registered
+    */
+    publicationRecheckBackwardTest() {
+%ifdef QoreDebug
+        string x_app = registerTempApp("PubBatchBackX");
+        string y_app = registerTempApp("PubBatchBackY");
+        HashDataType x_marker = markerType("PubBatchBackMx");
+        HashDataType y_marker = markerType("PubBatchBackMy");
+        Queue held();
+        Queue go_x();
+        Queue go_y();
+        Queue done();
+        # the waits for a reservation, and the end of the list's registration, in the order that they happen
+        Queue events();
+        DataProviderActionCatalog::dbgSetPublicationHooks(sub (string app) { events.push(app); });
+        on_exit {
+            DataProviderActionCatalog::dbgSetPublicationHooks();
+            # the held walks end also when an assertion failed
+            go_x.push(True);
+            go_y.push(True);
+        }
+        holdList("y", (action(y_app, "y1", {"output_type": y_marker}),), y_marker, held, go_y, done);
+        assertEq("y", held.get(), "the premise: Y is reserved");
+
+        background ActionPublicationBatchTest::runWriter("list", sub () {
+            DataProviderActionCatalog::registerActions((action(x_app, "x1", {"desc": "list"}), action(y_app, "y2")));
+        }, events);
+        assertEq(y_app, events.get(), "the list waits for its second app; its first one is free");
+        holdList("x", (action(x_app, "x1", {"desc": "x-writer", "output_type": x_marker}),), x_marker, held, go_x,
+            done);
+        assertEq("x", held.get(), "the premise: X is reserved while the list waits for Y");
+        go_y.push(True);
+        assertEq("y:OK", done.get());
+        assertEq(x_app, events.get(), "after the wait, the list finds its first app reserved and waits for it");
+        go_x.push(True);
+        assertEq("x:OK", done.get());
+        assertEq("list:ACTION-ERROR", events.get(), "the list then finds the action that the other list stored");
+        assertEq(("y1",), registered(y_app), "the refused list registers nothing");
+        assertEq("x-writer", DataProviderActionCatalog::getActionsNoInit(x_app)[0].desc);
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! n4 of the fu6 review: writers in other threads wait for the apps of a list until it is stored
+    /** While the list (A, B) is published, a conflicting writer of B and the lists (B, A) and (C, B) start in other
+        threads and wait; the reservations end only with the catalog lock held again, so the conflicting writer is
+        refused, and the lists are registered after the list
+    */
+    crossThreadWritersTest() {
+%ifdef QoreDebug
+        string a_app = registerTempApp("PubBatchThreadsA");
+        string b_app = registerTempApp("PubBatchThreadsB");
+        string c_app = registerTempApp("PubBatchThreadsC");
+        HashDataType marker = markerType("PubBatchThreadsMarker");
+        Queue waits();
+        Queue results();
+        Queue w1_result();
+        int tid = gettid();
+        # the apps that the publication of the list still reserved when its walk ended, before it took the lock again
+        *list<string> reserved_at_end;
+        DataProviderActionCatalog::dbgSetPublicationHooks(sub (string app) { waits.push(app); },
+            sub (list<string> apps, list<string> reserved) {
+                if (gettid() != tid) {
+                    return;
+                }
+                reserved_at_end = reserved;
+                if (reserved != apps) {
+                    # the writers no longer wait: let the conflicting one end before this thread takes the lock
+                    w1_result.get();
+                }
+            });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        list<string> waited = ();
+        setHoldOnSecondCheck(marker, sub () {
+            background ActionPublicationBatchTest::runWriter("w1", sub () {
+                on_exit w1_result.push(True);
+                DataProviderActionCatalog::registerAction(action(b_app, "b1", {"desc": "writer"}));
+            }, results);
+            background ActionPublicationBatchTest::runWriter("w2", sub () {
+                DataProviderActionCatalog::registerActions((action(b_app, "b2"), action(a_app, "a2")));
+            }, results);
+            background ActionPublicationBatchTest::runWriter("w3", sub () {
+                DataProviderActionCatalog::registerActions((action(c_app, "c1"), action(b_app, "b3")));
+            }, results);
+            # each writer waits for B, which the list reserves
+            waited = map waits.get(), (1, 2, 3);
+        });
+        on_exit clearHoldOnSecondCheck();
+        DataProviderActionCatalog::registerActions((action(a_app, "a1", {"output_type": marker}),
+            action(b_app, "b1", {"desc": "list"})));
+        list<string> res = sort(map results.get(), (1, 2, 3));
+        assertTrue(Slot::hold_sightings >= 2, "the premise: the hold point ran in the publication of the list");
+        assertEq((b_app, b_app, b_app), waited, "the writers wait for B while the list is published");
+        assertEq(("w1:ACTION-ERROR", "w2:OK", "w3:OK"), res,
+            "the conflicting writer is refused, and the other lists are registered");
+        assertEq((a_app, b_app), reserved_at_end, "the apps stay reserved until the lock is taken again");
+        assertEq("list", DataProviderActionCatalog::getActionsNoInit(b_app)[0].desc, "the list's action is stored");
+        assertEq(("a1", "a2"), sort(registered(a_app)));
+        assertEq(("b1", "b2", "b3"), sort(registered(b_app)));
+        assertEq(("c1",), registered(c_app));
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    #! n1 of the fu6 review: a value that a list replaces is released after the list is registered
+    /** A deferred registration stopped after it registered an action runs again, and its list replaces that action:
+        the replaced output type's destructor reads the catalog, registers another action and raises an exception; it
+        runs after the whole list is stored and the catalog lock released
+    */
+    replacedValueTest() {
+        string a_app = registerTempApp("PubBatchRelA");
+        string b_app = registerTempApp("PubBatchRelB");
+        Slot::probe_app = b_app;
+        Slot::probe_name = "PubBatchRelType1";
+        Slot::probe_armed = True;
+        on_exit Slot::probe_armed = False;
+        DataProviderActionCatalog::registerLazyAppActions(a_app, sub () {
+            if (++Slot::rel_runs == 1) {
+                DataProviderActionCatalog::registerActions((ActionPublicationBatchTest::action(a_app, "a1",
+                    {"output_type": new ReleaseProbeType("PubBatchRelType1")}),));
+                throw "PROGRAM-INTERRUPTED", "program execution was interrupted";
+            }
+            DataProviderActionCatalog::registerActions((ActionPublicationBatchTest::action(a_app, "a1",
+                {"output_type": new HashDataType("PubBatchRelType2")}), ActionPublicationBatchTest::action(b_app,
+                "b1")));
+        });
+        assertThrows("PROGRAM-INTERRUPTED", \DataProviderActionCatalog::getActions(), (a_app, False));
+        assertTrue(Slot::probe_armed, "the premise: the stopped run's action is held by the catalog");
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(a_app, False);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq(2, Slot::rel_runs, "the premise: the registration ran again");
+        assertFalse(Slot::probe_armed, "the premise: the replaced output type was destroyed");
+        assertEq(("b1",), Slot::probe_saw, "the destructor ran after the whole list was stored");
+        assertEq("OK", Slot::probe_reg, "the destructor can register");
+        assertEq(("a1",), registered(a_app));
+        assertEq("PubBatchRelType2", DataProviderActionCatalog::getActionsNoInit(a_app)[0].output_type.getName(),
+            "the list's action replaced the stopped run's");
+        assertEq(("b1", "b2"), sort(registered(b_app)), "the list and the destructor registered their actions");
+        # the destructor's exception is raised by registerActions() with the list registered, in the deferred
+        # registration, which retains it as its failure: the reader gets the actions
+        assertEq(NOTHING, ex, "the reader is not stopped");
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((a_app,));
+        assertEq(("PUB-BATCH-PROBE-DESTRUCTOR",), map $1.error, failures,
+            "the destructor's exception is retained as the failure of the registration");
+    }
+
+    #! Registers a pending action whose closure holds a ReleaseProbe
+    /** The probe is created here, so that only the closure holds it
+    */
+    private static pendingProbe(string app, string action, string name, string probe_app, bool fail = False) {
+        ReleaseProbe probe(name, probe_app, fail);
+        DataProviderActionCatalog::registerPendingAppAction(app, action, sub () { probe.touch(); });
+    }
+
+    #! Retains a failure for an action whose exception argument is a ReleaseProbe
+    private static failureProbe(string app, string action, string name, string probe_app) {
+        try {
+            throw "PUB-BATCH-RETAINED", "a retained failure", new ReleaseProbe(name, probe_app);
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("action", app, action, ex);
+        }
+    }
+
+    #! S2 of the fu7 review: the pending registration that a list registers is released after the list and the lock
+    listPendingTest() {
+        string a_app = registerTempApp("PubBatchKeepPendA");
+        string b_app = registerTempApp("PubBatchKeepPendB");
+        pendingProbe(a_app, "p1", "list-pending", b_app);
+        assertFalse(Slot::rel_saw.hasKey("list-pending"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::registerActions((action(a_app, "p1"), action(b_app, "b1")));
+        assertEq(("b1",), Slot::rel_saw{"list-pending"}, "the probe is released after the whole list is stored");
+        assertEq("OK", Slot::rel_reg{"list-pending"}, "the destructor runs without the catalog lock");
+        assertEq(("p1",), registered(a_app));
+        assertEq(("b1", "list-pending-d"), sort(registered(b_app)));
+    }
+
+    #! S2 of the fu7 review: the failure retained for an action of a list is released after the list and the lock
+    listFailureTest() {
+        string a_app = registerTempApp("PubBatchKeepFailA");
+        string b_app = registerTempApp("PubBatchKeepFailB");
+        failureProbe(a_app, "f1", "list-failure", b_app);
+        assertFalse(Slot::rel_saw.hasKey("list-failure"), "the premise: the catalog holds the probe");
+        assertEq(1, DataProviderActionCatalog::getInitializationFailures((a_app,)).size(), "the premise: retained");
+        DataProviderActionCatalog::registerActions((action(a_app, "f1"), action(b_app, "b1")));
+        assertEq(("b1",), Slot::rel_saw{"list-failure"}, "the probe is released after the whole list is stored");
+        assertEq("OK", Slot::rel_reg{"list-failure"}, "the destructor runs without the catalog lock");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure no longer applies");
+        assertEq(("b1", "list-failure-d"), sort(registered(b_app)));
+    }
+
+    #! S1 of the fu7 review: the pending registration that registerAction() registers is released after the lock
+    singlePendingTest() {
+        string a_app = registerTempApp("PubBatchSinglePend");
+        pendingProbe(a_app, "p1", "single-pending", a_app);
+        assertFalse(Slot::rel_saw.hasKey("single-pending"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::registerAction(action(a_app, "p1"));
+        assertEq(("p1",), Slot::rel_saw{"single-pending"}, "the probe is released after the action is stored");
+        assertEq("OK", Slot::rel_reg{"single-pending"}, "the destructor runs without the catalog lock");
+        assertEq(("p1", "single-pending-d"), sort(registered(a_app)));
+    }
+
+    #! S1 of the fu7 review: the failure retained for the action that registerAction() registers is released after it
+    singleFailureTest() {
+        string a_app = registerTempApp("PubBatchSingleFail");
+        failureProbe(a_app, "f1", "single-failure", a_app);
+        assertFalse(Slot::rel_saw.hasKey("single-failure"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::registerAction(action(a_app, "f1"));
+        assertEq(("f1",), Slot::rel_saw{"single-failure"}, "the probe is released after the action is stored");
+        assertEq("OK", Slot::rel_reg{"single-failure"}, "the destructor runs without the catalog lock");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure no longer applies");
+        assertEq(("f1", "single-failure-d"), sort(registered(a_app)));
+    }
+
+    #! S1 of the fu7 review: the action that registerAction() replaces in a deferred registration that runs again
+    /** The replaced output type's destructor reads the catalog, registers an action and raises an exception
+    */
+    singleReplaceTest() {
+        string a_app = registerTempApp("PubBatchSingleRel");
+        Slot::probe_app = a_app;
+        Slot::probe_name = "PubBatchSingleRelType1";
+        Slot::probe_armed = True;
+        on_exit Slot::probe_armed = False;
+        Slot::rel_runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(a_app, sub () {
+            if (++Slot::rel_runs == 1) {
+                DataProviderActionCatalog::registerAction(ActionPublicationBatchTest::action(a_app, "a1",
+                    {"output_type": new ReleaseProbeType("PubBatchSingleRelType1")}));
+                throw "PROGRAM-INTERRUPTED", "program execution was interrupted";
+            }
+            DataProviderActionCatalog::registerAction(ActionPublicationBatchTest::action(a_app, "a1",
+                {"output_type": new HashDataType("PubBatchSingleRelType2")}));
+        });
+        assertThrows("PROGRAM-INTERRUPTED", \DataProviderActionCatalog::getActions(), (a_app, False));
+        assertTrue(Slot::probe_armed, "the premise: the stopped run's action is held by the catalog");
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(a_app, False);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq(2, Slot::rel_runs, "the premise: the registration ran again");
+        assertFalse(Slot::probe_armed, "the premise: the replaced output type was destroyed");
+        assertEq(("a1",), Slot::probe_saw, "the destructor ran after the action was stored");
+        assertEq("OK", Slot::probe_reg, "the destructor runs without the catalog lock");
+        assertEq("PubBatchSingleRelType2", DataProviderActionCatalog::getAppActionEx(a_app, "a1").output_type.getName(),
+            "the action of the second run replaced the stopped run's");
+        assertEq(("a1", "b2"), sort(registered(a_app)));
+        # registerAction() raised the destructor's exception with the action registered, in the deferred registration,
+        # which retains it as its failure
+        assertEq(NOTHING, ex, "the reader is not stopped");
+        assertEq(("PUB-BATCH-PROBE-DESTRUCTOR",), map $1.error,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)));
+    }
+
+    #! S1 of the fu7 review: an exception of the destructor of a released pending registration is raised to the
+    #! caller of registerAction() with the action registered
+    singlePendingThrowTest() {
+        string a_app = registerTempApp("PubBatchSinglePendThrow");
+        pendingProbe(a_app, "p1", "single-throw", a_app, True);
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::registerAction(action(a_app, "p1"));
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("PUB-BATCH-RELEASE-PROBE", ex.err, "the destructor's exception is raised to the caller");
+        assertEq(("p1", "single-throw-d"), sort(registered(a_app)), "the action is registered, not lost");
+        assertEq(("p1",), Slot::rel_saw{"single-throw"}, "the destructor ran after the action was stored");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((a_app,)));
+    }
+
+    #! The pending registrations of an app that is deregistered are released after the catalog lock
+    deregisterReleaseTest() {
+        string a_app = registerTempApp("PubBatchDeregA");
+        string b_app = registerTempApp("PubBatchDeregB");
+        DataProviderActionCatalog::registerAction(action(b_app, "b1"));
+        pendingProbe(a_app, "p1", "dereg", b_app);
+        assertFalse(Slot::rel_saw.hasKey("dereg"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::deregisterDynamicApp(a_app);
+        assertEq(("b1",), Slot::rel_saw{"dereg"});
+        assertEq("OK", Slot::rel_reg{"dereg"}, "the destructor runs without the catalog lock");
+        assertEq(("b1", "dereg-d"), sort(registered(b_app)));
+    }
+
+    #! A failure retained for an action that another failure replaces is released after the catalog lock
+    failureReplaceTest() {
+        string a_app = registerTempApp("PubBatchFailReplA");
+        string b_app = registerTempApp("PubBatchFailReplB");
+        failureProbe(a_app, "f1", "fail-replaced", b_app);
+        assertFalse(Slot::rel_saw.hasKey("fail-replaced"), "the premise: the catalog holds the probe");
+        try {
+            throw "PUB-BATCH-RETAINED-2", "another failure";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("action", a_app, "f1", ex);
+        }
+        assertEq((), Slot::rel_saw{"fail-replaced"});
+        assertEq("OK", Slot::rel_reg{"fail-replaced"}, "the destructor runs without the catalog lock");
+        assertEq(("PUB-BATCH-RETAINED-2",), map $1.error,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)));
+        assertEq(("fail-replaced-d",), registered(b_app));
+    }
+
+    #! Registers a pending app whose closure holds a ReleaseProbe
+    /** The probe is created here, so that only the closure holds it
+    */
+    private static pendingAppProbe(string app, string name, string probe_app) {
+        ReleaseProbe probe(name, probe_app);
+        DataProviderActionCatalog::registerPendingApp(app, sub () { probe.touch(); });
+    }
+
+    #! SF1 of the fu8 review: the pending registration of an app that registerApp() registers instead is released
+    #! after the catalog lock
+    appPendingReleaseTest() {
+        string b_app = registerTempApp("PubBatchAppPendB");
+        string a_app = sprintf("PubBatchAppPendA_%d_%d", getpid(), clock_getnanos());
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(a_app);
+        pendingAppProbe(a_app, "app-pending", b_app);
+        assertFalse(Slot::rel_saw.hasKey("app-pending"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": a_app,
+            "display_name": a_app,
+            "short_desc": a_app,
+            "desc": a_app,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        assertEq(a_app, DataProviderActionCatalog::getApp(a_app).name, "the app is registered");
+        assertEq((), Slot::rel_saw{"app-pending"}, "the probe is released after the app is stored");
+        assertEq("OK", Slot::rel_reg{"app-pending"}, "the destructor runs without the catalog lock");
+        assertEq(("app-pending-d",), registered(b_app));
+    }
+
+    #! SF1 of the fu8 review: the failure of an output-type callback that a later failure of the callback replaces is
+    #! released after the catalog lock
+    outputTypeFailureReplaceTest() {
+        string a_app = registerTempApp("PubBatchOtfReplA");
+        string b_app = registerTempApp("PubBatchOtfReplB");
+        Slot::otf_calls = 0;
+        DataProviderActionCatalog::registerAction(action(a_app, "o1", {
+            "get_output_type": *AbstractDataProviderType sub () {
+                if (++Slot::otf_calls == 1) {
+                    throw "PUB-BATCH-OTF-1", "the first failure", new ReleaseProbe("otf-replaced", b_app);
+                }
+                throw "PUB-BATCH-OTF-2", "the second failure";
+            },
+        }));
+        # the exceptions raised to the reader are not kept, so that only the retained failure holds the probe
+        readActionError(a_app, "o1");
+        assertFalse(Slot::rel_saw.hasKey("otf-replaced"), "the premise: the retained failure holds the probe");
+        assertEq(("PUB-BATCH-OTF-1",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
+            "the premise: the first failure is retained");
+        readActionError(a_app, "o1");
+        assertEq(2, Slot::otf_calls, "the premise: the callback ran again");
+        assertEq((), Slot::rel_saw{"otf-replaced"}, "the probe is released");
+        assertEq("OK", Slot::rel_reg{"otf-replaced"}, "the destructor runs without the catalog lock");
+        assertEq(("PUB-BATCH-OTF-2",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
+            "the second failure is retained");
+        assertEq(("otf-replaced-d",), registered(b_app));
+    }
+
+    #! Reads an action whose output-type callback fails; asserts that the read raised an error, which it drops
+    private readActionError(string app, string action) {
+        bool raised;
+        try {
+            DataProviderActionCatalog::getAppActionEx(app, action);
+        } catch (hash<ExceptionInfo> ex) {
+            raised = True;
+        }
+        assertTrue(raised, "the premise: the read of the action raised the callback's failure");
+    }
+
+    #! Registers a lazy value whose builder holds a LazyReleaseProbe; called by a module's initialization
+    /** The probe is created here, so that only the builder holds it
+    */
+    static int lazyValueProbe(string name, string probe_app) {
+        LazyReleaseProbe probe(name, probe_app);
+        return DataProviderActionCatalog::registerLazyValue(string sub () { probe.touch(); return "never"; });
+    }
+
+    #! SF1 of the fu8 review: the lazy value of a module whose load fails is released after the lock of the lazy
+    #! values when the load is rolled back
+    lazyValueRollbackTest() {
+        string b_app = registerTempApp("PubBatchLazyRollB");
+        *int id;
+        LazyAppActionsHooks::Hooks::set("LazyAppActionsFailedLoad", sub () {
+            id = ActionPublicationBatchTest::lazyValueProbe("lazy-rollback", b_app);
+            throw "PUB-BATCH-LOAD-ERROR", "the module fails to load";
+        });
+        on_exit LazyAppActionsHooks::Hooks::set("LazyAppActionsFailedLoad");
+        int sp = ImplicitModuleTransaction::savepoint();
+        *hash<ExceptionInfo> error;
+        try {
+            load_module(normalize_dir(get_script_dir()) + "/LazyAppActionsFailedLoad.qm");
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+            assertFalse(Slot::rel_saw.hasKey("lazy-rollback"), "the premise: the catalog holds the probe");
+            ImplicitModuleTransaction::rollback(sp);
+        }
+        assertEq("PUB-BATCH-LOAD-ERROR", error.err, sprintf("the premise: the module failed to load: %y", error));
+        assertTrue(exists id, "the premise: the module registered a value");
+        assertThrows("DATA-PROVIDER-LAZY-VALUE-ERROR", "no lazy value is registered",
+            \DataProviderActionCatalog::getLazyValue(), id);
+%ifdef QoreDebug
+        assertEq("OK", Slot::lazy_read{"lazy-rollback"},
+            "the destructor runs without the lock of the lazy values: it can read the catalog workers");
+%endif
+        assertEq((), Slot::rel_saw{"lazy-rollback"}, "the probe is released");
+        assertEq("OK", Slot::rel_reg{"lazy-rollback"}, "the destructor can register");
+        assertEq(("lazy-rollback-d",), registered(b_app));
+    }
+
+    #! N2 of the fu8 review: the catalog's test hooks refuse code that a sandbox governs, as runWithCatalogLock() does
+    /** A hook runs on the threads of every caller of the process
+    */
+    governedTestHookTest() {
+%ifdef QoreDebug
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.parse("
+%modern
+%requires DataProvider
+# returns \"OK\" or the error
+string sub call(code c) {
+    try {
+        c();
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+string sub set_publication_hooks() {
+    return call(sub () { DataProviderActionCatalog::dbgSetPublicationHooks(sub (string app) {}); });
+}
+string sub set_host_start() {
+    return call(sub () { DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(sub () {}); });
+}
+string sub run_with_lock() {
+    return call(sub () { DataProviderActionCatalog::runWithCatalogLock(sub () {}); });
+}
+", "pub-batch-governed-hooks");
+        string refused = "PERMISSION-DENIED: code that a sandbox governs cannot use the catalog's test hooks";
+        assertEq(refused, tenant.callFunction("set_publication_hooks"), "dbgSetPublicationHooks()");
+        assertEq(refused, tenant.callFunction("set_host_start"), "dbgSetTrustedDeferredHostStart()");
+        assertEq(refused, tenant.callFunction("run_with_lock"), "runWithCatalogLock(), the sibling");
+%else
+        testSkip("requires a debug build (the catalog's test hooks)");
+%endif
+    }
+
+    #! B2: a batch that one output type refuses publishes the others alone, and commits no deferred value
+    refusedBatchTest() {
+        string app = registerTempApp("PubBatchRefused");
+        DataProviderActionCatalog::registerAction(action(app, "good", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::defer("refused");
+                return new HashDataType("PubBatchRefusedGood");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "bad", {
+            "get_output_type": AbstractDataProviderType sub () {
+                return ActionPublicationBatchTest::sandboxType("PubBatchRefusedBad");
+            },
+        }));
+
+        hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(app);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+        assertEq(("bad",), map $1.action, ex.arg);
+        assertEq(("DATA-PROVIDER-REGISTRATION-DENIED",), map $1.error, ex.arg);
+        # the premise: the callbacks ran with a batch
+        assertTrue(Slot::deferred.refused, "the good callback deferred its value to a batch");
+
+        hash<string, hash<DataProviderActionInfo>> acts = map {$1.action: $1},
+            DataProviderActionCatalog::getActionsNoInit(app);
+        # the good action's output type was published alone
+        AbstractDataProviderType good = acts.good.output_type;
+        assertTrue(SandboxManager::isSharedObject(good), "the good output type is shared");
+        assertTrue(SandboxManager::isRegisteredObject(good), "the good output type is registered");
+        assertFalse(exists acts.good.get_output_type);
+        # the bad one stores nothing, and keeps its callback for a retry
+        assertFalse(exists acts.bad.output_type, "the refused output type is not stored");
+        assertTrue(exists acts.bad.get_output_type, "the refused action keeps its callback");
+        # nothing deferred is committed after a refused batch
+        assertEq(0, Slot::commits.refused ?? 0);
+        assertFalse(SandboxManager::isSharedObject(Slot::values.refused), "the deferred value is not published");
+    }
+
+    #! M2: a value that a callback defers is published with the batch, also one that its output type does not reach
+    deferredValueTest() {
+        # the premise: there is no batch outside a resolution
+        assertFalse(DataProvider::deferPublishedObject(new HashDataType("PubBatchNoBatch"), sub () {}));
+
+        # one app with two actions
+        string app = registerTempApp("PubBatchDeferred");
+        DataProviderActionCatalog::registerAction(action(app, "a", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::defer("x");
+                return new HashDataType("PubBatchDeferredA");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "b", {
+            "get_output_type": AbstractDataProviderType sub () { return new HashDataType("PubBatchDeferredB"); },
+        }));
+        assertEq(2, DataProviderActionCatalog::getActions(app).size());
+        assertTrue(Slot::deferred.x, "the value was deferred to the batch");
+        assertEq(1, Slot::commits.x ?? 0, "the commit ran once");
+        assertEq(Slot::values.x, Slot::committed.x);
+        assertTrue(SandboxManager::isSharedObject(Slot::values.x), "the committed value is shared");
+        assertTrue(SandboxManager::isRegisteredObject(Slot::values.x), "the committed value is registered");
+
+        # two apps with one action each, resolved by one call: each app's batch has one output type
+        string c_app = registerTempApp("PubBatchDeferredC");
+        string d_app = registerTempApp("PubBatchDeferredD");
+        DataProviderActionCatalog::registerAction(action(c_app, "c", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::defer("y");
+                return new HashDataType("PubBatchDeferredC");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(d_app, "d", {
+            "get_output_type": AbstractDataProviderType sub () { return new HashDataType("PubBatchDeferredD"); },
+        }));
+        DataProviderActionCatalog::getAllActions();
+        assertTrue(Slot::deferred.y, "the value was deferred to the batch");
+        assertEq(1, Slot::commits.y ?? 0, "the commit of an app's single output type ran once");
+        assertTrue(SandboxManager::isSharedObject(Slot::values.y), "the committed value is shared");
+        assertTrue(SandboxManager::isRegisteredObject(Slot::values.y), "the committed value is registered");
+        assertTrue(SandboxManager::isSharedObject(DataProviderActionCatalog::getAppActionEx(c_app, "c").output_type));
+    }
+
+    #! qore#6947 fu11 item 5: a value of a second owner is not deferred, so that each walk of a batch reads only
+    #! the values of the owner whose lock it holds
+    oneOwnerBatchTest() {
+        RecordingOwner first();
+        RecordingOwner second();
+        string app = registerTempApp("PubBatchOwners");
+        DataProviderActionCatalog::registerAction(action(app, "a", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::deferOwned("own_first", first);
+                Slot::defer("own_none");
+                Slot::deferOwned("own_first2", first);
+                Slot::deferOwned("own_second", second);
+                return new HashDataType("PubBatchOwnersA");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "b", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::deferOwned("own_b_second", second);
+                return new HashDataType("PubBatchOwnersB");
+            },
+        }));
+        assertEq(2, DataProviderActionCatalog::getActions(app).size());
+        assertTrue(Slot::deferred.own_first, "the first owner's value was deferred");
+        assertTrue(Slot::deferred.own_none, "a value without an owner was deferred beside it");
+        assertTrue(Slot::deferred.own_first2, "another value of the same owner was deferred");
+        assertFalse(Slot::deferred.own_second, "a value of a second owner was not deferred");
+        assertEq(0, Slot::commits.own_second ?? 0, "the batch commits no value that it did not take");
+        # the batch of another callback can name another owner
+        assertTrue(Slot::deferred.own_b_second, "another callback's batch takes the second owner's value");
+        foreach string name in ("own_first", "own_none", "own_first2", "own_b_second") {
+            assertEq(1, Slot::commits{name} ?? 0, "the commit of " + name + " ran once");
+            assertTrue(SandboxManager::isRegisteredObject(Slot::values{name}), name + " is registered");
+        }
+        # each owner's values are published with its lock: the walk of each owner's group, and the commits of the
+        # group that is not the last (the last group's commits run in its walk's lock)
+        assertTrue(first.runs >= 1, "the first owner's group ran with its lock");
+        assertTrue(second.runs >= 1, "the second owner's group ran with its lock");
+        assertEq(3, first.runs + second.runs, "two walks and the commits of the group before the last");
+    }
+
+    #! M1, m3: an action resolved while its callback ran commits nothing; a nested resolution has a batch of its own
+    resolvedDuringCallbackTest() {
+        string app = registerTempApp("PubBatchNested");
+        DataProviderActionCatalog::registerAction(action(app, "a", {
+            "get_output_type": AbstractDataProviderType sub () {
+                if (++Slot::calls.nested > 1) {
+                    # the call of the nested resolution, which has a batch of its own
+                    Slot::defer("nested_inner");
+                    return new HashDataType("PubBatchNestedA2");
+                }
+                Slot::defer("nested");
+                # resolves this action while its callback runs
+                DataProviderActionCatalog::getAppActionEx(app, "a");
+                return new HashDataType("PubBatchNestedA1");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "b", {
+            "get_output_type": AbstractDataProviderType sub () { return new HashDataType("PubBatchNestedB"); },
+        }));
+        list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app);
+        assertEq(2, acts.size());
+        # the premises: the outer call deferred its value to the batch, and the nested call resolved the action
+        assertEq(2, Slot::calls.nested);
+        assertTrue(Slot::deferred.nested, "the outer callback deferred its value");
+        hash<string, hash<DataProviderActionInfo>> amap = map {$1.action: $1}, acts;
+        assertEq("PubBatchNestedA2", amap.a.output_type.getName(), "the nested resolution resolved the action");
+        # the batch of the other action was published, but nothing of the resolved action is committed
+        assertTrue(SandboxManager::isSharedObject(amap.b.output_type));
+        assertEq(0, Slot::commits.nested ?? 0, "the value of an action resolved during its callback is not committed");
+        assertFalse(SandboxManager::isSharedObject(Slot::values.nested));
+        # the nested resolution of the one action took the deferral in a batch of its own, published and committed it
+        assertTrue(Slot::deferred.nested_inner, "a nested resolution of one action has a batch of its own");
+        assertEq(1, Slot::commits.nested_inner ?? 0, "the nested resolution committed its value once");
+        assertTrue(SandboxManager::isRegisteredObject(Slot::values.nested_inner), "the nested value was published");
+    }
+
+    #! m2: a batch publication that is stopped or finds a lock busy is raised, and the actions stay pending
+    busyBatchTest() {
+%ifdef QoreDebug
+        string app = registerTempApp("PubBatchBusy");
+        foreach string name in (("a", "b")) {
+            DataProviderActionCatalog::registerAction(action(app, name, {
+                "get_output_type": AbstractDataProviderType sub () {
+                    # the last callback of the first resolution makes the next publication, the batch's, busy
+                    if (++Slot::calls.busy == 2) {
+                        dbg_publication_busy_next(1);
+                    }
+                    return new HashDataType("PubBatchBusy" + name);
+                },
+            }));
+        }
+        hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(app);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("SANDBOX-REGISTRATION-BUSY", ex.err, "the busy batch is raised");
+        assertEq(2, Slot::calls.busy, "the premise: both callbacks ran");
+        # no failure is recorded, and both actions stay pending
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
+        foreach hash<DataProviderActionInfo> a in (DataProviderActionCatalog::getActionsNoInit(app)) {
+            assertTrue(exists a.get_output_type, a.action + " stays pending");
+            assertFalse(exists a.output_type, a.action + " has no output type");
+        }
+        # the next reader resolves them
+        list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app);
+        assertEq(4, Slot::calls.busy);
+        assertEq(2, acts.size());
+        map assertTrue(SandboxManager::isSharedObject($1.output_type), $1.action + " is published"), acts;
+%else
+        testSkip("requires a debug build (dbg_publication_busy_next())");
+%endif
+    }
+}

@@ -537,7 +537,7 @@ public class AbstractDataField inherits Qore::Serializable {
         does not own it
     */
     private checkChange() {
-        if (shared_object) {
+        if (shared_object || SandboxManager::isSharedObject(self)) {
             if (!DataProviderSandboxState::mayChangeShared(self)) {
                 DataProviderSandboxState::refuseSharedChange(sprintf("change data field %y", getName()));
             }

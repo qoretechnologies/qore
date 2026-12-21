@@ -44,6 +44,7 @@ getter frozen-on-publish+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger
 helper - lib/QoreAsyncIoLogger.cpp qore_publish_async_io_logger
 gate - lib/QoreFile.cpp qore_qf_private::callerRestrictedForStandardStreams
 gate - lib/QoreLazyShared.cpp QoreLazySharedBase::QoreLazySharedBase
+getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedBase::getIntern lazy-shared
 getter handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedMap::get lazy-shared
 entry handed-out-live:f lib/QoreLazyShared.cpp QoreLazySharedValue::setPublicationClasses lazy-shared
 getter handed-out-live:c+code lib/QoreLib.cpp qore_get_app_registry app-registry
@@ -268,18 +269,24 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::buildsForCallerTenant
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
+helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkHeldList
+helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freezeHeld
+helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freezeHeldList
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
 gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
+helper - qlib/DataProvider/DataProvider.qc DataProvider::checkPublication
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistrationOf
 unchecked never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::checkStaticInit data-provider-static-init  # runs the registered initializers for any caller (lazy initialization)
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::clearTemplateCallbacks data-provider-template-callbacks
+gate - qlib/DataProvider/DataProvider.qc DataProvider::deferPublishedObject
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deferStaticInitialization data-provider-static-init
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
 gate - qlib/DataProvider/DataProvider.qc DataProvider::envModulesLive
+helper - qlib/DataProvider/DataProvider.qc DataProvider::freezePublishedObjects
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactory data-provider-factories
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactoryEx data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObject
@@ -299,6 +306,8 @@ entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::loadType
 entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-type-cache  # stores no object: a lock
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
+gate - qlib/DataProvider/DataProvider.qc DataProvider::noteRegistrationOwner
+helper - qlib/DataProvider/DataProvider.qc DataProvider::publishObjects
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories  # stores no object itself: loads the factory modules, whose registerFactory() publishes
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactoriesWithReport data-provider-factories  # stores no object itself: loads the factory modules, whose registerFactory() publishes
@@ -325,22 +334,29 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::callOwnerHook
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkActionDestination
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleContext
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkProcessWideCallback
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkSandboxAccess
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkTestHookCaller
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkTrustedInit
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkpointDiscoverySnapshot discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearGenericApiCallActionBuilder generic-api-call-builder
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetTrustedDeferredHostStart trusted-deferred-host-start
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::doInitIntern
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHashEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActions
@@ -365,6 +381,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getOutputTypeWaits
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getPresentationContributionsForModule
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getRegistrationOwner
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getUnattemptedOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAllLazyActions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAllPending
@@ -380,13 +397,24 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
 gate - qlib/DataProvider/DataProvider.qc DataProviderIndexDiagnostics::reporters
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayResolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::prepareAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppBatch
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppsForCatalog
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishBatchGroup
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDynamicOptions
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishForCatalog
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readsActingCallbacks
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionIntern
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionsIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerDiscoveryInventoryProvider discovery-inventory-providers
@@ -399,9 +427,11 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runOutsideOwnerLock
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runRegistrationNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithRegistrationOwner
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionRegex
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionSubstr
@@ -426,6 +456,8 @@ gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::c
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublicationOf
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublishable
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationAdmission
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
@@ -441,6 +473,7 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::o
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkSharedCandidate
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear data-provider-type-cache  # stores no object: a removal
 share - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::constructor data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::copy data-provider-type-cache  # stores no object: a copy for trusted code
@@ -469,6 +502,8 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProv
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntry data-provider-type-cache  # stores no object: a removal
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntryEx data-provider-type-cache  # stores no object: a removal
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEx data-provider-type-cache  # stores no object: a removal
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::setEntryTypeIntern
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::setOrReplaceEntryTypeIntern
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::addChild data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::checkChange
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear data-provider-type-cache  # stores no object: a removal
@@ -481,6 +516,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType data-provider-type-cache
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeChildren
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock data-provider-type-cache  # stores no object: a lock
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll data-provider-type-cache  # stores no object: a lock
@@ -492,7 +528,16 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType data-provider-type-cache
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addFieldIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addOrReplaceField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setDefaultOtherFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFieldList data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFields data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/ListDataType.qc ListDataType::setElementTypeIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::updateFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/QoreUnionDataType.qc QoreUnionDataType::setUnionTypes data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
@@ -742,6 +787,7 @@ getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc R
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
+entry handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
 entry data-only qlib/RestSchemaActions/RestSchemaActionSet.qc RestSchemaActionSet::setEagerResponseTypes
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRecordTypeImpl rest-schema-types
@@ -754,6 +800,7 @@ entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::re
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
+entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal

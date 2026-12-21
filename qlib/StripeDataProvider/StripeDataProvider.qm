@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestSchemaActions
 %requires StripeRestClient
 %requires RestClientIo
@@ -39,7 +39,7 @@
 module StripeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Stripe";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -91,6 +91,7 @@ module StripeDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(StripeDataProvider::AppName, sub () {
             # register every action in the manifest
             RestSchemaActionSet action_set = StripeSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (action_set.getActionInfoList(StripeDataProvider::AppName)) {
                 # Catalog maintenance and retrieval do not create a payment transaction.
                 if (action_set.getOperationEx(action.action).getMethod().upr() == "GET"
@@ -98,19 +99,11 @@ module StripeDataProvider {
                                 "update-charge", "create-account-link", "create-login-link", "delete-invoice"))) {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(StripeDataProvider::AppName,
-                "/" + StripeDataProvider::TablesChildName, action_set, StripeRecordTables::Tables,
-                StripeRecordTables::RecordActionIds, {
-                    "groups": (StripeRecordTables::RecordGroup,),
-                });
-
-            # register the webhook event actions
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            # register the webhook event actions in the same batch
+            batch += (
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_CHARGE_SUCCEEDED,
                 "action": EVENT_CHARGE_SUCCEEDED,
@@ -122,9 +115,9 @@ module StripeDataProvider {
                 "action_val": EVENT_CHARGE_SUCCEEDED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_CHARGE_REFUNDED,
                 "action": EVENT_CHARGE_REFUNDED,
@@ -136,9 +129,9 @@ module StripeDataProvider {
                 "action_val": EVENT_CHARGE_REFUNDED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_CHARGE_DISPUTE_CREATED,
                 "action": EVENT_CHARGE_DISPUTE_CREATED,
@@ -150,9 +143,9 @@ module StripeDataProvider {
                 "action_val": EVENT_CHARGE_DISPUTE_CREATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_CHECKOUT_SESSION_COMPLETED,
                 "action": EVENT_CHECKOUT_SESSION_COMPLETED,
@@ -164,9 +157,9 @@ module StripeDataProvider {
                 "action_val": EVENT_CHECKOUT_SESSION_COMPLETED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_CUSTOMER_CREATED,
                 "action": EVENT_CUSTOMER_CREATED,
@@ -178,9 +171,9 @@ module StripeDataProvider {
                 "action_val": EVENT_CUSTOMER_CREATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_INVOICE_CREATED,
                 "action": EVENT_INVOICE_CREATED,
@@ -192,9 +185,9 @@ module StripeDataProvider {
                 "action_val": EVENT_INVOICE_CREATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_INVOICE_PAYMENT_FAILED,
                 "action": EVENT_INVOICE_PAYMENT_FAILED,
@@ -206,9 +199,9 @@ module StripeDataProvider {
                 "action_val": EVENT_INVOICE_PAYMENT_FAILED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_PAYMENT_INTENT_SUCCEEDED,
                 "action": EVENT_PAYMENT_INTENT_SUCCEEDED,
@@ -220,9 +213,9 @@ module StripeDataProvider {
                 "action_val": EVENT_PAYMENT_INTENT_SUCCEEDED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_PAYMENT_INTENT_FAILED,
                 "action": EVENT_PAYMENT_INTENT_FAILED,
@@ -234,9 +227,9 @@ module StripeDataProvider {
                 "action_val": EVENT_PAYMENT_INTENT_FAILED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_PAYMENT_LINK_CREATED,
                 "action": EVENT_PAYMENT_LINK_CREATED,
@@ -248,9 +241,9 @@ module StripeDataProvider {
                 "action_val": EVENT_PAYMENT_LINK_CREATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_SUBSCRIPTION_CREATED,
                 "action": EVENT_SUBSCRIPTION_CREATED,
@@ -262,9 +255,9 @@ module StripeDataProvider {
                 "action_val": EVENT_SUBSCRIPTION_CREATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_SUBSCRIPTION_UPDATED,
                 "action": EVENT_SUBSCRIPTION_UPDATED,
@@ -276,9 +269,9 @@ module StripeDataProvider {
                 "action_val": EVENT_SUBSCRIPTION_UPDATED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                <DataProviderActionInfo>{
                 "app": StripeDataProvider::AppName,
                 "path": "/events/" + EVENT_SUBSCRIPTION_CANCELED,
                 "action": EVENT_SUBSCRIPTION_CANCELED,
@@ -290,7 +283,17 @@ module StripeDataProvider {
                 "action_val": EVENT_SUBSCRIPTION_CANCELED,
                 "groups": ("Events",),
                 "output_type": StripeEventDataType,
-            });
+                },
+            );
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(StripeDataProvider::AppName,
+                "/" + StripeDataProvider::TablesChildName, action_set, StripeRecordTables::Tables,
+                StripeRecordTables::RecordActionIds, {
+                    "groups": (StripeRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -409,6 +412,12 @@ module StripeDataProvider {
       upgrade, a quantity change, a trial ending and a failed payment alike.
 
     @section stripedataproviderrelnotes Release Notes
+
+    @subsection stripedataproviderv1_1 StripeDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection stripedataproviderv1_0 StripeDataProvider v1.0
     - initial release

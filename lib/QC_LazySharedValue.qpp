@@ -98,7 +98,8 @@
       sandboxed %Program, see @ref sandbox_lazy_shared_values), but not objects that are not marked and that their
       callers can change
     - the check of the value of a process-shared object walks it whole: a value with more than 256 levels of nesting
-      below it, or one that holds more than 1000000 values in all (the value itself included), is refused with
+      below it, or one that holds more than 1000000 graph nodes (lists, hashes, objects, closures and call references)
+      or more than 16000000 values in all (scalars included; the value itself included), is refused with
       \c SHARED-INIT-ERROR, whatever code built it, and nothing is stored; a large value is split into smaller values
       that are built separately, for example the entries of a @ref Qore::Thread::LazySharedMap "LazySharedMap"
     - a thread that waits for a value that another thread builds holds the locks that it holds: a builder must not

@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its check runs in a program compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%include SharedSchemaTenantBuilds.qc
+
+%exec-class SharedSchemaTenantBuildsPart6
+
+#! runs part 6 of 6 of the cases of SharedSchemaTenantBuildsBase: qcc -O3
+class SharedSchemaTenantBuildsPart6 inherits SharedSchemaTenantBuildsBase {
+    constructor() : SharedSchemaTenantBuildsBase("shared schema tenant builds 6", 6) {
+    }
+}
