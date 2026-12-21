@@ -198,7 +198,7 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     - \c BedrockDataProviderCommon forwards the host's \c logger only in a \c Logger::RestrictedLogger when wrapping a supplied \c AwsRestClientIo
       in a \c BedrockEndpointRestClientIo for a borrower (sandboxed, or restricted from any functional domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
     - the control-plane client that sandboxed code or a tenant created or declared gets the logger of the client only in
-      a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

@@ -79,7 +79,7 @@ module SwaggerDataProvider {
 
     @subsection swaggerdataprovider_v1_5 SwaggerDataProvider v1.5
     - a REST client that sandboxed code or a tenant created or declared, also one given with \c setRestClient(), gets
-      the logger of the data provider only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      the logger of the data provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

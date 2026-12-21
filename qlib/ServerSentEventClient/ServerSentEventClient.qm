@@ -186,7 +186,7 @@ sse.observersReady();
       options from other functional domains (for example with \c PO_NO_NETWORK) and that borrows a client is given the
       logger itself, as it is not sandboxed
     - a client that sandboxed code or a tenant created or declared gets the logger of a server-sent event data provider
-      or client only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      or client only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

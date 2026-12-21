@@ -267,7 +267,7 @@ module ServiceNowRestDataProvider {
       connection, which the borrower may call to change the options that the creator of the connection stores; it
       still does not forward the host's \c logger (see @ref sandbox_lending_policy)
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
-      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

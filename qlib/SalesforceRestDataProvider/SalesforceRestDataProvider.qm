@@ -261,7 +261,7 @@ module SalesforceRestDataProvider {
 
     @subsection salesforcerestdataprovider_v2_4 SalesforceRestDataProvider v2.4
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
-      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

@@ -2310,7 +2310,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
     @section dataprovider_v3_28 DataProvider v3.28
     - a child provider, a provider of an action session or a connection that sandboxed code or a tenant created or
-      declared gets the logger of a data provider only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      declared gets the logger of a data provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

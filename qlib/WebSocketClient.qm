@@ -431,7 +431,7 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
     @section wsc_v2_11 v2.11
     - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
-      provider only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
     @section wsc_v2_10 v2.10

@@ -378,7 +378,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       connection
     - a connection of a class of a sandboxed %Program or one that sandboxed code or a tenant created gets the logger of
       a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" for its ping only in a
-      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 

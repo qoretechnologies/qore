@@ -1383,7 +1383,7 @@ cio.getChildProvider("track-event").doRequest({
 
     @subsection customeriodataproviderv1_2 CustomerIoDataProvider v1.2
     - a REST client that sandboxed code or a tenant created or declared, also the second client of the provider, gets
-      the logger of the data provider only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      the logger of the data provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
