@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,6 +251,14 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_6 Version 1.6
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" now gives code that was lent
+      the client the \c update_options option, which it may call to change the options that the creator of the
+      connection stores (see @ref sandbox_lending_policy); it gives it the \c logger option only in a \c Logger::RestrictedLogger, and
+      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" still raises
+      \c PERMISSION-DENIED for code that is not the code that the client's options are of and that is sandboxed,
+      restricted from external information or restricted from the \c NETWORK functional domain
+
     @subsection restclientio_v1_5 Version 1.5
     - the \c OAUTH2-ERROR exception of a failed token request has the echoed client credentials and secrets of the
       form of the request (the client secret, refresh token, password, authorization code or client assertion)
@@ -268,12 +276,6 @@ resp = rc.restGet("/api/data");
       headers set one other than the default, so that a server that honours it answers in a type that the response
       validation accepts; it requires RestClient 2.14 and Swagger 2.9
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
-    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" now gives code that was lent
-      the client the \c update_options option, which it may call to change the options that the creator of the
-      connection stores (see @ref sandbox_lending_policy); it gives it the \c logger option only in a \c Logger::RestrictedLogger, and
-      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" still raises
-      \c PERMISSION-DENIED for code that is not the code that the client's options are of and that is sandboxed,
-      restricted from external information or restricted from the \c NETWORK functional domain
 
     @subsection restclientio_v1_4 Version 1.4
     - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
