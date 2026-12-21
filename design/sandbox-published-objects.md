@@ -390,6 +390,13 @@ publishes each type that an entry of the process-wide cache stores (`DataProvide
 classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
 check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
 for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+The process-wide type cache checks a type (and its information) before it runs any code of the type
+(`checkSharedCandidate()`, `DataProviderSandboxState::checkPublishable()`; `DataProvider::registerType()` makes the
+same check first; #6947), and publishes it on the new entry after the type got its path and the entries of its path
+were created.  The tests pin the outcome, not the order: a publication that fails on the entry takes both back, so the
+cache looks the same whichever walk refuses (`busyDepthTest` in
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` makes each walk of each publication call of a registration
+busy).
 
 - **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
   that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
