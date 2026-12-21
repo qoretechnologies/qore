@@ -358,6 +358,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       receive the host's loggers sets on a client, also in the options of a client or connection that it creates, gets
       the client's logger only in a \c Logger::RestrictedLogger, also when the host sets the logger or the URL path
       mask later (see @ref sandbox_host_wide_objects)
+    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
+      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" give the
+      \c update_options option to code that was lent the object, and the \c logger option only in a
+      \c Logger::RestrictedLogger to code that may not receive it (see @ref sandbox_lending_policy); a validator that
+      code restricted from external information supplies is given the logger only in a \c Logger::RestrictedLogger;
+      requires ConnectionProvider 3.12
 
     @section restclientv2_14 RestClient v2.14
     - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
@@ -393,19 +399,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestClient::getOperationAcceptHeader()" method gives the same \c Accept header to code that sends a
       request without the validation of the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
-    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
-      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now give the
-      \c update_options option to code that was lent the object, which may call the callback and so change the options
-      that the creator of the connection stores (see @ref sandbox_lending_policy); they give it the
-      \c logger option only in a \c Logger::RestrictedLogger, and the clients that a connection creates get the connection's logger from
-      \c AbstractRestConnection::getClientCreationOptions(); @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-      "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() of a REST connection and of a
-      @ref RestClient::RestClient "RestClient" still raise \c PERMISSION-DENIED for code that did not create the object
-      and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
-      functional domain; code that is only restricted by parse options from other functional domains (for example with
-      \c PO_NO_NETWORK) and that borrows a connection or client is given the logger itself, as it is not sandboxed,
-      and a validator that code restricted from external information supplies is given the logger only in a
-      \c Logger::RestrictedLogger; requires ConnectionProvider 3.12
 
     @section restclientv2_13 RestClient v2.13
     - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
@@ -6928,12 +6921,10 @@ hash<auto> ans = rest.del("/orders/1");
     */
     private:internal inheritValidator(RestSchemaValidator::AbstractRestSchemaValidator v, bool restricted) {
         AutoLock al(log_mask_lock);
-        # a copy that has a validator of its own keeps it unless the original's is restricted (the copy then shares it)
-        if (self.validator !== v && (restricted || self.validator instanceof NullRestSchemaValidator)) {
+        # a copy that has a validator of its own keeps it
+        if (self.validator !== v && self.validator instanceof NullRestSchemaValidator) {
             self.validator = v;
             validator_logger_restricted = restricted;
-        } else {
-            validator_logger_restricted = validator_logger_restricted || restricted;
         }
     }
 
@@ -9083,18 +9074,28 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error if (old_auth.val()) headers.Authorization = old_auth;
 
         # temporarily remove any schema for the OAuth2 call
+        # (the swap and the restore are made under the lock, as setValidator() changes the validator and its logger
+        # restriction under it: a validator that the host sets meanwhile is kept and the one that was swapped out is
+        # dropped, so a validator is never restored with the logger restriction of another one)
         AbstractRestSchemaValidator v;
-        if (!(validator instanceof NullRestSchemaValidator)) {
-            v = remove self.validator;
-            validator = new NullRestSchemaValidator(log_masker ?? logger);
+        *AbstractRestSchemaValidator placeholder;
+        {
+            AutoLock al(log_mask_lock);
+            if (!(validator instanceof NullRestSchemaValidator)) {
+                v = remove self.validator;
+                placeholder = new NullRestSchemaValidator(log_masker ?? logger);
+                self.validator = placeholder;
+            }
         }
         on_exit if (v) {
-            # a URL path mask set meanwhile applies to the restored validator too
             AutoLock al(log_mask_lock);
-            if (logger) {
-                v.setLogger(validatorLogger());
+            if (self.validator === placeholder) {
+                # a URL path mask set meanwhile applies to the restored validator too
+                if (logger) {
+                    v.setLogger(validatorLogger());
+                }
+                self.validator = v;
             }
-            validator = v;
         }
 
         # save URL in case the token URL is on a completely different server
@@ -10571,8 +10572,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     private {
-        #! @c True if the validator of the options was supplied by code that may not receive the host's loggers itself
-        transient bool validator_logger_restricted = False;
         #! To use to sign requests to the any alt token URL
         transient *code alt_token_signer;
         #! The header for the alt token signer
@@ -10633,11 +10632,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (real_opts.validator instanceof AbstractRestSchemaValidator) {
-            # the validator gets the logger itself from code that may receive it (also when it was supplied by such
-            # code), and a RestrictedLogger from code that may not (sandboxed code, or code restricted from
-            # external information), or if code that may not supplied the validator
+            # the validator gets the logger itself from code that may receive it and a RestrictedLogger from code
+            # that may not (sandboxed code, or code restricted from external information)
             real_opts.validator.setLogger(logger && !(logger instanceof RestrictedLogger)
-                && (validator_logger_restricted || !LoggerWrapper::callerMayReceiveHostLoggers())
+                && !LoggerWrapper::callerMayReceiveHostLoggers()
                 ? new RestrictedLogger(logger) : logger);
         }
     }
@@ -11424,10 +11422,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private setupRest() {
         real_opts = {"url": real_url} + opts;
-        # a validator that code which may not receive the host's loggers itself supplied gets them only in a
-        # RestrictedLogger (the rule of RestClient::setValidator())
-        validator_logger_restricted = real_opts.validator instanceof AbstractRestSchemaValidator
-            && !LoggerWrapper::callerMayReceiveHostLoggers();
         # the user information of the URL is percent-decoded here, once: the clients and the OAuth2 requests take
         # the username and password options as they are (qore#9200)
         try {

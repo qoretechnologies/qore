@@ -4159,7 +4159,10 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client
+        (see @ref restclientv2_15)
+      - see @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
