@@ -48,7 +48,7 @@ public:
     QoreExternalTypeDeclRefs receiver_refs;
 
     DLLLOCAL QoreReflectionClassMember(QoreProgram* pgm, const QoreClass* cls, const char* name,
-            const QoreExternalMemberBase* mem, bool is_static, const QoreTypeInfo* receiver = nullptr) :
+            const QoreExternalMemberBase* mem, bool is_static, const QoreTypeInfo* receiver) :
         QoreReflectionMember(pgm, name, mem), cls(cls), is_static(is_static), receiver(receiver), receiver_refs(receiver) {
     }
 

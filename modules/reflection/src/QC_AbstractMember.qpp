@@ -89,6 +89,9 @@ bool AbstractMember::isEqual(AbstractMember[QoreReflectionMember] mem) [flags=CO
 Type t = m.getType();
     @endcode
 
+    For a normal member, type parameters supplied by the reflected class or by the object passed to
+    @ref Class::getClass() are substituted. A lookup on the generic declaration retains its type parameters.
+
     @return the type object for this member
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
@@ -102,7 +105,10 @@ Type AbstractMember::getType() [flags=RET_VALUE_ONLY] {
 
     // the class ptr must be valid
     // pass the source program to keep it alive while the Type object exists (issue #4816)
-    QoreType* qt = new QoreType(m->mem->getTypeInfo(), m->pgm);
+    const auto* cm = dynamic_cast<const QoreReflectionClassMember*>(m);
+    const QoreTypeInfo* ti = cm && !cm->is_static
+        ? m->mem->getTypeInfo(*cm->cls, cm->receiver) : m->mem->getTypeInfo();
+    QoreType* qt = new QoreType(ti, m->pgm);
     QoreObject* rv = new QoreObject(QC_TYPE, m->pgm, qt);
     qt->setContainer(rv);
     return rv;

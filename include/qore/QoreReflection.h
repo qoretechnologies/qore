@@ -171,6 +171,14 @@ public:
     //! returns the type info for the member
     DLLEXPORT const QoreTypeInfo* getTypeInfo() const;
 
+    //! Returns the member type with the type arguments of the class used for lookup
+    /** @param cls the class used for member lookup
+        @param receiver the object's instantiated type, or nullptr for a lookup by class alone
+        @since %Qore 3.0
+    */
+    DLLEXPORT const QoreTypeInfo* getTypeInfo(const QoreClass& cls, const QoreTypeInfo* receiver) const;
+
+
     //! evaluates the initialization expression for the member and returns the referenced value
     /** The expression is code of the Program that declared the member, which must not have been deleted; use the
         variant that takes the class or hashdecl of the member to have that checked
