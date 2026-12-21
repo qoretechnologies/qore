@@ -5414,6 +5414,34 @@ static constinit thread_local bool qore_private_data_visit_decl_values = false;
 //! waiting for it (qore#6948)
 static constinit thread_local bool qore_private_data_visit_no_wait = false;
 
+//! the object whose private data the check or the marking walk of a registration reads with a private-data visitor
+//! now (qore#6948): the visitor of a class whose private data shares state with other objects records it there
+//! (SqlMutationContext::appendValuesForCheck())
+static constinit thread_local QoreObject* qore_private_data_visit_obj = nullptr;
+
+}
+
+QoreObject* qore_private_data_visit_object() {
+    return qore_private_data_visit_obj;
+}
+
+namespace {
+
+//! sets the object whose private data a walk reads for the call of a visitor, and restores the previous one
+class QoreVisitObjectScope {
+public:
+    //! a visitor takes only a transient reference to the object, which it does not change
+    QoreVisitObjectScope(const QoreObject* obj) : saved(qore_private_data_visit_obj) {
+        qore_private_data_visit_obj = const_cast<QoreObject*>(obj);
+    }
+    ~QoreVisitObjectScope() {
+        qore_private_data_visit_obj = saved;
+    }
+
+private:
+    QoreObject* saved;
+};
+
 //! sets a thread-local flag for a scope and restores its value at the end, also when an exception ends it
 class QoreThreadFlagScope {
 public:
@@ -6638,6 +6666,8 @@ private:
             QoreListNode* values;
             {
                 QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
+                // a publication does not record the object: it does not register it
+                QoreVisitObjectScope vo(publication ? nullptr : obj);
                 values = qore_call_private_data_visitor(visitor, i.second, held.values);
             }
             // the values that declarations hold are checked, but not collected for the mark: they stay reachable
@@ -8502,6 +8532,7 @@ private:
             QoreListNode* pd_values;
             {
                 QoreThreadFlagScope fm(qore_private_data_visit_for_mark, true);
+                QoreVisitObjectScope vo(obj);
                 // the list is released with the values read
                 pd_values = qore_call_private_data_visitor(visitor, i.second, values);
             }

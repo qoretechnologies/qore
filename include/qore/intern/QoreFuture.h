@@ -87,12 +87,6 @@ public:
         storeChecked(arg, err, desc, host_origin, xsink);
     }
 
-    //! Rejects the Promise with an error that the running Qore code gives (Promise::setError())
-    /** The origin of the text is that of the running code (qore_running_code_is_trusted(), qore#9181)
-    */
-    DLLLOCAL static void setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
-            ExceptionSink* xsink);
-
     //! Resolves (\a err nullptr) or rejects the future with a value checked and marked for the Promise and the
     //! Future objects that hand the state out, either of which a process-wide registration can have accepted
     //! (qore#6948)

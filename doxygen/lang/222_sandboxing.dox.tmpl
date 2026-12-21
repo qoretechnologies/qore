@@ -1844,6 +1844,14 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()", whose code does not
     act for its caller (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
 
+    A process-wide registration of a datasource or pool (see @ref sandbox_registered_objects) reads the mutation
+    observers that it inherits with its own, and a change of the mutation observer made through another object whose
+    observer the registered object follows (a copy that shares it, or the original that it was made from with
+    \c newDatasource() or \c newPool()) is checked as a store into the registered object, as is a mutation declaration
+    pushed through a copy: a change that such a store refuses is refused (\c SANDBOX-REGISTRATION-ERROR), so neither a
+    tenant that owns the original nor host code storing tenant code can attach an observer to a registered object
+    through another one (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>).
+
     @anchor sandbox_file_redirect
     @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
     keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that

@@ -394,12 +394,6 @@ void QorePromise::setError(const char* err, const char* desc, QoreValue arg, Exc
     priv->setError(err, desc, arg, false, xsink);
 }
 
-void qore_future_private::setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
-        ExceptionSink* xsink) {
-    // whether trusted code chooses the text, whose paths of the host restricted code gets by file name (qore#9181)
-    getFromPromise(p)->setError(err, desc, arg, qore_running_code_is_trusted(), xsink);
-}
-
 void QorePromise::setException(ExceptionSink& xs) {
     priv->setException(xs);
 }

@@ -599,6 +599,13 @@ public:
     DLLLOCAL bool hasMutationObserver() const;
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
     DLLLOCAL int popMutationDeclaration(ExceptionSink* xsink);
+
+    //! returns the mutation context of the pool, or nullptr if it has none yet, for the check of a change of it
+    //! (SqlMutationGuardedChange; qore#6948); valid while the pool exists
+    DLLLOCAL const SqlMutationContext* getMutationContextForCheck() const {
+        AutoLocker vl(values_m);
+        return config.getMutationContext();
+    }
     //! pushes a declaration of the calling code, which \a scope describes (qore#9040); see
     //! SqlMutationContext::pushDeclaration()
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,

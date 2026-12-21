@@ -60808,6 +60808,15 @@ static QoreValue f_dbg_promise_store_hook(const QoreListNode* params, RuntimeCon
     return QoreValue();
 }
 
+//! Sets the code that the next change of the mutation observer or of the declarations of a datasource or pool of the
+//! calling thread runs once, after it was checked against the registered objects that read its mutation context and
+//! before it is made (tests, qore#6948)
+static QoreValue f_dbg_mutation_guard_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_mutation_guard_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
 //! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
 //! it checked them and before it stores them (tests, qore#6948)
 static QoreValue f_dbg_registered_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -62724,6 +62733,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_registration_check_hook", f_dbg_registration_check_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_promise_store_hook", f_dbg_promise_store_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_mutation_guard_hook", f_dbg_mutation_guard_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registered_store_hook", f_dbg_registered_store_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");

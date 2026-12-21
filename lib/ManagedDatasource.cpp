@@ -816,8 +816,11 @@ QoreListNode* ManagedDatasource::getValuesForCheck() const {
                 }
             }
         }
+        // also the observers that the datasource inherits; the object that a registration walk reads is recorded in
+        // each context, so that a change made through another object that shares or is the original of one is
+        // checked against it (qore#6948)
         if (SqlMutationContext* mctx = p->getMutationCtx()) {
-            if (!mctx->appendValuesForCheck(**rv)) {
+            if (!mctx->appendValuesForCheck(**rv, qore_private_data_visit_object())) {
                 return nullptr;
             }
         }

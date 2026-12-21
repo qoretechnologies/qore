@@ -1924,6 +1924,11 @@ dsp.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id
     @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
     not own the object (see @ref sandbox_mutation_observer_owner)
 
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, an object that shares its
+    mutation context (a copy made with copy()), or an object made from it with newDatasource() or newPool(), whose
+    operations its observer observes, and a store into the registered object refuses the change (see
+    @ref sandbox_registered_objects)
+
     @since %Qore 3.0
 */
 nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
@@ -1937,7 +1942,14 @@ nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(
     if (qore_check_caller_owns_object(*self, "set the mutation observer of", xsink)) {
         return QoreValue();
     }
-    ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
+    // the observer also observes the objects that share the context or that inherit it: a change that a store into
+    // one of them that a registration accepted would refuse is refused (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            false, args, "set the mutation observer of", xsink,
+            [&] () { ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink); })) {
+        return QoreValue();
+    }
     rs.end();
 }
 
@@ -1949,6 +1961,11 @@ nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(
 
     @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
     not own the object (see @ref sandbox_mutation_observer_owner)
+
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, an object that shares its
+    mutation context (a copy made with copy()), or an object made from it with newDatasource() or newPool(), whose
+    operations its observer observes, and a store into the registered object refuses the change (see
+    @ref sandbox_registered_objects)
 
     @since %Qore 3.0
 */
@@ -1963,7 +1980,13 @@ nothing DatasourcePool::clearMutationObserver() {
     if (qore_check_caller_owns_object(*self, "remove the mutation observer of", xsink)) {
         return QoreValue();
     }
-    ds->clearMutationObserver(xsink);
+    // also a removal that the objects that share the context or that inherit it see (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            false, args, "remove the mutation observer of", xsink,
+            [&] () { ds->clearMutationObserver(xsink); })) {
+        return QoreValue();
+    }
     rs.end();
 }
 
@@ -1994,6 +2017,10 @@ bool DatasourcePool::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     operations of the code of its sandbox, and it ends with the declaration of the owner that it is pushed in (see
     @ref sandbox_mutation_observer_owner)
 
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object or an object that shares its
+    mutation context (a copy made with copy()), and a store into the registered object refuses the declaration (see
+    @ref sandbox_registered_objects)
+
     @since %Qore 3.0
 */
 nothing DatasourcePool::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=NAMED_ARGS] {
@@ -2004,7 +2031,13 @@ nothing DatasourcePool::pushMutationDeclaration(hash<SqlMutationInfo> info) [fla
     }
     // a declaration of code that does not own the object describes only the operations of its sandbox (qore#9040)
     SqlMutationDeclarationScope scope(*self);
-    ds->pushMutationDeclaration(info, scope, sql_mutation_push_ticket(self), xsink);
+    // the declarations reach the objects that share the context (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            true, args, "push a mutation declaration to", xsink,
+            [&] () { ds->pushMutationDeclaration(info, scope, sql_mutation_push_ticket(self), xsink); })) {
+        return QoreValue();
+    }
     rs.end();
 }
 
