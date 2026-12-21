@@ -8038,6 +8038,41 @@ static void ut_uncontrolled_api_relief_uses_decided_code(UnitTestCounters& c) {
     }
 }
 
+// a capability's relief is the declared classes without those that its creating Program is restricted from when the
+// call is made, not when the capability was created: the options of a Program can be restricted after its commit
+// (QoreProgram::setParseOptions()), which C++ code can do for a module's Program (qore#8624)
+static void ut_capability_relief_reads_creator_options_at_call(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    {
+        ProgramThreadCountContextHelper tch(&xsink, pgm, true);
+        const bool entered = !xsink;
+        UT_ASSERT(c, entered, "capability relief: the creating Program is entered");
+        xsink.clear();
+        if (entered) {
+            const int64 declared = QDOM_UNCONTROLLED_API | QDOM_FILESYSTEM;
+            QoreCapabilityReliefHelper relief(pgm, declared, &xsink);
+            UT_ASSERT(c, !xsink, "capability relief: the frame is pushed");
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == declared, "capability relief: the declared classes are "
+                "relieved while the creating Program has no restriction from them");
+            // the creating Program restricts itself from one declared class after the capability was created
+            pgm->setParseOptions(QoreParseOptions(PO_NO_FILESYSTEM), &xsink);
+            UT_ASSERT(c, !xsink, "capability relief: the creating Program is restricted");
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == QDOM_UNCONTROLLED_API, "capability relief: a class that the "
+                "creating Program is restricted from later is not relieved");
+            pgm->setParseOptions(QoreParseOptions(PO_NO_UNCONTROLLED_APIS), &xsink);
+            xsink.clear();
+            UT_ASSERT(c, qore_capability_relief(pgm) == 0, "capability relief: no declared class is relieved once "
+                "the creating Program is restricted from all of them");
+        }
+    }
+    pgm->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "capability relief: the Program's teardown raises no exception");
+    xsink.clear();
+}
+
 //! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
 static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
 //! the Program whose decisions the hook of ut_module_trust_relief_uses_decided_domains() counts
@@ -47248,6 +47283,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_module_trust_relieves_own_code_only(c);
     ut_module_trust_fixed_call_entered_uses_decided_code(c);
     ut_uncontrolled_api_relief_uses_decided_code(c);
+    ut_capability_relief_reads_creator_options_at_call(c);
     ut_module_trust_relief_uses_decided_domains(c);
     ut_builtin_call_ref_relief_uses_creator_decision(c);
     ut_call_ref_fast_path_requires_creator_decision(c);

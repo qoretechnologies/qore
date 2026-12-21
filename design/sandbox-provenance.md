@@ -216,6 +216,46 @@ Internal composite managers are enforcement views: filesystem/network checks, in
 accounting fan out to the constituent managers. Configure, inspect and revoke the original managers, not these
 temporary views. Cleanup retains provenance, including when releasing a bound closure runs destructors.
 
+## The domains that a system-policy capability declares (qore#8624, qore#8495)
+
+`SandboxManager::createSystemPolicyCall(code, int domains)` registers a capability whose call also records a relief frame
+on the thread (`QoreCapabilityReliefHelper`, `ThreadData::capability_relief`); the one-argument form records a frame
+without a relief. The frame holds the Program of the callback, the declared mask and the Program context that was
+current when the capability was entered.
+
+`qore_capability_relief(code_pgm)` returns the mask only while the innermost frame is the one of `code_pgm`, the
+code running is the code of `code_pgm`, the Program context is still the one that the frame recorded, and any
+run-time override in effect was set for `code_pgm`. So a callback of the caller, a closure of the caller, and the
+library's own code that such a callback calls (it runs under another Program context) get no relief, and neither do
+threads or asynchronous tasks that the operation starts, which have no frame.
+
+The mask is explicit: `DOM_UNCONTROLLED_API | DOM_FILESYSTEM | DOM_NETWORK | DOM_EXTERNAL_PROCESS`; anything else
+is `SANDBOX-CAPABILITY-ERROR`. `DOM_UNCONTROLLED_API` is applied where the domains that a library module declares are
+lifted from the options of its own code (`qore_relieve_module_declared_domains()`); the class bits are added to the
+library relief of the restriction classes of uncontrolled APIs (`qore_uncontrolled_api_library_relief()`). The relief
+lifts only what module code takes from its caller; the policies of the sandbox and the library's own options stay.
+Creation is refused unless the callback is a callback of the creating Program (a function, static method or closure;
+not a bound callback or a capability) and the creating Program has none of the declared domains restricted.
+
+The frame cannot tell the capability's own code from other code of the same Program that runs in the same Program
+context (a closure or call reference that the library made and the caller passes back in, an object of a library
+class), so a capability with a declared relief takes plain data arguments only: any other type (a call reference, a
+closure, an object, a reference, any type not known to be data) in its arguments raises SANDBOX-CAPABILITY-ERROR
+(`SandboxBoundCallReference::refuseReliefCode()`, a whitelist; nested lists and hashes included, fail closed past a
+depth of 32). What it cannot see is the library's own state: a library that registers a callable of the caller (or a
+library-made callable that the caller handed back through another entry point) and runs it inside the capability runs
+that code with the relief. The relief is for the code path of the capability as a whole, and the author of a capability
+must never run in it a callable, object or name that the caller could have chosen; the documentation says so
+(`sandbox_capability_domain_relief`). Binding the relief to single functions would need a hook in every execution mode
+and is not done.
+The caller restriction snapshot that an operation takes for later (`qore_caller_restriction_snapshot_private`) leaves
+the declared relief out: it uses `qore_uncontrolled_api_library_relief(pgm, false)`.
+
+While a frame exists, a builtin variant of the uncontrolled-API domain that was fixed when the code was parsed is
+decided against the restrictions of the caller as a variant found at run time is
+(`check_sandbox_restricted_builtin()`), so a capability that declares nothing refuses both and one that declares the
+domain allows both. Outside a capability a fixed call is unchanged.
+
 ## Code compiled in another Program than the one it runs in (qore#7202)
 
 Rule: code runs in the Program that compiled it. Methods of imported classes and imported functions enter their

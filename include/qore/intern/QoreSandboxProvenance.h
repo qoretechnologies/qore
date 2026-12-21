@@ -726,7 +726,7 @@ DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode
 DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallReferenceNode* ref);
 #endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
-    ExceptionSink* xsink);
+    ExceptionSink* xsink, int64 relief_classes = 0);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())
 /** Raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is refused
 */

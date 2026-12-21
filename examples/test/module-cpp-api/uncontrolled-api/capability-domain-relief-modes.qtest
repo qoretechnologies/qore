@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that run capability-domain-relief.qtest in each execution mode
+# test-platform: macos - AOT code generation and linking of a library module and its run-time restriction decisions
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# runs capability-domain-relief.qtest (qore#8624) as a child in every execution mode, with the library module as source
+# and AOT-compiled with qcc (-O0 and -O3); the "uncontrolledprobe" test module is found through QORE_MODULE_DIR
+# (run_tests.sh sets it)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class CapabilityDomainReliefModesTest
+
+#! Tests the capability-domain relief in every execution mode and with an AOT-compiled library module (qore#8624)
+public class CapabilityDomainReliefModesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        string test_path;
+        TmpDir tmp("qore-capability-domain-relief-");
+    }
+
+    constructor() : QUnit::Test("capability-domain-relief-modes", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        test_path = get_script_dir() + "/capability-domain-relief.qtest";
+        addTestCase("source module in every mode", \sourceTest());
+        addTestCase("AOT-compiled module in every mode", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the module path of a child: \a dir first, then the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    private string command(string dir, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, test_path);
+    }
+
+    private checkModes(string dir, string what) {
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, mode));
+            assertRegex("Ran 7 test cases, 7 succeeded", r.stdout, sprintf("%s: %s (stderr: %s)", what, mode,
+                r.stderr));
+            assertEq("", r.stderr, sprintf("%s: %s: stderr", what, mode));
+        }
+    }
+
+    sourceTest() {
+        # an empty directory: the test finds the source module beside itself
+        string dir = tmp.path + "/src";
+        mkdir(dir);
+        checkModes(dir, "source module");
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("O0", "O3")) {
+            string dir = sprintf("%s/qmod-%s", tmp.path, opt);
+            mkdir(dir);
+            string qmod = dir + "/CapabilityReliefLib.qmod";
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s/CapabilityReliefLib.qm",
+                libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qcc_bin, opt, qmod, get_script_dir()));
+            assertTrue(is_file(qmod), sprintf("compiled CapabilityReliefLib.qmod -%s: %s%s", opt, r.out, r.stderr));
+            checkModes(dir, "AOT module -" + opt);
+        }
+    }
+}

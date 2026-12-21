@@ -1985,6 +1985,18 @@ public:
     };
     //! the active lent Program calls, innermost last (QoreLentProgramInfoHelper)
     std::vector<LentProgramInfo> lent_program_info;
+    //! a capability whose declaration relieves its own Program's code of restriction classes (qore#8624)
+    struct CapabilityRelief {
+        //! the Program that created the capability: only its own code is relieved
+        const QoreProgram* pgm;
+        //! the restriction classes (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the capability declared
+        int64 classes;
+        //! the Program context entered for the capability: the relief ends as soon as any other context is entered
+        //! (a callback of the caller, and any code that it calls, also the capability Program's own code)
+        const ProgramThreadCountContextHelper* ctx;
+    };
+    //! the active relief frames of capabilities, innermost last (QoreCapabilityReliefHelper)
+    std::vector<CapabilityRelief> capability_relief;
     //! the number of records of lent Program calls that work running on the thread could not push (out of memory):
     //! while not 0, the code answers as for a borrower that is not known (fails closed; qore#7693)
     unsigned lent_program_info_failed = 0;
@@ -13996,13 +14008,62 @@ static QoreParseOptions qore_get_calling_code_restrictions_by_walk(ThreadData* t
         | (qore_get_calling_code_restrictions_intern(td, mib, nullptr, nullptr, runtime) & ~lent);
 }
 
-int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
-    if (!qore_program_trusts_uncontrolled_apis(code_pgm)) {
+bool qore_capability_active() {
+    ThreadData* td = thread_data.get();
+    return td && !td->capability_relief.empty();
+}
+
+int64 qore_capability_relief(const QoreProgram* code_pgm) {
+    ThreadData* td = thread_data.get();
+    if (!td || td->capability_relief.empty() || !code_pgm) {
         return 0;
+    }
+    // only the innermost capability of the thread, and only its own Program's code running now: a callback, closure
+    // or object of the caller that runs inside it enters another Program (or runs code compiled in another Program),
+    // and gets no relief (fail closed)
+    const ThreadData::CapabilityRelief& cr = td->capability_relief.back();
+    // (an override in effect is the call of this Program's code for a restricted caller, as for the library relief
+    // in qore_uncontrolled_api_library_relief(); an override set for anything else is not the capability's)
+    if (cr.pgm != code_pgm || td->current_pgm_ctx != cr.ctx || runtime_get_program(td) != code_pgm
+            || (runtime_get_foreign_code_program(td) && td->runtime_po_state.override_pgm != code_pgm)
+            || (td->runtime_po_state.override_mask && td->runtime_po_state.override_pgm != code_pgm)) {
+        return 0;
+    }
+    // the creating Program's own options as they are now, not as they were when it created the capability: the options
+    // of a Program can be restricted after its commit (QoreProgram::setParseOptions(), which C++ code can call for a
+    // module's Program), and a class that the Program is restricted from is not relieved for its code (fail closed;
+    // the check at creation refuses a capability that declares such a class)
+    return cr.classes & ~qore_program_private::getParseOptions(*cr.pgm).getLo();
+}
+
+void QoreCapabilityReliefHelper::init(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink) {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    try {
+        t->capability_relief.push_back({pgm, classes, t->current_pgm_ctx});
+        td = t;
+    } catch (std::bad_alloc&) {
+        // no relief without the record: the call goes on refused (fails closed)
+        xsink->outOfMemory();
+    }
+}
+
+void QoreCapabilityReliefHelper::pop() {
+    assert(!td->capability_relief.empty());
+    td->capability_relief.pop_back();
+}
+
+int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm, bool with_capability) {
+    // the relief that a capability declared for its own Program's code (qore#8624)
+    const int64 declared = with_capability ? qore_capability_relief(code_pgm) : 0;
+    if (!qore_program_trusts_uncontrolled_apis(code_pgm)) {
+        return declared;
     }
     ThreadData* td = thread_data.get();
     if (!td) {
-        return 0;
+        return declared;
     }
     // only the library's own code: the options in effect are those of a call of its code (an override set for its
     // Program) or, without an override, those of its Program running its code; an override set for anything else
@@ -14012,12 +14073,12 @@ int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
         ? td->runtime_po_state.override_pgm == code_pgm
         : runtime_get_program(td) == code_pgm;
     if (!own_call) {
-        return 0;
+        return declared;
     }
     // code compiled in another Program than the one it runs in is that Program's code, not the library's
     // (qore#7202), unless the call is of the library's own code, which keeps the marker of its foreign caller
     if (runtime_get_foreign_code_program(td) && td->runtime_po_state.override_pgm != code_pgm) {
-        return 0;
+        return declared;
     }
     int64 relief = qore_program_private::getParseOptions(*code_pgm).getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
     // the restrictions that the library's code inherits from the code that calls it (a sandboxed caller, a restricted
@@ -14033,7 +14094,7 @@ int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
     if (td->runtime_po_state.sandboxed) {
         relief &= QORE_MODULE_OWN_ACCESS_OPTIONS;
     }
-    return relief;
+    return relief | declared;
 }
 
 bool qore_caller_restricts_process_control() {
