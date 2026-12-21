@@ -2769,11 +2769,40 @@ DLLLOCAL QoreParseOptions qore_get_caller_restricted_domains();
 */
 DLLLOCAL bool runtime_no_external_info();
 
+//! Returns true if the code running on the current thread is trusted code, whose exceptions can name the paths of
+//! the host (qore#9181)
+/** Trusted code is the code of a library module's Program (qore_program_is_library_module(), also when its Program took
+    the restriction from the restricted Program that loaded the module first; not a module that restricted code loaded
+    from its own files, whose Program has the restriction), the code of a Program that is not restricted from external
+    information by its own options (the host's code), a builtin that such code calls, and the methods of lent objects of
+    the classes that such code declared, which run in the Program of their code.  When code restricted from external
+    information receives an exception that trusted code raised, the paths of the host in its text are given by their
+    file names only (see QoreException::makeExceptionObject()).  False for the code of a restricted Program and the
+    builtins that it calls itself, whose errors name the paths that it gave.
+
+    Decided also before a Program restricted from external information exists, as an error that a store keeps (a
+    Future, a Queue) can reach restricted code that is created later
+*/
+DLLLOCAL bool qore_running_code_is_trusted();
+
+//! Returns true if the code running on the current thread is the code of a module whose code is trusted (qore#9181)
+/** Where the receiving code is restricted from external information (runtime_no_external_info()), library code that
+    runs for it gets the exceptions of trusted code with their full text in its own catch blocks, which its own logic
+    can depend on; any other receiver (the restricted Program's own code, and the threads that deliver an exception to
+    its callbacks with its restrictions) gets the paths of the host by their file names
+*/
+DLLLOCAL bool qore_running_code_is_library();
+
 //! Returns the last component of \a path (the file name), without the directories
 /** Both \c / and \c \\ separate components, wherever the path comes from (UNC paths included); separators at the
     end of the path are ignored.  A path without a separator is returned unchanged.
 */
 DLLLOCAL std::string qore_path_file_name(const char* path);
+
+//! Returns the absolute POSIX path folded lexically: without \c "." components, repeated separators or a separator at
+//! the end, and with each \c ".." removing the component before it (none above the root), without any access to the
+//! file system (qore#9181)
+DLLLOCAL std::string qore_fold_path_lexically(const char* path, size_t len);
 
 //! Gives the module loader's messages the form that the code requesting the load may be given (qore#7507)
 /** The messages that the module loader builds (exception descriptions and arguments, warnings) name files of the host
@@ -4240,6 +4269,19 @@ DLLLOCAL bool qore_exception_sandboxed_mark(const ExceptionSink& xsink, QoreStri
 //! Marks the last exception in \a xsink as raised for the sandboxed Program \a pgm_id (0 if not known): one whose
 //! text sandboxed code stored earlier, such as the error of a Queue (qore#7139)
 DLLLOCAL void qore_mark_last_exception_sandboxed(ExceptionSink& xsink, qore_program_id_t pgm_id);
+
+//! Returns true if the first exception in \a xsink was raised by trusted code (QoreException::host_origin), whose
+//! paths of the host restricted code gets by their file names: a store that raises the exception again in another
+//! thread keeps it with qore_set_last_exception_host_origin() (qore#9181)
+DLLLOCAL bool qore_exception_host_origin(const ExceptionSink& xsink);
+
+//! Sets the origin of the last exception in \a xsink: one raised again from the stored text of an exception or of an
+//! error that \a host_origin code chose (see qore_exception_host_origin(); qore#9181)
+DLLLOCAL void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool host_origin);
+
+//! Takes the first exception from \a xsink as ExceptionSink::getExceptionInfo() does, with its text as it was raised:
+//! a store that raises it again in another thread scrubs it there, for the code that receives it (qore#9181)
+DLLLOCAL QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink);
 
 //! Returns true and sets \a pgm_id if an exception in \a xsink was raised by code that is sandboxed or acts for
 //! sandboxed code: the ID of the sandboxed Program of the first such exception, or 0 (qore#7139)

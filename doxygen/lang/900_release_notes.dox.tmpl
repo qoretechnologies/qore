@@ -90,6 +90,10 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
+    root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
+    only; see @ref error_message_paths (<a href="https://github.com/qoretechnologies/qore/issues/9181">issue 9181</a>).
 
     @par SQLStatement Executions Start a Server Transaction
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the

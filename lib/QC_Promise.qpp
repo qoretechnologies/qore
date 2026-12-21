@@ -164,7 +164,7 @@ p.setError(error: "MY-ERROR", description: "something went wrong");
     @throw PROMISE-ERROR Promise has already been resolved or rejected
  */
 nothing Promise::setError(string error, string description, auto argument) [flags=NAMED_ARGS] {
-    p->setError(error->c_str(), description->c_str(), argument.refSelf(), xsink);
+    qore_future_private::setErrorFromRunningCode(p, error->c_str(), description->c_str(), argument.refSelf(), xsink);
 }
 
 //! Returns the Future associated with this Promise
