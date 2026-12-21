@@ -13,6 +13,8 @@ class RegexSplitParityTest inherits QUnit::Test {
         addTestCase("empty input and terminal separators", \boundaries());
         addTestCase("anchored SKIP cannot retry at a later offset", \anchored());
         addTestCase("anchored JIT fallback decisions", \anchoredJitDecisions());
+        addTestCase("match-limit and backtracking parity between splitRegex and JIT",
+            \matchLimitAndBacktrackingParity());
         addTestCase("anchored verbs, captures, substitutions, and embedded NUL", \anchoredVerbsAndSemantics());
         addTestCase("lazy and eager split agree across patterns and options", \corpus());
         set_return_value(main());
@@ -105,17 +107,19 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertEq(want_jit, substEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345"), "ordinary anchored RegexSubst");
         assertEq(want_jit, extractEngine("([a-z]+)([0-9]+)", RE_Anchored, "abc12345"), "ordinary anchored RegexExtract");
 
-        # One-shot splitRegex() skips PCRE2 JIT compilation on short subjects (< 256 bytes) so per-call
-        # pcre2_jit_compile() overhead does not regress short splits (qore#9534), and keeps JIT at >= 256 bytes.
-        assertEq("interpreter", splitEngine("a", RE_Anchored, "a"), "short anchored splitRegex (1 byte)");
-        assertEq("interpreter", splitEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345abc12345"),
-            "short anchored splitRegex (16 bytes / split2)");
-        assertEq("interpreter", splitEngine("a", RE_Anchored, strmul("a", 255)),
-            "short anchored splitRegex (255 bytes, below threshold)");
-        assertEq("interpreter", splitEngine("a", 0, "a", True),
-            "short unanchored 3-arg splitRegex (1 byte)");
-        assertEq("interpreter", splitEngine("a", 0, strmul("a", 255), True),
-            "short unanchored 3-arg splitRegex (255 bytes, below threshold)");
+        # One-shot splitRegex() skips upfront PCRE2 JIT compilation on short subjects (< 256 bytes) so per-call
+        # pcre2_jit_compile() overhead does not regress short splits (qore#9534), and lazily compiles with JIT on
+        # interpreter resource-limit errors (MATCHLIMIT, DEPTHLIMIT, HEAPLIMIT) so results and errors match JIT
+        # identically for every input.
+        assertEq(want_jit, splitEngine("a", RE_Anchored, "a"), "short anchored splitRegex (1 byte) matches JIT");
+        assertEq(want_jit, splitEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345abc12345"),
+            "short anchored splitRegex (16 bytes / split2) matches JIT");
+        assertEq(want_jit, splitEngine("a", RE_Anchored, strmul("a", 255)),
+            "short anchored splitRegex (255 bytes, below threshold) matches JIT");
+        assertEq(want_jit, splitEngine("a", 0, "a", True),
+            "short unanchored 3-arg splitRegex (1 byte) matches JIT");
+        assertEq(want_jit, splitEngine("a", 0, strmul("a", 255), True),
+            "short unanchored 3-arg splitRegex (255 bytes, below threshold) matches JIT");
 
         assertEq(want_jit, splitEngine("a", RE_Anchored, strmul("a", 256)),
             "long anchored splitRegex (256 bytes, at threshold)");
@@ -123,7 +127,9 @@ class RegexSplitParityTest inherits QUnit::Test {
             "long anchored splitRegex (1024 bytes / split128)");
         assertEq(want_jit, splitEngine("a", 0, strmul("a", 256), True),
             "long unanchored 3-arg splitRegex (256 bytes, at threshold)");
-        # Anchored (*SKIP on a long subject (>= 256 bytes) still falls back to the interpreter.
+        # Anchored (*SKIP stays on the interpreter even on limit errors, both below and at/above the 256-byte threshold.
+        assertEq("interpreter", splitEngine("(?:a(*SKIP)(*FAIL)|a)", RE_Anchored, "a"),
+            "short anchored SKIP splitRegex stays on interpreter");
         assertEq("interpreter", splitEngine("(?:a(*SKIP)(*FAIL)|a)", RE_Anchored, strmul("a", 256)),
             "long anchored SKIP splitRegex uses interpreter");
         # Short subjects and limit == 1 still validate pattern syntax and options.
@@ -131,6 +137,47 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertThrows("REGEX-COMPILATION-ERROR", sub () { strmul("a", 512).splitRegex("[", RE_Anchored, False, 1); });
         assertThrows("REGEX-OPTION-ERROR", sub () { "a".splitRegex("a", -1, False); });
         assertEq((strmul("a", 512),), strmul("a", 512).splitRegex("a", RE_Anchored, False, 1));
+
+%ifdef QoreDebug
+        # Verify upfront JIT skipping on short subjects (< 256 bytes) and limit == 1, upfront JIT at >= 256 bytes,
+        # lazy JIT compilation on resource-limit errors (once per split), and zero JIT for anchored (*SKIP.
+        {
+            int expect_jit = want_jit == "jit" ? 1 : 0;
+            code jit_delta = int sub (code fn) {
+                int before = dbg_get_regex_jit_compile_count();
+                fn();
+                return dbg_get_regex_jit_compile_count() - before;
+            };
+            assertEq(0, jit_delta(sub () { "a".splitRegex("a", RE_Anchored, False); }),
+                "short anchored splitRegex (1 byte) skips upfront JIT");
+            assertEq(0, jit_delta(sub () { "abc12345abc12345".splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
+                "short anchored splitRegex (16 bytes / split2) skips upfront JIT");
+            assertEq(0, jit_delta(sub () { strmul("a", 255).splitRegex("a", RE_Anchored, False); }),
+                "short anchored splitRegex (255 bytes) skips upfront JIT");
+            assertEq(0, jit_delta(sub () { "a,b".splitRegex(",", False); }),
+                "short unanchored 3-arg splitRegex skips upfront JIT");
+            assertEq(0, jit_delta(sub () { strmul("a", 512).splitRegex("a", RE_Anchored, False, 1); }),
+                "limit == 1 splitRegex skips upfront JIT");
+            assertEq(expect_jit, jit_delta(sub () { strmul("a", 256).splitRegex("a", RE_Anchored, False); }),
+                "long anchored splitRegex (256 bytes) compiles JIT upfront");
+            assertEq(expect_jit, jit_delta(sub () { strmul("abc12345", 128).splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
+                "long anchored splitRegex (1024 bytes / split128) compiles JIT upfront");
+            assertEq(expect_jit, jit_delta(sub () {
+                try { "a,b,c".splitRegex("(*LIMIT_DEPTH=1),", False); } catch (hash<ExceptionInfo> ex) {}
+            }), "short splitRegex hitting DEPTHLIMIT lazily compiles JIT once across all pieces");
+            assertEq(expect_jit, jit_delta(sub () {
+                try { (strmul("a", 30) + "c").splitRegex("(a|aa)+$", False); } catch (hash<ExceptionInfo> ex) {}
+            }), "short splitRegex hitting MATCHLIMIT (B1) lazily compiles JIT once");
+            assertEq(0, jit_delta(sub () {
+                try { "a".splitRegex("(*LIMIT_DEPTH=1)(?:a(*SKIP)(*FAIL)|a)", RE_Anchored, False); }
+                catch (hash<ExceptionInfo> ex) {}
+            }), "short anchored (*SKIP splitRegex never compiles JIT even on DEPTHLIMIT");
+            assertEq(0, jit_delta(sub () {
+                try { binary_to_string(<ff>, "UTF-8").splitRegex("(*LIMIT_DEPTH=1)a", 0, False); }
+                catch (hash<ExceptionInfo> ex) {}
+            }), "invalid UTF-8 subject fails before lazy JIT compilation");
+        }
+%endif
 
         # StringRegexSplitIterator (reusable via reset()) keeps JIT for ordinary anchored patterns.
         {
@@ -181,6 +228,102 @@ class RegexSplitParityTest inherits QUnit::Test {
         # Length-aware scan in QoreRegexSubst::parseRT detects (*SKIP after an embedded NUL byte.
         assertEq("interpreter", substEngine("(?:x\0|a(*SKIP)(*FAIL)|a)", RE_Anchored, "a"),
             "anchored RegexSubst embedded NUL before SKIP");
+    }
+
+    private hash<auto> evalOp(code fn) {
+        try {
+            return {"ok": True, "val": fn()};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"ok": False, "err": ex.err};
+        }
+    }
+
+    #! Verifies that short-subject splitRegex() produces identical results and errors to regex() and
+    #! splitLinesRegex() across catastrophic-backtracking patterns and PCRE2 resource limits (qore#9534 B1).
+    matchLimitAndBacktrackingParity() {
+        bool jit_active = regexEngine("a", 0) == "jit";
+
+        # Exact B1 reproducer: "a" x 30 + "c" with (a|aa)+$ must agree with regex() and splitLinesRegex().
+        {
+            string b1_subj = strmul("a", 30) + "c";
+            string b1_pat = "(a|aa)+$";
+            hash<auto> re_res = evalOp(auto sub () { return regex(b1_subj, b1_pat); });
+            hash<auto> sp3_res = evalOp(auto sub () { return b1_subj.splitRegex(b1_pat, False); });
+            hash<auto> sp4_res = evalOp(auto sub () { return b1_subj.splitRegex(b1_pat, 0, False); });
+            hash<auto> it_res = evalOp(auto sub () { return collect(b1_subj.splitLinesRegex(b1_pat, 0)); });
+            if (jit_active) {
+                assertEq({"ok": True, "val": False}, re_res, "B1 regex() with JIT");
+                assertEq({"ok": True, "val": (b1_subj,)}, sp3_res, "B1 3-arg splitRegex() with JIT");
+                assertEq({"ok": True, "val": (b1_subj,)}, sp4_res, "B1 4-arg splitRegex() with JIT");
+                assertEq({"ok": True, "val": (b1_subj,)}, it_res, "B1 splitLinesRegex() with JIT");
+            } else {
+                assertEq({"ok": False, "err": "REGEX-ERROR"}, re_res, "B1 regex() without JIT");
+                assertEq({"ok": False, "err": "REGEX-ERROR"}, sp3_res, "B1 3-arg splitRegex() without JIT");
+                assertEq({"ok": False, "err": "REGEX-ERROR"}, sp4_res, "B1 4-arg splitRegex() without JIT");
+                assertEq({"ok": False, "err": "REGEX-ERROR"}, it_res, "B1 splitLinesRegex() without JIT");
+            }
+        }
+
+        # Sweep across the B1 length window (below, inside, and above the interpreter-vs-JIT match-limit cliff)
+        # plus a family of catastrophic-backtracking patterns and explicit LIMIT_MATCH/LIMIT_DEPTH/LIMIT_HEAP verbs.
+        list<hash<auto>> cases = (
+            {"name": "(a|aa)+$ n=25", "s": strmul("a", 25) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=28", "s": strmul("a", 28) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=30", "s": strmul("a", 30) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=31", "s": strmul("a", 31) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=32", "s": strmul("a", 32) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=33", "s": strmul("a", 33) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=35", "s": strmul("a", 35) + "c", "p": "(a|aa)+$"},
+            {"name": "(a|aa)+$ n=36", "s": strmul("a", 36) + "c", "p": "(a|aa)+$"},
+            {"name": "(a+)+$ n=20", "s": strmul("a", 20) + "c", "p": "(a+)+$"},
+            {"name": "(a+)+$ n=22", "s": strmul("a", 22) + "c", "p": "(a+)+$"},
+            {"name": "(a+)+$ n=24", "s": strmul("a", 24) + "c", "p": "(a+)+$"},
+            {"name": "(a|a?)+$ n=20", "s": strmul("a", 20) + "c", "p": "(a|a?)+$"},
+            {"name": "(a|a?)+$ n=24", "s": strmul("a", 24) + "c", "p": "(a|a?)+$"},
+            {"name": "([a-z]+)+$ n=20", "s": strmul("a", 20) + "!", "p": "([a-z]+)+$"},
+            {"name": "([a-z]+)+$ n=24", "s": strmul("a", 24) + "!", "p": "([a-z]+)+$"},
+            {"name": "(a+b?)+c n=20", "s": strmul("a", 20) + "d", "p": "(a+b?)+c"},
+            {"name": "(a+b?)+c n=24", "s": strmul("a", 24) + "d", "p": "(a+b?)+c"},
+            {"name": "LIMIT_DEPTH=1 simple", "s": "a", "p": "(*LIMIT_DEPTH=1)a"},
+            {"name": "LIMIT_DEPTH=1 multi-piece", "s": "a,b,c", "p": "(*LIMIT_DEPTH=1),"},
+            {"name": "LIMIT_HEAP=1 (a|aa)+$", "s": strmul("a", 25) + "c", "p": "(*LIMIT_HEAP=1)(a|aa)+$"},
+            {"name": "LIMIT_MATCH=20 (a|aa)+$", "s": "aaaaac", "p": "(*LIMIT_MATCH=20)(a|aa)+$"},
+            {"name": "LIMIT_MATCH=50 (a|aa)+$", "s": "aaaaac", "p": "(*LIMIT_MATCH=50)(a|aa)+$"},
+            {"name": "LIMIT_MATCH=5 (a+b?)+c", "s": "aaaaac", "p": "(*LIMIT_MATCH=5)(a+b?)+c"},
+            {"name": "LIMIT_MATCH=1 literal", "s": "a,b", "p": "(*LIMIT_MATCH=1),"},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<auto> re_res = evalOp(auto sub () { return regex(c.s, c.p); });
+            hash<auto> sp3_res = evalOp(auto sub () { return c.s.splitRegex(c.p, False); });
+            hash<auto> sp4_res = evalOp(auto sub () { return c.s.splitRegex(c.p, 0, False); });
+            hash<auto> it_res = evalOp(auto sub () { return collect(c.s.splitLinesRegex(c.p, 0)); });
+            assertEq(it_res, sp3_res, c.name + ": 3-arg splitRegex matches splitLinesRegex");
+            assertEq(it_res, sp4_res, c.name + ": 4-arg splitRegex matches splitLinesRegex");
+            assertEq(re_res.ok, sp4_res.ok, c.name + ": splitRegex error parity with regex()");
+            if (!re_res.ok) {
+                assertEq(re_res.err, sp4_res.err, c.name + ": splitRegex error code parity with regex()");
+            }
+        }
+
+        # Multi-piece split after lazy JIT fallback yields all pieces and preserves non-UTF-8 subject encoding.
+        if (jit_active) {
+            assertEq(("a", "b", "c"), "a,b,c".splitRegex("(*LIMIT_DEPTH=1),", False),
+                "multi-piece split after lazy JIT fallback");
+            string latin1 = convert_encoding("café,naïve", "ISO-8859-1");
+            list<string> parts = latin1.splitRegex("(*LIMIT_DEPTH=1),", False);
+            assertEq(2, parts.size(), "non-UTF-8 split count after lazy JIT fallback");
+            assertEq("ISO-8859-1", parts[0].encoding(), "non-UTF-8 piece 0 encoding preserved");
+            assertEq("ISO-8859-1", parts[1].encoding(), "non-UTF-8 piece 1 encoding preserved");
+            assertEq("café", convert_encoding(parts[0], "UTF-8"), "non-UTF-8 piece 0 value");
+            assertEq("naïve", convert_encoding(parts[1], "UTF-8"), "non-UTF-8 piece 1 value");
+        }
+
+        # Invalid UTF-8 subject still raises INVALID-ENCODING (not REGEX-ERROR) even with a limit verb.
+        {
+            string bad = binary_to_string(<ff>, "UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { bad.splitRegex("(*LIMIT_DEPTH=1)a", 0, False); });
+            assertThrows("INVALID-ENCODING", sub () { bad.splitRegex("(*LIMIT_MATCH=1)(a|aa)+$", 0, False); });
+        }
     }
 
     anchoredVerbsAndSemantics() {

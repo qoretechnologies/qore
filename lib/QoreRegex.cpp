@@ -116,8 +116,11 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, bool enable_j
             eo, pattern, buffer);
         return;
     }
+    size_t pat_len = pattern ? std::strlen(pattern) : 0;
     if (enable_jit) {
-        jitCompile(pattern, pattern ? std::strlen(pattern) : 0);
+        jitCompile(pattern, pat_len);
+    } else {
+        jit_deferred = canJitCompile(pattern, pat_len);
     }
 }
 
@@ -237,7 +240,7 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
 
 // return type: list<string>
 QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool include_pattern,
-        ExceptionSink* xsink, int limit) const {
+        ExceptionSink* xsink, int limit) {
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         assert(*xsink);
@@ -249,8 +252,9 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the separators are the matches as PCRE2's global match loop finds them (qore#8957); the first match checks
-    // the subject for valid UTF-8, and the others do not check it again
-    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
+    // the subject for valid UTF-8, and the others do not check it again; a short one-shot split that deferred JIT
+    // compilation passes itself as fallback so resource-limit errors retry with JIT (qore#9534)
+    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md, jit_deferred ? this : nullptr);
     while (true) {
         if (qore_check_cancel(xsink, "regular expression split")) {
             return nullptr;

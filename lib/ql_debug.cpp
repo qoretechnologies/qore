@@ -50886,6 +50886,15 @@ static QoreValue f_dbg_get_regex_utf_check_bytes(const QoreListNode* params, Run
     return q_get_regex_utf_check_bytes();
 }
 
+//! returns the number of PCRE2 JIT compilations performed by the current thread
+/** Tests use this to verify that short one-shot splitRegex() calls skip upfront pcre2_jit_compile() and only
+    compile lazily on interpreter resource-limit fallback (qore#9534).
+*/
+static QoreValue f_dbg_get_regex_jit_compile_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return q_get_regex_jit_compile_count();
+}
+
 //! returns the number of regions whose dependencies scans in the current thread have walked
 /** A scan that reaches an object of a closed region decides whether the region is current, which can mean walking
     the regions it depends on; tests use this to verify that a region found current is not walked again while
@@ -63007,6 +63016,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_scan_count", f_dbg_get_scan_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo,
         1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_get_regex_utf_check_bytes", f_dbg_get_regex_utf_check_bytes, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_regex_jit_compile_count", f_dbg_get_regex_jit_compile_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_region_walk_count", f_dbg_get_region_walk_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);

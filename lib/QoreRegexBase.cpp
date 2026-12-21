@@ -149,18 +149,6 @@ static bool anchored_pattern_needs_interpreter(const char* pattern, size_t len) 
     return std::string_view(pattern, len).find("(*SKIP") != std::string_view::npos;
 }
 
-void QoreRegexBase::jitCompile(const char* pattern, size_t len) {
-    assert(p);
-    if (!qore_pcre2_jit_enabled()) {
-        return;
-    }
-    if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
-        return;
-    }
-    // ignore errors; PCRE2 uses the interpreter when no JIT code is attached
-    pcre2_jit_compile(p, PCRE2_JIT_COMPLETE);
-}
-
 #ifdef DEBUG
 //! the number of subject bytes that the matches of the current thread had PCRE2 check for valid UTF-8
 static thread_local int64 regex_utf_check_bytes = 0;
@@ -168,7 +156,54 @@ static thread_local int64 regex_utf_check_bytes = 0;
 int64 q_get_regex_utf_check_bytes() {
     return regex_utf_check_bytes;
 }
+
+//! the number of PCRE2 JIT compilations performed by the current thread
+static thread_local int64 regex_jit_compile_count = 0;
+
+int64 q_get_regex_jit_compile_count() {
+    return regex_jit_compile_count;
+}
 #endif
+
+bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
+    if (!qore_pcre2_jit_enabled()) {
+        return false;
+    }
+    if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
+        return false;
+    }
+    return true;
+}
+
+bool QoreRegexBase::compileJitNow() {
+    assert(p);
+#ifdef DEBUG
+    ++regex_jit_compile_count;
+#endif
+    // ignore errors in callers that fall back to the interpreter; return whether JIT code was attached
+    return pcre2_jit_compile(p, PCRE2_JIT_COMPLETE) == 0;
+}
+
+void QoreRegexBase::jitCompile(const char* pattern, size_t len) {
+    assert(p);
+    if (!canJitCompile(pattern, len)) {
+        return;
+    }
+    compileJitNow();
+}
+
+bool QoreRegexBase::jitCompileDeferred() {
+    assert(p);
+    if (!jit_deferred) {
+        return false;
+    }
+    jit_deferred = false;
+    return compileJitNow();
+}
+
+bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re) {
+    return re && re->jitCompileDeferred();
+}
 
 uint32_t qore_pcre2_compile_options() {
     static constinit QoreLazyValue<uint32_t> compile_options([]() -> uint32_t {
