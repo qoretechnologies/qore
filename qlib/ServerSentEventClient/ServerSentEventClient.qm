@@ -182,7 +182,9 @@ sse.observersReady();
       and @ref ServerSentEventClient::ServerSentEventClient::createAsyncClient() "ServerSentEventClient::createAsyncClient()"
       give code that is sandboxed (or that acts for sandboxed code, also a borrower of a lent client) or restricted from
       external information the \c logger option in a \c Logger::RestrictedLogger, with which it can log but not
-      change the logger; the \c logger option was not given to such code before
+      change the logger; the \c logger option was not given to such code before; code that is only restricted by parse
+      options from other functional domains (for example with \c PO_NO_NETWORK) and that borrows a client is given the
+      logger itself, as it is not sandboxed
 
     @subsection serversenteventclient_v1_4 Version 1.4
     - a @ref ServerSentEventClient::ServerSentEventConnection "ServerSentEventConnection" refuses an \c ssl_ca_file

@@ -318,7 +318,9 @@ if (laq.isFull()) {
       a logger but cannot change it; see @ref sandbox_host_wide_objects), and
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()",
       @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()" and
-      @ref Logger::LoggerWrapper::restrictLogger() "LoggerWrapper::restrictLogger()", which give it
+      @ref Logger::LoggerWrapper::restrictLogger() "LoggerWrapper::restrictLogger()", which give it, and
+      @ref Logger::LoggerWrapper::callerMayReceiveHostLoggers() "LoggerWrapper::callerMayReceiveHostLoggers()", which
+      tells whether the caller may be given the loggers of the host
     - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
       \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
@@ -3173,7 +3175,9 @@ public class LoggerWrapper inherits LoggerInterface {
         @since Logger 1.5
     */
     static bool callerMayReceiveHostLoggers() {
-        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(DOM_EXTERNAL_INFO);
+        # callerMayReceiveHostSecrets() is False for code restricted from external information, also for the borrower
+        # of a lent object (isLentToRestricted()), and for sandboxed code
+        return SandboxManager::callerMayReceiveHostSecrets();
     }
 
     #! Returns the given logger if the calling code may receive it itself, otherwise a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it

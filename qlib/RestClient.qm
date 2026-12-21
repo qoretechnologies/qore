@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.14";
+    version = "2.15";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -351,6 +351,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
+    @section restclientv2_15 RestClient v2.15
+    - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      code that is sandboxed (or acts for sandboxed code) and whose sandbox did not create the client, such as the
+      cached client of a lent connection that other callers and threads use; the validator that code which may not
+      receive the host's loggers sets on a client, also in the options of a client or connection that it creates, gets
+      the client's logger only in a \c Logger::RestrictedLogger, also when the host sets the logger or the URL path
+      mask later (see @ref sandbox_host_wide_objects)
+
     @section restclientv2_14 RestClient v2.14
     - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
       the bytes of a value of any encoding, a value that it cannot scrub is replaced whole, and a value is redacted
@@ -394,7 +402,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() of a REST connection and of a
       @ref RestClient::RestClient "RestClient" still raise \c PERMISSION-DENIED for code that did not create the object
       and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
-      functional domain; requires ConnectionProvider 3.11
+      functional domain; code that is only restricted by parse options from other functional domains (for example with
+      \c PO_NO_NETWORK) and that borrows a connection or client is given the logger itself, as it is not sandboxed,
+      and a validator that code restricted from external information supplies is given the logger only in a
+      \c Logger::RestrictedLogger; requires ConnectionProvider 3.11
 
     @section restclientv2_13 RestClient v2.13
     - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
@@ -5652,7 +5663,7 @@ hash<auto> h = rest.getDefaultHeaders();
         those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
         on a redirect to another origin
 
-        @note code that is sandboxed or restricted from any functional domain gets the \c logger option in a
+        @note code that is sandboxed or restricted from external information gets the \c logger option in a
         @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger (see
         @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()"; the code of a library
         module that is not restricted, see @ref Qore::SandboxManager::getImmediateCaller()
@@ -6714,6 +6725,16 @@ hash<auto> ans = rest.del("/orders/1");
             # owner_pgm_id or the URL path mask (qore#8630)
             rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
+            # the copy's validator is restricted as this client's is (see setValidator())
+            # (the validator and its flag are read together, as setValidator() changes them together)
+            RestSchemaValidator::AbstractRestSchemaValidator v;
+            bool restricted;
+            {
+                AutoLock al(log_mask_lock);
+                v = validator;
+                restricted = validator_logger_restricted;
+            }
+            rc.inheritValidator(v, restricted);
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
             if (mask) {
@@ -6878,15 +6899,42 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Sets a new REST schema validator
-    /** @since %RestClient 2.0
+    /** Code that is sandboxed, or that acts for sandboxed code, can set the validator only of a client that its sandbox
+        created: a client that the host shares (such as the cached client of a lent connection) is used by other
+        callers and threads, and a validator that the tenant set would run on them.  The validator of a client that
+        code which may not receive the host's loggers set gets the client's logger only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger".
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+
+        @since %RestClient 2.0
+        @since %RestClient 2.15 the exception for sandboxed callers
     */
     setValidator(RestSchemaValidator::AbstractRestSchemaValidator validator) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
+        # a validator that code which may not receive the logger itself set gets the logger only in a
+        # RestrictedLogger, also when the host sets the logger or the URL path mask of the client later (decided
+        # before anything changes)
+        bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
         AutoLock al(log_mask_lock);
         self.validator = validator;
-        # a validator that code which may not receive the logger itself set gets the logger only in a
-        # RestrictedLogger, also when the host sets the logger or the URL path mask of the client later
-        validator_logger_restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
+        validator_logger_restricted = restricted;
+    }
+
+    #! Gives this new copy of a client the validator of the original with the logger restriction of the original
+    /** A copy gets a validator that was set on the original with setValidator() and is restricted as the original is,
+        so the host that sets the logger of the copy does not give a validator that restricted code supplied the logger
+        itself
+    */
+    private:internal inheritValidator(RestSchemaValidator::AbstractRestSchemaValidator v, bool restricted) {
+        AutoLock al(log_mask_lock);
+        # a copy that has a validator of its own keeps it unless the original's is restricted (the copy then shares it)
+        if (self.validator !== v && (restricted || self.validator instanceof NullRestSchemaValidator)) {
+            self.validator = v;
+            validator_logger_restricted = restricted;
+        } else {
+            validator_logger_restricted = validator_logger_restricted || restricted;
+        }
     }
 
     #! Returns True if the client is configured for authentication with OAuth2
@@ -7590,7 +7638,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Returns the logger of the object, in a @ref Logger::RestrictedLogger "RestrictedLogger" to restricted code
     /** The logger itself is returned to code that may receive it (see
         @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()"); code that is
-        sandboxed, also code of a tenant whose sandbox did not create the object, or restricted from any functional domain
+        sandboxed, also code of a tenant whose sandbox did not create the object, or restricted from external information
         gets it in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger,
         also from the clients that a lent connection creates and from the copies of a lent client (see
         @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()").  The logging of the
@@ -10523,6 +10571,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     private {
+        #! @c True if the validator of the options was supplied by code that may not receive the host's loggers itself
+        transient bool validator_logger_restricted = False;
         #! To use to sign requests to the any alt token URL
         transient *code alt_token_signer;
         #! The header for the alt token signer
@@ -10583,15 +10633,19 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (real_opts.validator instanceof AbstractRestSchemaValidator) {
-            # the validator is not told who supplied it: it only logs, so it gets a RestrictedLogger
-            real_opts.validator.setLogger(logger && !(logger instanceof RestrictedLogger) ? new RestrictedLogger(logger) : logger);
+            # the validator gets the logger itself from code that may receive it (also when it was supplied by such
+            # code), and a RestrictedLogger from code that may not (sandboxed code, or code restricted from
+            # external information), or if code that may not supplied the validator
+            real_opts.validator.setLogger(logger && !(logger instanceof RestrictedLogger)
+                && (validator_logger_restricted || !LoggerWrapper::callerMayReceiveHostLoggers())
+                ? new RestrictedLogger(logger) : logger);
         }
     }
 
     #! Returns the logger of the connection, in a @ref Logger::RestrictedLogger "RestrictedLogger" to restricted code
     /** The logger itself is returned to code that may receive it (see
         @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()"); code that is
-        sandboxed, also code of a tenant whose sandbox did not create the connection, or restricted from any functional domain
+        sandboxed, also code of a tenant whose sandbox did not create the connection, or restricted from external information
         gets it in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger,
         also from the clients that a lent connection creates and from the copies of a lent client (see
         @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()").  The logging of the
@@ -11178,11 +11232,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         of the connection does; the headers are sent as before (qore#8748).
 
         The options include the \c update_options client option for all callers, and the \c logger client option
-        with the logger of the connection itself only for code that may update the stored options (see
-        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
-        "AbstractConnection::callerMayUpdateStoredOptions()") and that
+        with the logger of the connection itself only for code that
         @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()" allows; other
-        code, such as code that is sandboxed or restricted from any functional domain, gets it in a
+        code, such as code that is sandboxed or restricted from external information, gets it in a
         @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger; the clients
         that the connection creates get both in any case (see getClientCreationOptions())
 
@@ -11213,13 +11265,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         rv += {
             "update_options": update_options,
         };
-        # restricted code, and code that may not update the stored options, gets the logger only in a
-        # RestrictedLogger (A2); getClientCreationOptions() gives the logger itself to the clients of the connection
+        # code that may not receive the host's loggers (sandboxed code, or code restricted from external information)
+        # gets the logger only in a RestrictedLogger, as from getLogger(); other code, also code restricted only by
+        # parse options, gets it itself; getClientCreationOptions() gives the logger itself to the clients of the
+        # connection
         if (logger) {
             # the immediate caller is read in this method, as the check needs the frame of its caller
-            rv.logger = callerMayUpdateStoredOptions()
-                ? Logger::LoggerWrapper::getLoggerForCaller(logger, SandboxManager::getImmediateCaller())
-                : new Logger::RestrictedLogger(logger);
+            rv.logger = Logger::LoggerWrapper::getLoggerForCaller(logger, SandboxManager::getImmediateCaller());
         }
         return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
@@ -11372,6 +11424,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private setupRest() {
         real_opts = {"url": real_url} + opts;
+        # a validator that code which may not receive the host's loggers itself supplied gets them only in a
+        # RestrictedLogger (the rule of RestClient::setValidator())
+        validator_logger_restricted = real_opts.validator instanceof AbstractRestSchemaValidator
+            && !LoggerWrapper::callerMayReceiveHostLoggers();
         # the user information of the URL is percent-decoded here, once: the clients and the OAuth2 requests take
         # the username and password options as they are (qore#9200)
         try {
@@ -12793,7 +12849,6 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             # URL of the connection, which a token request on the origin of the connection may have changed
             setClientUrl(conn.real_url);
             prc = other_origin_rc = cast<RestClient>(rc.copyForOtherOrigin(other_ping_origin));
-            prc.setValidator(rc.getValidator());
             if (ping_logger) {
                 prc.setLogger(ping_logger);
             }

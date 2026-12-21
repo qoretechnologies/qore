@@ -2056,7 +2056,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager; code that is sandboxed or restricted from any functional domain gets
+                manager; code that is sandboxed or restricted from external information gets
                 the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
                 but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
                 "LoggerWrapper::getLoggerForCaller()"); \c update_options is given to borrowers as well
@@ -2590,7 +2590,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         #! Returns the logger of the client, in a @ref Logger::RestrictedLogger "RestrictedLogger" to restricted code
         /** The logger itself is returned to code that may receive it (see
             @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()"); code that is
-            sandboxed, also code of a tenant whose sandbox did not create the client, or restricted from any functional domain
+            sandboxed, also code of a tenant whose sandbox did not create the client, or restricted from external information
             gets it in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger,
             also from the clients that a lent connection creates and from the copies of a lent client (see
             @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()").  The logging of the

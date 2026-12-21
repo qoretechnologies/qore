@@ -129,7 +129,7 @@ static void restricted_logger_refuse(const char* what, ExceptionSink* xsink) {
     level, appenders and layouts, and reports its name and level, but it has no method that changes the logger
     (its level, its parent, its additivity, its appenders) or that returns an object through which it could be
     changed (its appenders, its parent).  The logger is held in a private:internal member of the RestrictedLogger,
-    which no Qore code reaches (also not with reflection), so the code that holds only the RestrictedLogger cannot get
+    which no Qore code reads (a member access raises \c PRIVATE-MEMBER and the reflection module \c REFLECTION-ACCESS-ERROR), so the code that holds only the RestrictedLogger cannot get
     the logger.
 
     The logger can be a @ref Qore::Logger::Logger "Logger" or any other
