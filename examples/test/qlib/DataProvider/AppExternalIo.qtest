@@ -749,6 +749,45 @@ public class AppExternalIoTest inherits QUnit::Test {
             p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(forged_mod); });
         }, NOTHING, "managed sandbox: forged cls_mod");
         assertEq(pbefore, call_function("getPrivateConstructed"), "the private-inheritance class was not constructed");
+
+        # a sandbox that allows uncontrolled APIs is refused the unregistered class too: the check is made for every
+        # sandboxed caller, not only for one that the sandbox restricts
+        Program lax = getSandboxed(PO_NEW_STYLE, True);
+        foreach hash<auto> c in (({"label": "registered action name", "action": other},
+                {"label": "unregistered action name", "action": other_unregistered},
+                {"label": "private inheritance", "action": priv},
+                {"label": "forged cls_mod", "action": forged_mod})) {
+            hash<DataProviderActionInfo> action = c.action;
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
+                lax.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(action); });
+            }, NOTHING, "allow-uncontrolled sandbox: " + c.label);
+        }
+        assertEq(before + 1, call_function("getOtherConstructed"), "only the trusted host's construction counted, the allow-uncontrolled sandbox constructed nothing");
+        assertEq(pbefore, call_function("getPrivateConstructed"),
+            "the private-inheritance class was not constructed for the allow-uncontrolled sandbox");
+        assertEq("SandboxAwareFixtureProvider", lax.callFunction("through", auto sub () {
+            return DataProviderActionCatalog::getDataProviderForAction(same_class).getName();
+        }), "the registered class under another action name, allow-uncontrolled sandbox");
+
+        # the refusal does not tell which classes exist: a class name that does not exist, and the spellings of a
+        # registered name that do not match it, are refused as a class that the catalog did not register, never as an
+        # unknown class (the class is looked up only after the registration check)
+        foreach Program prog in (p, lax) {
+            foreach hash<auto> c in (({"label": "nonexistent class", "cls": newName("NoSuchClass")},
+                    {"label": "nonexistent qualified class", "cls": "NoSuchModule::" + newName("NoSuchClass")},
+                    {"label": "registered class with a trailing space", "cls": aware.cls + " "},
+                    {"label": "registered class in lower case", "cls": aware.cls.lwr()})) {
+                hash<DataProviderActionInfo> action = cast<hash<DataProviderActionInfo>>(aware + {"cls": c.cls});
+                assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
+                    prog.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(action); });
+                }, NOTHING, "sandboxed: " + c.label);
+            }
+        }
+        # the trusted host, for which the class is looked up, gets the error of the lookup
+        assertThrows("UNKNOWN-CLASS", sub () {
+            DataProviderActionCatalog::getDataProviderForAction(cast<hash<DataProviderActionInfo>>(aware
+                + {"cls": newName("NoSuchClass")}));
+        }, NOTHING, "trusted host: nonexistent class");
     }
 
     pendingAppTest() {

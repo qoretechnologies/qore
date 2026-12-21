@@ -6065,6 +6065,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param options a reference to options where constructor options will be taken from
 
         @return a data provider option for the given action and options
+
+        @throw APP-SANDBOX-ACCESS-DENIED a sandboxed caller (also one whose sandbox allows uncontrolled APIs) names a
+        class that the catalog did not register for the app of the action, or the app's external I/O is not
+        controlled by the caller's sandbox, or the app is not registered, or (a restricted sandbox) the class that
+        is registered for the app under another action name reaches uncontrolled I/O by its class hierarchy
+        @throw UNKNOWN-CLASS the class does not exist (raised only for a caller that is not sandboxed; a sandboxed
+        caller is refused before the class is looked up)
+        @throw PROVIDER-ERROR the action's module is not loaded and a sandboxed caller cannot load it, the app is not
+        loaded and a sandboxed caller cannot load it, or the class is not a data provider class (it does not inherit
+        @ref DataProvider::AbstractDataProvider "AbstractDataProvider" publicly); nothing is constructed then
     */
     static AbstractDataProvider getDataProviderForAction(hash<DataProviderActionInfo> action,
             *reference<hash<auto>> options) {
