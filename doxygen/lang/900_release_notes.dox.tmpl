@@ -4954,6 +4954,11 @@
       @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
 
+    - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs
+      every rollback closure even if one throws and raises the first exception afterwards, and
+      @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" runs type code outside the write lock during
+      registration (<a href="https://github.com/qoretechnologies/qore/issues/9071">issue 9071</a>)
+
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
       value, a quoted name or a cast in the column is given as in the select list (see
