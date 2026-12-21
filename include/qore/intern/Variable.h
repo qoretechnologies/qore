@@ -1193,11 +1193,11 @@ struct QoreRegisteredObjectList {
     }
 
     //! Marks the objects that are not registered yet as registered with their contents still to be read
-    //! (WG_REGISTERED_PENDING), each once no builtin method of another thread is storing a value in it that it did
-    //! not check (qore_registered_store_mark(); waited for unless \a no_wait), and the captured variables as
-    //! registered; returns 0, or the code of qore_registration_raise() for an object that could not be marked, with
-    //! \a desc set (the objects marked before it stay marked)
-    DLLLOCAL int markPending(bool no_wait, std::string* desc);
+    //! (WG_REGISTERED_PENDING), each under the lock of the entry of its pin table, which the stores of builtin methods
+    //! take to test the mark (qore_registered_store_mark(); qore#9569), and the captured variables as registered;
+    //! returns 0, or the code of qore_registration_raise() for an object that could not be marked, with \a desc set
+    //! (the objects marked before it stay marked)
+    DLLLOCAL int markPending(std::string* desc);
 
     //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
     //! graphs a walk has read in full and accepted)
