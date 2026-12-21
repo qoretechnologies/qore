@@ -721,30 +721,28 @@ QoreDataFrame::~QoreDataFrame() {
 void QoreDataFrame::attach(QoreObject& self) {
     // the columns replaced by copies are released after the locks
     std::vector<std::shared_ptr<ColumnData>> replaced;
-    std::vector<QoreBufferNode*> dense_bufs;
     {
         std::lock_guard<std::mutex> lk(mtx);
-        std::lock_guard<std::mutex> slk(scan_mtx);
-        assert(!attached);
-        scan_columns = claimScanColumns(columns, replaced);
-        attached = true;
-        self.tRef();
-        owner_obj = &self;
-        for (const auto& col : columns) {
-            if (col.data && col.data->hasDenseBuffer()) {
-                col.data->dense_buffer->ref();
-                dense_bufs.push_back(col.data->dense_buffer);
+        {
+            std::lock_guard<std::mutex> slk(scan_mtx);
+            assert(!attached);
+            scan_columns = claimScanColumns(columns, replaced);
+            attached = true;
+            self.tRef();
+            owner_obj = &self;
+            if (scan_columns) {
+                // the object's count follows the DataFrame's under its lock (see AbstractScannablePrivateData)
+                self.addPrivateDataScan(CID_DATAFRAME);
+                markScanColumnValuesStored(self, columns);
             }
         }
-        if (scan_columns) {
-            // the object's count follows the DataFrame's under its lock (see AbstractScannablePrivateData)
-            self.addPrivateDataScan(CID_DATAFRAME);
-            markScanColumnValuesStored(self, columns);
+        // BufferTrackState::mutex is a leaf lock; registering under mtx serializes with dropColumn()/destructor()
+        // and avoids a ref()-before-push_back snapshot vector (S3, L3)
+        for (const auto& col : columns) {
+            if (col.data && col.data->hasDenseBuffer()) {
+                col.data->dense_buffer->registerSharedOwner(&self);
+            }
         }
-    }
-    for (QoreBufferNode* buf : dense_bufs) {
-        buf->registerSharedOwner(&self);
-        buf->deref(nullptr);
     }
 }
 
@@ -754,29 +752,35 @@ void QoreDataFrame::destructor(QoreObject& self, ExceptionSink* xsink) {
     const QoreObject* old_owner = nullptr;
     {
         std::lock_guard<std::mutex> lk(mtx);
-        std::lock_guard<std::mutex> slk(scan_mtx);
-        if (attached) {
-            if (scan_columns) {
-                // the values are given up; the object's recursive set counted their references as internal
-                self.privateDataValuesRemoved();
-                self.removePrivateDataScan(CID_DATAFRAME);
-                scan_columns = 0;
+        {
+            std::lock_guard<std::mutex> slk(scan_mtx);
+            if (attached) {
+                if (scan_columns) {
+                    // the values are given up; the object's recursive set counted their references as internal
+                    self.privateDataValuesRemoved();
+                    self.removePrivateDataScan(CID_DATAFRAME);
+                    scan_columns = 0;
+                }
+                releaseScanColumns(columns);
+                attached = false;
             }
-            releaseScanColumns(columns);
-            attached = false;
+            old_owner = owner_obj;
+            owner_obj = nullptr;
+            old_columns.swap(columns);
+            col_index.clear();
+            n_rows = 0;
         }
-        old_owner = owner_obj;
-        owner_obj = nullptr;
-        old_columns.swap(columns);
-        col_index.clear();
-        n_rows = 0;
+        // Unregister under mtx (after scan_mtx is released) so a concurrent dropColumn() cannot interleave and
+        // leave a stale owner registration; old_owner still holds our tRef() until after mtx is released (S3)
+        if (old_owner) {
+            for (const auto& col : old_columns) {
+                if (col.data && col.data->hasDenseBuffer()) {
+                    col.data->dense_buffer->unregisterSharedOwner(old_owner);
+                }
+            }
+        }
     }
     if (old_owner) {
-        for (const auto& col : old_columns) {
-            if (col.data && col.data->hasDenseBuffer()) {
-                col.data->dense_buffer->unregisterSharedOwner(old_owner);
-            }
-        }
         const_cast<QoreObject*>(old_owner)->tDeref();
     }
 }
@@ -3903,25 +3907,6 @@ void QoreDataFrame::addColumn(QoreObject& self, const std::string& name, const Q
 void QoreDataFrame::dropColumn(QoreObject& self, const std::string& name, ExceptionSink* xsink) {
     // the column is released after the locks: releasing a value can run a destructor that uses this DataFrame
     std::shared_ptr<ColumnData> dropped;
-    QoreBufferNode* unreg_buf = nullptr;
-    const QoreObject* unreg_owner = nullptr;
-    std::vector<QoreBufferNode*> remaining_dense;
-    struct DropUnregGuard {
-        QoreBufferNode*& unreg_buf;
-        const QoreObject*& unreg_owner;
-        std::vector<QoreBufferNode*>& remaining_dense;
-        ~DropUnregGuard() {
-            for (QoreBufferNode* b : remaining_dense) {
-                b->deref(nullptr);
-            }
-            if (unreg_buf) {
-                unreg_buf->deref(nullptr);
-            }
-            if (unreg_owner) {
-                const_cast<QoreObject*>(unreg_owner)->tDeref();
-            }
-        }
-    } unreg_guard{unreg_buf, unreg_owner, remaining_dense};
     {
         std::lock_guard<std::mutex> lk(mtx);
 
@@ -3944,6 +3929,7 @@ void QoreDataFrame::dropColumn(QoreObject& self, const std::string& name, Except
                 }
             }
         }
+        rebuildIndex();
         if (owner_obj && dropped && dropped->hasDenseBuffer()) {
             bool still_held = false;
             for (const auto& col : columns) {
@@ -3953,26 +3939,23 @@ void QoreDataFrame::dropColumn(QoreObject& self, const std::string& name, Except
                 }
             }
             if (!still_held) {
-                unreg_buf = dropped->dense_buffer;
-                unreg_buf->ref();
-                unreg_owner = owner_obj;
-                unreg_owner->tRef();
-                // Another remaining column may hold a different view over the same storage root; collect
-                // remaining dense columns to re-register after unregistering the dropped column's root
-                for (const auto& col : columns) {
-                    if (col.data && col.data->hasDenseBuffer()) {
-                        col.data->dense_buffer->ref();
-                        remaining_dense.push_back(col.data->dense_buffer);
+                // Run owner unregister/re-register under mtx (after scan_mtx is released) so a concurrent
+                // dropColumn() or destructor() cannot interleave and leave a stale owner registration (S3).
+                // BufferTrackState::mutex is a leaf lock, owner_obj holds our own tRef() until destructor(),
+                // and doing this directly under mtx eliminates the ref()-before-push_back snapshot vector (L3).
+                dropped->dense_buffer->unregisterSharedOwner(owner_obj);
+                try {
+                    for (const auto& col : columns) {
+                        if (col.data && col.data->hasDenseBuffer()) {
+                            col.data->dense_buffer->registerSharedOwner(owner_obj);
+                        }
                     }
+                } catch (const std::bad_alloc&) {
+                    xsink->raiseException("OUT-OF-MEMORY",
+                        "failed to update shared storage owner registration after dropping column '%s'",
+                        name.c_str());
                 }
             }
-        }
-        rebuildIndex();
-    }
-    if (unreg_buf && unreg_owner) {
-        unreg_buf->unregisterSharedOwner(unreg_owner);
-        for (QoreBufferNode* b : remaining_dense) {
-            b->registerSharedOwner(unreg_owner);
         }
     }
 }

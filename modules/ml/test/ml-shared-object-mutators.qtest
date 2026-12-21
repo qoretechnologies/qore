@@ -45,6 +45,8 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
             \sharedOwnerRetentionAndOutlivedLifecycleTest());
         addTestCase("DataFrame dropped-column and non-dense buffer owner retention (#9576 nit 3)",
             \dataFrameDroppedColumnRetentionTest());
+        addTestCase("concurrent DataFrame dropColumn() and destructor shared-owner serialization (S3)",
+            \concurrentDataFrameDropColumnSharedOwnerTest());
         addTestCase("concurrent attach/detach/share across 4 threads (qore#9574, qore#9576)",
             \concurrentSharedOwnerAttachDetachTest());
         set_return_value(main());
@@ -1707,7 +1709,8 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
                 "dropping unshared alias brings live owner count to 0");
         }
 
-        # 4. Same buffer node held in two columns: dropping one keeps the DataFrame registered (kills M_STILL)
+        # 4. Same buffer node held in two columns: dropping one keeps the DataFrame registered
+        #    (kills the combined mutant that removes both still_held and remaining-column re-registration)
         {
             auto shared_node = new buffer<float32>((1.0, 2.0));
             DataFrame df4({"x": shared_node, "y": shared_node});
@@ -1715,7 +1718,7 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
                 "same node in two columns registered once");
             df4.dropColumn("x");
             assertEq(1, call_function("dbg_buffer_shared_owner_count", shared_node),
-                "dropping x keeps DataFrame registered because y holds the same node (M_STILL)");
+                "dropping x keeps DataFrame registered because y holds the same node");
             df4.dropColumn("y");
             assertEq(0, call_function("dbg_buffer_shared_owner_count", shared_node),
                 "dropping y unregisters DataFrame once no column holds the node");
@@ -1742,6 +1745,126 @@ string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
             assertEq(0, call_function("dbg_buffer_shared_owner_count", v1),
                 "S1: dropping last view column y unregisters df5 from root");
         }
+%endif
+    }
+
+    #! Concurrent dropColumn("x") vs dropColumn("y") and dropColumn("x") vs delete df on two slice() views of one root
+    #! must serialize owner unregister/re-register with column removal so no stale owner remains after both finish (S3)
+    concurrentDataFrameDropColumnSharedOwnerTest() {
+%ifdef QoreDebug
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_buffer_shared_owner_count");
+        }
+        DataFrame src({"a": new buffer<float32>((1.0, 2.0))});
+        auto v1 = src.slice(0, 1).getColumnBuffer("a");
+        auto v2 = src.slice(1, 2).getColumnBuffer("a");
+        delete src;
+        assertEq(0, call_function("dbg_buffer_shared_owner_count", v1), "source DataFrame destroyed");
+
+        # Two persistent worker threads synchronized by Condition/Mutex generation barrier (zero sleeps)
+        int drop_iters = 5000;
+        int dtor_iters = 2000;
+        int total_iters = drop_iters + dtor_iters;
+        Mutex mu();
+        Condition start_cond();
+        Condition end_cond();
+        int gen = 0;
+        int finished = 0;
+        bool stop = False;
+        *DataFrame cur_df;
+        bool cur_is_dtor = False;
+        Queue errors();
+
+        for (int tid = 0; tid < 2; ++tid) {
+            background sub (int id) {
+                int seen = 0;
+                while (True) {
+                    *DataFrame df;
+                    bool is_dtor;
+                    {
+                        AutoLock al(mu);
+                        while (!stop && gen == seen) {
+                            start_cond.wait(mu);
+                        }
+                        if (stop) {
+                            return;
+                        }
+                        seen = gen;
+                        df = cur_df;
+                        is_dtor = cur_is_dtor;
+                    }
+                    try {
+                        if (id == 0) {
+                            if (exists df) {
+                                df.dropColumn("x");
+                            }
+                        } else if (!is_dtor) {
+                            df.dropColumn("y");
+                        } else {
+                            delete df;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (!(is_dtor && (ex.err == "OBJECT-ALREADY-DELETED"
+                                || ex.err == "DATAFRAME-COLUMN-ERROR"
+                                || ex.err == "PSEUDO-METHOD-DOES-NOT-EXIST"))) {
+                            errors.push(sprintf("iter %d thread %d: %s: %s", seen, id, ex.err, ex.desc));
+                        }
+                    }
+                    {
+                        AutoLock al(mu);
+                        if (++finished == 2) {
+                            end_cond.signal();
+                        }
+                    }
+                }
+            }(tid);
+        }
+
+        int stale_drop = 0;
+        int stale_dtor = 0;
+        int expected_owners = 0;
+        on_exit {
+            AutoLock al(mu);
+            stop = True;
+            start_cond.broadcast();
+        }
+
+        for (int i = 0; i < total_iters; ++i) {
+            bool is_dtor = (i >= drop_iters);
+            DataFrame df({"x": v1, "y": v2});
+            {
+                AutoLock al(mu);
+                cur_df = df;
+                cur_is_dtor = is_dtor;
+                finished = 0;
+                ++gen;
+                start_cond.broadcast();
+                while (finished < 2) {
+                    end_cond.wait(mu);
+                }
+                remove cur_df;
+            }
+            if (!is_dtor) {
+                delete df;
+            }
+            int cnt = call_function("dbg_buffer_shared_owner_count", v1);
+            if (cnt != expected_owners) {
+                if (is_dtor) {
+                    ++stale_dtor;
+                } else {
+                    ++stale_drop;
+                }
+                expected_owners = cnt;
+            }
+        }
+
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "no unexpected worker errors");
+        assertEq(0, stale_drop, "concurrent dropColumn(x)/dropColumn(y) left no stale owner registrations (S3)");
+        assertEq(0, stale_dtor, "concurrent dropColumn(x)/delete df left no stale owner registrations (S3)");
+        assertEq(0, call_function("dbg_buffer_shared_owner_count", v1),
+            "storage root has 0 owners after concurrent dropColumn/destructor stress");
+%else
+        testSkip("requires debug build for dbg_buffer_shared_owner_count");
 %endif
     }
 
