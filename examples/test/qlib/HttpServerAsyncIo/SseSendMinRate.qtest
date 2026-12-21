@@ -262,6 +262,8 @@ class SseSendMinRateTest inherits QUnit::Test {
         addTestCase("HTTP/1.x: a rate of 0 disables the check", \h1Disabled());
         addTestCase("HTTP/1.x: Http1SseConnection gives the rate of its operation", \h1Connection());
         addTestCase("HTTP/1.x: no rate, floor or change of the rate weakens the listener's floor", \h1Floor());
+        addTestCase("HTTP/1.x: a client below the floor and a stricter rate of the handler in the same check is "
+            "dropped by the stricter rate", \h1StricterRateFirst());
         foreach bool http3 in ((False, True)) {
             string v = http3 ? "HTTP/3" : "HTTP/2";
             addTestCase(v + ": the settings of the rate", \muxSettings(), http3);
@@ -445,6 +447,68 @@ class SseSendMinRateTest inherits QUnit::Test {
         hash<auto> out = op.getOutput();
         assertTrue(out.disconnected, "dropped by the end of the send");
         assertEq("SOCKET-TIMEOUT", out.error_info.err);
+    }
+
+    #! returns a poll operation with the floor of the rate, if \a floor_rate is not 0, and the handler's rate, if
+    #! \a handler_rate is set
+    private TestSseOp newFloorOp(int floor_rate, *int handler_rate, reference<list<string>> warnings) {
+        TestSseOp op();
+        op.setWarningCallback(sub (string msg) { warnings += msg; });
+        if (floor_rate) {
+            op.setSendMinRateFloor(floor_rate, WindowMs);
+        }
+        if (handler_rate) {
+            op.setSendMinRate(handler_rate, WindowMs);
+        }
+        return op;
+    }
+
+    #! returns the warning of the check of a client that takes nothing, made at the end of the window by a wait
+    #! (\a end_of_send False) or by the end of a send, or no value if the client was not dropped then
+    private *string dropAtWindowEnd(int floor_rate, *int handler_rate, bool end_of_send) {
+        list<string> warnings = ();
+        TestSseOp op = newFloorOp(floor_rate, handler_rate, \warnings);
+        while (op.now_ms < WindowMs) {
+            assertTrue(exists op.waitCheck(), "not dropped before the end of the window");
+            op.now_ms += StepMs;
+        }
+        if (end_of_send) {
+            op.sendEnded();
+            if (!op.getOutput().disconnected) {
+                return;
+            }
+        } else if (exists op.waitCheck()) {
+            # not dropped: the caller's assertion on the warning reports it
+            return;
+        }
+        assertEq(1, warnings.size(), "one warning");
+        # the error of the stream gives the same rate as the warning
+        *string rate = (warnings[0] =~ x/minimum rate of ([0-9]+) bytes/)[0];
+        assertTrue(exists rate, "the warning gives the rate");
+        assertRegex(sprintf("less than the minimum rate of %s bytes/s", rate), op.getOutput().error_info.desc ?? "",
+            "the error of the stream gives the rate of the warning");
+        return warnings[0];
+    }
+
+    #! a client that is below the listener's floor and below a stricter rate of the handler in the same check is
+    #! dropped by the stricter rate, which the stream's own measurement measures and is checked before the floor's:
+    #! the warning gives that rate, both for the check of a wait (checkSendWait()) and for the end of a send
+    #! (endSendWait()) (fail-first: with the floor's measurement checked first, the warning gave the floor's rate)
+    h1StricterRateFirst() {
+        foreach bool end_of_send in ((False, True)) {
+            string check_desc = end_of_send ? "at the end of a send" : "in a wait";
+            # a client that takes nothing uses up the credit of one window of each rate alone at the same check
+            *string floor_only = dropAtWindowEnd(Rate, NOTHING, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate), floor_only ?? "",
+                "the floor alone drops the client at the end of the window " + check_desc);
+            *string handler_only = dropAtWindowEnd(0, Rate * 2, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate * 2), handler_only ?? "",
+                "the stricter rate alone drops the client at the end of the window " + check_desc);
+            # with both, the check finds the client below both, and the stricter rate decides
+            *string both = dropAtWindowEnd(Rate, Rate * 2, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate * 2), both ?? "",
+                "the stricter rate of the handler decides " + check_desc);
+        }
     }
 
     h1Disabled() {
