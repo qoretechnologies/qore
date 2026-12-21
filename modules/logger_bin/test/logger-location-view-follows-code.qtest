@@ -1408,6 +1408,22 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
                 cfg.label + ": the restricted code's own appender");
             assertEq((expected,), a2.seen, cfg.label + ": the host's appender in the restricted code's logging");
 
+            # the same with the host's appender on a queue that the host processes afterwards (the application
+            # server pattern of Logger.qm): the appender formats in the restricted code's logging, and the queue
+            # defers only processEventImpl()
+            Logger logger5("host-param-queued-" + cfg.label);
+            logger5.setLevel(LoggerLevel::ALL);
+            LoggerAppenderQueue q5();
+            HostBuiltinAppender a5(new LoggerLayoutPattern("%m"));
+            a5.setQueue(q5);
+            a5.open();
+            logger5.addAppender(a5);
+            assertEq((expected,), p.callFunction("log_with_own_appender", logger5, param),
+                cfg.label + ": the restricted code's own appender, with the host's appender queued");
+            assertEq((), a5.seen, cfg.label + ": premise: the host has not processed its appender's queue");
+            q5.process(0);
+            assertEq((expected,), a5.seen, cfg.label + ": the host's queued appender, processed by the host");
+
             # a host's parameter that formats the location of an event that the restricted code logged: its own
             # location, whose directories code restricted from external information may not read, also through the
             # message (outside any formatting, and in the formatting of the host's appender, whose view has them)
