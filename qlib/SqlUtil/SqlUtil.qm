@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.19.0";
+    version = "3.20.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -924,6 +924,19 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_20_0 SqlUtil v3.20.0
+    - on a database such as PostgreSQL that does not describe a key's index as an ordinary index of the table,
+      @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" does not create a declared unique index
+      that is the index of a primary key or unique constraint of its name and columns that the table keeps; does not
+      rename another index to the name of a primary key or unique constraint that the table has or takes in the
+      alignment; adds a primary key that the table lacks with its declared index of its name, which is created, or to
+      which the table's index of that name is aligned first, or, when the alignment omits the indexes, with the table's
+      index of its name if that has the form of a key's index with the key's columns in their order (it was added with
+      an index of its own, which PostgreSQL refused next to an index of its name); and keys read from the database do
+      not take another index as their index; drivers declare such keys with \c keysHaveUnlistedIndexesImpl() and their
+      indexes with \c indexIsKeyIndexImpl()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9636">issue 9636</a>)
 
     @section sqlutilv3_19_0 SqlUtil v3.19.0
     - tables created with the internal \c datasource_of option in
