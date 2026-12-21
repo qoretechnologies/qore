@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.11
+%requires(reexport) ConnectionProvider >= 3.12
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
@@ -405,7 +405,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       functional domain; code that is only restricted by parse options from other functional domains (for example with
       \c PO_NO_NETWORK) and that borrows a connection or client is given the logger itself, as it is not sandboxed,
       and a validator that code restricted from external information supplies is given the logger only in a
-      \c Logger::RestrictedLogger; requires ConnectionProvider 3.11
+      \c Logger::RestrictedLogger; requires ConnectionProvider 3.12
 
     @section restclientv2_13 RestClient v2.13
     - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of

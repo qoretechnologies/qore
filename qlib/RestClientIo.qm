@@ -26,9 +26,9 @@
 
 %allow-weak-references
 
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.14
+%requires(reexport) RestClient >= 2.15
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
