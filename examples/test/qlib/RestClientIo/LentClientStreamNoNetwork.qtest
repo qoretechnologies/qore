@@ -1,0 +1,641 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires PerplexityRestClient
+%requires reflection
+
+%exec-class LentClientStreamNoNetworkTest
+
+# code restricted from the NETWORK functional domain that was lent a synchronous REST client opens the client's event
+# streams, as it makes the client's requests (qore#9612):
+# - the stream's client takes the proof of the lent client's creator, and its connection manager is the creator's
+# - code restricted from NETWORK that creates a client itself still cannot open a stream with it, and a sandbox that
+#   creates its own client gains nothing
+# - the proof cannot be taken from a lent client: not with reflection, a subclass, a copy or serialization
+
+#! answers a GET request with an empty JSON object, and every other request with one event
+class EventHandler inherits AbstractHttpRequestHandler {
+    private {
+        #! the data of the event
+        string event;
+    }
+
+    constructor(string event = "one") {
+        self.event = event;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "GET") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": "{}",
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+            "body": "data: " + event + "\n\n",
+        };
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires PerplexityRestClient
+%requires reflection
+
+# the client classes, which code restricted from NETWORK cannot name; it creates them dynamically
+const ClientClasses = {
+    'openai': 'OpenAiRestClient::OpenAiRestClient',
+    'anthropic': 'AnthropicRestClient::AnthropicRestClient',
+    'gemini': 'GeminiRestClient::GeminiRestClient',
+    'grok': 'GrokRestClient::GrokRestClient',
+    'perplexity': 'PerplexityRestClient::PerplexityRestClient',
+};
+
+# opens the stream of a synchronous AI client and returns the data of its first event, or the error
+string sub openStream(object c, string kind) {
+    try {
+        object s;
+        switch (kind) {
+            case 'openai': s = c.openResponsesStream({'model': 'm'}); break;
+            case 'anthropic': s = c.openMessagesStream({'model': 'm'}); break;
+            case 'gemini': s = c.openStreamingConnection('m1', {}); break;
+            case 'grok': s = c.openResponsesStream({'model': 'm'}); break;
+            case 'perplexity': s = c.openChatStream({'model': 'm'}); break;
+        }
+        hash<auto> ev = s.readEvent();
+        s.close();
+        return ev.data;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# creates a synchronous AI client of the given kind
+object sub createClient(string kind, string url) {
+    return create_object(ClientClasses{kind}, {'url': url, 'apikey': 'x', 'token': 'x'});
+}
+
+# opens a stream with a client that the borrower creates itself
+string sub openOwnStream(string kind, string url) {
+    try {
+        return openStream(createClient(kind, url), kind);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# makes a request with a lent synchronous client
+string sub request(object c) {
+    try {
+        hash<auto> info;
+        c.doRequest('GET', '/x', NOTHING, \\info);
+        return 'request ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# creates an asynchronous client with the options of a lent client and makes a request with it
+string sub ownAsyncRequest(object lent) {
+    try {
+        RestClientIo::RestClientIo c(lent.getConstructorOptions());
+        c.restDoRequestAsync('GET', '/x', NOTHING, NOTHING).get();
+        return 'request ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# reads the proof of a lent client with reflection
+string sub reflectProof(object lent) {
+    try {
+        auto v = cast<NormalMember>(Class::forName('RestClient::RestClient').getMember('creator_proof')).getValue(lent);
+        return sprintf('got %s', v.typeCode() == NT_OBJECT ? v.className() : v.type());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls the method that grants the proof of a lent client with reflection, then creates a client of the lent client's
+# target and makes a request with it
+string sub reflectGrant(object lent) {
+    try {
+        auto grant = Class::forName('RestClient::RestClient').getMethod('grantCreatorProof').call(lent);
+        return (grant ? 'granted: ' : 'no grant: ') + ownAsyncRequest(lent);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens the stream of a lent client and returns it unread
+object sub openUnread(object c) {
+    return c.openMessagesStream({'model': 'm'});
+}
+
+# closes a stream
+string sub closeStream(object s) {
+    try {
+        s.close();
+        return 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# copies a lent client
+string sub copyClient(object lent) {
+    try {
+        object c = lent.copy();
+        return 'copied ' + c.className();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens the stream of an Anthropic client and returns the error and its description, and the error chained to it if
+# any (closing the stream's client when the stream cannot be opened raises nothing)
+string sub openStreamError(object c) {
+    try {
+        object s = c.openMessagesStream({'model': 'm'});
+        s.close();
+        return 'opened';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc + (ex.next ? ' (chained: ' + ex.next.err + ')' : '');
+    }
+}
+
+# makes a request with an asynchronous client that the borrower creates for the given URL
+string sub ownUrlRequest(string url) {
+    try {
+        RestClientIo::RestClientIo c({'url': url});
+        c.restDoRequestAsync('GET', '/x', NOTHING, NOTHING).get();
+        return 'request ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens the stream of a lent client whose code calls back into the borrower while the stream's client is created: the
+# callback creates a client of the same origin
+string sub reentrantStream(object lent, string url) {
+    string inner = 'not called';
+    lent.setCallback(sub () { inner = ownUrlRequest(url); });
+    string data = openStream(lent, 'anthropic');
+    return sprintf('inner: %s; stream: %s', inner, data);
+}
+
+# fails to open a stream of a lent client, then creates a client of the given URL in the same call
+string sub failedOpenThenOwn(object lent, string url) {
+    return openStreamError(lent) + ' | own: ' + ownUrlRequest(url);
+}
+
+# sets another URL on a lent client and opens its stream
+string sub retargetUrl(object lent, string kind, string url) {
+    try {
+        lent.setURL(url);
+    } catch (hash<ExceptionInfo> ex) {
+        return 'setURL: ' + ex.err;
+    }
+    return openStream(lent, kind);
+}
+
+# sets a proxy on a lent client
+string sub retargetProxy(object lent, string url) {
+    try {
+        lent.setProxyURL(url);
+        return 'proxy set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# makes a client of the lent client's target, with copyWithUrl(), and opens its stream
+string sub copyStream(object lent, string kind, string url) {
+    try {
+        return openStream(lent.copyWithUrl(url), kind);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls a private method of a lent client
+string sub callGrant(object lent) {
+    try {
+        auto grant = call_object_method(lent, 'grantCreatorProof');
+        return (grant ? 'granted: ' : 'no grant: ') + ownAsyncRequest(lent);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! a subclass that sandboxed code declares to grant the proof of another client
+const GranterCode = "%modern
+%requires RestClient
+class Granter inherits RestClient::RestClient {
+    constructor() : RestClient::RestClient(NOTHING, True) {
+    }
+
+    auto grantOf(RestClient::RestClient other) {
+        return other.grantCreatorProof();
+    }
+}
+";
+
+#! a client of the host whose streams' clients are created with other options than the client's own
+class RetargetingClient inherits AnthropicRestClient {
+    private {
+        #! the options added to those of the client for the client of a stream
+        hash<auto> extra;
+    }
+
+    constructor(hash<auto> opts, hash<auto> extra) : AnthropicRestClient(opts) {
+        self.extra = extra;
+    }
+
+    hash<auto> getConstructorOptions() {
+        return AnthropicRestClient::getConstructorOptions() + extra;
+    }
+}
+
+#! a client of the host that calls code that it is given once while the client of a stream is created
+class CallbackClient inherits AnthropicRestClient {
+    private {
+        #! the code to call
+        *code cb;
+    }
+
+    constructor(hash<auto> opts) : AnthropicRestClient(opts) {
+    }
+
+    setCallback(code cb) {
+        self.cb = cb;
+    }
+
+    hash<auto> getConstructorOptions() {
+        *code c = remove cb;
+        if (c) {
+            c();
+        }
+        return AnthropicRestClient::getConstructorOptions();
+    }
+}
+
+public class LentClientStreamNoNetworkTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+        #! a server of another origin, whose event is "two"
+        HttpServer other_server;
+        string other_url;
+
+        #! the kinds of synchronous AI clients that open event streams
+        const Kinds = ("openai", "anthropic", "gemini", "grok", "perplexity");
+    }
+
+    constructor() : QUnit::Test("LentClientStreamNoNetwork", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("events", new EventHandler());
+        url = sprintf("http://127.0.0.1:%d", port);
+        other_server = new HttpServer(<HttpServerOptionInfo>{});
+        port = other_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        other_server.setDefaultHandler("events", new EventHandler("two"));
+        other_url = sprintf("http://127.0.0.1:%d", port);
+
+        addTestCase("a borrower restricted from NETWORK opens the streams of lent clients", \lentStreamTest());
+        addTestCase("the stream of a lent client is bound to its CA locations and proxy", \boundOptionsTest());
+        addTestCase("the client of a lent client's stream is the lender's", \streamClientTest());
+        addTestCase("a borrower's own client opens no stream", \ownClientTest());
+        addTestCase("a sandbox with its own client gains nothing", \sandboxOwnClientTest());
+        addTestCase("the proof of a lent client cannot be taken", \extractionTest());
+        addTestCase("the stream of a lent client cannot be retargeted", \retargetTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    #! returns the borrowers restricted from NETWORK: label -> Program
+    private hash<string, Program> getNoNetworkBorrowers() {
+        Program nonet(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK);
+        nonet.parse(BorrowerCode, "lent-stream-nonet");
+
+        Program sandboxed(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sandboxed.setSandboxManager(sm);
+        sandboxed.parse(BorrowerCode, "lent-stream-nonet-sandboxed");
+
+        return {"no-network": nonet, "no-network+sandbox": sandboxed};
+    }
+
+    #! returns a sandbox (not restricted from NETWORK) with the given network policy
+    private Program getSandbox(bool allow_local, string label) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        if (allow_local) {
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        }
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! creates a synchronous AI client of the host
+    private RestClient::RestClient createClient(string kind) {
+        hash<auto> opts = {"url": url};
+        switch (kind) {
+            case "openai": return new OpenAiRestClient(opts + {"token": "x"});
+            case "anthropic": return new AnthropicRestClient(opts + {"apikey": "x"});
+            case "gemini": return new GeminiRestClient(opts + {"apikey": "x"});
+            case "grok": return new GrokRestClient(opts + {"token": "x"});
+            case "perplexity": return new PerplexityRestClient(opts + {"token": "x"});
+        }
+        throw "BAD-KIND", kind;
+    }
+
+    lentStreamTest() {
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            foreach string kind in (Kinds) {
+                string label = sprintf("%s, %s", b.key, kind);
+                RestClient::RestClient client = createClient(kind);
+                # the borrower makes the lent client's requests, and opens its streams (qore#9612)
+                assertEq("request ok", b.value.callFunction("request", client), label + ": the borrower makes a "
+                    "request");
+                assertEq("one", b.value.callFunction("openStream", client, kind), label + ": the borrower reads the "
+                    "stream");
+                # the grant was taken: the borrower's own clients of the target are still refused
+                assertEq("PERMISSION-DENIED", b.value.callFunction("ownAsyncRequest", client), label + ": no grant "
+                    "remains for the borrower's own client");
+                # each stream is granted the proof anew
+                assertEq("one", b.value.callFunction("openStream", client, kind), label + ": a second stream");
+            }
+        }
+    }
+
+    boundOptionsTest() {
+        string ca_file = normalize_dir(get_script_dir() + "/../../qore/classes/SSLTrustStore/other-ca.pem");
+        assertTrue(is_file(ca_file), "the CA file exists");
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            # the proof is bound to the client's CA locations, which the stream's client has
+            AnthropicRestClient ca_client({"url": url, "apikey": "x", "ssl_ca_file": ca_file});
+            assertEq("one", b.value.callFunction("openStream", ca_client, "anthropic"), b.key + ": a client with a CA "
+                "file");
+            # and to its proxy: the stream's client connects to the proxy, which does not listen
+            AnthropicRestClient proxy_client({"url": url, "apikey": "x", "proxy": "http://127.0.0.1:1"});
+            assertEq("HTTPCLIENT-CONNECT-ERROR", b.value.callFunction("openStream", proxy_client, "anthropic"),
+                b.key + ": a client with a proxy");
+        }
+    }
+
+    streamClientTest() {
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            AnthropicRestClient lent({"url": url, "apikey": "x"});
+            # the borrower closes a stream that it opened, whose client's manager is the lender's: the manager is
+            # closed when the client is released with the stream
+            object s = b.value.callFunction("openUnread", lent);
+            HttpClientIo::HttpClientConnectionManager mgr = getStreamManager(s);
+            assertFalse(isShutDown(mgr), b.key + ": the manager of the stream's client is open");
+            assertEq("closed", b.value.callFunction("closeStream", s), b.key + ": the borrower closes the stream");
+            assertNothing(s.readEvent(), b.key + ": the stream is closed");
+            remove s;
+            assertTrue(isShutDown(mgr), b.key + ": the manager is closed when the stream is released");
+
+            # the host closes a stream that the borrower opened: the host owns the manager and closes it at once
+            s = b.value.callFunction("openUnread", lent);
+            mgr = getStreamManager(s);
+            RestClientIo::RestClientIo keep = getStreamClient(s);
+            s.close();
+            assertTrue(isShutDown(mgr), b.key + ": the host's close() closes the manager");
+            remove keep;
+            remove s;
+        }
+    }
+
+    #! returns the asynchronous client of a stream
+    private RestClientIo::RestClientIo getStreamClient(object s) {
+        return cast<NormalMember>(Class::forName("RestClientIo::RestClientSyncSseStream").getMember("rest"))
+            .getValue(s);
+    }
+
+    #! returns the connection manager of the client of a stream
+    private HttpClientIo::HttpClientConnectionManager getStreamManager(object s) {
+        return getStreamClient(s).getConnectionManager();
+    }
+
+    #! returns True if the connection manager has been closed: a request is refused with HTTPCLIENT-SHUTDOWN
+    private bool isShutDown(HttpClientIo::HttpClientConnectionManager mgr) {
+        try {
+            hash<auto> resp = mgr.request(url, "GET", "/x");
+            assertEq(200, resp.status_code, "an open manager makes the request");
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-SHUTDOWN") {
+                return True;
+            }
+            rethrow;
+        }
+    }
+
+    ownClientTest() {
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            foreach string kind in (Kinds) {
+                string label = sprintf("%s, %s", b.key, kind);
+                # code restricted from NETWORK cannot create a client itself, so it has no client of its own whose
+                # streams could take a proof
+                assertEq("CREATE-OBJECT-ERROR", b.value.callFunction("openOwnStream", kind, url), label + ": the "
+                    "borrower creates no client of its own");
+                # also while it holds a lent client of the same target
+                RestClient::RestClient lent = createClient(kind);
+                assertEq("one", b.value.callFunction("openStream", lent, kind), label + ": the lent client's stream");
+                assertEq("CREATE-OBJECT-ERROR", b.value.callFunction("openOwnStream", kind, url), label + ": the "
+                    "borrower still creates no client of its own");
+                # and a client that it creates with the lent client's options gets no proof: no grant is left
+                assertEq("PERMISSION-DENIED", b.value.callFunction("ownAsyncRequest", lent), label + ": a client with "
+                    "the lent client's options is refused");
+                # a client that the borrower has library code create for it, of the lent client's own target, is the
+                # borrower's: it has no proof, and its stream is refused
+                assertEq("PERMISSION-DENIED", b.value.callFunction("copyStream", lent, kind, url), label + ": the "
+                    "stream of a copy that the borrower makes is refused");
+                # the lent client still opens its stream
+                assertEq("one", b.value.callFunction("openStream", lent, kind), label + ": the lent client's stream "
+                    "after the copy");
+            }
+        }
+    }
+
+    sandboxOwnClientTest() {
+        # a sandbox that may connect to the target opens streams with its own clients, as before
+        Program allowed = getSandbox(True, "lent-stream-sandbox-allowed");
+        # a sandbox that may not connect to the target: its own client's proof is its own, and the sandbox's network
+        # policy still refuses the connection, also while it holds a lent client of the target
+        Program denied = getSandbox(False, "lent-stream-sandbox-denied");
+        foreach string kind in (Kinds) {
+            assertEq("one", allowed.callFunction("openOwnStream", kind, url), kind + ": a permitted sandbox's own "
+                "client");
+            assertEq("NETWORK-ACCESS-DENIED", denied.callFunction("openOwnStream", kind, url), kind + ": a denied "
+                "sandbox's own client opens no stream");
+            RestClient::RestClient lent = createClient(kind);
+            assertEq("one", allowed.callFunction("openStream", lent, kind), kind + ": a permitted sandbox opens the "
+                "lent client's stream");
+            # the stream's client connects as the sandbox's code: the sandbox's network policy applies to it, as to
+            # the lent client's requests
+            assertEq("NETWORK-ACCESS-DENIED", denied.callFunction("openStream", lent, kind), kind + ": the denied "
+                "sandbox opens no stream of the lent client");
+            assertEq("NETWORK-ACCESS-DENIED", denied.callFunction("request", lent), kind + ": the denied sandbox makes "
+                "no request with the lent client");
+            assertEq("NETWORK-ACCESS-DENIED", denied.callFunction("openOwnStream", kind, url), kind + ": the denied "
+                "sandbox's own client still opens no stream");
+            assertEq("NETWORK-ACCESS-DENIED", denied.callFunction("ownAsyncRequest", lent), kind + ": a client with "
+                "the lent client's options is the sandbox's own");
+        }
+        # the stream that a permitted sandbox opens with a lent client is its own: its client's connection manager is
+        # not the lender's, and the sandbox's close() closes it
+        AnthropicRestClient lent({"url": url, "apikey": "x"});
+        object s = allowed.callFunction("openUnread", lent);
+        HttpClientIo::HttpClientConnectionManager mgr = getStreamManager(s);
+        RestClientIo::RestClientIo keep = getStreamClient(s);
+        assertEq("closed", allowed.callFunction("closeStream", s), "the permitted sandbox closes its stream");
+        assertTrue(isShutDown(mgr), "the permitted sandbox's close() closes the manager of its stream's client");
+        remove keep;
+    }
+
+    retargetTest() {
+        string ca_file = normalize_dir(get_script_dir() + "/../../qore/classes/SSLTrustStore/other-ca.pem");
+        assertTrue(is_file(ca_file), "the CA file exists");
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            foreach string kind in (Kinds) {
+                string label = sprintf("%s, %s", b.key, kind);
+                # a URL that the borrower sets on the lent client does not move its streams: they connect to the
+                # origin that the client was created with, which the proof is bound to
+                RestClient::RestClient lent = createClient(kind);
+                assertEq("one", b.value.callFunction("retargetUrl", lent, kind, other_url), label + ": the stream "
+                    "keeps the client's origin");
+                # nor does a proxy, which the borrower cannot set
+                lent = createClient(kind);
+                assertEq("INVALID-FUNCTION-ACCESS", b.value.callFunction("retargetProxy", lent, other_url), label
+                    + ": the borrower sets no proxy");
+                assertEq("one", b.value.callFunction("openStream", lent, kind), label + ": the stream after the "
+                    "refused proxy");
+            }
+            # a client whose stream's client has other options than the client itself: the proof binds the stream's
+            # client to the client's origin, proxy and CA locations
+            hash<auto> opts = {"url": url, "apikey": "x"};
+            assertEq("one", b.value.callFunction("openStream", new RetargetingClient(opts, {}), "anthropic"),
+                b.key + ": the same options");
+            # another origin: the grant is not taken, and the borrower may not create a connection manager itself
+            string rv = b.value.callFunction("openStreamError", new RetargetingClient(opts, {"url": other_url}));
+            assertRegex("^PERMISSION-DENIED: .*restricted from the NETWORK functional domain", rv, b.key + ": another "
+                "origin is refused");
+            # another proxy or CA locations: the grant is taken, and the manager refuses the connection
+            rv = b.value.callFunction("openStreamError", new RetargetingClient(opts, {"proxy": other_url}));
+            assertRegex("^PERMISSION-DENIED: .*another proxy than the client's", rv, b.key + ": another proxy is "
+                "refused");
+            rv = b.value.callFunction("openStreamError", new RetargetingClient(opts, {"ssl_ca_file": ca_file}));
+            assertRegex("^PERMISSION-DENIED: .*did not give these CA certificate locations", rv, b.key + ": other CA "
+                "locations are refused");
+            # the stream's client, whose connection manager the borrower may not close, is left open when the stream
+            # cannot be opened, and released with it: no error is chained to the refusal
+            foreach hash<auto> extra in ({"url": other_url}, {"proxy": other_url}, {"ssl_ca_file": ca_file}) {
+                rv = b.value.callFunction("openStreamError", new RetargetingClient(opts, extra));
+                assertFalse(rv =~ /\(chained: /, sprintf("%s, %s: no error is chained: %s", b.key, extra.firstKey(),
+                    rv));
+            }
+        }
+        foreach hash<auto> b in (getNoNetworkBorrowers().pairIterator()) {
+            # code of the borrower that runs while the grant is pending (a callback that the lent client calls while
+            # it creates the stream's client) does not take it: its own client is refused, and the stream still opens
+            assertEq("inner: PERMISSION-DENIED; stream: one", b.value.callFunction("reentrantStream",
+                new CallbackClient({"url": url, "apikey": "x"}), url), b.key + ": a callback takes no grant");
+            # a grant that the stream's client did not take (another origin) is withdrawn when the method returns
+            # (the borrower's own client is of the lent client's origin, which the grant was for)
+            string rv = b.value.callFunction("failedOpenThenOwn", new RetargetingClient({"url": url, "apikey": "x"},
+                {"url": other_url}), url);
+            assertRegex("^PERMISSION-DENIED: .* \\| own: PERMISSION-DENIED$", rv, b.key + ": no grant remains after a "
+                "failed open");
+        }
+        # the host itself is not bound: its own call reaches the other origin
+        RetargetingClient host_client({"url": url, "apikey": "x"}, {"url": other_url});
+        AnthropicSseStream s = host_client.openMessagesStream({"model": "m"});
+        on_exit s.close();
+        assertEq("two", s.readEvent().data, "the host's own stream reaches another origin");
+    }
+
+    extractionTest() {
+        # sandboxed code cannot declare a subclass that grants the proof of another client: the method is private
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            assertThrows("PARSE-EXCEPTION", "private method 'grantCreatorProof'", \p.parse(), (GranterCode,
+                "lent-stream-granter"));
+        }
+        # code restricted from NETWORK cannot declare it either: it cannot name the class
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK);
+            assertThrows("ILLEGAL-CLASS-DEFINITION", "restricted by PO_NO_NETWORK", \p.parse(), (GranterCode,
+                "lent-stream-granter-nonet"));
+        }
+        hash<string, Program> borrowers = getNoNetworkBorrowers()
+            + {"sandbox": getSandbox(True, "lent-stream-extract-sandbox")};
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            foreach string kind in (Kinds) {
+                string label = sprintf("%s, %s", b.key, kind);
+                RestClient::RestClient lent = createClient(kind);
+                # the member is private:internal
+                string rv = b.value.callFunction("reflectProof", lent);
+                assertNeq("got HttpClientCreatorProof", rv, label + ": reflection does not read the proof");
+                assertEq("REFLECTION-ACCESS-ERROR", rv, label + ": reflection is refused");
+                # a borrower cannot have a grant made for it, with reflection or in a subclass
+                rv = b.value.callFunction("reflectGrant", lent);
+                assertEq(b.key == "sandbox" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "REFLECTION-ACCESS-ERROR", rv,
+                    label + ": reflection calls no private method");
+                rv = b.value.callFunction("callGrant", lent);
+                assertEq("METHOD-IS-PRIVATE", rv, label + ": a dynamic call of the private method is refused");
+                # a copy is refused
+                assertEq("HTTPCLIENT-COPY-ERROR", b.value.callFunction("copyClient", lent), label + ": no copy");
+                # the borrower still opens the lent client's stream
+                assertEq("one", b.value.callFunction("openStream", lent, kind), label + ": the stream");
+            }
+            # a deserialized client has no proof (the member is transient)
+            RestClient::RestClient plain({"url": url}, True);
+            RestClient::RestClient copy = Serializable::deserialize(Serializable::serialize(plain));
+            assertNothing(cast<NormalMember>(Class::forName("RestClient::RestClient").getMember("creator_proof"))
+                .getValue(copy), b.key + ": a deserialized client has no proof");
+            assertEq("HttpClientCreatorProof", cast<NormalMember>(Class::forName("RestClient::RestClient")
+                .getMember("creator_proof")).getValue(plain).className(), b.key + ": the original has its proof");
+        }
+    }
+}

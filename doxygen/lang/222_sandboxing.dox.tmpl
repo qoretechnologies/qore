@@ -2826,13 +2826,27 @@ authenticate();
       An object closes or deletes an object that it was given only if the code that gave it may: a stream that a
       borrower opens with a lent client leaves the client open, and a \c ServerSentEventClientDataProvider deletes a
       lent client only if the borrower may delete it (a code-safety sandbox may, an isolating sandbox may not).  An
-      explicit \c close() keeps its caller check.  Only the object that took a closure uses it: the destructor of a
-      copy, which also runs for a copy that failed, closes nothing; the same holds for \c ServerSentEventClient,
-      \c HttpClientResponseStream and \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act
-      on state that a copy shares.  Code that a sandbox restricts cannot copy these objects, and neither can the host
-      copy one that such code created (\c COPY-ERROR, see
-      @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy shares the state of the
-      original; other code copies them
+      explicit \c close() keeps its caller check, except that
+      @ref RestClientIo::RestClientSyncSseStream::close() "RestClientSyncSseStream::close()" closes the stream's
+      client with the closure that the code that opened the stream took, else if the calling code may close it, and
+      otherwise leaves it open to be closed when it is released
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
+      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
+      for \c ServerSentEventClient, \c HttpClientResponseStream and
+      \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
+      that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created
+      (\c COPY-ERROR, see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy
+      shares the state of the original; other code copies them
+    - code that was lent a synchronous REST client opens the client's event streams (the \c open*Stream() methods of
+      the AI clients, such as @ref AnthropicRestClient::AnthropicRestClient::openMessagesStream()
+      "AnthropicRestClient::openMessagesStream()"), also if it is restricted from the \c NETWORK functional domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  A client keeps the
+      @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof" of the code that created it and grants it to
+      the client of each stream when the borrower is restricted from \c NETWORK; that client is then bound to the
+      lent client's origin, proxy and CA certificate locations as the lent client is, and another target is refused.
+      Other callers create the stream's client with a proof of their own, as before.  A client that the borrower has
+      created for itself, also through library code (such as \c copyWithUrl()), has no proof, and its streams are
+      refused as before
 
     @anchor sandbox_host_wide_objects
     An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a
