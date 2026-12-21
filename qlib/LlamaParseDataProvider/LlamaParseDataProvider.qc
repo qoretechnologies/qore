@@ -285,8 +285,8 @@ public class LlamaParseDocumentDataProvider inherits LlamaParseDataProviderCommo
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static LlamaParseRequestDataType RequestType = new LlamaParseRequestDataType();
-        static LlamaParseResponseDataType ResponseType = new LlamaParseResponseDataType();
+        const LlamaParseRequestDataType RequestType = new LlamaParseRequestDataType();
+        const LlamaParseResponseDataType ResponseType = new LlamaParseResponseDataType();
     }
 
     constructor(LlamaParseRestClient::LlamaParseRestClientIo rest)

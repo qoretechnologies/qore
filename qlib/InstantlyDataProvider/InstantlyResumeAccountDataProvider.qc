@@ -61,10 +61,10 @@ public class InstantlyResumeAccountDataProvider inherits InstantlyDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyResumeAccountRequestDataType RequestType();
+        const InstantlyResumeAccountRequestDataType RequestType = new InstantlyResumeAccountRequestDataType();
 
         #! Response type
-        static InstantlyAccountDataType ResponseType();
+        const InstantlyAccountDataType ResponseType = new InstantlyAccountDataType();
     }
 
     #! Creates the object with a REST client

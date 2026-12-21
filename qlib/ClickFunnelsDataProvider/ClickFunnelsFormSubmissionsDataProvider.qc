@@ -87,8 +87,8 @@ public class ClickFunnelsCreateFormSubmissionDataProvider inherits ClickFunnelsD
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "create", "desc": "Create a form submission in ClickFunnels", "type": "ClickFunnelsCreateFormSubmissionDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsFormSubmissionDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateFormSubmissionRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsFormSubmissionDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsCreateFormSubmissionRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "create"; }
@@ -117,8 +117,8 @@ public class ClickFunnelsUpdateFormSubmissionDataProvider inherits ClickFunnelsD
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "update", "desc": "Update a form submission in ClickFunnels", "type": "ClickFunnelsUpdateFormSubmissionDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsFormSubmissionDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateFormSubmissionRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsFormSubmissionDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateFormSubmissionRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "update"; }

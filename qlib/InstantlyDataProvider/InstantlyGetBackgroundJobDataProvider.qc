@@ -61,10 +61,10 @@ public class InstantlyGetBackgroundJobDataProvider inherits InstantlyDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetBackgroundJobRequestDataType RequestType();
+        const InstantlyGetBackgroundJobRequestDataType RequestType = new InstantlyGetBackgroundJobRequestDataType();
 
         #! Response type
-        static InstantlyBackgroundJobDataType ResponseType();
+        const InstantlyBackgroundJobDataType ResponseType = new InstantlyBackgroundJobDataType();
     }
 
     #! Creates the object with a REST client

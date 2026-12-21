@@ -79,10 +79,10 @@ public class WooCommerceDeleteOrderNoteDataProvider inherits WooCommerceDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceDeleteOrderNoteRequestDataType RequestType();
+        const WooCommerceDeleteOrderNoteRequestDataType RequestType = new WooCommerceDeleteOrderNoteRequestDataType();
 
         #! Response type
-        static WooCommerceOrderNoteDataType ResponseType();
+        const WooCommerceOrderNoteDataType ResponseType = new WooCommerceOrderNoteDataType();
     }
 
     #! Creates the object with a REST client

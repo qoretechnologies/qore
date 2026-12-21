@@ -59,8 +59,8 @@ public class SegmentDeleteWarehouseDataProvider inherits SegmentDataProviderBase
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static SegmentDeleteWarehouseRequestDataType RequestType();
-        static HashDataType ResponseType();
+        const SegmentDeleteWarehouseRequestDataType RequestType = new SegmentDeleteWarehouseRequestDataType();
+        const HashDataType ResponseType = new HashDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

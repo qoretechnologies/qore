@@ -41,10 +41,10 @@ public class UnleashedObsoleteProductDataProvider inherits UnleashedDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static UnleashedObsoleteProductRequestDataType RequestType();
+        const UnleashedObsoleteProductRequestDataType RequestType = new UnleashedObsoleteProductRequestDataType();
 
         #! Response type
-        static UnleashedProductDataType ResponseType();
+        const UnleashedProductDataType ResponseType = new UnleashedProductDataType();
     }
 
     #! Creates the object with a REST client

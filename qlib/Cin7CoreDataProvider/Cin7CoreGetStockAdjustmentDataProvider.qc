@@ -41,10 +41,10 @@ public class Cin7CoreGetStockAdjustmentDataProvider inherits Cin7CoreDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreGetStockAdjustmentRequestDataType RequestType();
+        const Cin7CoreGetStockAdjustmentRequestDataType RequestType = new Cin7CoreGetStockAdjustmentRequestDataType();
 
         #! Response type
-        static Cin7CoreStockAdjustmentDataType ResponseType();
+        const Cin7CoreStockAdjustmentDataType ResponseType = new Cin7CoreStockAdjustmentDataType();
     }
 
     #! Creates the object with a REST client

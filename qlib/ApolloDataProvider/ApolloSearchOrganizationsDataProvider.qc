@@ -86,7 +86,7 @@ public class ApolloSearchOrganizationsDataProvider inherits ApolloDataProviderBa
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType RequestType = new ApolloSearchOrganizationsRequestDataType();
+        const AbstractDataProviderType RequestType = new ApolloSearchOrganizationsRequestDataType();
     }
 
     constructor(ApolloRestClient::ApolloRestClientIo rest) : ApolloDataProviderBase(rest) {

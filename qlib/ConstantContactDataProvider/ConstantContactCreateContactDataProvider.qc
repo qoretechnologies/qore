@@ -41,10 +41,11 @@ public class ConstantContactCreateContactDataProvider inherits ConstantContactDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        static ConstantContactCreateContactRequestDataType RequestType();
+        const ConstantContactCreateContactRequestDataType RequestType =
+            new ConstantContactCreateContactRequestDataType();
 
         #! Static response type
-        static ConstantContactContactDataType ResponseType();
+        const ConstantContactContactDataType ResponseType = new ConstantContactContactDataType();
     }
 
     #! Creates the object with a REST client

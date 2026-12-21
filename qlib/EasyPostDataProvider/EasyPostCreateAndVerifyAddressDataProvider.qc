@@ -15,8 +15,8 @@ public class EasyPostCreateAndVerifyAddressDataProvider inherits EasyPostDataPro
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostCreateAddressRequestDataType RequestType();
-        static EasyPostAddressType ResponseType();
+        const EasyPostCreateAddressRequestDataType RequestType = new EasyPostCreateAddressRequestDataType();
+        const EasyPostAddressType ResponseType = new EasyPostAddressType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

@@ -49,8 +49,8 @@ public class SendCloudCreateParcelDataProvider inherits SendCloudDataProviderBas
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType RequestType = new SendCloudParcelCreateRequestDataType();
-        static *AbstractDataProviderType ResponseType = new SendCloudParcelDataType();
+        const AbstractDataProviderType RequestType = new SendCloudParcelCreateRequestDataType();
+        const AbstractDataProviderType ResponseType = new SendCloudParcelDataType();
     }
 
     #! Creates the object with a REST client

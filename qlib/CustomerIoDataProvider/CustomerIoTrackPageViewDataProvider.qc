@@ -81,7 +81,7 @@ public class CustomerIoTrackPageViewDataProvider inherits CustomerIoDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoTrackPageViewRequestDataType RequestType();
+        const CustomerIoTrackPageViewRequestDataType RequestType = new CustomerIoTrackPageViewRequestDataType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

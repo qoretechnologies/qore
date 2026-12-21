@@ -62,7 +62,7 @@ public class CustomerIoDeleteCollectionDataProvider inherits CustomerIoDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoDeleteCollectionRequestDataType RequestType();
+        const CustomerIoDeleteCollectionRequestDataType RequestType = new CustomerIoDeleteCollectionRequestDataType();
     }
 
     #! Creates the object with a REST client

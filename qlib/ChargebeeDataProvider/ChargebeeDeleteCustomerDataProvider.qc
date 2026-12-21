@@ -66,10 +66,10 @@ public class ChargebeeDeleteCustomerDataProvider inherits ChargebeeDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ChargebeeDeleteCustomerRequestDataType RequestType();
+        const ChargebeeDeleteCustomerRequestDataType RequestType = new ChargebeeDeleteCustomerRequestDataType();
 
         #! Response type
-        static ChargebeeCustomerDataType ResponseType();
+        const ChargebeeCustomerDataType ResponseType = new ChargebeeCustomerDataType();
     }
 
     #! Creates the object with a REST client

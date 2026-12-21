@@ -61,10 +61,11 @@ public class InstantlyCreateEmailVerificationDataProvider inherits InstantlyData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyCreateEmailVerificationRequestDataType RequestType();
+        const InstantlyCreateEmailVerificationRequestDataType RequestType =
+            new InstantlyCreateEmailVerificationRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("CreateEmailVerificationResponse");
+        const HashDataType ResponseType = new HashDataType("CreateEmailVerificationResponse");
     }
 
     #! Creates the object with a REST client

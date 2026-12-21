@@ -85,10 +85,10 @@ public class LemlistUpdateTaskDataProvider inherits LemlistDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static LemlistUpdateTaskRequestDataType RequestType();
+        const LemlistUpdateTaskRequestDataType RequestType = new LemlistUpdateTaskRequestDataType();
 
         #! Response type
-        static LemlistTaskDataType ResponseType();
+        const LemlistTaskDataType ResponseType = new LemlistTaskDataType();
     }
 
     #! Creates the object with a REST client

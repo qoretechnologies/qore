@@ -41,10 +41,10 @@ public class VoyageEmbeddingsDataProvider inherits VoyageDataProviderCommon {
         });
 
         #! Request type
-        static VoyageEmbeddingsRequestDataType RequestType = new VoyageEmbeddingsRequestDataType();
+        const VoyageEmbeddingsRequestDataType RequestType = new VoyageEmbeddingsRequestDataType();
 
         #! Response type
-        static VoyageEmbeddingsResponseDataType ResponseType = new VoyageEmbeddingsResponseDataType();
+        const VoyageEmbeddingsResponseDataType ResponseType = new VoyageEmbeddingsResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

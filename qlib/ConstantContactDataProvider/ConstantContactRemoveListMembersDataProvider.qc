@@ -69,7 +69,8 @@ public class ConstantContactRemoveListMembersDataProvider inherits ConstantConta
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        static ConstantContactRemoveListMembersRequestDataType RequestType();
+        const ConstantContactRemoveListMembersRequestDataType RequestType =
+            new ConstantContactRemoveListMembersRequestDataType();
     }
 
     #! Creates the object with a REST client

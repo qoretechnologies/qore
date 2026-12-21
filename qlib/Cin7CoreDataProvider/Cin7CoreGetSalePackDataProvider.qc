@@ -41,10 +41,10 @@ public class Cin7CoreGetSalePackDataProvider inherits Cin7CoreDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreGetSalePackRequestDataType RequestType();
+        const Cin7CoreGetSalePackRequestDataType RequestType = new Cin7CoreGetSalePackRequestDataType();
 
         #! Response type
-        static Cin7CoreSalePackDataType ResponseType();
+        const Cin7CoreSalePackDataType ResponseType = new Cin7CoreSalePackDataType();
     }
 
     #! Creates the object with a REST client

@@ -95,10 +95,10 @@ public class CustomerIoCreateExportDataProvider inherits CustomerIoDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoCreateExportRequestDataType RequestType();
+        const CustomerIoCreateExportRequestDataType RequestType = new CustomerIoCreateExportRequestDataType();
 
         #! Response type
-        static CustomerIoCreateExportResponseDataType ResponseType();
+        const CustomerIoCreateExportResponseDataType ResponseType = new CustomerIoCreateExportResponseDataType();
     }
 
     #! Creates the object with a REST client

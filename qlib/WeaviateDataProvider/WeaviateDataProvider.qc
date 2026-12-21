@@ -173,8 +173,7 @@ public class WeaviateListClassesDataProvider inherits WeaviateDataProviderCommon
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static WeaviateListClassesResponseDataType ResponseType =
-            new WeaviateListClassesResponseDataType();
+        const WeaviateListClassesResponseDataType ResponseType = new WeaviateListClassesResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : WeaviateDataProviderCommon(rest) {}

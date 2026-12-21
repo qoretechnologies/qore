@@ -33,7 +33,7 @@
 module OllamaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Ollama local-first LLM runtimes";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -150,6 +150,9 @@ module OllamaDataProvider {
     - @ref OllamaDataProvider::OllamaListModelsDataProvider "OllamaListModelsDataProvider" — <tt>/api/tags</tt>
 
     @section OllamaDataProviderRelnotes Release Notes
+
+    @subsection OllamaDataProviderv1_2 OllamaDataProvider v1.2
+    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection OllamaDataProviderv1_1 OllamaDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

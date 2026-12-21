@@ -64,7 +64,7 @@ public class SGLangFlushCacheDataProvider inherits SGLangDataProviderCommon {
         });
 
         #! Response type
-        static SGLangFlushCacheResponseDataType ResponseType = new SGLangFlushCacheResponseDataType();
+        const SGLangFlushCacheResponseDataType ResponseType = new SGLangFlushCacheResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

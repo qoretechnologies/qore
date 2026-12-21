@@ -43,8 +43,8 @@ public class EasyPostDeleteTrackerDataProvider inherits EasyPostDataProviderBase
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostDeleteTrackerRequestDataType RequestType();
-        static EasyPostDeleteTrackerResponseDataType ResponseType();
+        const EasyPostDeleteTrackerRequestDataType RequestType = new EasyPostDeleteTrackerRequestDataType();
+        const EasyPostDeleteTrackerResponseDataType ResponseType = new EasyPostDeleteTrackerResponseDataType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

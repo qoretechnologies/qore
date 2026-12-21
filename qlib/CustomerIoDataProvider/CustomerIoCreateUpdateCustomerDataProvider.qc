@@ -79,7 +79,8 @@ public class CustomerIoCreateUpdateCustomerDataProvider inherits CustomerIoDataP
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoCreateUpdateCustomerRequestDataType RequestType();
+        const CustomerIoCreateUpdateCustomerRequestDataType RequestType =
+            new CustomerIoCreateUpdateCustomerRequestDataType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

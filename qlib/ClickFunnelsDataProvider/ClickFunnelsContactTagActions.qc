@@ -58,8 +58,8 @@ public class ClickFunnelsCreateContactTagDataProvider inherits ClickFunnelsDataP
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsContactTagDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateContactTagRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsContactTagDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsCreateContactTagRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)
@@ -115,8 +115,8 @@ public class ClickFunnelsUpdateContactTagDataProvider inherits ClickFunnelsDataP
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsContactTagDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateContactTagRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsContactTagDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateContactTagRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)

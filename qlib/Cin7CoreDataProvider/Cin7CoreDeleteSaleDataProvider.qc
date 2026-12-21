@@ -41,10 +41,10 @@ public class Cin7CoreDeleteSaleDataProvider inherits Cin7CoreDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreDeleteSaleRequestDataType RequestType();
+        const Cin7CoreDeleteSaleRequestDataType RequestType = new Cin7CoreDeleteSaleRequestDataType();
 
         #! Response type - returns empty hash on success
-        static HashDataType ResponseType();
+        const HashDataType ResponseType = new HashDataType();
     }
 
     #! Creates the object with a REST client

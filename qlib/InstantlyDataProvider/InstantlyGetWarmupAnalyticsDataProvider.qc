@@ -60,10 +60,10 @@ public class InstantlyGetWarmupAnalyticsDataProvider inherits InstantlyDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetWarmupAnalyticsRequestDataType RequestType();
+        const InstantlyGetWarmupAnalyticsRequestDataType RequestType = new InstantlyGetWarmupAnalyticsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("GetWarmupAnalyticsResponse");
+        const HashDataType ResponseType = new HashDataType("GetWarmupAnalyticsResponse");
     }
 
     #! Creates the object with a REST client

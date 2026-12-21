@@ -74,10 +74,10 @@ public class WooCommerceSalesReportDataProvider inherits WooCommerceDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceSalesReportRequestDataType RequestType();
+        const WooCommerceSalesReportRequestDataType RequestType = new WooCommerceSalesReportRequestDataType();
 
         #! Response type
-        static WooCommerceSalesReportDataType ResponseType();
+        const WooCommerceSalesReportDataType ResponseType = new WooCommerceSalesReportDataType();
     }
 
     #! Creates the object with a REST client

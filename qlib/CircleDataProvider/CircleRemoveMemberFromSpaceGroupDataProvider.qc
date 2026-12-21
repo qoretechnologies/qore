@@ -56,8 +56,10 @@ public class CircleRemoveMemberFromSpaceGroupDataProvider inherits CircleDataPro
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static CircleRemoveMemberFromSpaceGroupRequestDataType RequestType();
-        static CircleRemoveMemberFromSpaceGroupResponseDataType ResponseType();
+        const CircleRemoveMemberFromSpaceGroupRequestDataType RequestType =
+            new CircleRemoveMemberFromSpaceGroupRequestDataType();
+        const CircleRemoveMemberFromSpaceGroupResponseDataType ResponseType =
+            new CircleRemoveMemberFromSpaceGroupResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

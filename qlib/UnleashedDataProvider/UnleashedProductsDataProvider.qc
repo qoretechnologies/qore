@@ -100,7 +100,7 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
 
     public {
         #! Record type
-        static UnleashedProductDataType recordType();
+        const UnleashedProductDataType recordType = new UnleashedProductDataType();
     }
 
     #! Creates the object with a REST client

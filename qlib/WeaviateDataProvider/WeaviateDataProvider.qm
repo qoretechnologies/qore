@@ -32,7 +32,7 @@
 module WeaviateDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Weaviate vector DB";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -87,6 +87,9 @@ module WeaviateDataProvider {
     via @ref QoreRagUtils::RagPipeline "RagPipeline".
 
     @section WeaviateDataProviderRelnotes Release Notes
+
+    @subsection WeaviateDataProviderv1_2 WeaviateDataProvider v1.2
+    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection WeaviateDataProviderv1_1 WeaviateDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

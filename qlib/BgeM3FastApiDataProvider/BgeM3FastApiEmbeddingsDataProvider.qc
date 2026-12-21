@@ -41,12 +41,10 @@ public class BgeM3FastApiEmbeddingsDataProvider inherits BgeM3FastApiDataProvide
         });
 
         #! Request type
-        static BgeM3FastApiEmbeddingsRequestDataType RequestType =
-            new BgeM3FastApiEmbeddingsRequestDataType();
+        const BgeM3FastApiEmbeddingsRequestDataType RequestType = new BgeM3FastApiEmbeddingsRequestDataType();
 
         #! Response type
-        static BgeM3FastApiEmbeddingsResponseDataType ResponseType =
-            new BgeM3FastApiEmbeddingsResponseDataType();
+        const BgeM3FastApiEmbeddingsResponseDataType ResponseType = new BgeM3FastApiEmbeddingsResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

@@ -326,10 +326,10 @@ public class WooCommerceCreateProductDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceCreateProductRequestDataType RequestType();
+        const WooCommerceCreateProductRequestDataType RequestType = new WooCommerceCreateProductRequestDataType();
 
         #! Response type
-        static WooCommerceProductDataType ResponseType();
+        const WooCommerceProductDataType ResponseType = new WooCommerceProductDataType();
 
         #! Field names that only apply to specific product types or to downloadable products
         const TypeSpecificFields = (

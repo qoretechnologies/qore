@@ -75,10 +75,10 @@ public class InstantlyExportLeadsDataProvider inherits InstantlyDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyExportLeadsRequestDataType RequestType();
+        const InstantlyExportLeadsRequestDataType RequestType = new InstantlyExportLeadsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("ExportLeadsResponse");
+        const HashDataType ResponseType = new HashDataType("ExportLeadsResponse");
     }
 
     #! Creates the object with a REST client

@@ -60,10 +60,10 @@ public class WaveApproveInvoiceDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the invoice ID to approve
-        static WaveApproveInvoiceRequestDataType RequestType();
+        const WaveApproveInvoiceRequestDataType RequestType = new WaveApproveInvoiceRequestDataType();
 
         #! Response type - the approved invoice
-        static WaveInvoiceDataType ResponseType();
+        const WaveInvoiceDataType ResponseType = new WaveInvoiceDataType();
     }
 
     #! Creates the object with a REST client

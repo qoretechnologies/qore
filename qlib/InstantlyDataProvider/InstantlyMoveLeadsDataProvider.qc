@@ -76,10 +76,10 @@ public class InstantlyMoveLeadsDataProvider inherits InstantlyDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyMoveLeadsRequestDataType RequestType();
+        const InstantlyMoveLeadsRequestDataType RequestType = new InstantlyMoveLeadsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("MoveLeadsResponse");
+        const HashDataType ResponseType = new HashDataType("MoveLeadsResponse");
     }
 
     #! Creates the object with a REST client

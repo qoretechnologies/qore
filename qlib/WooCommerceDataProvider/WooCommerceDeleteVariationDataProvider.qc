@@ -76,9 +76,9 @@ public class WooCommerceDeleteVariationDataProvider inherits WooCommerceDataProv
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static WooCommerceDeleteVariationRequestDataType RequestType();
+        const WooCommerceDeleteVariationRequestDataType RequestType = new WooCommerceDeleteVariationRequestDataType();
 
-        static WooCommerceVariationDataType ResponseType();
+        const WooCommerceVariationDataType ResponseType = new WooCommerceVariationDataType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

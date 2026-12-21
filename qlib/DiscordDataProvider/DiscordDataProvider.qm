@@ -41,7 +41,7 @@
 module DiscordDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3";
+    version = "2.4";
     desc = "user module providing a data provider API for Discord messaging services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -154,6 +154,16 @@ module DiscordDataProvider {
     @endverbatim
 
     @section Discorddataprovider_relnotes Release Notes
+
+    @subsection Discorddataprovider_v2_4 DiscordDataProvider v2.4
+    - the \c ProviderInfo and \c ProviderSummaryInfo static members of the providers whose child flags change with
+      child registration (\c DiscordDataProvider, \c DiscordGuildDataProvider, \c DiscordGuildsDataProvider,
+      \c DiscordGuildsByNameDataProvider and \c DiscordUserInfoGetDataProvider) are \c private:internal now, so only
+      \c DiscordGuildDataProvider::registerChild() changes them; read them with \c getProviderInfo() and
+      \c getProviderSummaryInfo() (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
+    - fixed \c DiscordGuildDataProvider::registerChild() to set the message-support flag only for children that
+      support messages, to set it on \c DiscordGuildsByNameDataProvider instead of the observers flag, and to update
+      the child summary information (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection Discorddataprovider_v2_3 DiscordDataProvider v2.3
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

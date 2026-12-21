@@ -36,7 +36,7 @@
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3.0";
+    version = "2.4.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -391,6 +391,10 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_4 CdsRestDataProvider v2.4
+    - \c ProviderSummaryInfo of \c CdsRestTablesDataProvider, \c CdsEventsDataProvider, \c BcCompaniesDataProvider
+      and \c BcTablesDataProvider is a constant now (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection cdsrestdataprovider_v2_3 CdsRestDataProvider v2.3
     - \c getAsyncClient() no longer forwards the host's \c logger or \c update_options callback to an

@@ -672,6 +672,24 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
             get_bit_string(options), get_bit_string(DPO_AllOptions));
     }
 
+    #! Marks the data provider types and fields that the classes and namespaces of a module hold in constants as
+    #! registered
+    /** Modules that register a factory with @ref registerFactory() or a type with @ref registerType() have their
+        type constants marked automatically; modules that declare @ref AbstractDataProviderType or
+        @ref AbstractDataField constants (or containers holding them) without calling either should call this method
+        from their module \c init closure with any class declared in the module's top-level namespace (see
+        @ref dataprovider_type_sharing).
+
+        The call is a no-op for code that a sandbox governs.
+
+        @param cls any class declared in the module's top-level namespace
+
+        @since DataProvider 3.28
+    */
+    static registerModuleTypeConstants(Class cls) {
+        DataProviderSandboxState::markModuleTypeConstants(cls);
+    }
+
     #! Register a new data provider factory
     /** Restricted code registers no factory: a factory name that it took would be denied to the module that owns it;
         code that a sandbox governs registers only a factory that records no sandbox (qore#7745).
@@ -737,7 +755,11 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         # the parse lock and is waiting for the Gate.
         string name = factory.getName();
         string new_class_name = factory.className();
-        *string new_module_name = Class::getClass(factory).getModuleName();
+        Class factory_cls = Class::getClass(factory);
+        *string new_module_name = factory_cls.getModuleName();
+        # the types that the module's providers keep in constants are registered before any code can get them by name
+        # (qore#7938); read with no registry lock held, as above
+        DataProviderSandboxState::markModuleTypeConstants(factory_cls);
 
         *AbstractDataProviderFactory previous_factory;
         *string previous_class_name;
@@ -1402,8 +1424,12 @@ class MyProvider {
             }
         }
 
+        Class type_cls = Class::getClass(type);
+        # mark all type constants of the type's module so non-factory modules calling registerType() also protect
+        # sibling type constants (qore#7938); read with no registry lock held
+        DataProviderSandboxState::markModuleTypeConstants(type_cls);
         {
-            *string module_name = Class::getClass(type).getModuleName();
+            *string module_name = type_cls.getModuleName();
             if (exists module_name) {
                 type_module_map{type.className()} = module_name;
             }

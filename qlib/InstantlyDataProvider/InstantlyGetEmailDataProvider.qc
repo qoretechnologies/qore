@@ -61,10 +61,10 @@ public class InstantlyGetEmailDataProvider inherits InstantlyDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetEmailRequestDataType RequestType();
+        const InstantlyGetEmailRequestDataType RequestType = new InstantlyGetEmailRequestDataType();
 
         #! Response type
-        static InstantlyEmailDataType ResponseType();
+        const InstantlyEmailDataType ResponseType = new InstantlyEmailDataType();
     }
 
     #! Creates the object with a REST client

@@ -61,10 +61,11 @@ public class InstantlyGetInboxPlacementTestDataProvider inherits InstantlyDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetInboxPlacementTestRequestDataType RequestType();
+        const InstantlyGetInboxPlacementTestRequestDataType RequestType =
+            new InstantlyGetInboxPlacementTestRequestDataType();
 
         #! Response type
-        static InstantlyInboxPlacementTestDataType ResponseType();
+        const InstantlyInboxPlacementTestDataType ResponseType = new InstantlyInboxPlacementTestDataType();
     }
 
     #! Creates the object with a REST client

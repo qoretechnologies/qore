@@ -73,10 +73,11 @@ public class WooCommerceListRefundsDataProvider inherits WooCommerceDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceListRefundsRequestDataType RequestType();
+        const WooCommerceListRefundsRequestDataType RequestType = new WooCommerceListRefundsRequestDataType();
 
         #! Response type - list of refunds
-        static *AbstractDataProviderType ResponseType = new ListDataType("RefundList", new WooCommerceRefundDataType(), True);
+        const AbstractDataProviderType ResponseType =
+            new ListDataType("RefundList", new WooCommerceRefundDataType(), True);
     }
 
     #! Creates the object with a REST client

@@ -40,7 +40,7 @@
 module Cin7CoreDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Cin7Core (DEAR Inventory) services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -832,6 +832,9 @@ printf("Created customer: %s\n", new_customer.ID);
     @endcode
 
     @section cin7coredataproviderrelnotes Release Notes
+
+    @subsection cin7coredataproviderv1_2 Cin7CoreDataProvider v1.2
+    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection cin7coredataproviderv1_1 Cin7CoreDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

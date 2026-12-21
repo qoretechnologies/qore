@@ -144,6 +144,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             "name": getName(),
         });
         rv += getStaticInfoImpl();
+        publishProviderInfoForSandbox(rv);
         return rv;
     }
 

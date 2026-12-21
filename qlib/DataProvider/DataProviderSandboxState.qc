@@ -88,6 +88,15 @@ class DataProviderSandboxState {
     private:internal {
         #! Serializes the changes
         static Mutex lck();
+
+        #! The classes whose type constants markModuleTypeConstants() has marked: class path -> True
+        static hash<string, bool> type_marked_classes;
+
+        #! The (module, namespace) pairs whose namespace type constants markModuleTypeConstants() has marked
+        static hash<string, bool> type_marked_namespaces;
+
+        #! The lock of type_marked_classes and type_marked_namespaces
+        static Mutex type_mark_lock();
     }
 
     #! Refuses a registration of a value in the process-wide catalog to restricted code, and to code that a sandbox
@@ -336,9 +345,11 @@ class DataProviderSandboxState {
 
     #! Returns True if the calling code may change a type or field that is shared by every Program of the process
     /** The rule of AbstractDataProviderType::checkChange() and AbstractDataField::checkChange(), in order (all fail
-        closed; qore#7879, qore#7745):
+        closed; qore#7879, qore#7745, qore#7938):
         - the registry's own changes while a registration that the value-aware checks allowed runs detached
           (inCheckedRegistration()): allowed
+        - a registered object (Qore::SandboxManager::isRegisteredObject()) changed by any code that a sandbox governs
+          (Qore::SandboxManager::isSandboxed()), trusted or restricted: refused (qore#7938)
         - restricted code and code that acts for it (Qore::SandboxManager::createsSharedObjects() is @ref False):
           refused
         - code that a sandbox with an isolation domain governs, or a mixed or unresolvable one (the admission of
@@ -351,6 +362,9 @@ class DataProviderSandboxState {
     static bool mayChangeShared(object obj) {
         if (DataProviderSandboxState::inCheckedRegistration()) {
             return True;
+        }
+        if (SandboxManager::isSandboxed() && SandboxManager::isRegisteredObject(obj)) {
+            return False;
         }
         if (!SandboxManager::createsSharedObjects()) {
             return False;
@@ -807,6 +821,206 @@ class DataProviderSandboxState {
             map classes += cast<Class>($1.cls), cls.getParentClasses();
         }
         return keys modules;
+    }
+
+    #! Marks the type, or the types and fields of the hash, that a data provider hands out as registered (qore#7938)
+    /** A type that a data provider hands out (its request, response, error response, pipeline processor, event,
+        message and record types) is in most data providers a constant of its class, which every %Program of the
+        process shares: once it is marked as registered, code that a sandbox governs, also trusted code, cannot change
+        it in place, as for the values of the process-wide registries (see
+        @ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()").  A value that is
+        registered already is returned at once.  A value that the calling code could not register is not marked: a type
+        that code that a sandbox governs created (the type of its own data provider, or one built for its call) stays
+        its own, and code that is restricted marks nothing; such a type is marked when other code hands it out.
+
+        @param value the type, or a hash of types, message infos or fields, that the data provider returns
+
+        @return \a value
+    */
+    static auto publishType(auto value) {
+        DataProviderSandboxState::markRegistered(value);
+        return value;
+    }
+
+    #! Marks the return and argument types of expression descriptions handed to sandboxed code as registered (qore#7938)
+    static publishExpressionTypes(*hash<string, hash<DataProviderExpressionInfo>> exps) {
+        foreach hash<DataProviderExpressionInfo> exp in (exps.iterator()) {
+            if (exp.return_type) {
+                DataProviderSandboxState::publishType(exp.return_type);
+            }
+            foreach hash<DataProviderSignatureTypeInfo> arg in (exp.args) {
+                if (arg.type) {
+                    DataProviderSandboxState::publishType(arg.type);
+                }
+            }
+        }
+    }
+
+    #! Marks the option types of option descriptions handed to sandboxed code as registered (qore#7938)
+    static publishOptionTypes(*hash<string, hash<DataProviderOptionInfo>> opts) {
+        foreach hash<DataProviderOptionInfo> opt in (opts.iterator()) {
+            if (opt.type) {
+                DataProviderSandboxState::publishType(opt.type);
+            }
+        }
+    }
+
+    #! Marks the expression, event, message and option types of a DataProviderInfo hash handed to sandboxed code (qore#7938)
+    static publishProviderInfo(hash<DataProviderInfo> info) {
+        if (info.expressions) {
+            DataProviderSandboxState::publishExpressionTypes(info.expressions);
+        }
+        if (info.events) {
+            DataProviderSandboxState::publishType(info.events);
+        }
+        if (info.messages) {
+            DataProviderSandboxState::publishType(info.messages);
+        }
+        foreach string key in (DataProviderInfoOptionMembers) {
+            if (*hash<string, hash<DataProviderOptionInfo>> opts = info{key}) {
+                DataProviderSandboxState::publishOptionTypes(opts);
+            }
+        }
+    }
+
+    #! Marks the value as registered if it is not registered already and the calling code could register it
+    private static markRegistered(auto value) {
+        if (!exists value || DataProviderSandboxState::isTypePublished(value)) {
+            return;
+        }
+        # the walk of the registration check marks the whole graph of the value; the check passes here as the test
+        # above did
+        if (SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            SandboxManager::checkProcessWideRegistrationOf("hand out a data provider type", value);
+        }
+    }
+
+    #! Marks the data provider types that the classes of a module hold in constants as registered (qore#7938)
+    /** Called by DataProvider::registerFactory() for the module of the factory's class, which every data provider
+        module registers in its initialization: the request, response and record types that its providers keep in
+        constants are then registered before any code can get them by name, not only once a data provider hands them
+        out (see publishType()).  The classes of the module are those that the module declares in the top-level namespace
+        of the factory's class and its children; each class is read once.  Nothing is marked for code that a sandbox
+        governs: what it creates records its provenance, so it could not be marked.
+
+        @param cls the class of the factory that the module registers
+    */
+    static markModuleTypeConstants(Class cls) {
+        # only for code that no sandbox governs, as a module's initialization: what code that a sandbox governs
+        # creates records its provenance and cannot be marked, and Reflection reads the classes of its Program with its
+        # restrictions
+        if (SandboxManager::isSandboxed()) {
+            return;
+        }
+        *string mod = cls.getModuleName();
+        if (!exists mod) {
+            return;
+        }
+        # the namespace of the class in the module's own Program: the Program of the caller (this module) does not
+        # import the module that is being initialized
+        Namespace ns = cls.getNamespace();
+        while (*Namespace parent = ns.getParentNamespace()) {
+            # the root namespace is the parent of the top-level namespaces
+            if (!exists parent.getParentNamespace()) {
+                break;
+            }
+            ns = parent;
+        }
+        DataProviderSandboxState::markNamespaceTypeConstants(ns, mod);
+    }
+
+    #! Marks the data provider types in the constants of the namespace and its classes and child namespaces; see
+    #! markModuleTypeConstants()
+    private static markNamespaceTypeConstants(Namespace ns, string mod) {
+        bool mark_ns = False;
+        {
+            string ns_key = mod + "::" + ns.getPathName();
+            AutoLock al(type_mark_lock);
+            if (!type_marked_namespaces{ns_key}) {
+                type_marked_namespaces{ns_key} = True;
+                mark_ns = True;
+            }
+        }
+        if (mark_ns) {
+            foreach Constant c in (ns.getConstants()) {
+                if (c.getModuleName() != mod) {
+                    continue;
+                }
+                auto v = c.getValue();
+                if (DataProviderSandboxState::holdsDataProviderType(v)) {
+                    DataProviderSandboxState::markRegistered(v);
+                }
+            }
+        }
+        foreach Class cls in (ns.getClasses()) {
+            if (cls.getModuleName() != mod) {
+                continue;
+            }
+            # each class once, also when the module registers more than one factory
+            {
+                string path = cls.getPathName();
+                AutoLock al(type_mark_lock);
+                if (type_marked_classes{path}) {
+                    continue;
+                }
+                type_marked_classes{path} = True;
+            }
+            foreach ClassConstant c in (cls.getConstants()) {
+                auto v = c.getValue();
+                if (DataProviderSandboxState::holdsDataProviderType(v)) {
+                    DataProviderSandboxState::markRegistered(v);
+                }
+            }
+        }
+        foreach Namespace child in (ns.getNamespaces()) {
+            DataProviderSandboxState::markNamespaceTypeConstants(child, mod);
+        }
+    }
+
+    #! Returns True if the value is, or holds in hashes or lists, an AbstractDataProviderType or AbstractDataField
+    private static bool holdsDataProviderType(auto value) {
+        switch (value.typeCode()) {
+            case NT_OBJECT:
+                return value instanceof AbstractDataProviderType || value instanceof AbstractDataField;
+            case NT_HASH:
+                foreach auto v in (value.iterator()) {
+                    if (DataProviderSandboxState::holdsDataProviderType(v)) {
+                        return True;
+                    }
+                }
+                return False;
+            case NT_LIST:
+                foreach auto v in (value) {
+                    if (DataProviderSandboxState::holdsDataProviderType(v)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+        return False;
+    }
+
+    #! Returns True if the value that a data provider hands out is registered: the type, or each type and field of a hash or list
+    private static bool isTypePublished(auto value) {
+        switch (value.typeCode()) {
+            case NT_OBJECT:
+                return SandboxManager::isRegisteredObject(value);
+            case NT_HASH:
+                foreach auto v in (value.iterator()) {
+                    if (!DataProviderSandboxState::isTypePublished(v)) {
+                        return False;
+                    }
+                }
+                return True;
+            case NT_LIST:
+                foreach auto v in (value) {
+                    if (!DataProviderSandboxState::isTypePublished(v)) {
+                        return False;
+                    }
+                }
+                return True;
+        }
+        return True;
     }
 }
 }

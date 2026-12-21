@@ -1305,12 +1305,83 @@ what they register.  A builtin class whose private data holds objects or code an
 
 What the mark cannot reach, and why:
 
-- the public static members of qlib classes that act as process-wide registries (qore#7938), such as the removed
-  `AbstractDataProvider::ExtraExpressionImplementations` (qore#9497) and `AbstractConnection::post_processing`
-  (qore#9491) were: a static member is no object, and what is stored there is not registered, so it is checked by no
-  registration
+- a static member of a class: it is no object, and what is stored there is in no registered graph until a registered
+  object or a registry hands it out; the standard modules keep no process-wide state in public static members (see
+  the next section)
 - a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
   are not marked
+
+#### Public static members of library classes
+
+A public static member of a class of a module is process-wide state that the rule for the state of modules
+(`MODULE-VARIABLE-READ-ONLY`, `qore_program_private::restrictsModuleVarWrites()`) protects only from the code of a
+Program with a sandbox manager or `PO_NO_PROCESS_CONTROL`: it decides by the Program of the code that writes.  Code
+whose own Program has neither (library or host code that runs for a sandboxed caller, also in a call that a trusted
+sandbox governs, `SandboxManager::callGoverned()`) can replace the member, also with Reflection, and what it holds is
+in no registered graph, so any code that gets the object can change it in place.  The standard modules therefore keep
+no process-wide state in public static members (qore#7938):
+
+- a value that does not change after the module's initialization is a constant: the request, response and record
+  types of the data providers (`RequestType`, `ResponseType`, `recordType`, `AnyParameterRequestType` of 1041 classes
+  in 48 modules), `AbstractDataProviderType::nothingType`, `anyType` and `anyDataType`, `Mapper::recordType`,
+  `GoogleCloudStorageObjectUtil::UtcZone`, and the `ProviderSummaryInfo` of the Cds, Business Central and Salesforce
+  table providers.  Code that reads such a member by name with Reflection reads a constant with `Class::getConstant()`,
+  not `getStaticMember()`;
+- state that changes is `private:internal`, read with a getter and changed only by the class's checked API: the
+  default post-processing code of connections (`AbstractConnection::setPostProcessing()` and `getPostProcessing()`;
+  the public member `post_processing` was removed in qore#9491), the extra expression implementations of
+  `DataProvider` (`AbstractDataProvider::registerExpressionImplementation()`, `removeExpressionImplementation()`,
+  `getExtraExpressionImplementations()` and `getExtraExpressionInfo()`; the public member
+  `ExtraExpressionImplementations` was removed in qore#9497), the information of the Discord REST providers
+  (`getProviderInfo()`, `getProviderSummaryInfo()`; only `DiscordGuildDataProvider::registerChild()` changes it, in
+  the guild provider's information, which its parents take with `getChildFlags()`) and the field cache of
+  `AssemblyAiTranscribeRequestDataType`.  `private:internal` refuses the member to the code of a tenant (its Program
+  has a sandbox manager, so the rule for the state of modules refuses the write, also with Reflection) and to
+  restricted code with Reflection; Reflection applies the access of members only to restricted code, so trusted code
+  whose own Program has no sandbox manager can still write such a member with Reflection, as it can every member of
+  every class (qore#7737);
+- a constant protects the member, not the object that it holds: `AbstractDataProvider` marks the types that a data
+  provider hands out as registered (`getRequestType()`, `getResponseType()`, their `WithData` and `WithOptions`
+  forms, `getErrorResponseTypes()`, `getErrorResponseType()`, the pipeline processor input/output type getters, the
+  event and message type/info getters, `getExpressionsWithOptions()`, `getInfo()`, the option getters
+  `getSearchOptions()`..`getSendMessageOptions()`, the fields of `getRecordType()`, `getCreateRecordType()`,
+  `getUpdateRecordType()` and their `WithOptions` forms, and the record fields embedded by
+  `tryGetActionOptionsForUpdateWithOptionsImpl()` / `addCreateRecordOption()`), and
+  `AbstractDataProviderFactory::getProviderInfo()` marks the expression, event, message and option types of factory
+  provider info, with the registration walk, through `DataProviderSandboxState::publishType()` /
+  `publishExpressionTypes()` / `publishOptionTypes()` / `publishProviderInfo()`, and the module marks
+  `AbstractDataProviderType::anyDataType` at its initialization.  The types that the classes and namespaces of a data
+  provider module keep in constants are marked when the module registers its factory in its initialization
+  (`DataProvider::registerFactory()` calls `DataProviderSandboxState::markModuleTypeConstants()` for the constants and
+  classes that the module declares in the top-level namespace of the factory's class, read through
+  `Class::getNamespace()`, as the registering Program does not import the module yet), and likewise when a module
+  registers a type (`DataProvider::registerType()`) or calls `DataProvider::registerModuleTypeConstants()` in its
+  initialization (for modules that export type/field constants without registering a factory), so no code can get one
+  by name before it is registered.  The getters mark what they hand out only for code that a sandbox governs (one
+  builtin test, `SandboxManager::isSandboxed()`, for every other caller); subclasses that override a public getter
+  instead of its `*Impl` hook must publish through the base getter or the protected `publish*ForSandbox()` helpers on
+  `AbstractDataProvider`: a type that a provider keeps in a member is marked when
+  such code gets it, and a type that a data provider builds for each call for code that no sandbox governs is that
+  caller's and is not walked.  A value that the calling code could not
+  register is not marked: a type that code that a sandbox governs created (the type of its own data provider, or one
+  built for its call) stays its own, and restricted code marks nothing.  A type or field that the host gives to code
+  that a sandbox governs in another way (an argument, the return value of a callback, an object that is shared but not
+  registered) is not marked: it keeps the shared-object rule of qore#7879, under which trusted (governed) code may
+  change the shared types and fields of the host and restricted code may not.  A host that wants such a type protected
+  from trusted tenants registers it first (`SandboxManager::checkProcessWideRegistrationOf()`, which from code that
+  no sandbox governs only marks the value and what it holds), stores it in a registered object, or hands over a copy
+  (`copy()`), which is shallow: the copy has its own list of fields, but shares the field objects with the original
+  (see the DataProvider documentation, `dataprovider_type_sharing`);
+- no change: `MimeScanCounter::bytes`, a counter of the tests of one process, and the static members of the classes
+  that a module does not export (`ConnectionPostProcessing`, `DataProviderSandboxState`, `DataProviderGlobalLogger`,
+  the token caches of `AzureAuth` and `GcpAuth`, the global controller of `AsyncSocketIo`, the test hooks of
+  `PipelineQueue` and `FsUtil`, and the read-only environment caches `DatasourceProviderEnv` and `EdifactDebugEnv`),
+  which no importing Program can name in its code, and which Reflection shows only to code that is not restricted
+  (qore#7737).
+
+`examples/test/qore/security/sandbox-qlib-static-registries.qtest` checks that the classes of these modules have no
+public static member, that a governed call and a trusted tenant can replace and change none of them, and that the
+types handed out are registered.
 
 #### Tables keyed by an object
 

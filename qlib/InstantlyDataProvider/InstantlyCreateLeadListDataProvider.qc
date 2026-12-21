@@ -60,10 +60,10 @@ public class InstantlyCreateLeadListDataProvider inherits InstantlyDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyCreateLeadListRequestDataType RequestType();
+        const InstantlyCreateLeadListRequestDataType RequestType = new InstantlyCreateLeadListRequestDataType();
 
         #! Response type
-        static InstantlyLeadListDataType ResponseType();
+        const InstantlyLeadListDataType ResponseType = new InstantlyLeadListDataType();
     }
 
     #! Creates the object with a REST client

@@ -75,6 +75,7 @@ class CdsRestDataProviderTest inherits QUnit::Test {
         addTestCase("OData names", \odataNameTests());
         addTestCase("entity logical name literal", \entityLogicalNameTests());
         addTestCase("Child provider summary info tests", \childProviderSummaryInfoTests());
+        addTestCase("root child provider summaries", \rootChildSummaryTests());
         addTestCase("action data dependent options", \testActionDataDependentOptions());
 
         # Integration tests (require credentials)
@@ -858,6 +859,18 @@ class CdsRestDataProviderTest inherits QUnit::Test {
             assertEq(DP_OP_AND, nested_exp.exp);
             assertEq(DP_OP_OR, cast<hash<DataProviderExpression>>(nested_exp.args[0]).exp);
         }
+    }
+
+    #! The root provider describes each of its fixed children once, whether the child's summary is a constant or not
+    rootChildSummaryTests() {
+        CdsRestDataProvider dp(new MockCdsRestClient({}));
+        list<hash<DataProviderSummaryInfo>> summary = dp.getChildProviderSummaryInfo();
+        assertEq(("events", "tables"), sort(map $1.name, summary));
+        hash<string, hash<DataProviderSummaryInfo>> by_name = map {$1.name: $1}, summary;
+        assertEq("CdsRestDataProviderTables", by_name.tables.type);
+        assertTrue(by_name.tables.children_can_support_records);
+        assertEq("CdsEventsDataProvider", by_name.events.type);
+        assertTrue(by_name.events.children_can_support_observers);
     }
 
     #! Test getChildProviderSummaryInfo() for Business Central data providers

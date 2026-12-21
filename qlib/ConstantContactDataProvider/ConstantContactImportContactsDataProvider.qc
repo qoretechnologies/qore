@@ -66,7 +66,8 @@ public class ConstantContactImportContactsDataProvider inherits ConstantContactD
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        static ConstantContactImportContactsRequestDataType RequestType();
+        const ConstantContactImportContactsRequestDataType RequestType =
+            new ConstantContactImportContactsRequestDataType();
     }
 
     #! Creates the object with a REST client

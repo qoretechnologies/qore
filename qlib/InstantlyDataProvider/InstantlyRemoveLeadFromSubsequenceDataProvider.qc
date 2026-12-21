@@ -67,10 +67,11 @@ public class InstantlyRemoveLeadFromSubsequenceDataProvider inherits InstantlyDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyRemoveLeadFromSubsequenceRequestDataType RequestType();
+        const InstantlyRemoveLeadFromSubsequenceRequestDataType RequestType =
+            new InstantlyRemoveLeadFromSubsequenceRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("RemoveLeadFromSubsequenceResponse");
+        const HashDataType ResponseType = new HashDataType("RemoveLeadFromSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

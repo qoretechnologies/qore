@@ -59,8 +59,8 @@ public class SegmentGetSourceDataProvider inherits SegmentDataProviderBase {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static SegmentGetSourceRequestDataType RequestType();
-        static SegmentSourceDataType ResponseType();
+        const SegmentGetSourceRequestDataType RequestType = new SegmentGetSourceRequestDataType();
+        const SegmentSourceDataType ResponseType = new SegmentSourceDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

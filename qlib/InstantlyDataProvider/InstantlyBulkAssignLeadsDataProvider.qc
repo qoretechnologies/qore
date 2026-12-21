@@ -67,10 +67,10 @@ public class InstantlyBulkAssignLeadsDataProvider inherits InstantlyDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyBulkAssignLeadsRequestDataType RequestType();
+        const InstantlyBulkAssignLeadsRequestDataType RequestType = new InstantlyBulkAssignLeadsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("BulkAssignLeadsResponse");
+        const HashDataType ResponseType = new HashDataType("BulkAssignLeadsResponse");
     }
 
     #! Creates the object with a REST client

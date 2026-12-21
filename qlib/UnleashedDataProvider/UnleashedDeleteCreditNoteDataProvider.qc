@@ -41,10 +41,10 @@ public class UnleashedDeleteCreditNoteDataProvider inherits UnleashedDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static UnleashedDeleteCreditNoteRequestDataType RequestType();
+        const UnleashedDeleteCreditNoteRequestDataType RequestType = new UnleashedDeleteCreditNoteRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("UnleashedDeleteCreditNoteResponse");
+        const HashDataType ResponseType = new HashDataType("UnleashedDeleteCreditNoteResponse");
     }
 
     #! Creates the object with a REST client

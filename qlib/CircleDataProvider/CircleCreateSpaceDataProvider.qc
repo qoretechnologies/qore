@@ -38,8 +38,8 @@ public class CircleCreateSpaceDataProvider inherits CircleDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static CircleCreateSpaceRequestDataType RequestType();
-        static CircleSpaceDataType ResponseType();
+        const CircleCreateSpaceRequestDataType RequestType = new CircleCreateSpaceRequestDataType();
+        const CircleSpaceDataType ResponseType = new CircleSpaceDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

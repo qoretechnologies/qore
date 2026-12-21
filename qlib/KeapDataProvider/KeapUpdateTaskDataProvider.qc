@@ -134,8 +134,8 @@ public class KeapUpdateTaskDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType ResponseType = new KeapTaskDataType();
-        static *AbstractDataProviderType RequestType = new KeapUpdateTaskRequestDataType();
+        const AbstractDataProviderType ResponseType = new KeapTaskDataType();
+        const AbstractDataProviderType RequestType = new KeapUpdateTaskRequestDataType();
     }
 
     constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {

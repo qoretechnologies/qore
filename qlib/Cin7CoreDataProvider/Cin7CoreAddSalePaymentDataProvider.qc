@@ -41,10 +41,10 @@ public class Cin7CoreAddSalePaymentDataProvider inherits Cin7CoreDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreAddSalePaymentRequestDataType RequestType();
+        const Cin7CoreAddSalePaymentRequestDataType RequestType = new Cin7CoreAddSalePaymentRequestDataType();
 
         #! Response type
-        static Cin7CoreSalePaymentDataType ResponseType();
+        const Cin7CoreSalePaymentDataType ResponseType = new Cin7CoreSalePaymentDataType();
     }
 
     #! Creates the object with a REST client

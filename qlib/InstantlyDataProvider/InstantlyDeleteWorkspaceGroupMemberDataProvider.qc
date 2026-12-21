@@ -61,10 +61,11 @@ public class InstantlyDeleteWorkspaceGroupMemberDataProvider inherits InstantlyD
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDeleteWorkspaceGroupMemberRequestDataType RequestType();
+        const InstantlyDeleteWorkspaceGroupMemberRequestDataType RequestType =
+            new InstantlyDeleteWorkspaceGroupMemberRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("DeleteWorkspaceGroupMemberResponse");
+        const HashDataType ResponseType = new HashDataType("DeleteWorkspaceGroupMemberResponse");
     }
 
     #! Creates the object with a REST client

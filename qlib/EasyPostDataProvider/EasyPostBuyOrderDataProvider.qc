@@ -50,8 +50,8 @@ public class EasyPostBuyOrderDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostBuyOrderRequestDataType RequestType();
-        static EasyPostOrderType ResponseType();
+        const EasyPostBuyOrderRequestDataType RequestType = new EasyPostBuyOrderRequestDataType();
+        const EasyPostOrderType ResponseType = new EasyPostOrderType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

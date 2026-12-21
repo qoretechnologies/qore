@@ -57,10 +57,10 @@ public class ConvertApiGetConverterInfoDataProvider inherits ConvertApiDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        static ConvertApiGetConverterInfoRequestDataType RequestType();
+        const ConvertApiGetConverterInfoRequestDataType RequestType = new ConvertApiGetConverterInfoRequestDataType();
 
         #! The response type
-        static ConvertApiConverterInfoResponseDataType ResponseType();
+        const ConvertApiConverterInfoResponseDataType ResponseType = new ConvertApiConverterInfoResponseDataType();
     }
 
     #! Creates the object with a REST client

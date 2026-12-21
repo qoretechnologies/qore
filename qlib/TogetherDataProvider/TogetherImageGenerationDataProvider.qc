@@ -40,11 +40,9 @@ public class TogetherImageGenerationDataProvider inherits TogetherDataProviderCo
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static TogetherImageGenerationRequestDataType RequestType =
-            new TogetherImageGenerationRequestDataType();
+        const TogetherImageGenerationRequestDataType RequestType = new TogetherImageGenerationRequestDataType();
 
-        static TogetherImageGenerationResponseDataType ResponseType =
-            new TogetherImageGenerationResponseDataType();
+        const TogetherImageGenerationResponseDataType ResponseType = new TogetherImageGenerationResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TogetherDataProviderCommon(rest) {

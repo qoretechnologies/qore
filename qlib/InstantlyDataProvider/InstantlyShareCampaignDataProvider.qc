@@ -61,10 +61,10 @@ public class InstantlyShareCampaignDataProvider inherits InstantlyDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyShareCampaignRequestDataType RequestType();
+        const InstantlyShareCampaignRequestDataType RequestType = new InstantlyShareCampaignRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("ShareCampaignResponse");
+        const HashDataType ResponseType = new HashDataType("ShareCampaignResponse");
     }
 
     #! Creates the object with a REST client

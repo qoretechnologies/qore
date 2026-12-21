@@ -62,10 +62,10 @@ public class CustomerIoGetNewsletterDataProvider inherits CustomerIoDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoGetNewsletterRequestDataType RequestType();
+        const CustomerIoGetNewsletterRequestDataType RequestType = new CustomerIoGetNewsletterRequestDataType();
 
         #! Response type
-        static CustomerIoNewsletterDataType ResponseType();
+        const CustomerIoNewsletterDataType ResponseType = new CustomerIoNewsletterDataType();
     }
 
     #! Creates the object with a REST client

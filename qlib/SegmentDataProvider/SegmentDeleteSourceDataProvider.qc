@@ -59,8 +59,8 @@ public class SegmentDeleteSourceDataProvider inherits SegmentDataProviderBase {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static SegmentDeleteSourceRequestDataType RequestType();
-        static HashDataType ResponseType();
+        const SegmentDeleteSourceRequestDataType RequestType = new SegmentDeleteSourceRequestDataType();
+        const HashDataType ResponseType = new HashDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

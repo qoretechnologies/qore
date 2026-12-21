@@ -33,7 +33,7 @@ public namespace ConvertApiDataProvider {
 public class ConvertApiConversionDataProviderBase inherits ConvertApiDataProviderBase {
     public {
         #! The response type of a conversion
-        static ConvertApiConversionResponseDataType ResponseType();
+        const ConvertApiConversionResponseDataType ResponseType = new ConvertApiConversionResponseDataType();
     }
 
     #! Creates the object with a REST client

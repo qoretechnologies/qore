@@ -175,8 +175,8 @@ public class ChromaQueryDataProvider inherits ChromaDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static ChromaQueryRequestDataType RequestType = new ChromaQueryRequestDataType();
-        static ChromaQueryResponseDataType ResponseType = new ChromaQueryResponseDataType();
+        const ChromaQueryRequestDataType RequestType = new ChromaQueryRequestDataType();
+        const ChromaQueryResponseDataType ResponseType = new ChromaQueryResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : ChromaDataProviderCommon(rest) {}

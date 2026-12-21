@@ -61,10 +61,11 @@ public class InstantlyCreateBlockListEntryDataProvider inherits InstantlyDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyCreateBlockListEntryRequestDataType RequestType();
+        const InstantlyCreateBlockListEntryRequestDataType RequestType =
+            new InstantlyCreateBlockListEntryRequestDataType();
 
         #! Response type
-        static InstantlyBlockListEntryDataType ResponseType();
+        const InstantlyBlockListEntryDataType ResponseType = new InstantlyBlockListEntryDataType();
     }
 
     #! Creates the object with a REST client

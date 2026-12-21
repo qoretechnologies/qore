@@ -41,10 +41,10 @@ public class WaveUpdateCustomerDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the customer data to update
-        static WaveCustomerUpdateDataType RequestType();
+        const WaveCustomerUpdateDataType RequestType = new WaveCustomerUpdateDataType();
 
         #! Response type - the updated customer
-        static WaveCustomerDataType ResponseType();
+        const WaveCustomerDataType ResponseType = new WaveCustomerDataType();
     }
 
     #! Creates the object with a REST client

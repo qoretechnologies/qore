@@ -765,10 +765,8 @@ public class UnstructuredPartitionTextDataProvider inherits UnstructuredDataProv
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static UnstructuredPartitionTextRequestDataType RequestType =
-            new UnstructuredPartitionTextRequestDataType();
-        static UnstructuredPartitionResponseDataType ResponseType =
-            new UnstructuredPartitionResponseDataType();
+        const UnstructuredPartitionTextRequestDataType RequestType = new UnstructuredPartitionTextRequestDataType();
+        const UnstructuredPartitionResponseDataType ResponseType = new UnstructuredPartitionResponseDataType();
     }
 
     constructor(UnstructuredRestClient::UnstructuredRestClientIo rest)
@@ -804,10 +802,8 @@ public class UnstructuredPartitionFileDataProvider inherits UnstructuredDataProv
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static UnstructuredPartitionFileRequestDataType RequestType =
-            new UnstructuredPartitionFileRequestDataType();
-        static UnstructuredPartitionResponseDataType ResponseType =
-            new UnstructuredPartitionResponseDataType();
+        const UnstructuredPartitionFileRequestDataType RequestType = new UnstructuredPartitionFileRequestDataType();
+        const UnstructuredPartitionResponseDataType ResponseType = new UnstructuredPartitionResponseDataType();
 
         #! File name reported when the content is supplied inline with no name
         const DefaultFilename = "document";
@@ -1149,8 +1145,8 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        static UnstructuredExtractRequestDataType RequestType = new UnstructuredExtractRequestDataType();
-        static UnstructuredExtractResponseDataType ResponseType = new UnstructuredExtractResponseDataType();
+        const UnstructuredExtractRequestDataType RequestType = new UnstructuredExtractRequestDataType();
+        const UnstructuredExtractResponseDataType ResponseType = new UnstructuredExtractResponseDataType();
     }
 
     constructor(UnstructuredRestClient::UnstructuredRestClientIo rest)

@@ -77,7 +77,7 @@ public class GorgiasDeleteTicketDataProvider inherits GorgiasDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static GorgiasDeleteTicketResponseDataType ResponseType();
+        const GorgiasDeleteTicketResponseDataType ResponseType = new GorgiasDeleteTicketResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : GorgiasDataProviderBase(rest) {

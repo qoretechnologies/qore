@@ -107,10 +107,10 @@ public class ChargebeeCreateSubscriptionDataProvider inherits ChargebeeDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ChargebeeCreateSubscriptionRequestDataType RequestType();
+        const ChargebeeCreateSubscriptionRequestDataType RequestType = new ChargebeeCreateSubscriptionRequestDataType();
 
         #! Response type
-        static ChargebeeSubscriptionDataType ResponseType();
+        const ChargebeeSubscriptionDataType ResponseType = new ChargebeeSubscriptionDataType();
     }
 
     #! Creates the object with a REST client

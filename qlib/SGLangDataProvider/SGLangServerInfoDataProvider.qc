@@ -120,7 +120,7 @@ public class SGLangServerInfoDataProvider inherits SGLangDataProviderCommon {
         });
 
         #! Request type — no input fields
-        static SGLangServerInfoResponseDataType ResponseType = new SGLangServerInfoResponseDataType();
+        const SGLangServerInfoResponseDataType ResponseType = new SGLangServerInfoResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

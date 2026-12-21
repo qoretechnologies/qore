@@ -30,16 +30,20 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.22
+%requires(reexport) DataProvider >= 3.28
 %requires(reexport) GoogleRestClient
 %requires json
 
 module GoogleDataProvider {
-    version = "2.3";
+    version = "2.4";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    init = sub () {
+        # register the module's data provider type constants so sandboxed code cannot mutate them in place (qore#7938)
+        DataProvider::registerModuleTypeConstants(Class::forName("GoogleDataProvider::GoogleDataProviderBase"));
+    };
 }
 
 /** @mainpage GoogleDataProvider Module
@@ -80,6 +84,10 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_4 GoogleDataProvider v2.4
+    - registered the module's data provider type constants at module initialization so sandboxed code cannot mutate
+      them in place (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection googledataprovider_v2_3 GoogleDataProvider v2.3
     - the schema and request type caches of \c GoogleDataProviderBase are filled as library code (see

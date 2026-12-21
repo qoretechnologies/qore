@@ -61,10 +61,10 @@ public class InstantlyPauseAccountDataProvider inherits InstantlyDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyPauseAccountRequestDataType RequestType();
+        const InstantlyPauseAccountRequestDataType RequestType = new InstantlyPauseAccountRequestDataType();
 
         #! Response type
-        static InstantlyAccountDataType ResponseType();
+        const InstantlyAccountDataType ResponseType = new InstantlyAccountDataType();
     }
 
     #! Creates the object with a REST client

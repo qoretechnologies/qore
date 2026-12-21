@@ -52,10 +52,10 @@ public class InstantlyCountUnreadEmailsDataProvider inherits InstantlyDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyCountUnreadEmailsRequestDataType RequestType();
+        const InstantlyCountUnreadEmailsRequestDataType RequestType = new InstantlyCountUnreadEmailsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("CountUnreadEmailsResponse");
+        const HashDataType ResponseType = new HashDataType("CountUnreadEmailsResponse");
     }
 
     #! Creates the object with a REST client

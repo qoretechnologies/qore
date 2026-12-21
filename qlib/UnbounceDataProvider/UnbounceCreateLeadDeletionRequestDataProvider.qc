@@ -38,9 +38,8 @@ public class UnbounceCreateLeadDeletionRequestDataProvider inherits UnbounceData
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType ResponseType = new UnbounceLeadDeletionRequestDataType();
-        static *AbstractDataProviderType RequestType =
-            new UnbounceCreateLeadDeletionRequestRequestDataType();
+        const AbstractDataProviderType ResponseType = new UnbounceLeadDeletionRequestDataType();
+        const AbstractDataProviderType RequestType = new UnbounceCreateLeadDeletionRequestRequestDataType();
     }
 
     #! Creates the object with a REST client

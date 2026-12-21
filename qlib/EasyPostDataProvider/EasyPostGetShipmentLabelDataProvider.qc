@@ -50,8 +50,8 @@ public class EasyPostGetShipmentLabelDataProvider inherits EasyPostDataProviderB
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostGetShipmentLabelRequestDataType RequestType();
-        static EasyPostShipmentType ResponseType();
+        const EasyPostGetShipmentLabelRequestDataType RequestType = new EasyPostGetShipmentLabelRequestDataType();
+        const EasyPostShipmentType ResponseType = new EasyPostShipmentType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

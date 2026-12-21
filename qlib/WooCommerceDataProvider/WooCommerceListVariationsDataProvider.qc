@@ -77,10 +77,11 @@ public class WooCommerceListVariationsDataProvider inherits WooCommerceDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceListVariationsRequestDataType RequestType();
+        const WooCommerceListVariationsRequestDataType RequestType = new WooCommerceListVariationsRequestDataType();
 
         #! Response type - list of variations
-        static *AbstractDataProviderType ResponseType = new ListDataType("VariationList", new WooCommerceVariationDataType(), True);
+        const AbstractDataProviderType ResponseType =
+            new ListDataType("VariationList", new WooCommerceVariationDataType(), True);
     }
 
     #! Creates the object with a REST client

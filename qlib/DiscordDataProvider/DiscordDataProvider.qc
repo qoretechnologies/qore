@@ -30,14 +30,6 @@ public const AppName = "Discord";
 #! The Discord data provider class
 public class DiscordDataProvider inherits DiscordDataProviderBase {
     public {
-        #! Provider info
-        static hash<DataProviderInfo> ProviderInfo = <DataProviderInfo>{
-            "type": "DiscordDataProvider",
-            "supports_children": True,
-            "constructor_options": ConstructorOptions,
-            "children_can_support_apis": True,
-        };
-
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
@@ -82,6 +74,34 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
                 "sensitive": True,
             },
         };
+    }
+
+    private:internal {
+        #! Provider info; see getProviderInfo()
+        /** private:internal: every Program of the process reads it (qore#7938)
+        */
+        static hash<DataProviderInfo> ProviderInfo = <DataProviderInfo>{
+            "type": "DiscordDataProvider",
+            "supports_children": True,
+            "constructor_options": ConstructorOptions,
+            "children_can_support_apis": True,
+        };
+    }
+
+    #! Returns the provider info
+    /** @since DiscordDataProvider 2.4
+    */
+    static hash<DataProviderInfo> getProviderInfo() {
+        # the flags of the children that are registered for guilds (qore#7938)
+        return cast<hash<DataProviderInfo>>(ProviderInfo + DiscordGuildDataProvider::getChildFlags());
+    }
+
+    #! Returns the provider summary info
+    /** @since DiscordDataProvider 2.4
+    */
+    static hash<DataProviderSummaryInfo> getProviderSummaryInfo() {
+        return cast<hash<DataProviderSummaryInfo>>(
+            getProviderInfo(){AbstractDataProvider::DataProviderSummaryInfoKeys});
     }
 
     private:internal {
@@ -222,16 +242,12 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
     #! Return data provider summary info
     *list<hash<DataProvider::DataProviderSummaryInfo>> getChildProviderSummaryInfo() {
         *list<hash<DataProvider::DataProviderSummaryInfo>> rv;
-        foreach Class cls in (ChildMap.iterator()) {
-            try {
-                rv += cls.getConstant("ProviderSummaryInfo").getValue();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "UNKNOWN-CONSTANT") {
-                    rethrow;
-                }
-            }
-            rv += cls.getStaticMember("ProviderSummaryInfo").getValue();
-        }
+        # the fixed children, in the order of ChildMap; their information is private:internal (qore#7938)
+        rv = (
+            DiscordGuildsDataProvider::getProviderSummaryInfo(),
+            DiscordGuildsByNameDataProvider::getProviderSummaryInfo(),
+            DiscordUserInfoGetDataProvider::getProviderSummaryInfo(),
+        );
         if (conn) {
             map rv += $1.value($1.key, conn).getSummaryInfo(), dynamic_children.pairIterator();
         }
@@ -267,7 +283,7 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
 
     #! Returns data provider static info
     private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
-        return ProviderInfo;
+        return getProviderInfo();
     }
 }
 }

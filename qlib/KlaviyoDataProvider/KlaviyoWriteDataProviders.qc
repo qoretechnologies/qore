@@ -110,7 +110,7 @@ public class KlaviyoCreateEventDataProvider inherits KlaviyoHandWrittenDataProvi
             "published as one flat option shape.";
 
         #! The request type
-        static HashDataType RequestType = KlaviyoCreateEventDataProvider::buildRequestType();
+        const HashDataType RequestType = KlaviyoCreateEventDataProvider::buildRequestType();
     }
 
     #! Creates the object from the arguments
@@ -402,7 +402,7 @@ public class KlaviyoSubscribeProfileDataProvider inherits KlaviyoHandWrittenData
             "four levels down.";
 
         #! The request type
-        static HashDataType RequestType = KlaviyoSubscribeProfileDataProvider::buildRequestType();
+        const HashDataType RequestType = KlaviyoSubscribeProfileDataProvider::buildRequestType();
     }
 
     #! Creates the object from the arguments
@@ -641,7 +641,7 @@ public class KlaviyoUnsubscribeProfileDataProvider inherits KlaviyoHandWrittenDa
             "down.";
 
         #! The request type
-        static HashDataType RequestType = KlaviyoUnsubscribeProfileDataProvider::buildRequestType();
+        const HashDataType RequestType = KlaviyoUnsubscribeProfileDataProvider::buildRequestType();
     }
 
     #! Creates the object from the arguments

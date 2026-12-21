@@ -41,10 +41,10 @@ public class LinearCreateCommentDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the comment data to create
-        static LinearCommentCreateDataType RequestType();
+        const LinearCommentCreateDataType RequestType = new LinearCommentCreateDataType();
 
         #! Response type - the created comment
-        static LinearCommentDataType ResponseType();
+        const LinearCommentDataType ResponseType = new LinearCommentDataType();
     }
 
     #! Creates the object with a REST client
