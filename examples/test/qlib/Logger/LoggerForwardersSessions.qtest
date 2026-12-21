@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The action sessions and the POP3 data provider give their logger on with LoggerWrapper::setLoggerOf() (qore#9606):
+# the messages and stream providers of an AnthropicMessageActionSession and the responses and stream providers of an
+# OpenAiResponseActionSession that sandboxed code or a tenant created with the host's logger, the provider of a DPQL
+# session of the host that a provider spec gave from sandboxed code (dpql-set-context and setLogger()) and the client
+# that a POP3 data provider creates for such code get the logger only in a RestrictedLogger; those of the host and of
+# the code that a sandbox does not govern get the logger itself.  A RestrictedLogger that a holder gives on unchanged
+# cannot be deleted or changed by the code that it is given to, so the holder keeps logging with it.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires AnthropicDataProvider
+%requires OpenAiDataProvider
+%requires Pop3ClientDataProvider
+%requires reflection
+
+# the borrowers' code, which the host also uses for its own objects
+%include ./LoggerForwarders/SessionCode.qc
+
+%exec-class LoggerForwardersSessionsTest
+
+#! the header of the code of every borrower
+const BorrowerHeader = "%modern
+%requires Logger
+%requires DataProvider
+%requires AnthropicDataProvider
+%requires OpenAiDataProvider
+%requires Pop3ClientDataProvider
+%requires reflection
+";
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+#! the options of a POP3 data provider and its client; no connection is made
+const Pop3Opts = {"url": "pop3://127.0.0.1:1", "username": "u", "password": "p"};
+
+#! the errors that refuse each attack on a RestrictedLogger that the code did not create
+const Refusals = {
+    # the deletion of an object that its sandbox did not create
+    "delete": ("SANDBOX-OBJECT-ACCESS-ERROR",),
+    "delete member": ("SANDBOX-OBJECT-ACCESS-ERROR",),
+    # the private:internal member, for governed code; a tenant cannot change a member of an object of another
+    "set member": ("REFLECTION-ACCESS-ERROR", "SANDBOX-OBJECT-ACCESS-ERROR"),
+    # RestrictedLogger::setLevel()
+    "setLevel": ("RESTRICTED-LOGGER-ERROR",),
+};
+
+#! the planted provider that the factory gives
+our *AbstractDataProvider planted;
+
+#! a factory of the host that gives the planted provider
+class PlantedFactory inherits AbstractDataProviderFactory {
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{"name": "logger-forwarders-planted", "desc": "planted provider"};
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{"name": "planted", "type": "Planted", "supports_read": True};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("Planted");
+    }
+
+    AbstractDataProvider create(*hash<auto> options) {
+        return planted;
+    }
+
+    AbstractDataProvider createWithTemplate(*hash<auto> template_options, *hash<auto> options) {
+        return planted;
+    }
+}
+
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+public class LoggerForwardersSessionsTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+    }
+
+    constructor() : QUnit::Test("LoggerForwardersSessions", "1.0", \ARGV) {
+        pgms = programs();
+        DataProvider::registerFactory(new PlantedFactory());
+        addTestCase("Anthropic action sessions", \anthropicTest());
+        addTestCase("OpenAI action sessions", \openAiTest());
+        addTestCase("DPQL sessions", \dpqlTest());
+        addTestCase("POP3 data providers", \pop3Test());
+        addTestCase("a RestrictedLogger given on unchanged", \sharedTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs() {
+        string code = BorrowerHeader + ReadOnlyFile::readTextFile(get_script_dir()
+            + "LoggerForwarders/SessionCode.qc");
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-forwarders-sessions-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-forwarders-sessions-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the kinds of code: the borrowers and the host
+    private list<string> kinds() {
+        return keys pgms + ("host",);
+    }
+
+    #! calls a function of the code of the given kind, or the host's own
+    private auto call(string kind, string func) {
+        return pgms{kind}
+            ? pgms{kind}.callFunctionArgs(func, argv)
+            : call_function_args(func, argv);
+    }
+
+    #! a member of an object, read with the reflection API
+    private auto held(object o, string cls, string member = "logger") {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger of an object that inherits LoggerWrapper
+    private auto loggerOf(object o) {
+        return held(o, "Logger::LoggerWrapper");
+    }
+
+    #! checks the logger that an object got
+    private checkGot(string kind, string path, auto got, Logger expected = logger) {
+        string label = sprintf("%s: %s", kind, path);
+        if (Governed.contains(kind)) {
+            assertTrue(got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+            if (got instanceof RestrictedLogger) {
+                assertTrue(held(got, "Logger::RestrictedLogger") === expected,
+                    label + ": the RestrictedLogger holds the host's logger");
+            }
+        } else {
+            assertTrue(got === expected, label + ": the logger itself");
+        }
+    }
+
+    #! the providers of an Anthropic action session that the code created with the host's logger
+    anthropicTest() {
+        foreach string kind in (kinds()) {
+            object session = call(kind, "make_session", "anthropic", {"apikey": "k",
+                "restclient_options": {"url": "http://127.0.0.1:1"}, "logger": logger});
+            on_exit call(kind, "session_action", session, "anthropic-message-stop");
+            checkGot(kind, "AnthropicMessageActionSession, its messages provider",
+                loggerOf(held(session, "AnthropicDataProvider::AnthropicMessageActionSession", "messages")));
+            call(kind, "session_action", session, "anthropic-message-start", {"model": "m", "max_tokens": 1,
+                "messages": ({"role": "user", "content": "x"},)});
+            *object stream = held(session, "AnthropicDataProvider::AnthropicMessageActionSession", "stream");
+            assertTrue(exists stream, kind + ": AnthropicMessageActionSession: the stream provider");
+            if (stream) {
+                checkGot(kind, "AnthropicMessageActionSession, its stream provider", loggerOf(stream));
+            }
+        }
+    }
+
+    #! the providers of an OpenAI action session that the code created with the host's logger
+    openAiTest() {
+        foreach string kind in (kinds()) {
+            object session = call(kind, "make_session", "openai", {"api_key": "k",
+                "restclient_options": {"url": "http://127.0.0.1:1"}, "logger": logger});
+            on_exit call(kind, "session_action", session, "openai-response-stop");
+            checkGot(kind, "OpenAiResponseActionSession, its responses provider",
+                loggerOf(held(session, "OpenAiDataProvider::OpenAiResponseActionSession", "responses")));
+            # the request is refused before it is sent; the stream provider is set first
+            call(kind, "session_action", session, "openai-response-start", {"model": "m", "input": "x"});
+            *object stream = held(session, "OpenAiDataProvider::OpenAiResponseActionSession", "stream");
+            assertTrue(exists stream, kind + ": OpenAiResponseActionSession: the stream provider");
+            if (stream) {
+                checkGot(kind, "OpenAiResponseActionSession, its stream provider", loggerOf(stream));
+            }
+        }
+    }
+
+    #! the provider of a DPQL session of the host that a provider spec gives from the code
+    dpqlTest() {
+        foreach string kind in (kinds()) {
+            planted = call(kind, "make_session", "planted");
+            on_exit remove planted;
+            DpqlActionSession session({"logger": logger});
+            session.handleAction("dpql-set-context", {"provider": "logger-forwarders-planted{}"});
+            assertTrue(session.getProvider() === planted, kind + ": DpqlActionSession: the planted provider");
+            checkGot(kind, "DpqlActionSession, dpql-set-context", loggerOf(planted));
+            Logger other("other");
+            session.setLogger(other);
+            checkGot(kind, "DpqlActionSession::setLogger()", loggerOf(planted), other);
+        }
+    }
+
+    #! the client that a POP3 data provider of the code creates, whose logger the host set
+    pop3Test() {
+        foreach string kind in (kinds()) {
+            object prov = call(kind, "make_session", "pop3", Pop3Opts);
+            prov.setLogger(logger);
+            assertTrue(loggerOf(prov) === logger,
+                kind + ": Pop3ClientDataProvider: the provider holds the logger itself");
+            object client = call(kind, "pop3_client", prov, Pop3Opts);
+            checkGot(kind, "Pop3ClientDataProvider::getPop3ClientConnection()", loggerOf(client));
+        }
+    }
+
+    #! the RestrictedLogger of a holder that it gives on unchanged to an object of the code
+    sharedTest() {
+        foreach string kind in (Governed) {
+            foreach string how in ("delete", "delete member", "set member", "setLevel") {
+                Recorder rec();
+                Logger raw("host", LoggerLevel::getLevelInfo());
+                raw.addAppender(rec);
+                RestrictedLogger rl(raw);
+                object recipient = call(kind, "make_session", "recipient");
+                LoggerWrapper::setLoggerOf(recipient, rl);
+                string label = sprintf("%s: %s", kind, how);
+                assertTrue(recipient.got === rl, label + ": the holder's RestrictedLogger is given on unchanged");
+                *string err = call(kind, "attack", recipient, how);
+                assertTrue(Refusals{how}.contains(err), label + ": refused: " + (err ?? "no exception"));
+                # "delete member" removes the recipient's own reference before the object's deletion is refused
+                if (how != "delete member") {
+                    assertTrue(recipient.got === rl, label + ": the recipient still has it");
+                }
+                string msg = "after " + label;
+                rl.info(msg);
+                assertEq(msg, rec.msgs.last(), label + ": the holder logs with it");
+                assertEq("INFO", raw.getLevel().getStr(), label + ": the level of the logger");
+            }
+        }
+    }
+}
