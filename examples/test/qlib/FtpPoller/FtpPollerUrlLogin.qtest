@@ -3,6 +3,7 @@
 # test-platform: macos - FTP login over a loopback socket
 %modern
 %no-child-restrictions
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/FtpServer.qc
 %requires QUnit
 %requires FsUtil
