@@ -2353,6 +2353,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       <tt>,</tt> between them are also errors, in lists and hashes of any depth, after \c in and in the arguments of
       a function (see @ref dataprovider_dpql "DPQL")
       (<a href="https://github.com/qoretechnologies/qore/issues/9596">issue 9596</a>)
+    - @ref DataProvider::AbstractDataField::freeze() "AbstractDataField::freeze()" now tracks its own \c frozen
+      state separately from the shared-object mark, so fields marked shared by publication
+      (@ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") or
+      @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" still freeze their held type in their
+      update scope instead of returning early while leaving the type mutable
+      (<a href="https://github.com/qoretechnologies/qore/issues/9085">issue 9085</a>)
 
     @section dataprovider_v3_24 DataProvider v3.24
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to

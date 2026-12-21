@@ -283,10 +283,12 @@ public class QoreDataField inherits AbstractDataField {
             choice.value = type.acceptsValue(choice.value);
             converted[$#] = choice;
         }
-        # the type of a field that is a shared object is shared as well (qore#7728)
+        # the type of a field that is a shared object or frozen is shared as well (qore#7728, qore#9085)
         if (SandboxManager::isSharedObject(self)) {
             # a type that sandboxed code created cannot be marked: it cannot be held by a shared field (qore#7740)
             Priv::freeze_for_shared(type);
+        } else if (frozen) {
+            type.freeze();
         }
         self.type = type;
         if (converted) {
