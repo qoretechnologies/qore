@@ -56,7 +56,9 @@ string sub host_cb() {
 class WeakRef {
     private { *object o; }
     constructor(object o) { self.o := o; }
-    bool alive() { return exists o; }
+    # a member that holds an object weakly reads a destroyed object as the object, which exists; a variable of a
+    # type that accepts nothing takes it as nothing (qore#9601)
+    bool alive() { *object x = o; return exists x; }
 }
 
 const TenantCode = "
