@@ -2189,25 +2189,32 @@ QoreValue qore_pin_member_call_target(const QoreValue& receiver, const QoreValue
     // the name can be an inline short string, which has no QoreStringNode (qore#7038)
     QoreStringDataHelper str(name);
     if (!str) {
-        return receiver.refSelf();
+        return QoreValue();
     }
-    return qore_pin_member_call_target(receiver, str.c_str(), xsink);
+    return qore_pin_member_call_target(receiver, str.c_str(), str.size(), xsink);
 }
 
 QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme, ExceptionSink* xsink) {
+    return qore_pin_member_call_target(receiver, nme, strlen(nme), xsink);
+}
+
+QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme, size_t len, ExceptionSink* xsink) {
     if (receiver.getType() != NT_OBJECT) {
-        return receiver.refSelf();
+        return QoreValue();
     }
-    QoreObject* o = const_cast<QoreObject*>(receiver.get<const QoreObject>());
+    return qore_pin_object_member_call_target(const_cast<QoreObject*>(receiver.get<const QoreObject>()), nme, len,
+        xsink);
+}
+
+QoreValue qore_pin_object_member_call_target(QoreObject* o, const char* nme, size_t len, ExceptionSink* xsink) {
     const qore_class_private* cls = qore_class_private::get(*o->getClass());
     // the class context of the call, as the call makes it (MethodCallNode::exec())
     const qore_class_private* class_ctx = runtime_get_class();
     // the usual call, of a method, has no member of the name that the code that runs it could read: it is looked up
     // in the member maps that the lookup below reads (the class's, and the context's for its internal members) before
     // anything else is done, as no member is read from an object that has none (qore#8536)
-    const size_t len = strlen(nme);
     if (!cls->members.find(nme, len) && !(class_ctx && class_ctx != cls && class_ctx->members.find(nme, len))) {
-        return receiver.refSelf();
+        return QoreValue();
     }
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
         class_ctx = nullptr;
@@ -2219,7 +2226,7 @@ QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme
         return QoreValue();
     }
     if (mv.isNothing()) {
-        return receiver.refSelf();
+        return QoreValue();
     }
     {
         // a method of the name is called, not a member; an error of the lookup is the call's own
@@ -2228,7 +2235,7 @@ QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme
         if (m || lookup_xsink) {
             lookup_xsink.clear();
             mv.discard(xsink);
-            return receiver.refSelf();
+            return QoreValue();
         }
     }
     // getMemberCode() gives only a value that is a call reference
@@ -2297,7 +2304,12 @@ QoreValue QorePinnedDirectMemberNode::dispatchNamed(const QoreListNode* args, co
 }
 
 const QorePinnedDirectMemberNode* qore_get_pinned_direct_member(const QoreValue& value) {
-    return value.hasNode() ? dynamic_cast<const QorePinnedDirectMemberNode*>(value.getInternalNode()) : nullptr;
+    if (value.getType() != NT_FUNCREF) {
+        return nullptr;
+    }
+    const AbstractQoreNode* n = value.getInternalNode();
+    return n && typeid(*n) == typeid(QorePinnedDirectMemberNode)
+        ? static_cast<const QorePinnedDirectMemberNode*>(n) : nullptr;
 }
 
 QoreValue RunTimeObjectMethodReferenceNode::pinMember(ExceptionSink* xsink) const {

@@ -796,8 +796,26 @@ private:
     std::unordered_map<uint32_t, llvm::Value*> values;
     std::unordered_map<uint32_t, const QoreIRInstruction*> value_definitions;
     // the string constants whose only use is the method name of a PinMemberCallTarget: the call passes the name as a
-    // constant C string (qore_rt_pin_member_call_target()), and the string is not made (qore#8419)
+    // constant C string (qore_rt_pin_member_call_target_len()), and the string is not made (qore#8419, qore#8536)
     std::unordered_set<uint32_t> pin_name_constants;
+    // PinMemberCallTarget result value ID -> original receiver value ID (borrowed no-pin protocol, qore#8536)
+    std::unordered_map<uint32_t, uint32_t> pin_fallback_base;
+    //! Returns the effective call receiver value ID for @a inst, mapping a PinMemberCallTarget result back to its
+    //! original receiver under the borrowed no-pin protocol (qore#8536)
+    uint32_t effectiveCallReceiverId(const QoreIRInstruction* inst) const {
+        uint32_t id = qore_ir_call_receiver_id(inst);
+        if (id) {
+            auto it = pin_fallback_base.find(id);
+            if (it != pin_fallback_base.end()) {
+                return it->second;
+            }
+        }
+        return id;
+    }
+    // CheckCallTarget -> immediately following PinMemberCallTarget for the same call site (qore#8536)
+    std::unordered_map<const QoreIRInstruction*, const QoreIRInstruction*> check_to_pin;
+    // PinMemberCallTarget -> dominating i1 condition that is true when CheckCallTarget hit QoreCallTargetCheckCache
+    std::unordered_map<const QoreIRInstruction*, llvm::Value*> pin_skip_cond;
 
     struct AOTHashStringExtractionCacheEntry {
         const QoreIRBasicBlock* block = nullptr;
@@ -4018,6 +4036,10 @@ private:
 
     bool trackResultForCleanup(llvm::Value* result, uint32_t result_id,
             llvm::Function* llvm_func, llvm::BasicBlock* defer_to = nullptr);
+
+    //! Tracks a PinMemberCallTarget result (either VAL_NOTHING or an owned pinned node) without calling qore_rt_decref
+    //! on the common unpinned (VAL_NOTHING) path (qore#8536)
+    void trackPinResultForCleanup(llvm::Value* result, uint32_t result_id, llvm::Function* llvm_func);
 
     //! Returns the LLVM block of \a normal_target, the normal continuation of an IR invoke, if the cleanup slot of the
     //! invoke's result can be set there (see trackResultForCleanup()), otherwise nullptr

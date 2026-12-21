@@ -2255,6 +2255,7 @@ struct IRCallFrame {
     // list-element reads avoid hash-table traffic; storage is pooled per frame.
     std::vector<int32_t> borrowed_temp_remaining;
     uint32_t borrowed_temp_active = 0;
+    bool has_pin_fallback = false;
     IRLocalSlotCache locals_slot_cache;
     std::vector<LocalVarValue*> locals_lvar_cache;
     // allocation-free sets: a declaration in a loop inserts and erases its local in every iteration
@@ -5017,9 +5018,12 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (size_t i = 1; i < inst->operands.size(); ++i) {
                     markIRValueUse(non_dot_eval_uses, inst->operands[i]);
                 }
-            } else if (inst->opcode == QoreIROpcode::PinMemberCallTarget && inst->operands.size() == 2) {
-                // the pin reads its receiver and gives the call a reference of its own to it (or to the code of the
-                // member), so that the receiver stays borrowed as for a call that has no pin (qore#8419)
+            } else if ((inst->opcode == QoreIROpcode::PinMemberCallTarget
+                    || (inst->opcode == QoreIROpcode::Invoke
+                        && static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                            == QoreIROpcode::PinMemberCallTarget))
+                    && inst->operands.size() == 2) {
+                // the pin borrows its receiver when no member is pinned (qore#8419, qore#8536)
                 markIRValueUse(dot_eval_base_candidates, inst->operands[0]);
                 markIRValueUse(non_dot_eval_uses, inst->operands[1]);
             } else if (inst->opcode == QoreIROpcode::CheckCallTarget) {
@@ -5718,6 +5722,153 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
         func.interpreter_slot_locals = std::move(slot_locals);
     }
+    // Borrowed no-pin protocol for PinMemberCallTarget (qore#8536): record each pin's original receiver so the
+    // following dot-eval call falls back to it when the pin returns NOTHING, elide ConstString allocation for pin-only
+    // constant method names, and pair CheckCallTarget with its immediately following PinMemberCallTarget so a
+    // QoreCallTargetCheckCache hit skips the pin completely.
+    {
+        const std::vector<uint32_t>& use_counts = func.interpreter_value_use_counts;
+        const size_t nvals = use_counts.size();
+        std::vector<uint32_t> pin_fallback_base(nvals, 0);
+        std::vector<uint8_t> pin_name_constants(nvals, 0);
+        std::unordered_map<const QoreIRInstruction*, const std::string*> pin_const_names;
+        std::unordered_map<const QoreIRInstruction*, QoreIRFunction::InterpreterCheckPinSkip> check_pin_skip;
+        std::vector<const QoreIRConstInstruction*> const_string_defs(nvals, nullptr);
+        std::vector<uint32_t> pin_name_uses(nvals, 0);
+        auto is_pin_inst = [](const QoreIRInstruction* inst) -> bool {
+            return inst && (inst->opcode == QoreIROpcode::PinMemberCallTarget
+                || (inst->opcode == QoreIROpcode::Invoke
+                    && static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                        == QoreIROpcode::PinMemberCallTarget))
+                && inst->operands.size() == 2;
+        };
+        bool has_pin = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst_uptr : block->instructions) {
+                const QoreIRInstruction* inst = inst_uptr.get();
+                if (!inst) {
+                    continue;
+                }
+                if (inst->opcode == QoreIROpcode::ConstString && inst->result.isValid()
+                        && inst->result.id < nvals) {
+                    const_string_defs[inst->result.id] = static_cast<const QoreIRConstInstruction*>(inst);
+                    continue;
+                }
+                if (!is_pin_inst(inst)) {
+                    continue;
+                }
+                has_pin = true;
+                if (inst->result.isValid() && inst->result.id < nvals && inst->operands[0].isValid()) {
+                    pin_fallback_base[inst->result.id] = inst->operands[0].id + 1;
+                }
+                if (inst->operands[1].isValid() && inst->operands[1].id < nvals
+                        && inst->operands[0].id != inst->operands[1].id) {
+                    ++pin_name_uses[inst->operands[1].id];
+                }
+            }
+        }
+        if (has_pin) {
+            bool has_pin_const = false;
+            for (uint32_t id = 0; id < nvals; ++id) {
+                if (pin_name_uses[id] && pin_name_uses[id] == use_counts[id] && const_string_defs[id]) {
+                    pin_name_constants[id] = 1;
+                    has_pin_const = true;
+                }
+            }
+            for (const auto& block : func.blocks) {
+                const auto& insts = block->instructions;
+                for (size_t i = 0; i < insts.size(); ++i) {
+                    const QoreIRInstruction* inst = insts[i].get();
+                    if (is_pin_inst(inst)) {
+                        uint32_t name_id = inst->operands[1].id;
+                        if (name_id < nvals && pin_name_constants[name_id]) {
+                            pin_const_names[inst] = &const_string_defs[name_id]->constant.string_value;
+                        }
+                        continue;
+                    }
+                    if ((inst->opcode == QoreIROpcode::DotEvalMethodDirect
+                                || inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect)
+                            && !inst->operands.empty()) {
+                        uint32_t bid = inst->operands[0].id;
+                        if (bid < nvals && pin_fallback_base[bid]) {
+                            uint32_t orig_id = pin_fallback_base[bid] - 1;
+                            if (orig_id < func.interpreter_operand_use_counts.size()) {
+                                ++func.interpreter_operand_use_counts[orig_id];
+                            }
+                        }
+                        continue;
+                    }
+                    if (inst->opcode != QoreIROpcode::CheckCallTarget || inst->operands.empty()) {
+                        continue;
+                    }
+                    const auto* chk = static_cast<const QoreIRExprInstruction*>(inst);
+                    if (chk->check_after_args || chk->check_class || chk->check_any_class || !chk->check_cache
+                            || !chk->expr.hasNode()) {
+                        continue;
+                    }
+                    size_t next_idx = i + 1;
+                    while (next_idx < insts.size() && insts[next_idx]->opcode == QoreIROpcode::ConstString
+                            && insts[next_idx]->result.isValid()
+                            && insts[next_idx]->result.id < nvals
+                            && pin_name_constants[insts[next_idx]->result.id]) {
+                        ++next_idx;
+                    }
+                    if (next_idx < insts.size() && insts[next_idx]->opcode == QoreIROpcode::PinMemberCallTarget
+                            && insts[next_idx]->operands.size() == 2
+                            && insts[next_idx]->operands[0].id == chk->operands[0].id
+                            && insts[next_idx]->operands[1].id < nvals
+                            && pin_name_constants[insts[next_idx]->operands[1].id]
+                            && insts[next_idx]->result.isValid()) {
+                        const auto* pin_expr = static_cast<const QoreIRExprInstruction*>(insts[next_idx].get());
+                        if (pin_expr->expr.hasNode()
+                                && pin_expr->expr.getInternalNode() == chk->expr.getInternalNode()) {
+                            check_pin_skip[chk] = {insts[next_idx]->result.id,
+                                static_cast<uint32_t>(next_idx - i)};
+                        }
+                    }
+                }
+            }
+            // Under the borrowed no-pin protocol, a DotEvalMethodDirect / InvokeDotEvalMethodDirect whose operand 0 is
+            // a PinMemberCallTarget result uses the pin's original receiver when no member is pinned; mark that
+            // original local/closure load as a call receiver so weak-assigned and foreach-element locals keep a strong
+            // hold across argument evaluation until the call returns, matching AST parity (qore#8536).
+            {
+                const std::vector<uint8_t>& dot_eval_only = func.interpreter_dot_eval_only_bases;
+                for (const auto& block : func.blocks) {
+                    for (const auto& inst_ptr : block->instructions) {
+                        uint32_t id = qore_ir_call_receiver_id(inst_ptr.get());
+                        if (!id || id >= pin_fallback_base.size() || !pin_fallback_base[id]) {
+                            continue;
+                        }
+                        uint32_t orig_id = pin_fallback_base[id] - 1;
+                        if (!orig_id || orig_id >= value_defs.inst.size() || !value_defs.inst[orig_id]
+                                || orig_id >= dot_eval_only.size() || !dot_eval_only[orig_id]
+                                || (value_defs.inst[orig_id]->opcode != QoreIROpcode::LoadLocal
+                                    && value_defs.inst[orig_id]->opcode != QoreIROpcode::LoadClosure)) {
+                            continue;
+                        }
+                        if (func.interpreter_local_call_receivers.empty()) {
+                            func.interpreter_local_call_receivers.assign(func.max_value_id + 1, 0);
+                        }
+                        func.interpreter_local_call_receivers[orig_id] = 1;
+                    }
+                }
+            }
+            func.interpreter_pin_fallback_base = std::move(pin_fallback_base);
+            if (has_pin_const) {
+                func.interpreter_pin_name_constants = std::move(pin_name_constants);
+            } else {
+                func.interpreter_pin_name_constants.clear();
+            }
+            func.interpreter_pin_const_names = std::move(pin_const_names);
+            func.interpreter_check_pin_skip = std::move(check_pin_skip);
+        } else {
+            func.interpreter_pin_fallback_base.clear();
+            func.interpreter_pin_name_constants.clear();
+            func.interpreter_pin_const_names.clear();
+            func.interpreter_check_pin_skip.clear();
+        }
+    }
     // the loads of IR-only locals whose only use is the base of a method call in the same block, with no write to
     // the local between: when the value is an object, they borrow it, as the AST interpreter evaluates the base of a
     // method call without a reference of its own (it takes one only while arguments that need evaluation are
@@ -5803,16 +5954,18 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                 for (size_t j = 0; j < insts.size(); ++j) {
                     const QoreIRInstruction* next = insts[j].get();
                     bool dot_eval = next->opcode == QoreIROpcode::DotEvalMethodDirect
+                        || next->opcode == QoreIROpcode::InvokeDotEvalMethodDirect
                         || (next->opcode == QoreIROpcode::Invoke && isDotEvalInvokeOpcode(
                             static_cast<const QoreIRInvokeInstruction*>(next)->invoke_opcode));
                     if (dot_eval && !next->operands.empty()) {
                         uint32_t id = next->operands[0].id;
                         first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
-                    }
-                    if (next->opcode == QoreIROpcode::PinMemberCallTarget && next->operands.size() == 2) {
-                        // the pin takes the receiver's reference of its own (qore#8419)
-                        uint32_t id = next->operands[0].id;
-                        first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
+                        // a borrowed no-pin call uses the original receiver until the call itself (qore#8536)
+                        if (id < func.interpreter_pin_fallback_base.size()
+                                && func.interpreter_pin_fallback_base[id]) {
+                            uint32_t orig_id = func.interpreter_pin_fallback_base[id] - 1;
+                            first_use.try_emplace(orig_id, FirstUse{j, orig_id < bases.size() && bases[orig_id]});
+                        }
                     }
                     if (qore_ir_operator_keeps_no_operand(next->opcode)) {
                         for (const QoreIRValue& op : next->operands) {
@@ -10186,7 +10339,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::XorAny:
         case QoreIROpcode::ShlInt:
         case QoreIROpcode::ShlAny:
-        case QoreIROpcode::PinMemberCallTarget:
         case QoreIROpcode::ShrInt:
         case QoreIROpcode::ShrAny:
         case QoreIROpcode::ShlAssignInt:
@@ -10319,6 +10471,17 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 return fromBits(qore_rt_add_assign_local_any(toBits(left), toBits(right), xsink));
             }
             return QoreIRInterpreter::evalBinary(op, left, right, xsink);
+        }
+        case QoreIROpcode::PinMemberCallTarget: {
+            QoreValue left = inv->operands.size() > 0 ? getIRValue(values, inv->operands[0]) : QoreValue();
+            if (func) {
+                auto it = func->interpreter_pin_const_names.find(inv);
+                if (it != func->interpreter_pin_const_names.end() && it->second) {
+                    return qore_pin_member_call_target(left, it->second->c_str(), it->second->size(), xsink);
+                }
+            }
+            QoreValue right = inv->operands.size() > 1 ? getIRValue(values, inv->operands[1]) : QoreValue();
+            return qore_pin_member_call_target(left, right, xsink);
         }
         case QoreIROpcode::ListStringJoin:
         case QoreIROpcode::ListStringJoinIdentityMap: {
@@ -11214,6 +11377,141 @@ static QORE_INTERN_NOINLINE bool qore_ir_call_target_check_slow(const QoreIRFunc
     QoreIRCallArgs call_args{ei, call, values};
     return !qore_check_call_target_after_args(ei->expr, target,
         call ? QoreCallArgsSource{qore_ir_build_call_args, &call_args} : QoreCallArgsSource(), xsink);
+}
+
+//! Consumes one skipped PinMemberCallTarget use of @a orig_id when CheckCallTarget hit QoreCallTargetCheckCache
+//! (qore#8536).  Because the following DotEvalMethodDirect still holds a remaining use, neither counter reaches zero.
+static inline void qore_ir_consume_skipped_pin_use(IRCallFrame& frame, uint32_t orig_id) {
+    if (frame.borrowed_temp_active && orig_id < frame.borrowed_temp_remaining.size()
+            && frame.borrowed_temp_remaining[orig_id] > 0) {
+        if (--frame.borrowed_temp_remaining[orig_id] == 0) {
+            --frame.borrowed_temp_active;
+            frame.values[orig_id] = QoreValue();
+        }
+    }
+    if (!frame.weak_load_temp_slots.empty()) {
+        auto wit = frame.weak_load_temp_slots.find(orig_id);
+        if (wit != frame.weak_load_temp_slots.end() && wit->second > 1) {
+            --wit->second;
+        }
+    }
+}
+
+//! Consumes the borrowed-temp use of the original receiver of a DotEvalMethodDirect / InvokeDotEvalMethodDirect
+//! whose operand 0 is a PinMemberCallTarget result (borrowed no-pin protocol, qore#8536).
+//! @return orig_id + 1 if @a orig_id also has a weak_load_temp_slots entry that the caller must consume, else 0
+static QORE_INTERN_NOINLINE uint32_t qore_ir_consume_pin_fallback_post(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRCallFrame& frame) {
+    if ((inst->opcode != QoreIROpcode::DotEvalMethodDirect && inst->opcode != QoreIROpcode::InvokeDotEvalMethodDirect)
+            || inst->operands.empty()) {
+        return 0;
+    }
+    uint32_t bid = inst->operands[0].id;
+    if (bid >= func.interpreter_pin_fallback_base.size() || !func.interpreter_pin_fallback_base[bid]) {
+        return 0;
+    }
+    uint32_t orig_id = func.interpreter_pin_fallback_base[bid] - 1;
+    if (frame.borrowed_temp_active && orig_id < frame.borrowed_temp_remaining.size()
+            && frame.borrowed_temp_remaining[orig_id] > 0) {
+        if (--frame.borrowed_temp_remaining[orig_id] == 0) {
+            --frame.borrowed_temp_active;
+            frame.values[orig_id] = QoreValue();
+        }
+    }
+    if (!frame.weak_load_temp_slots.empty() && frame.weak_load_temp_slots.count(orig_id)) {
+        return orig_id + 1;
+    }
+    return 0;
+}
+
+//! Clears the paired PinMemberCallTarget's result slot when a fused LoadLocal+CheckCallTarget hit
+//! QoreCallTargetCheckCache (qore#8536) and advances @a ip past the skipped pin (or by 1 if unpaired).
+static QORE_INTERN_NOINLINE void qore_ir_skip_pinned_after_check_hit(const QoreIRFunction& func,
+        const QoreIRInstruction* check, uint32_t orig_id, IRCallFrame& frame, ExceptionSink* xsink, size_t& ip) {
+    auto it = func.interpreter_check_pin_skip.find(check);
+    if (it == func.interpreter_check_pin_skip.end()) {
+        ++ip;
+        return;
+    }
+    uint32_t pin_id = it->second.pin_result_id;
+    if (!frame.values[pin_id].isNothing()) {
+        frame.values[pin_id].discard(xsink);
+        frame.values[pin_id] = QoreValue();
+    }
+    qore_ir_consume_skipped_pin_use(frame, orig_id);
+    ip += 1 + it->second.skip_steps;
+}
+
+//! Returns the original receiver for a DotEvalMethodDirect whose PinMemberCallTarget operand returned NOTHING
+//! (borrowed no-pin protocol, qore#8536).
+static QORE_INTERN_NOINLINE QoreValue qore_ir_pin_fallback_base(const QoreIRFunction& func, uint32_t bid,
+        const IRValueSlots& values) {
+    if (bid < func.interpreter_pin_fallback_base.size() && func.interpreter_pin_fallback_base[bid]) {
+        return getIRValue(values, QoreIRValue(func.interpreter_pin_fallback_base[bid] - 1));
+    }
+    return QoreValue();
+}
+
+//! Checks a CheckCallTarget instruction paired with an immediately following PinMemberCallTarget (qore#8536).
+//! Out of line so QoreIRInterpreter::execute() stays within its stack frame budget.
+//! @return 1 if handled (ip already advanced, skipping PinMemberCallTarget on a method-cache hit), 0 if not paired,
+//!        -1 if an exception was raised
+static QORE_INTERN_NOINLINE int qore_ir_check_call_target_with_pin(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRCallFrame& frame, ExceptionSink* xsink, size_t& ip) {
+    auto it = func.interpreter_check_pin_skip.find(inst);
+    if (it == func.interpreter_check_pin_skip.end()) {
+        return 0;
+    }
+    const auto* ei = static_cast<const QoreIRExprInstruction*>(inst);
+    uint32_t orig_id = inst->operands.front().id;
+    QoreValue target = orig_id < frame.values.size() ? frame.values[orig_id] : QoreValue();
+    if (qore_ir_call_target_cache_hit(func, ei, target)) {
+        uint32_t pin_id = it->second.pin_result_id;
+        if (!frame.values[pin_id].isNothing()) {
+            frame.values[pin_id].discard(xsink);
+            frame.values[pin_id] = QoreValue();
+        }
+        qore_ir_consume_skipped_pin_use(frame, orig_id);
+        ip += 1 + it->second.skip_steps;
+        return 1;
+    }
+    if (qore_check_call_target(ei->expr, target, xsink)) {
+        return -1;
+    }
+    ++ip;
+    return 1;
+}
+
+//! Executes PinMemberCallTarget out of line using the borrowed no-pin protocol (qore#8536).
+//! @return true on success, false if an exception was raised
+static QORE_INTERN_NOINLINE bool qore_ir_exec_pin_member_call_target(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRValueSlots& values, IRCleanupSlots& cleanup, ExceptionSink* xsink) {
+    if (inst->operands.size() < 2) {
+        if (xsink) {
+            xsink->raiseException("IR-EXEC-ERROR", "PinMemberCallTarget missing operands");
+        }
+        return false;
+    }
+    QoreValue left = getIRValue(values, inst->operands[0]);
+    QoreValue res;
+    auto it = func.interpreter_pin_const_names.find(inst);
+    if (it != func.interpreter_pin_const_names.end() && it->second) {
+        res = qore_pin_member_call_target(left, it->second->c_str(), it->second->size(), xsink);
+    } else {
+        res = qore_pin_member_call_target(left, getIRValue(values, inst->operands[1]), xsink);
+    }
+    if (xsink && *xsink) {
+        res.discard(xsink);
+        return false;
+    }
+    if (res.isNothing()) {
+        if (!values[inst->result.id].isNothing()) {
+            setValueSlot(values, inst->result.id, QoreValue(), xsink);
+        }
+    } else {
+        setOwnedValueSlot(values, cleanup, inst->result.id, res, xsink);
+    }
+    return true;
 }
 
 // Drop duplicate runtime-local owners before each handler, including values written back by its predecessor.
@@ -14947,6 +15245,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
         return false;
     }
+    frame.has_pin_fallback = !func.interpreter_pin_fallback_base.empty();
     QoreIRBasicBlock* block = func.blocks.front().get();
     QoreIRBasicBlock* prev_block = nullptr;
     size_t ip = 0;
@@ -15771,6 +16070,12 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::ConstString: {
                 auto* cinst = static_cast<QoreIRConstInstruction*>(inst);
+                if (cinst->result.id < func.interpreter_pin_name_constants.size()
+                        && func.interpreter_pin_name_constants[cinst->result.id]) {
+                    // method name constant consumed directly by PinMemberCallTarget (qore#8536)
+                    ++ip;
+                    break;
+                }
                 QoreStringNode* str = new QoreStringNode(cinst->constant.string_value, QCS_UTF8);
                 // a literal that is ASCII text has its ASCII prefix known, so that the operations on it do not scan
                 // it at each evaluation (qore#6625)
@@ -17572,6 +17877,10 @@ load_local_done:
                     // a method call looked up by name for the object's class from this class context before
                     if (qore_ir_call_target_cache_hit(func, static_cast<const QoreIRExprInstruction*>(check),
                             out)) {
+                        if (!func.interpreter_check_pin_skip.empty()) {
+                            qore_ir_skip_pinned_after_check_hit(func, check, local_inst->result.id, frame, xsink, ip);
+                            break;
+                        }
                         ++ip;
                         break;
                     }
@@ -22010,6 +22319,20 @@ load_local_done:
             case QoreIROpcode::CheckCallTarget: {
                 // the target of a call is checked before its arguments are evaluated, as the AST interpreter checks
                 // it (issue #5784)
+                if (frame.has_pin_fallback) [[unlikely]] {
+                    int rc = qore_ir_check_call_target_with_pin(func, inst, frame, xsink, ip);
+                    if (rc > 0) {
+                        break;
+                    }
+                    if (rc < 0) {
+                        if (branchToExceptionTarget(inst, true)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                }
                 if (!call_target_check_ok(inst)) {
                     if (branchToExceptionTarget(inst, true)) {
                         break;
@@ -22659,7 +22982,6 @@ load_local_done:
             case QoreIROpcode::XorAny:
             case QoreIROpcode::ShlInt:
             case QoreIROpcode::ShlAny:
-            case QoreIROpcode::PinMemberCallTarget:
             case QoreIROpcode::ShrInt:
             case QoreIROpcode::ShrAny:
             case QoreIROpcode::ShlAssignInt:
@@ -22821,6 +23143,21 @@ load_local_done:
                 setValueSlot(values, inst->result.id, res, xsink);
                 if (res.needsRef()) {
                     cleanup.push_back(inst->result.id);
+                }
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::PinMemberCallTarget: {
+                if (!qore_ir_exec_pin_member_call_target(func, inst, values, cleanup, xsink)) [[unlikely]] {
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -25356,6 +25693,9 @@ load_local_done:
 
                 // operands[0] is the base expression, operands[1..n-1] are arguments
                 QoreValue base = getIRValue(values, direct_inst->operands[0]);
+                if (base.isNothing()) [[unlikely]] {
+                    base = qore_ir_pin_fallback_base(func, direct_inst->operands[0].id, values);
+                }
 
                 // Unwrap weak references to get the underlying object —
                 // WeakReferenceNode is transparent for method dispatch
@@ -25441,6 +25781,9 @@ load_local_done:
 
                 // operands[0] is the base expression, operands[1..n-1] are arguments
                 QoreValue base = getIRValue(values, de_invoke_inst->operands[0]);
+                if (base.isNothing()) [[unlikely]] {
+                    base = qore_ir_pin_fallback_base(func, de_invoke_inst->operands[0].id, values);
+                }
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
@@ -26278,6 +26621,13 @@ load_local_done:
                 }
                 if (!weak_load_temp_slots.empty() && consumeOperandUse(op.id)) [[unlikely]] {
                     goto weak_receiver_raised;
+                }
+            }
+            if (frame.has_pin_fallback) [[unlikely]] {
+                if (uint32_t weak_id = qore_ir_consume_pin_fallback_post(func, inst, frame)) [[unlikely]] {
+                    if (consumeOperandUse(weak_id - 1)) [[unlikely]] {
+                        goto weak_receiver_raised;
+                    }
                 }
             }
         }

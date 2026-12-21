@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -57,6 +58,85 @@ class BothNames {
     int same(int a) { return a + 3; }
 }
 
+#! A class with a method named \c cb, used to exercise polymorphic call sites alternating between a method and a
+#! member holding code (qore#8536)
+class MethodCb {
+    int cb(int a) { return a + 20; }
+}
+
+#! Tracks destruction order for borrowed no-pin receiver lifetime checks (qore#8536)
+class TrackedReceiver {
+    public {
+        string tag;
+        reference<list<string>> log;
+        bool throw_in_m = False;
+        bool throw_in_dtor = False;
+    }
+    constructor(string t, reference<list<string>> l, bool tm = False, bool td = False) {
+        tag = t;
+        log = \l;
+        throw_in_m = tm;
+        throw_in_dtor = td;
+    }
+    destructor() {
+        push log, "destroyed:" + tag;
+        if (throw_in_dtor) {
+            throw "DTOR-FAIL", "dtor boom";
+        }
+    }
+    int m(int a) {
+        push log, "m:" + tag;
+        if (throw_in_m) {
+            throw "M-FAIL", "m boom";
+        }
+        return a + 10;
+    }
+}
+
+#! Helper holding weak object references in self/public/static members for pinned-call receiver checks (qore#8536)
+class WeakMemberHolder {
+    public {
+        auto w;
+        static auto sw;
+    }
+    int callSelfWeak(code<int()> drop_fn) {
+        return w.m(drop_fn());
+    }
+    int callSelfWeakTry(code<int()> drop_fn) {
+        try {
+            return w.m(drop_fn());
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow;
+        }
+    }
+}
+
+our auto g_weak_receiver;
+
+int sub returnSecond(auto ignored, int n) {
+    return n;
+}
+
+#! Holds a callable member \c cb and tracks destruction order for try/catch loop cleanup checks (qore#8536)
+class TrackedMemberCb {
+    public {
+        string tag;
+        reference<list<string>> log;
+        code<int(int)> cb;
+    }
+    constructor(string t, reference<list<string>> l) {
+        tag = t;
+        log = \l;
+        cb = int sub (int a) {
+            push l, "cb:" + t;
+            return a + 200;
+        };
+    }
+    destructor() {
+        push log, "destroyed:" + tag;
+    }
+}
+
 class Base {
     private:internal { code<int(int)> hook = int sub (int a) { return a + 4000; }; }
     int callHook(auto o, int n) { return o.hook(side(n)); }
@@ -92,6 +172,17 @@ class PinnedMemberCallLookupTest inherits QUnit::Test {
         addTestCase("the code of a private member chosen before its replacement", \privateOrderTest());
         addTestCase("the code of an internal member chosen before its replacement", \internalOrderTest());
         addTestCase("a method of the name of a member whose code is replaced", \bothOrderTest());
+        addTestCase("polymorphic call site alternating method, member code, and hash", \polymorphicSiteTest());
+        addTestCase("polymorphic try/catch loop with throwing argument after pin", \tryCatchLoopTest());
+        addTestCase("borrowed no-pin receiver lifetime and weak reference receiver", \borrowedLifetimeTest());
+        addTestCase("weak receiver: plain and typed local drop across call", \weakLocalDropTest());
+        addTestCase("weak receiver: closure-bound local drop across call", \weakClosureLocalDropTest());
+        addTestCase("weak receiver: try-block Invoke pin with weak local", \weakTryBlockDropTest());
+        addTestCase("weak receiver: foreach element local drop across call", \weakForeachDropTest());
+        addTestCase("weak receiver: member, static, container, global, and ternary", \weakContainerAndMemberDropTest());
+        addTestCase("weak receiver: release at call return before next sub-expression in same statement",
+            \weakMidStmtReleaseTest());
+        addTestCase("direct-write and closure-reassigned receiver lifetime", \directWriteAndClosureReassignTest());
         set_return_value(main());
     }
 
@@ -176,5 +267,435 @@ class PinnedMemberCallLookupTest inherits QUnit::Test {
         # the member was replaced all the same
         auto c = b.same;
         assertEq(8007, c(7));
+    }
+
+    #! Verifies that a cached method hit at a call site does not bypass pinning for another class or hash (qore#8536)
+    polymorphicSiteTest() {
+        MethodCb mc();
+        WithMember wm();
+        hash<auto> h = {"cb": int sub (int a) { return a + 900; }};
+        # warm the call-target method cache on MethodCb, then switch to WithMember (with argument replacing cb),
+        # then hash, then back to MethodCb
+        list<auto> targets = (mc, mc, mc, wm, mc, h, mc);
+        list<int> got = ();
+        for (int i = 0; i < targets.size(); ++i) {
+            auto target = targets[i];
+            if (i == 3) {
+                # must pin the original wm.cb (+100) before swapPublic replaces it (+5000)
+                push got, target.cb(swapPublic(target, 7));
+            } else {
+                push got, target.cb(side(7));
+            }
+        }
+        assertEq((27, 27, 27, 107, 27, 907, 27), got);
+        # confirm swapPublic did replace wm.cb for subsequent calls
+        assertEq(5007, wm.cb(side(7)));
+    }
+
+    #! Verifies cleanup slot state across a try/catch loop alternating pinned member throws and method hits (qore#8536)
+    tryCatchLoopTest() {
+        list<string> log = ();
+        MethodCb mc();
+        code<int(int, bool)> maybeThrow = int sub (int n, bool fail) {
+            if (fail) {
+                throw "ARG-FAIL", "boom";
+            }
+            return n;
+        };
+        list<int> results = ();
+        for (int i = 0; i < 4; ++i) {
+            auto target = (i == 1) ? new TrackedMemberCb("t1", \log) : mc;
+            bool should_throw = (i == 1);
+            try {
+                push results, target.cb(maybeThrow(5, should_throw));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ARG-FAIL", ex.err);
+                push results, -1;
+            }
+        }
+        assertEq((25, -1, 25, 25), results);
+        # TrackedMemberCb must be released (no leaked pin reference held across loop iterations)
+        assertTrue(inlist("destroyed:t1", log), sprintf("expected destroyed:t1 in %y", log));
+    }
+
+    #! Verifies receiver lifetime and weakref unwrapping under the borrowed no-pin protocol (qore#8536)
+    borrowedLifetimeTest() {
+        list<string> log = ();
+        auto make_rec = auto sub (string tag) { return new TrackedReceiver(tag, \log); };
+        # temporary receiver stays alive until after the method call returns
+        assertEq(17, make_rec("tmp").m(side(7)));
+        assertEq(("m:tmp", "destroyed:tmp"), log);
+
+        # overwritten local receiver stays alive across the argument and call, then is destroyed
+        log = ();
+        {
+            auto o = new TrackedReceiver("ov", \log);
+            code<int(reference<auto>, int)> clearLocal = int sub (reference<auto> r, int n) {
+                r = NOTHING;
+                return n;
+            };
+            assertEq(17, o.m(clearLocal(\o, 7)));
+            push log, "after";
+        }
+        assertEq(("m:ov", "destroyed:ov", "after"), log);
+
+        # weak reference receivers: both method call (unpinned) and member holding code (pinned)
+        Plain pl();
+        auto wp := pl;
+        assertEq(8, wp.m(side(7)));
+        assertEq(8, wp.m(side(7)));
+
+        WithMember wm();
+        auto ww := wm;
+        assertEq(107, ww.cb(swapPublic(wm, 7)));
+        assertEq(5007, ww.cb(side(7)));
+    }
+
+    #! Verifies plain and typed weak-assigned locals (and pinned callable member) hold a strong reference across
+    #! argument evaluation and release it when the call returns (qore#8536)
+    weakLocalDropTest() {
+        # 1. Plain untyped weak-assigned local (cold + warmed method-cache pin skip) vs typed weak local
+        for (int iter = 0; iter < 3; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("auto" + iter, \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w := store.a;
+            assertEq(17, w.m(drop()));
+            push log, "after";
+            assertEq(("dropped", "m:auto" + iter, "destroyed:auto" + iter, "after"), log);
+        }
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("typed", \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            TrackedReceiver w := store.a;
+            assertEq(17, w.m(drop()));
+            push log, "after";
+            assertEq(("dropped", "m:typed", "destroyed:typed", "after"), log);
+        }
+        # 2. Untyped weak-assigned local calling a pinned callable member while argument drops the last strong ref
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedMemberCb("wcb", \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w := store.a;
+            assertEq(207, w.cb(drop()));
+            push log, "after";
+            assertEq(("dropped", "cb:wcb", "destroyed:wcb", "after"), log);
+        }
+    }
+
+    #! Verifies closure-bound weak-assigned locals (LoadClosure inside closure and LoadLocal with closureUse() in
+    #! outer frame) hold a strong reference across argument evaluation and release it at call return (qore#8536)
+    weakClosureLocalDropTest() {
+        list<string> log = ();
+        hash<auto> store;
+        store.a = new TrackedReceiver("clos-in", \log);
+        code<int()> drop = int sub () {
+            remove store.a;
+            push log, "dropped";
+            return 7;
+        };
+        auto w := store.a;
+        code<int()> run_in_closure = int sub () {
+            return w.m(drop());
+        };
+        assertEq(17, run_in_closure());
+        push log, "after";
+        assertEq(("dropped", "m:clos-in", "destroyed:clos-in", "after"), log);
+
+        # outer frame call on the same closure-bound weak local (LoadLocal with closureUse())
+        log = ();
+        store.a = new TrackedReceiver("clos-out", \log);
+        w := store.a;
+        assertEq(17, w.m(drop()));
+        push log, "after";
+        assertEq(("dropped", "m:clos-out", "destroyed:clos-out", "after"), log);
+    }
+
+    #! Verifies try-block Invoke(PinMemberCallTarget) + InvokeDotEvalMethodDirect with a weak local: cold + warmed
+    #! cache hit, throwing method, and throwing destructor on receiver release (qore#8536)
+    weakTryBlockDropTest() {
+        for (int iter = 0; iter < 3; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("try" + iter, \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w := store.a;
+            int got;
+            try {
+                got = w.m(drop());
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("unexpected exception in try weak local iter %d: %s: %s", iter, ex.err, ex.desc));
+            }
+            push log, "after";
+            assertEq(17, got);
+            assertEq(("dropped", "m:try" + iter, "destroyed:try" + iter, "after"), log);
+        }
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("try-mfail", \log, True, False);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w := store.a;
+            string caught;
+            try {
+                w.m(drop());
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err;
+            }
+            push log, "after";
+            assertEq("M-FAIL", caught);
+            assertEq(("dropped", "m:try-mfail", "destroyed:try-mfail", "after"), log);
+        }
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("try-dtorfail", \log, False, True);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w := store.a;
+            string caught;
+            try {
+                w.m(drop());
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err;
+            }
+            push log, "after";
+            assertEq("DTOR-FAIL", caught);
+            assertEq(("dropped", "m:try-dtorfail", "destroyed:try-dtorfail", "after"), log);
+        }
+    }
+
+    #! Verifies foreach element local holding a weak reference holds a strong reference across argument evaluation
+    #! and releases it when the call returns (qore#8536)
+    weakForeachDropTest() {
+        for (int iter = 0; iter < 3; ++iter) {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("fe" + iter, \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            list<auto> wl;
+            wl[0] := store.a;
+            foreach auto w in (wl) {
+                assertEq(17, w.m(drop()));
+                push log, "after";
+            }
+            assertEq(("dropped", "m:fe" + iter, "destroyed:fe" + iter, "after"), log);
+        }
+    }
+
+    #! Verifies self-member, object-member, static-member, hash, list, global, and ternary Phi weak receivers
+    #! (qore#8536)
+    weakContainerAndMemberDropTest() {
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("selfm", \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            WeakMemberHolder holder();
+            holder.w := store.a;
+            assertEq(17, holder.callSelfWeak(drop));
+            assertEq(("dropped", "m:selfm", "destroyed:selfm"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("selfm-try", \log);
+            holder.w := store.a;
+            assertEq(17, holder.callSelfWeakTry(drop));
+            assertEq(("dropped", "m:selfm-try", "destroyed:selfm-try"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("objm", \log);
+            holder.w := store.a;
+            assertEq(17, holder.w.m(drop()));
+            assertEq(("dropped", "m:objm", "destroyed:objm"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("staticm", \log);
+            WeakMemberHolder::sw := store.a;
+            assertEq(17, WeakMemberHolder::sw.m(drop()));
+            WeakMemberHolder::sw = NOTHING;
+            assertEq(("dropped", "m:staticm", "destroyed:staticm"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("hashm", \log);
+            hash<auto> wh;
+            wh.w := store.a;
+            assertEq(17, wh.w.m(drop()));
+            assertEq(("dropped", "m:hashm", "destroyed:hashm"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("hashm-try", \log);
+            wh.w := store.a;
+            try {
+                assertEq(17, wh.w.m(drop()));
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("unexpected exception in try hash weak receiver: %s: %s", ex.err, ex.desc));
+            }
+            assertEq(("dropped", "m:hashm-try", "destroyed:hashm-try"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("listm", \log);
+            list<auto> wl;
+            wl[0] := store.a;
+            assertEq(17, wl[0].m(drop()));
+            assertEq(("dropped", "m:listm", "destroyed:listm"), log);
+
+            log = ();
+            store.a = new TrackedReceiver("globm", \log);
+            g_weak_receiver := store.a;
+            assertEq(17, g_weak_receiver.m(drop()));
+            g_weak_receiver = NOTHING;
+            assertEq(("dropped", "m:globm", "destroyed:globm"), log);
+        }
+
+        # Ternary / Phi weak receiver
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("phi", \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            auto w1 := store.a;
+            auto w2 = new Plain();
+            bool pick = True;
+            assertEq(17, (pick ? w1 : w2).m(drop()));
+            assertEq(("dropped", "m:phi", "destroyed:phi"), log);
+        }
+    }
+
+    #! Verifies that the weak-receiver strong hold is released immediately when the pinned call returns, before a
+    #! subsequent sub-expression in the same statement runs (catching missing endWeakReceiverCall() mapping in LLVM)
+    #! (qore#8536)
+    weakMidStmtReleaseTest() {
+        # Normal destructor: must run after m() and BEFORE mid() in the same statement
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("mid", \log);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            auto w := store.a;
+            int r = w.m(drop()) + mid(1);
+            push log, "after";
+            assertEq(18, r);
+            assertEq(("dropped", "m:mid", "destroyed:mid", "mid", "after"), log);
+        }
+        # Throwing destructor in try block: exception must fire on call return BEFORE mid() runs
+        {
+            list<string> log = ();
+            hash<auto> store;
+            store.a = new TrackedReceiver("mid-dtor", \log, False, True);
+            code<int()> drop = int sub () {
+                remove store.a;
+                push log, "dropped";
+                return 7;
+            };
+            code<int(int)> mid = int sub (int v) {
+                push log, "mid";
+                return v;
+            };
+            auto w := store.a;
+            string caught;
+            try {
+                int r = w.m(drop()) + mid(1);
+                push log, "after-call:" + r;
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex.err;
+            }
+            push log, "after";
+            assertEq("DTOR-FAIL", caught);
+            assertEq(("dropped", "m:mid-dtor", "destroyed:mid-dtor", "after"), log);
+        }
+    }
+
+    #! Verifies direct-write (o = NOTHING, remove o), closure-reassigned receiver, and try-block weak hash
+    #! receivers on unresolved pinned method calls (qore#8536)
+    directWriteAndClosureReassignTest() {
+        # direct assignment to IR-only auto local in argument expression
+        {
+            list<string> log = ();
+            auto o = new TrackedReceiver("assign", \log);
+            assertEq(17, o.m(returnSecond(o = NOTHING, 7)));
+            push log, "after";
+            assertEq(("m:assign", "destroyed:assign", "after"), log);
+        }
+        # direct remove of IR-only auto local in argument expression
+        {
+            list<string> log = ();
+            auto o = new TrackedReceiver("remove", \log);
+            assertEq(17, o.m(returnSecond(remove o, 7)));
+            push log, "after";
+            assertEq(("m:remove", "destroyed:remove", "after"), log);
+        }
+        # closure-reassigned auto local receiver
+        {
+            list<string> log = ();
+            auto o = new TrackedReceiver("clos-reassign", \log);
+            code<int(int)> clear = int sub (int n) {
+                o = NOTHING;
+                return n;
+            };
+            assertEq(17, o.m(clear(7)));
+            push log, "after";
+            assertEq(("m:clos-reassign", "destroyed:clos-reassign", "after"), log);
+        }
+        # try-block weak hash receiver preserves weak ref semantics (Invoke PinMemberCallTarget)
+        {
+            hash<auto> target = {"a": 1, "b": 2};
+            hash<auto> wh;
+            wh.h := target;
+            int sz;
+            try {
+                sz = wh.h.size();
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("unexpected exception in try weak hash: %s: %s", ex.err, ex.desc));
+            }
+            assertEq(2, sz);
+        }
     }
 }

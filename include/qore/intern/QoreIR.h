@@ -6452,6 +6452,18 @@ public:
     //! Non-zero for the values of LoadLocal instructions that borrow their IR-only local's value if it is an object:
     //! the only use is the base of a method call in the same block with no write to the local before it
     mutable std::vector<uint8_t> interpreter_borrowed_bases;
+    //! Non-zero for ConstString value IDs used only as the method name operand of PinMemberCallTarget (qore#8536)
+    mutable std::vector<uint8_t> interpreter_pin_name_constants;
+    //! Original receiver value ID + 1 for value IDs defined by PinMemberCallTarget (borrowed no-pin fallback, qore#8536)
+    mutable std::vector<uint32_t> interpreter_pin_fallback_base;
+    //! Constant method name string for each PinMemberCallTarget whose name operand is in interpreter_pin_name_constants
+    mutable std::unordered_map<const QoreIRInstruction*, const std::string*> interpreter_pin_const_names;
+    //! Paired CheckCallTarget -> (PinMemberCallTarget result ID, instructions to skip on cache hit) (qore#8536)
+    struct InterpreterCheckPinSkip {
+        uint32_t pin_result_id;
+        uint32_t skip_steps;
+    };
+    mutable std::unordered_map<const QoreIRInstruction*, InterpreterCheckPinSkip> interpreter_check_pin_skip;
     mutable std::vector<uint8_t> interpreter_return_protected_slots;
     //! Slots whose definition and uses are not all in the same basic block.
     /** The interpreter's scope-exit cleanup decides whether a value slot is

@@ -1205,6 +1205,14 @@ DLLLOCAL QoreValue qore_pin_member_call_target(const QoreValue& receiver, const 
 //! as above, with the name as a C string (the compiled code holds it as a constant: no string is made for each call)
 DLLLOCAL QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* name, ExceptionSink* xsink);
 
+//! as above, with the name's length already known (qore#8536)
+DLLLOCAL QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* name, size_t len,
+        ExceptionSink* xsink);
+
+//! as above, for a receiver already known to be a QoreObject (qore#8536)
+DLLLOCAL QoreValue qore_pin_object_member_call_target(QoreObject* o, const char* name, size_t len,
+        ExceptionSink* xsink);
+
 //! a run-time call reference to a pseudo-method of a value that is not an object (issue #995): \c \\l.size() for a
 //! list \c l
 /** The reference holds the value; a call calls the method as a direct call with the value does: a code member of a
