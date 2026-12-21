@@ -27,8 +27,8 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider
+%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) DataProvider >= 3.11
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes

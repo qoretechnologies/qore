@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires AzureDocumentIntelligenceDataProvider
@@ -23,6 +24,9 @@ class AzureWireHandler inherits AbstractHttpRequestHandler {
     synchronized hash<auto> getLast() { return last; }
     synchronized int count() { return calls; }
     synchronized hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ++calls;
         last = {"method": hdr.method, "path": cx.raw_path, "headers": hdr, "body": body,
             "media": hdr."_qore_orig_content_type" ?? hdr."content-type"};

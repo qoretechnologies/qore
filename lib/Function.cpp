@@ -2145,7 +2145,7 @@ struct QoreFixedCallCaller {
 static QORE_INTERN_NOINLINE int64 qore_get_fixed_builtin_caller_denied_domains(
         const AbstractQoreFunctionVariant* variant, int64 vflags, const QoreFixedCallCaller& caller) {
     assert(vflags);
-    assert(!(vflags & ~QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS));
+    assert(!(vflags & ~(QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS | QDOM_UNCONTROLLED_API)));
     QoreParseOptions ppo = runtime_get_parse_options();
     // the common case: neither the options of the running code nor the caller's restrict the domains; module code
     // that runs for a closure or an object of restricted code can have the restriction in its provenance only
@@ -2175,9 +2175,14 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
     // a variant fixed when the code was parsed is checked against the restrictions of the code making the call as one
     // found at run time is; not the destructor of a builtin class (see below), which is tested only for a call that is
     // refused, as the test costs more than the decision of the common case
-    if (fixed && (functionality & QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS)) {
-        if (int64 denied = qore_get_fixed_builtin_caller_denied_domains(variant,
-                functionality & QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS, *fixed)) {
+    // a variant of the uncontrolled-API domain too while a system-policy capability runs, as one found at run time is,
+    // so that a fixed call and a call resolved at run time are decided alike there (qore#8495)
+    int64 fixed_checked = functionality & QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS;
+    if (fixed && (functionality & QDOM_UNCONTROLLED_API) && qore_capability_active()) {
+        fixed_checked |= QDOM_UNCONTROLLED_API;
+    }
+    if (fixed && fixed_checked) {
+        if (int64 denied = qore_get_fixed_builtin_caller_denied_domains(variant, fixed_checked, *fixed)) {
             if (!dynamic_cast<const DestructorMethodFunction*>(func)) {
                 raise_invalid_function_access(xsink, func, variant, denied);
                 return -1;
@@ -2815,6 +2820,12 @@ CodeEvaluationHelper::PreparedCall AbstractQoreFunctionVariant::prepareLexicalIn
         LexicalNativeArgumentFilter{invocation_policy}, invocation_policy);
 }
 
+QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::setBuiltinNoArgs(const AbstractFunctionSignature* sig) {
+    if (sig->needsBuiltinArgList() && !tmp) {
+        tmp.assign(false, emptyList);
+    }
+}
+
 template <bool LexicalInvocation, typename FilterPolicy>
 CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImpl(const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, AbstractFunctionSignature* sig, bool is_copy,
@@ -2907,6 +2918,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         if (processDefaultArgs(xsink, func, variant, sig, is_copy, self)) {
             return {};
         }
+        setBuiltinNoArgs(sig);
         return {sig->getReturnTypeInfo(), true};
     }
     // the variant was found at run time, which checked its domains: a sandbox that governs the call refuses an
@@ -2920,6 +2932,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
     if (processDefaultArgs(xsink, func, variant, sig, is_copy, self)) {
         return {};
     }
+    setBuiltinNoArgs(sig);
     // Reuse this signature instead of a second virtual getSignature() dispatch at the end of init().
     return {sig->getReturnTypeInfo(), true};
 }
@@ -9333,7 +9346,14 @@ static QoreParseOptions keep_module_own_access_parse_options(const QoreParseOpti
 
 QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreCallerCode* code) {
     // the domains are read only with a Program: the capture sets both, and code without one has none
-    return code && code->pgm && code->dom ? po & ~QoreParseOptions(code->dom) : po;
+    if (!code || !code->pgm) {
+        return po;
+    }
+    // the uncontrolled-API domain that a capability declared for its own Program's code while it runs in the
+    // capability (qore#8624); the restriction classes it declared are applied by qore_uncontrolled_api_library_relief(),
+    // and no capability grants a real domain
+    const int64 dom = code->dom | (qore_capability_relief(code->pgm) & QDOM_UNCONTROLLED_API);
+    return dom ? po & ~QoreParseOptions(dom) : po;
 }
 
 QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,

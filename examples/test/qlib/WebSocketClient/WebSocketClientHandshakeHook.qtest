@@ -39,6 +39,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -628,7 +629,7 @@ class WebSocketClientHandshakeHookTest inherits QUnit::Test {
             for (int i = 1; i <= 2; ++i) {
                 Socket s;
                 try {
-                    s = listener.accept(HangGuard);
+                    s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 } catch (hash<ExceptionInfo> ex) {
                     requests.push(ex.err);
                     return;

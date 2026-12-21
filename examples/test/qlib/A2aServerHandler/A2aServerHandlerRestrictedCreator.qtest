@@ -9,6 +9,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires Util
 %requires QUnit
@@ -28,6 +29,9 @@ class RestrictedCreatorWebhook inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests += {"path": cx.raw_path, "body": body ? parse_json(body.typeCode() == NT_BINARY
             ? body.toString("UTF-8") : body) : NOTHING};
         return makeResponse({"Content-Type": MimeTypeJson}, 200, "{}");

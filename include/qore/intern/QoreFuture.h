@@ -76,13 +76,22 @@ public:
         @throw PROMISE-ERROR the state is no longer pending
     */
     DLLLOCAL void set(QoreValue val, ExceptionSink* xsink) {
-        storeChecked(val, nullptr, nullptr, xsink);
+        storeChecked(val, nullptr, nullptr, false, xsink);
     }
 
     //! Rejects the future with an error; the argument is checked as the value of set() is
-    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink) {
-        storeChecked(arg, err, desc, xsink);
+    /** @param host_origin true if trusted code gives the text (qore_running_code_is_trusted()), whose paths of the host
+        code restricted from external information gets by their file names (qore#9181)
+    */
+    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, bool host_origin, ExceptionSink* xsink) {
+        storeChecked(arg, err, desc, host_origin, xsink);
     }
+
+    //! Rejects the Promise with an error that the running Qore code gives (Promise::setError())
+    /** The origin of the text is that of the running code (qore_running_code_is_trusted(), qore#9181)
+    */
+    DLLLOCAL static void setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
+            ExceptionSink* xsink);
 
     //! Resolves (\a err nullptr) or rejects the future with a value checked and marked for the Promise and the
     //! Future objects that hand the state out, either of which a process-wide registration can have accepted
@@ -97,9 +106,11 @@ public:
         @param val the result, or the error argument; stored or released
         @param err the error code for a rejection, nullptr to resolve
         @param desc the error description for a rejection
+        @param host_origin true if trusted code gives the text of a rejection (qore#9181)
         @param xsink for the exception if the state is no longer pending
     */
-    DLLLOCAL void storeChecked(QoreValue val, const char* err, const char* desc, ExceptionSink* xsink);
+    DLLLOCAL void storeChecked(QoreValue val, const char* err, const char* desc, bool host_origin,
+            ExceptionSink* xsink);
 
     //! Resolves (\a err nullptr) or rejects the future, unless an object of \a objs was registered after the caller
     //! checked the value against it (qore#6948)
@@ -111,6 +122,7 @@ public:
         @param val the result, or the error argument; released if not stored
         @param err the error code for a rejection, nullptr to resolve
         @param desc the error description for a rejection
+        @param host_origin true if trusted code gives the text of a rejection (qore#9181)
         @param objs the objects that hand the state out (the Promise and its Future), nullptr entries are skipped
         @param was whether each object was registered when the caller checked the value
         @param n the number of objects
@@ -118,8 +130,8 @@ public:
 
         @return 1 if the caller must check the value again (not stored), 0 otherwise (stored, or an exception raised)
     */
-    DLLLOCAL int setGuarded(QoreValue val, const char* err, const char* desc, const QoreObject* const* objs,
-            const bool* was, size_t n, ExceptionSink* xsink);
+    DLLLOCAL int setGuarded(QoreValue val, const char* err, const char* desc, bool host_origin,
+            const QoreObject* const* objs, const bool* was, size_t n, ExceptionSink* xsink);
 
     //! Records the Future object that hands this state out (a transient reference), for the checks of the stores of
     //! the Promise into it (qore#6948)
@@ -270,6 +282,8 @@ private:
     bool err_sandboxed = false;
     //! the ID of the sandboxed Program of that code, or 0 if it is not known
     qore_program_id_t err_pgm_id = 0;
+    //! true if trusted code chose the text of the error: get() raises it with that origin (qore#9181)
+    bool err_host_origin = false;
     std::string err_desc;
     QoreValue err_arg;
     State state;

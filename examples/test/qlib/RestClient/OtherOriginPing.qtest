@@ -20,6 +20,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires FsUtil
 %requires QUnit
@@ -42,6 +43,9 @@ class PingHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (hdr.path =~ /^\/?token/) {
             token_hits.inc();
             return makeResponse(200, make_json({"access_token": "new-token", "token_type": "Bearer",
@@ -471,7 +475,9 @@ class OtherOriginPingTest inherits QUnit::Test {
                 assertThrows("REST-COPY-ERROR", \rc.copyForOtherOrigin(), png.url, "RestClient: " + mode);
             }
             rc.mode = "first";
-            refused(sub () { rc.copyForOtherOrigin(png.url).get("/ping"); }, "RestClient subclass: first copy");
+            refused(sub () {
+                cast<RestClient>(rc.copyForOtherOrigin(png.url)).get("/ping");
+            }, "RestClient subclass: first copy");
         }
         {
             CountingRestClientIo rcio({"url": api.url, "token": "ping-token", "accept_all_certs": True});

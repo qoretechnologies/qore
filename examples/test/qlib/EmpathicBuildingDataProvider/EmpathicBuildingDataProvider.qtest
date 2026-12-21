@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -94,6 +95,9 @@ class FakeHaltianHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(m);
         *hash<auto> args = (body && hdr."content-type" == MimeTypeFormUrlEncoded)
             ? mime_parse_form_urlencoded_string(body.toString())

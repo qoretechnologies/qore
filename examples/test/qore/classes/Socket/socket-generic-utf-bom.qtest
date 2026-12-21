@@ -29,6 +29,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../../TestCertificates.qm
 
@@ -59,7 +60,7 @@ class ScriptedServer {
         background sub () {
             *hash<ExceptionInfo> err;
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "accept timed out";
                 }
@@ -85,7 +86,7 @@ class ScriptedServer {
         background sub () {
             *hash<ExceptionInfo> err;
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "accept timed out";
                 }
@@ -541,7 +542,7 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
                 release.dec();
                 assertEq(NOTHING, done.get(HangGuard));
             }
-            accepted = listener.accept(HangGuard);
+            accepted = TestConnectionCount::acceptOwn(listener, HangGuard);
             assertEq(True, exists accepted, "accepted conn 1");
             assertEq("UTF-16", accepted.getEncoding(), "accepted child 1 inherits generic UTF-16");
             string s1 = accepted.recv(c1.size(), HangGuard);
@@ -586,7 +587,7 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
                 release.dec();
                 assertEq(NOTHING, done.get(HangGuard));
             }
-            accepted = listener.accept(HangGuard);
+            accepted = TestConnectionCount::acceptOwn(listener, HangGuard);
             assertEq(True, exists accepted, "accepted conn 2");
             string s1 = accepted.recv(c1.size(), HangGuard);
             string s2 = accepted.recv(c2.size(), HangGuard);
@@ -622,7 +623,7 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
             background sub () {
                 hash<auto> res = {};
                 try {
-                    *Socket s = listener.accept(HangGuard);
+                    *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                     if (!s) {
                         throw "TEST-ERROR", "TLS upgrade Case 1 accept timed out";
                     }
@@ -723,7 +724,7 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
             background sub () {
                 hash<auto> res = {};
                 try {
-                    *Socket s = listener.accept(HangGuard);
+                    *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                     if (!s) {
                         throw "TEST-ERROR", "TLS upgrade Case 2 accept timed out";
                     }

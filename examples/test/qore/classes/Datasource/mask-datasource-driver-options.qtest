@@ -28,6 +28,7 @@ class MaskDatasourceDriverOptionsTest inherits QUnit::Test {
         addTestCase("values that can be shown", \valueTest());
         addTestCase("forms without show_options", \noOptionsTest());
         addTestCase("the pool size options min and max", \poolSizeTest());
+        addTestCase("options that the driver does not register", \unregisteredTest());
         set_return_value(main());
     }
 
@@ -98,6 +99,39 @@ class MaskDatasourceDriverOptionsTest inherits QUnit::Test {
     private static string maskedString() {
         return mask_datasource("dbitest:user/s3cr3t-7070@db{secret=s3cr3t-7070,rows=3,undeclared=s3cr3t-7070}",
             {"show_db": True, "show_options": True});
+    }
+
+    #! the value of an option that the loaded driver does not register is masked whatever its name (qore#9188)
+    /** The driver must explicitly declare an option non-sensitive before its value can be shown (qore#7070).
+        Include a neutral name and connect-timeout, which the name rule exempts, to check registration independently
+        of the credential name checks.
+    */
+    unregisteredTest() {
+        load_module("dbitest");
+        const string Value = "synthetic-9188";
+        list<string> names = ("signature", "salt", "sas", "user", "login", "username", "private",
+            "connect-timeout", "future-option");
+        hash<auto> driver_opts = dbi_get_driver_options("dbitest");
+        hash<auto> opts;
+        foreach string name in (names) {
+            assertFalse(exists driver_opts{name}, name + " is not an option of the driver");
+            opts{name} = Value;
+        }
+        # a registered option that is not sensitive is shown beside them, so the driver is the loaded one
+        opts.rows = 3;
+        hash<auto> h = {"type": "dbitest", "db": "db", "options": opts};
+        hash<auto> expected = map {$1: "****"}, names;
+        expected.rows = "3";
+        assertEq(expected, mask_datasource_hash(h, Opts).options);
+        assertEq(expected, mask_datasource_options("dbitest", opts));
+        string masked = mask_datasource(h, Opts);
+        assertEq(-1, masked.find(Value));
+        assertTrue(masked.find("rows=3") >= 0);
+        # the same in a datasource string
+        string ds = sprintf("dbitest:user/pass@db{%s,rows=3}", (foldl $1 + "," + $2, (map $1 + "=" + Value, names)));
+        masked = mask_datasource(ds, Opts);
+        assertEq(-1, masked.find(Value));
+        assertEq(expected, mask_datasource_hash(ds, Opts).options);
     }
 
     #! Qore's own pool size options are shown whatever the driver, as a non-negative integer only (qore#7545)

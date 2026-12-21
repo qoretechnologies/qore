@@ -42,6 +42,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientBufferedDuplexTest
@@ -238,7 +239,7 @@ class BufferedDuplexPeer {
         try {
             foreach hash<PeerPlan> plan in (plans) {
                 if (!conn) {
-                    conn = listener.accept(PeerTimeout);
+                    conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
                     conn.setNoDelay(True);
                     if (tls) {
                         conn.upgradeServerToSSL();
@@ -419,7 +420,7 @@ class EarlyAnswerPeer {
         }
         try {
             {
-                Socket conn = listener.accept(PeerTimeout);
+                Socket conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
                 on_exit {
                     try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
                 }
@@ -441,7 +442,7 @@ class EarlyAnswerPeer {
             }
 
             # the client must not reuse the connection: the recovery request comes on a new one
-            Socket conn = listener.accept(PeerTimeout);
+            Socket conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
             on_exit {
                 try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
             }

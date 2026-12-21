@@ -1681,28 +1681,54 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         ca_der_hides_private_key()); the data of a certificate block must be one certificate and nothing after it, and that of a \c TRUSTED \c CERTIFICATE block
         one certificate and at most one structure of trust settings (see ca_der_is_trust_settings()).  A certificate
         block without its END line, and the data of one that is not valid base64 or not a certificate, are left to the
-        parse of the content, which refuses them.  The text is scanned once: each block is searched for once from its BEGIN.
+        parse of the content, which refuses them.  The END line of a block is searched for only up to the next
+        BEGIN, and the BEGIN lines after the last END line, whose blocks are all incomplete, are read with one search,
+        so that the text is scanned a fixed number of times and the time is linear in its size, also for many BEGIN
+        lines without their END line (qore#9593).  Every \c "-----BEGIN " is read, also one in the dashes of the line
+        before it (ex: an END line glued to the BEGIN of the next block), and a label must not hold a line end.
     */
     bool sub ca_pem_blocks_have_private_key(string text) {
+        # the last END line: no block after it is complete
+        int last_end = text.rfind("-----END ");
         int pos = 0;
         while ((pos = text.find("-----BEGIN ", pos)) >= 0) {
+            if (pos > last_end) {
+                # every block from here is without its END line: a certificate block is left to the parse of the
+                # content and a block of another label is refused, which one search of the rest of the text tells
+                # (qore#9593)
+                return text.substr(pos) =~ /-----BEGIN (?!(?:X509 |TRUSTED )?CERTIFICATE-----)/;
+            }
             int label_end = text.find("-----", pos + 11);
             if (label_end < 0) {
                 return True;
             }
             string label = text.substr(pos + 11, label_end - pos - 11);
-            if (label !~ /^(?:(?:X509 |TRUSTED )?CERTIFICATE|X509 CRL|PUBLIC KEY|[A-Z0-9 .]+ PARAMETERS)$/) {
+            # \z: a label must not end with a line end ("$" matches before one)
+            if (label !~ /^(?:(?:X509 |TRUSTED )?CERTIFICATE|X509 CRL|PUBLIC KEY|[A-Z0-9 .]+ PARAMETERS)\z/) {
                 return True;
             }
             string end_line = "-----END " + label + "-----";
             int data_start = label_end + 5;
-            bool cert = label =~ /CERTIFICATE$/;
-            int end = text.find(end_line, data_start);
-            int next = text.find("-----BEGIN ", data_start);
-            if (end < 0 || (next >= 0 && next < end)) {
-                # a certificate block without its END line is left to the parse of the content, which refuses it
+            bool cert = label =~ /CERTIFICATE\z/;
+            # the END line is searched for only up to the next BEGIN, so that each part of the text is searched once:
+            # a search to the end of the text from each BEGIN without its END line took time quadratic in the number
+            # of such lines (qore#9593)
+            # the next BEGIN is searched for from this one, so that also a BEGIN in the dashes of this line (ex:
+            # "-----BEGIN CERTIFICATE-----BEGIN FOO-----") is read, as the search after the last END line reads it
+            int next = text.find("-----BEGIN ", pos + 11);
+            int segment_end = next < 0 ? text.size() : (next > data_start ? next : data_start);
+            int end = text.substr(data_start, segment_end - data_start).find(end_line);
+            if (end >= 0) {
+                end += data_start;
+            }
+            if (end < 0) {
+                # a certificate block without its END line is left to the parse of the content, which refuses it;
+                # the next BEGIN is read next
                 if (cert) {
-                    pos = data_start;
+                    if (next < 0) {
+                        break;
+                    }
+                    pos = next;
                     continue;
                 }
                 return True;

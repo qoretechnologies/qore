@@ -32,6 +32,7 @@
 
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -285,7 +286,7 @@ class FullDuplexEchoRawServer {
     private acceptAndServe() {
         on_exit done.dec();
         try {
-            Socket client = listener.accept(15s);
+            Socket client = TestConnectionCount::acceptOwn(listener, 15s);
             serveClient(client);
             client.close();
         } catch (hash<ExceptionInfo> ex) {
@@ -1867,6 +1868,9 @@ class HttpClientIoTest inherits QUnit::Test {
             while (!stop) {
                 *Socket s = listener.accept(100ms);
                 if (!s) {
+                    continue;
+                }
+                if (TestConnectionCount::rejectForeign(s)) {
                     continue;
                 }
                 try {

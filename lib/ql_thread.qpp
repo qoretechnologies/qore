@@ -137,8 +137,9 @@ static void call_async_thread(ExceptionSink* xsink, void* arg) {
             params->priv->setException(xs);
         }
     } else {
+        // the text of this function, not of trusted code (qore#9181)
         params->priv->setError("PROMISE-ERROR", "cannot execute code reference without a Program context",
-            QoreValue(), xsink);
+            QoreValue(), false, xsink);
     }
 
     params->del(xsink);
@@ -2252,6 +2253,8 @@ struct ParallelExecState {
     bool error_sandboxed = false;
     //! the ID of the sandboxed Program of that exception, or 0 if it is not known
     qore_program_id_t error_pgm_id = 0;
+    //! true if trusted code raised the captured exception: it is raised again with that origin (qore#9181)
+    bool error_host_origin = false;
     QoreCounter counter;
     bool collect_results;
 
@@ -2278,7 +2281,10 @@ static void parallel_capture_exception(ParallelExecState* state, ExceptionSink* 
     if (!state->has_error.load(std::memory_order_acquire)) {
         state->has_error.store(true, std::memory_order_release);
         state->error_sandboxed = qore_exception_sandboxed_origin(*xsink, state->error_pgm_id);
-        state->error_info = xsink->getExceptionInfo();
+        // the text is kept as it was raised and scrubbed for the code that receives it in the calling thread
+        // (qore#9181)
+        state->error_host_origin = qore_exception_host_origin(*xsink);
+        state->error_info = qore_exception_take_raw_info(*xsink);
     } else {
         xsink->clear();
     }
@@ -2519,6 +2525,8 @@ list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [
             if (state.error_sandboxed) {
                 qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
             }
+            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+            qore_set_last_exception_host_origin(*xsink, state.error_host_origin);
         } else {
             xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
         }
@@ -2674,6 +2682,8 @@ nothing parallel_foreach(code callable, list<auto> items, int thread_count = 0) 
             if (state.error_sandboxed) {
                 qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
             }
+            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+            qore_set_last_exception_host_origin(*xsink, state.error_host_origin);
         } else {
             xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
         }

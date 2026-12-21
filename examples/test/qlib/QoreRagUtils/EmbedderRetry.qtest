@@ -6,6 +6,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../LiveProviderTest.qm
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires QoreRagTypes
 %requires RestClient
 %requires RestClientIo
@@ -46,6 +47,9 @@ class RetryEmbeddingHandler inherits AbstractHttpRequestHandler {
         return requests;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         hash<auto> step;
         {
             AutoLock al(m);

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  HTTPClient's requests release the stream reservation of their connection exactly once (qore#7309), with another
@@ -24,6 +25,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientReservationOwnerTest
@@ -135,6 +137,9 @@ class H2ProbeServer {
                     conn.close();
                     return;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(conn)) {
+                continue;
             }
             running.inc();
             background serve(conn);

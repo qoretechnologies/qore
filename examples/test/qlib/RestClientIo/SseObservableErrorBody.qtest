@@ -1,9 +1,11 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # SseObservableErrorBody.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires RestClientIo
 %requires DataProvider
@@ -43,7 +45,7 @@ public class SseObservableErrorBodyTest inherits QUnit::Test {
                 listener.close();
                 served.dec();
             }
-            Socket conn = listener.accept(60s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 60s);
             on_exit conn.close();
             hash<auto> hdr = conn.readHTTPHeader(60s);
             conn.recv(hdr."content-length".toInt(), 60s);
@@ -100,7 +102,7 @@ public class SseObservableErrorBodyTest inherits QUnit::Test {
         Counter served(1);
         background sub () {
             on_exit served.dec();
-            Socket conn = listener.accept(60s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 60s);
             on_exit conn.close();
             hash<auto> hdr = conn.readHTTPHeader(60s);
             conn.recv(hdr."content-length".toInt(), 60s);

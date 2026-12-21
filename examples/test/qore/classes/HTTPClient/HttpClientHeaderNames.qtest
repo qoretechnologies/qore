@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP client ownership and raw HTTP request capture
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -13,6 +14,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestForeignHttp.qm
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 
@@ -69,6 +72,9 @@ class RecordingHttpServer {
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(ns)) {
+                continue;
             }
             running.inc();
             background serve(ns);
@@ -161,6 +167,7 @@ class HttpClientHeaderNamesTest inherits QUnit::Test {
     requestTest() {
         RecordingHttpServer server();
         on_exit server.stop();
+        assertEq(0, TestForeignHttp::request(server.getPort()), "foreign client connected");
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
         foreach list<auto> c in (NotTokens) {

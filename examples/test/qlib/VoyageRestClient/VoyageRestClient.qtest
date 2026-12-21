@@ -8,6 +8,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -32,6 +33,9 @@ class FakeVoyageHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> req = {
             "path": cx.raw_path,
             "method": hdr.method,

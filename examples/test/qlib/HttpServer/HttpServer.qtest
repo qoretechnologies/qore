@@ -121,6 +121,11 @@ class QuicCipherInfoHandler inherits AbstractHttpRequestHandler {
 }
 
 class PeerInfoFutureHandler inherits AbstractHttpRequestHandler {
+    public {
+        # The wildcard listener's bound address need not match the endpoint the client connected to.
+        static string token = TestConnectionCount::makeToken();
+    }
+
     private {
         Queue q;
     }
@@ -130,6 +135,9 @@ class PeerInfoFutureHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr{TestConnectionCount::TokenHeaderLower} != PeerInfoFutureHandler::token) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> report = {
             "peer-info": cx{"peer-info"},
             "has-peer-info-future": exists cx{"peer-info-future"},
@@ -230,6 +238,9 @@ class SlowHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         started.push(True);
         sleep(delay);
         return makeResponse(200, "OK");
@@ -250,6 +261,9 @@ class BlockingSlowHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         started.push(True);
         release.waitForZero(timeout);
         return makeResponse(200, "OK");
@@ -854,7 +868,8 @@ public class HttpServerTest inherits QUnit::Test {
             HTTPClient client({"url": sprintf("http://%s:%d", target.host, linfo.port),
                 "connect_timeout": MustSucceedTimeout, "timeout": MustSucceedTimeout});
             on_exit client.disconnect();
-            assertEq("ok", client.get("/"), target.host);
+            assertEq("ok", client.get("/", {TestConnectionCount::TokenHeader: PeerInfoFutureHandler::token}),
+                target.host);
             hash<auto> peer_info = q.get(MustSucceedTimeout){"peer-info"};
             if (target.address) {
                 assertEq(target.address, peer_info.address, target.host);
@@ -1651,7 +1666,8 @@ public class HttpServerTest inherits QUnit::Test {
         client.connect();
         on_exit client.disconnect();
 
-        assertEq("ok", client.get("/peer-info-future"));
+        assertEq("ok", client.get("/peer-info-future",
+            {TestConnectionCount::TokenHeader: PeerInfoFutureHandler::token}));
 
         hash<auto> report = q.get(MustSucceedTimeout);
         hash<auto> peer_info = report{"peer-info"};
@@ -1680,7 +1696,8 @@ public class HttpServerTest inherits QUnit::Test {
             "connect_timeout": MustSucceedTimeout, "timeout": MustSucceedTimeout});
         client.connect();
         on_exit client.disconnect();
-        assertEq("ok", client.get("/peer-info-future"));
+        assertEq("ok", client.get("/peer-info-future",
+            {TestConnectionCount::TokenHeader: PeerInfoFutureHandler::token}));
         hash<auto> report = q.get(MustSucceedTimeout);
         assertTrue(exists report{"peer-info"}.address);
         assertFalse(report{"has-peer-info-future"}, "no reverse lookup by default");

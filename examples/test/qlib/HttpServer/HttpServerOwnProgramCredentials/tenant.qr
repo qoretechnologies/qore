@@ -34,6 +34,20 @@ class EchoHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! a URL handler of this Program for the path "orders" that answers with the header fields of its request
+class EchoUrlHandler inherits AbstractUrlHandler {
+    constructor() : AbstractUrlHandler("orders") {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({
+            "authorization": hdr.authorization,
+            "x-test": hdr."x-test",
+        }), {"Content-Type": MimeTypeJson});
+    }
+}
+
 #! answers inline with the header fields of its request
 class InlineEchoHandler inherits EchoHandler {
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
@@ -153,4 +167,69 @@ hash<auto> sub own_server_sse(timeout guard) {
     client.connect();
     on_exit client.disconnect();
     return observer.events.get(guard);
+}
+
+#! a server class of this Program
+class OwnServer inherits HttpServer {
+    constructor() : HttpServer(<HttpServerOptionInfo>{"idle_threads": 2}) {
+    }
+}
+
+#! returns a new server of this Program without handlers and listeners
+HttpServer sub new_server() {
+    return new HttpServer(<HttpServerOptionInfo>{"idle_threads": 2});
+}
+
+#! returns a new server of a class of this Program without handlers and listeners
+HttpServer sub new_own_class_server() {
+    return new OwnServer();
+}
+
+#! returns a new URL handler of this Program
+EchoUrlHandler sub get_url_handler() {
+    return new EchoUrlHandler();
+}
+
+#! sets the default handler of the server
+sub set_default(HttpServer server, AbstractHttpRequestHandler handler) {
+    server.setDefaultHandler("echo", handler);
+}
+
+#! adds a handler for the path "other" to the server
+sub set_other_handler(HttpServer server, AbstractHttpRequestHandler handler) {
+    server.setHandler("other", "^other", NOTHING, handler, NOTHING);
+}
+
+#! adds a listener to the server; returns the listener's information
+hash<auto> sub add_listener_info(HttpServer server) {
+    return server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+}
+
+#! adds a listener to the server with the given handler for the path "other"
+sub add_listener_with_handler(HttpServer server, AbstractHttpRequestHandler handler) {
+    server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0, "handler_info": {
+        "other": <HttpHandlerConfigInfo>{"path": "^other", "isregex": True, "handler": handler},
+    }});
+}
+
+#! returns a child Program of this Program with the given source
+Program sub new_child(string source) {
+    Program child(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+    child.parse(source, "child");
+    return child;
+}
+
+#! calls the host's function that adds a handler of the host to the server (host_add_handler(), imported)
+sub call_host_add_handler(HttpServer server) {
+    host_add_handler(server);
+}
+
+#! calls the host's function that adds a listener to the server (host_add_listener(), imported)
+sub call_host_add_listener(HttpServer server) {
+    host_add_listener(server);
+}
+
+#! calls the host's function that creates a server (host_new_server(), imported)
+HttpServer sub call_host_new_server() {
+    return host_new_server();
 }

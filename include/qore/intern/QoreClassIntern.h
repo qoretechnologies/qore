@@ -1231,7 +1231,8 @@ public:
     //! see ConstructorMethodVariant::getDirectBuiltinConstructor()
     /** Only a variant without parameters (so no argument conversion and no default argument), with no flag that
         the variant search tests at run time (QCF_NOOP, QCF_RUNTIME_NOOP), without QCF_NO_DOMAIN_THROW (which a debug
-        build's CodeEvaluationHelper verifies), without the uncontrolled API domain (which
+        build's CodeEvaluationHelper verifies), without QCF_USES_EXTRA_ARGS (a variant that reads extra arguments
+        gets an argument list from CodeEvaluationHelper, qore#9594), without the uncontrolled API domain (which
         CodeEvaluationHelper checks against the sandbox), and public (so the access check of the variant search
         cannot refuse it); the functional domains are checked by the caller (see
         ConstructorMethodFunction::evalConstructor())

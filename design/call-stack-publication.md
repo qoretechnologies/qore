@@ -182,12 +182,37 @@ Programs, and `makeFromInfo()` for `set_exception_chain()`, which attributes eve
 code that gives it).  The receiving code's view is applied when the hash is made
 (`QoreException::makeExceptionObject()`, the one place that every execution mode, the thread pool and
 `ExceptionSink::getExceptionInfo()` use), so the host catching an exception of restricted code gets every location.
+An exception that is handed to code later, on another thread or while other code runs, is converted with the view of
+the code that registered to receive it, captured when it registered (`QoreReceiverLocationView`,
+`QoreException::makeExceptionObjectForReceiver()`): the driver exception of an SQL mutation observer event (captured by
+`setMutationObserver()`; the observer runs while the code that runs the SQL does) and the `error` and `cleanup_error` of
+a Program's thread events (captured by `subscribeThreadEvents()`; the event is made by the ending thread).  As a
+thread's events go to every subscription, `ProgramThreadHub::makeEventError()` converts the exception once for each
+view of the subscriptions while the thread still has it; a subscription made after that gets it with no location of
+any code (fails closed).  The error callback of a `ThreadPool` and the steps of an `AsyncIoController` operation
+already run in the Program of the code that receives the exception (the pool's owner, the operation's submitter), so
+their conversions use its view; `exception-receiver-location-view.qtest` covers all four.
 An entry count that does not match the call stack fails closed (every entry redacted).  The location of an exception
 raised in builtin code is that of the builtin frame's call site, as `qore_get_runtime_location_pids()` gives it.  The
 debugger (`makeExceptionObjectFor()`) sees everything.
 
 `get_caller_program_id()` is not changed: it gives the Program IDs that its callers check for ownership, and no
 location.
+
+A module that keeps a location and gives it to Qore code later uses the public pair
+`qore_get_parent_caller_location_pids()` / `qore_get_location_for_caller()` (`include/qore/qore_thread.h`, with the
+public `QoreCallStackFramePids`): the first records the frame's Programs with its location, the second applies the
+view of the code that reads it.  The `Logger` module (`modules/logger_bin`) does so for the location of a logging
+event: `LoggerEvent::getLocationInfo()` and the `%F`, `%L` and `%M` fields of `LoggerLayoutPattern` give it as the
+reading code (an appender, a layout) would get it from the call stack, so a restricted appender on a host's logger
+does not get the host's locations; a location that Qore code gives to the `LoggerEvent` constructor is its own
+choice and given as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
+uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
+
+A debug build of the library records where Qore code took a smart lock (`Mutex`, `RWLock`; `lib/AbstractSmartLock.cpp`)
+with the Programs of that frame, and the `LOCK-ERROR` raised when another thread deletes the lock while it is held
+names that location (`taken at <file>:<line>`) only to a deleting thread whose view sees it, as it would see that
+frame in a call stack; restricted code that deletes a lock that host code holds gets the error without it.
 
 ## Regression coverage
 
@@ -199,6 +224,13 @@ location.
   `PO_NO_EXTERNAL_INFO` code sees of its own stack and of the exceptions that it catches, in every execution mode.
 - `examples/test/qore/security/get-all-thread-call-stacks-sandbox.qtest` - `get_all_thread_call_stacks()` for
   restricted callers.
+- `modules/logger_bin/test/logger-location-redaction.qtest` - the locations of logging events that restricted
+  appenders get, and the host's appenders.
+- `examples/test/qore/threads/lock-deleted-while-held.qtest` - the lock site that a `LOCK-ERROR` names to the host and
+  to restricted code that deletes the lock.
+- `examples/test/qore/threads/exception-receiver-location-view.qtest` - the exceptions that restricted code receives
+  through the error callback of its `ThreadPool`, its SQL mutation observer, its subscription to the thread events of a
+  host Program and the completion of its `AsyncIoController` operation, and those that the host receives.
 
 The protocol was validated with ThreadSanitizer (a `-fsanitize=thread` build of the `libqore` and `qore` targets,
 run on a module-free script doing the same as `concurrent-call-stacks.qtest`) in both barrier modes. The fallback

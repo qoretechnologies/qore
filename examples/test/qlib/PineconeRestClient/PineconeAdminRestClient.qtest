@@ -21,6 +21,7 @@
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires PineconeRestClient
 %requires HttpServer
@@ -39,6 +40,9 @@ class PineconeAdminHandler inherits AbstractHttpRequestHandler {
         string token_type = "Bearer";
     }
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lck);
         *hash<auto> data;
         if (body) {

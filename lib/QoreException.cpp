@@ -36,6 +36,7 @@
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
 
@@ -231,7 +232,7 @@ QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.ty
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
         diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
-        loc_pids(old.loc_pids) {
+        host_origin(old.host_origin), loc_pids(old.loc_pids) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
@@ -278,6 +279,9 @@ void QoreExceptionBase::init(const char* n_err) {
     // an exception that code that is sandboxed or acts for sandboxed code raises is reported marked, wherever and in
     // whichever thread it is reported, so that the text of its choosing cannot pass for the host's own (qore#7139)
     sandboxed = qore_code_origin_sandboxed(&sandboxed_pgm_id);
+    // the text of trusted code can name paths of the host, which restricted code that receives it gets by their file
+    // names only (qore#9181)
+    host_origin = qore_running_code_is_trusted();
 }
 
 void QoreExceptionBase::releaseValues() {
@@ -406,6 +410,14 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
         if (qore_code_origin_sandboxed(&pgm_id)) {
             sandboxed = true;
             sandboxed_pgm_id = pgm_id;
+        }
+        // the new values are the rethrowing code's: trusted code's text if it is trusted; the text of the values that
+        // it does not replace stays that of the code that raised the exception (qore#9181)
+        bool trusted = qore_running_code_is_trusted();
+        if (new_ex.size() >= 3) {
+            host_origin = trusted;
+        } else if (trusted) {
+            host_origin = true;
         }
     }
     if (new_ex.size() > 0) {
@@ -638,8 +650,12 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
 
     // the allocation is made before the arguments are evaluated (C++17), and the constructor cannot fail: the values
     // are referenced only once the exception exists to own them
-    return new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
+    QoreException* e = new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
         info.getKeyValue("arg").refSelf(), call_stack.release(), std::move(frame_pids), giver_pids, loc);
+    // the text of the hash is the giving code's, as with an exception that it raises: trusted code's names the paths of
+    // the host by their file names to restricted code (qore#9181)
+    e->host_origin = qore_running_code_is_trusted();
+    return e;
 }
 
 namespace {
@@ -810,6 +826,507 @@ void qore_restrict_call_stack_paths_in_place(QoreListNode& stack) {
     }
 }
 
+std::string qore_fold_path_lexically(const char* path, size_t len) {
+    assert(len && path[0] == '/');
+    std::vector<std::pair<const char*, size_t>> comps;
+    const char* end = path + len;
+    for (const char* p = path; p < end;) {
+        while (p < end && *p == '/') {
+            ++p;
+        }
+        const char* c = p;
+        while (p < end && *p != '/') {
+            ++p;
+        }
+        size_t n = p - c;
+        if (!n || (n == 1 && c[0] == '.')) {
+            continue;
+        }
+        if (n == 2 && c[0] == '.' && c[1] == '.') {
+            // ".." above the root stays at the root
+            if (!comps.empty()) {
+                comps.pop_back();
+            }
+            continue;
+        }
+        comps.emplace_back(c, n);
+    }
+    if (comps.empty()) {
+        return "/";
+    }
+    std::string rv;
+    for (const auto& c : comps) {
+        rv += '/';
+        rv.append(c.first, c.second);
+    }
+    return rv;
+}
+
+//! the maximum depth of the lists and hashes of an exception's argument whose strings are scrubbed; deeper ones are
+//! replaced with no value (fails closed; qore#9181)
+static constexpr unsigned QORE_HOST_PATH_SCRUB_MAX_DEPTH = 32;
+
+//! true if \a c is an ASCII letter (not decided by the locale; qore#9181)
+static constexpr bool host_path_ascii_alpha(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+//! true if \a c is an ASCII letter or digit (not decided by the locale; qore#9181)
+static constexpr bool host_path_ascii_alnum(unsigned char c) {
+    return host_path_ascii_alpha(c) || (c >= '0' && c <= '9');
+}
+
+//! true if a path can begin at offset \a i of the text (\a i > 0)
+/** It fails closed: a path begins after every character but those that continue a word (an ASCII letter or digit,
+    \c "_", \c ".", \c "~"), so that a path after punctuation or spaces of any kind is found; every byte that is not
+    ASCII is a boundary, in any encoding (ex: the quotation marks, dashes, spaces and fullwidth punctuation of Unicode)
+*/
+static bool host_path_boundary(const char* p, size_t i) {
+    unsigned char c = static_cast<unsigned char>(p[i - 1]);
+    return !(host_path_ascii_alnum(c) || c == '_' || c == '.' || c == '~');
+}
+
+//! returns the offset of the \c "/" after \c "~" and a user name (none for \c "~/") at offset \a i, or 0
+static size_t host_path_home_sep(const char* p, size_t n, size_t i) {
+    size_t j = i + 1;
+    while (j < n && (host_path_ascii_alnum(static_cast<unsigned char>(p[j])) || p[j] == '_' || p[j] == '.'
+            || p[j] == '-')) {
+        ++j;
+    }
+    return (j < n && p[j] == '/') ? j : 0;
+}
+
+//! true if a word that begins at offset \a i begins a path (see QoreHostPathScrub::scrubIntern())
+static bool host_path_word_is_path(const char* p, size_t n, size_t i) {
+    char c = p[i];
+    if (c == '/' || (c == '\\' && i + 1 < n && p[i + 1] == '\\') || (c == '~' && host_path_home_sep(p, n, i))) {
+        return true;
+    }
+    return host_path_ascii_alpha(static_cast<unsigned char>(c)) && i + 2 < n && p[i + 1] == ':'
+        && (p[i + 2] == '\\' || p[i + 2] == '/');
+}
+
+//! true if the character ends a path
+static bool host_path_terminator(char c) {
+    switch (c) {
+        case '\0': case ' ': case '\t': case '\n': case '\r': case '\f': case '\v':
+        case '\'': case '"': case ')': case ']': case '}': case '>': case ',': case ';':
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! true if the character can be part of the scheme of a URL
+static bool host_path_scheme_char(char c) {
+    return host_path_ascii_alnum(static_cast<unsigned char>(c)) || c == '+' || c == '.' || c == '-';
+}
+
+//! the end of the token that begins at \a i: the first terminator
+/** A \c ")" or \c "]" that a separator follows is in the token: a directory name with brackets
+    (\c "C:\\Program Files (x86)\\x", \c "/opt/app (v2)/x")
+*/
+static size_t host_path_token_end(const char* p, size_t n, size_t i) {
+    while (i < n) {
+        char c = p[i];
+        if (host_path_terminator(c)) {
+            if ((c != ')' && c != ']') || i + 1 >= n || (p[i + 1] != '/' && p[i + 1] != '\\')) {
+                break;
+            }
+        }
+        ++i;
+    }
+    return i;
+}
+
+//! returns the value of a hex digit, or -1
+static int host_path_hex(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+//! returns the text with its percent-encoded bytes decoded (\c "%2F" gives \c "/"), as in the path of a URL
+static std::string host_path_percent_decode(const char* p, size_t n) {
+    std::string rv;
+    rv.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        int h, l;
+        if (p[i] == '%' && i + 2 < n && (h = host_path_hex(p[i + 1])) >= 0 && (l = host_path_hex(p[i + 2])) >= 0) {
+            rv += static_cast<char>((h << 4) | l);
+            i += 2;
+        } else {
+            rv += p[i];
+        }
+    }
+    return rv;
+}
+
+//! true if \a path is equal to or below \a prefix (whole components); both folded
+static bool host_path_starts_with(const std::string& path, const std::string& prefix) {
+    if (path.compare(0, prefix.size(), prefix)) {
+        return false;
+    }
+    return path.size() == prefix.size() || prefix == "/" || path[prefix.size()] == '/';
+}
+
+//! Scrubs the paths of the host from the text of an exception that restricted code receives (qore#9181)
+/** A path is an absolute path token (see the cases in scrub()); one that the receiving code's file-system policy
+    declares as its own (QoreSandboxComposition::ownsPathLexically()), or that is in its temporary directory, is kept;
+    another one is replaced with its last component (qore_path_file_name()), the form that restricted code gets for
+    the locations in its own files and in module loader messages (qore#7507; it gets no locations in code that it does
+    not see, qore#9255).  The policy and the temporary directory are looked up
+    once, for the first path found
+*/
+class QoreHostPathScrub {
+public:
+    DLLLOCAL QoreHostPathScrub() = default;
+
+    QoreHostPathScrub(const QoreHostPathScrub&) = delete;
+    QoreHostPathScrub& operator=(const QoreHostPathScrub&) = delete;
+
+    //! returns a new string with the paths of the host scrubbed, or nullptr if the text has none
+    DLLLOCAL QoreStringNode* scrub(const QoreString& in) {
+        const QoreEncoding* enc = in.getEncoding();
+        if (!enc->isAsciiCompat()) {
+            // the separators and delimiters are found in an ASCII-compatible form of the text
+            ExceptionSink xs;
+            TempEncodingHelper str(in, QCS_UTF8, &xs);
+            if (!str) {
+                xs.clear();
+                // text that cannot be converted is not given (fails closed)
+                return new QoreStringNode;
+            }
+            return scrubIntern(str->c_str(), str->size(), QCS_UTF8);
+        }
+        return scrubIntern(in.c_str(), in.size(), enc);
+    }
+
+    //! returns the value with the paths of the host in its strings scrubbed, at any depth of its lists and hashes
+    /** @param v the value
+        @param depth the depth of the value in the argument
+        @param changed set to true if the value returned replaces \a v, otherwise it is not changed
+
+        @return the new value (referenced) if \a changed is set, otherwise no value
+    */
+    DLLLOCAL QoreValue scrubValue(const QoreValue v, unsigned depth, bool& changed) {
+        switch (v.getType()) {
+            case NT_STRING: {
+                // a short string can be held inline in the value, with no QoreStringNode behind it (#7038)
+                QoreStringValueHelper in(v);
+                QoreStringNode* str = scrub(**in);
+                if (str) {
+                    changed = true;
+                }
+                return str;
+            }
+            case NT_LIST: {
+                if (depth >= QORE_HOST_PATH_SCRUB_MAX_DEPTH) {
+                    changed = true;
+                    return QoreValue();
+                }
+                return scrubList(*v.get<const QoreListNode>(), depth, changed);
+            }
+            case NT_HASH: {
+                if (depth >= QORE_HOST_PATH_SCRUB_MAX_DEPTH) {
+                    changed = true;
+                    return QoreValue();
+                }
+                return scrubHash(*v.get<const QoreHashNode>(), depth, changed);
+            }
+            default:
+                break;
+        }
+        return QoreValue();
+    }
+
+private:
+    //! true once the policy and the temporary directory were looked up
+    bool resolved = false;
+    //! the file-system policy of the receiving code, if any
+    ReferenceHolder<QoreSandboxManager> sm{nullptr};
+    //! the receiving code's temporary directory, folded, or empty
+    std::string tmp;
+
+    //! true if the folded path is the receiving code's own
+    DLLLOCAL bool isOwn(const std::string& folded) {
+        if (!resolved) {
+            resolved = true;
+            sm = qore_find_thread_sandbox_policy_manager_ref();
+            SimpleRefHolder<QoreStringNode> dir(qore_get_caller_temp_dir());
+            if (dir && !dir->empty() && dir->c_str()[0] == '/') {
+                tmp = qore_fold_path_lexically(dir->c_str(), dir->size());
+            }
+        }
+        if (!tmp.empty() && host_path_starts_with(folded, tmp)) {
+            return true;
+        }
+        return sm && QoreSandboxComposition::ownsPathLexically(**sm, folded);
+    }
+
+    //! scrubs the path of a UNIX socket in the authority of a URL (\c "socket=" and the percent-encoded path)
+    /** @param p the text
+        @param a the offset of the path in the authority, after \c "socket="
+        @param token_end the end of the URL
+        @param out the output, with the text before \a copied
+        @param copied the offset of the text that is not yet in \a out
+        @param changed set to true if the path is scrubbed
+    */
+    DLLLOCAL void scrubSocketAuthority(const char* p, size_t a, size_t token_end, std::string& out, size_t& copied,
+            bool& changed) {
+        size_t auth_end = a;
+        while (auth_end < token_end && p[auth_end] != '/') {
+            ++auth_end;
+        }
+        std::string sock = host_path_percent_decode(p + a, auth_end - a);
+        if (sock.size() < 2 || sock[0] != '/' || isOwn(qore_fold_path_lexically(sock.c_str(), sock.size()))) {
+            return;
+        }
+        out.append(p + copied, a - copied);
+        out += qore_path_file_name(sock.c_str());
+        copied = auth_end;
+        changed = true;
+    }
+
+    //! scrubs the text, which is in an ASCII-compatible encoding
+    /** The tokens that are paths begin at the start of the text or after a boundary character
+        (host_path_boundary()) and end before a terminator (host_path_terminator()), without a \c "." or \c ":" at
+        their end (the end of a sentence, \c "path: reason"):
+        - \c "/" followed by another character of the token: a POSIX path, the only kind that can be the receiving
+          code's own
+        - the path of a \c file: URL (\c "file:///x" gives \c "file://x") and of a URL with no authority, also with
+          percent-encoded separators, and a \c "socket=" authority; the paths of other URLs are kept
+        - \c "~/" or \c "~user/": a path in a home directory
+        - a drive letter followed by \c ":\\" or \c ":/", and \c "\\\\" (UNC)
+
+        A path goes on over the words that follow it, each after one space, up to the last of them that has a
+        separator, if none begins a path of its own (the spaces of \c "/Library/Application Support/x"); a \c ")" or
+        \c "]" followed by a separator is in its word (host_path_token_end())
+    */
+    DLLLOCAL QoreStringNode* scrubIntern(const char* p, size_t n, const QoreEncoding* enc) {
+        std::string out;
+        // the input before this offset is in \a out
+        size_t copied = 0;
+        bool changed = false;
+        size_t i = 0;
+        while (i < n) {
+            if (i && !host_path_boundary(p, i)) {
+                ++i;
+                continue;
+            }
+            size_t path = i;
+            bool posix = false;
+            // a path of a URL, which is percent-decoded
+            bool url = false;
+            char c = p[i];
+            if (c == '/') {
+                if (i && p[i - 1] == ':' && i + 1 < n && p[i + 1] == '/') {
+                    // a URL: the scheme is the word before the colon
+                    size_t k = i - 1;
+                    while (k && host_path_scheme_char(p[k - 1])) {
+                        --k;
+                    }
+                    // the path of a file: URL, and of a URL with no authority (\c "sqlite:///srv/x.db"), names a
+                    // file; the authority of a UNIX socket URL (\c "http://socket=%2Fsrv%2Fh.sock/x") is its path
+                    if (((i - 1 - k) != 4 || strncasecmp(p + k, "file", 4)) && (i + 2 >= n || p[i + 2] != '/')) {
+                        size_t token_end = host_path_token_end(p, n, i);
+                        if (i + 9 <= token_end && !strncasecmp(p + i + 2, "socket=", 7)) {
+                            scrubSocketAuthority(p, i + 9, token_end, out, copied, changed);
+                        }
+                        i = token_end;
+                        continue;
+                    }
+                    url = true;
+                    path = i + 2;
+                    if (path >= n || host_path_terminator(p[path])) {
+                        i = path;
+                        continue;
+                    }
+                    posix = p[path] == '/';
+                } else {
+                    if (i + 1 >= n || host_path_terminator(p[i + 1])) {
+                        ++i;
+                        continue;
+                    }
+                    posix = true;
+                }
+            } else if (c == '~') {
+                // a path in a home directory: \c "~/x" or \c "~user/x"
+                size_t sep = host_path_home_sep(p, n, i);
+                if (!sep || sep + 1 >= n || host_path_terminator(p[sep + 1])) {
+                    ++i;
+                    continue;
+                }
+            } else if (host_path_ascii_alpha(static_cast<unsigned char>(c))) {
+                if (i + 3 >= n || p[i + 1] != ':' || (p[i + 2] != '\\' && p[i + 2] != '/')
+                        || host_path_terminator(p[i + 3])) {
+                    ++i;
+                    continue;
+                }
+            } else if (c == '\\') {
+                if (i + 2 >= n || p[i + 1] != '\\' || host_path_terminator(p[i + 2])) {
+                    ++i;
+                    continue;
+                }
+            } else {
+                ++i;
+                continue;
+            }
+            size_t end = host_path_token_end(p, n, path);
+            // a path with spaces (ex: "Application Support", "My Secret Dir"): the path goes on over the words that
+            // follow it, each after one space, to the last of them that has a separator, if none begins a path of its
+            // own; each word is read once, as no path begins in the words that are passed over
+            {
+                size_t next = end;
+                while (next + 1 < n && p[next] == ' ' && !host_path_terminator(p[next + 1])
+                        && !host_path_word_is_path(p, n, next + 1)) {
+                    size_t word_end = host_path_token_end(p, n, next + 1);
+                    bool sep = false;
+                    for (size_t k = next + 1; k < word_end; ++k) {
+                        if (p[k] == '/' || p[k] == '\\') {
+                            sep = true;
+                            break;
+                        }
+                    }
+                    next = word_end;
+                    if (sep) {
+                        end = word_end;
+                    }
+                }
+            }
+            while (end > path && (p[end - 1] == '.' || p[end - 1] == ':')) {
+                --end;
+            }
+            if (end - path < 2) {
+                i = end > i ? end : i + 1;
+                continue;
+            }
+            std::string token = url ? host_path_percent_decode(p + path, end - path) : std::string(p + path, end - path);
+            if (url && !token.empty() && token[0] == '/') {
+                // a percent-encoded separator can begin the path of a URL
+                posix = true;
+            }
+            if (posix && isOwn(qore_fold_path_lexically(token.c_str(), token.size()))) {
+                i = end;
+                continue;
+            }
+            out.append(p + copied, path - copied);
+            out += qore_path_file_name(token.c_str());
+            copied = end;
+            changed = true;
+            i = end;
+        }
+        if (!changed) {
+            return nullptr;
+        }
+        out.append(p + copied, n - copied);
+        return new QoreStringNode(out, enc);
+    }
+
+    //! returns a copy of the list with its strings scrubbed if any changes
+    /** The copy is a list of \c auto values, so that any value can replace an element of a typed list (a string for a
+        value of another type, no value for a list or hash beyond the depth limit)
+    */
+    DLLLOCAL QoreValue scrubList(const QoreListNode& l, unsigned depth, bool& changed) {
+        ReferenceHolder<QoreListNode> rv(nullptr);
+        for (size_t i = 0, e = l.size(); i < e; ++i) {
+            bool ch = false;
+            ValueHolder v(scrubValue(l.retrieveEntry(i), depth + 1, ch), nullptr);
+            if (!ch) {
+                if (rv) {
+                    rv->push(l.retrieveEntry(i).refSelf(), nullptr);
+                }
+                continue;
+            }
+            if (!rv) {
+                rv = new QoreListNode(autoTypeInfo);
+                for (size_t j = 0; j < i; ++j) {
+                    rv->push(l.retrieveEntry(j).refSelf(), nullptr);
+                }
+            }
+            rv->push(v.release(), nullptr);
+        }
+        if (!rv) {
+            return QoreValue();
+        }
+        changed = true;
+        return rv.release();
+    }
+
+    //! a key and value of a hash being scrubbed
+    struct HashItem {
+        //! the scrubbed key, if \a key_changed
+        std::string key;
+        //! the scrubbed value (referenced, owned until moved to the new hash), if \a value_changed
+        QoreValue value;
+        bool key_changed = false;
+        bool value_changed = false;
+
+        DLLLOCAL HashItem() = default;
+        DLLLOCAL HashItem(HashItem&& old) noexcept : key(std::move(old.key)), value(old.value),
+                key_changed(old.key_changed), value_changed(old.value_changed) {
+            old.value = QoreValue();
+        }
+        HashItem(const HashItem&) = delete;
+        HashItem& operator=(const HashItem&) = delete;
+        HashItem& operator=(HashItem&&) = delete;
+
+        DLLLOCAL ~HashItem() {
+            value.discard(nullptr);
+        }
+    };
+
+    //! returns a copy of the hash with its keys and strings scrubbed if any changes
+    DLLLOCAL QoreValue scrubHash(const QoreHashNode& h, unsigned depth, bool& changed) {
+        std::vector<HashItem> items;
+        items.reserve(h.size());
+        bool any = false;
+        {
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                items.emplace_back();
+                HashItem& item = items.back();
+                {
+                    QoreString k(hi.getKey());
+                    SimpleRefHolder<QoreStringNode> sk(scrub(k));
+                    if (sk) {
+                        item.key = sk->c_str();
+                        item.key_changed = any = true;
+                    }
+                }
+                item.value = scrubValue(hi.get(), depth + 1, item.value_changed);
+                if (item.value_changed) {
+                    any = true;
+                }
+            }
+        }
+        if (!any) {
+            return QoreValue();
+        }
+        ExceptionSink xs;
+        // the copy is a hash of \c auto values in the order of the hash, so that any value can replace a value of a
+        // typed hash or a hashdecl, and a key can be replaced
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
+        ConstHashIterator hi(h);
+        for (HashItem& item : items) {
+            hi.next();
+            QoreValue v = item.value_changed ? item.value : hi.get().refSelf();
+            item.value = QoreValue();
+            rv->setKeyValue(item.key_changed ? item.key.c_str() : hi.getKey(), v, &xs);
+        }
+        assert(!xs);
+        changed = true;
+        return rv.release();
+    }
+};
+
 QoreHashNode* QoreException::makeExceptionObject(int level) const {
     // the code running on the thread is the code that receives the exception (a catch block, for example): code with
     // a restricted view of the process sees the locations of the code that it sees only (qore#9255)
@@ -822,6 +1339,13 @@ QoreHashNode* QoreException::makeExceptionObject(int level) const {
 QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int level) const {
     return no_external_info ? makeExceptionObjectImpl<true>(level, nullptr)
         : makeExceptionObjectImpl<false>(level, nullptr);
+}
+
+QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLocationView& rv, int level) const {
+    // the view of the code that receives the exception, not of the code running on the thread (qore#9255)
+    QoreCallStackLocationView view(rv);
+    QoreCallStackLocationView* vp = view.isRestricted() ? &view : nullptr;
+    return rv.no_external_info ? makeExceptionObjectImpl<true>(level, vp) : makeExceptionObjectImpl<false>(level, vp);
 }
 
 //! Gives the location of the exception \a e (as QoreException::getLocation() does) for code with the restricted
@@ -953,14 +1477,46 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     } else {
         add("callstack", callStack->refSelf());
     }
-    if (err) {
-        add("err", err.refSelf());
-    }
-    if (desc) {
-        add("desc", desc.refSelf());
-    }
-    if (arg) {
-        add("arg", arg.refSelf());
+    if constexpr (no_external_info) {
+        // the text of trusted code names the paths of the host by their file names only (qore#9181), unless library
+        // code that runs for the restricted code receives it in its own catch blocks
+        if (host_origin && !qore_running_code_is_library()) {
+            QoreHostPathScrub scrub;
+            auto text = [&scrub](const QoreValue& v) -> QoreValue {
+                bool changed = false;
+                QoreValue rv = scrub.scrubValue(v, 0, changed);
+                return changed ? rv : v.refSelf();
+            };
+            if (err) {
+                add("err", text(err));
+            }
+            if (desc) {
+                add("desc", text(desc));
+            }
+            if (arg) {
+                add("arg", text(arg));
+            }
+        } else {
+            if (err) {
+                add("err", err.refSelf());
+            }
+            if (desc) {
+                add("desc", desc.refSelf());
+            }
+            if (arg) {
+                add("arg", arg.refSelf());
+            }
+        }
+    } else {
+        if (err) {
+            add("err", err.refSelf());
+        }
+        if (desc) {
+            add("desc", desc.refSelf());
+        }
+        if (arg) {
+            add("arg", arg.refSelf());
+        }
     }
 
     // add chained exceptions with this "chain reaction" call
@@ -976,6 +1532,11 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
 QoreHashNode* QoreException::makeExceptionObjectWithoutChain() const {
     // the chain is added only below the maximum level
     return makeExceptionObject(QORE_MAX_EXCEPTIONS);
+}
+
+QoreHashNode* QoreException::makeExceptionObjectWithoutChainForReceiver(const QoreReceiverLocationView& rv) const {
+    // the chain is added only below the maximum level
+    return makeExceptionObjectForReceiver(rv, QORE_MAX_EXCEPTIONS);
 }
 
 QoreHashNode *QoreException::makeExceptionObjectAndDelete(ExceptionSink *xsink) {

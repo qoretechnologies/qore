@@ -86,7 +86,7 @@ LoggerEvent::constructor(object logger, LoggerLevel[QoreLoggerLevel] level, stri
 
     QoreStringNodeValueHelper category(*v);
     QoreLoggerEvent* ev = new QoreLoggerEvent(logger, *category, obj_level, *level, message, msg_args, 0,
-        location_info, thread_id, time_stamp ? time_stamp : *ts, throwable);
+        location_info, nullptr, thread_id, time_stamp ? time_stamp : *ts, throwable);
     self->setPrivate(CID_LOGGEREVENT, ev);
     if (ev->bind(self, xsink)) {
         return;
@@ -120,7 +120,7 @@ LoggerEvent::constructor(string fqcn, softstring category, LoggerLevel[QoreLogge
     }
 
     QoreLoggerEvent* ev = new QoreLoggerEvent(fqcn->stringRefSelf(), category, obj_level, *level, message,
-        msg_args, 0, location_info, thread_id, time_stamp ? time_stamp : *ts, throwable);
+        msg_args, 0, location_info, nullptr, thread_id, time_stamp ? time_stamp : *ts, throwable);
     self->setPrivate(CID_LOGGEREVENT, ev);
     ev->bind(self, xsink);
 }
@@ -136,7 +136,7 @@ string LoggerEvent::getFullQualifiedClassname() {
 /**
 */
 *hash<CallStackInfo> LoggerEvent::getLocationInfo() {
-    return event->getLocationInfo();
+    return event->getLocationInfo(xsink);
 }
 
 //! Returns the level of this event

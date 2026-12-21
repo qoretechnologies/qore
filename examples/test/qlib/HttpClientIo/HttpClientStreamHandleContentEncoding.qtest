@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -29,6 +30,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpUtil
 %requires HttpClientIo
@@ -61,7 +63,7 @@ class RawHttpServer {
         background sub () {
             *hash<ExceptionInfo> err;
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "no connection";
                 }
@@ -87,7 +89,7 @@ class RawHttpServer {
         background sub () {
             string outcome = "UNSET";
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "no connection";
                 }

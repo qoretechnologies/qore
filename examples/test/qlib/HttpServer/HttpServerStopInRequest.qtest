@@ -53,6 +53,7 @@
 %allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -118,6 +119,9 @@ class HoldingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(gettid());
         release.waitForZero();
         return makeResponse(200, "released", {"Content-Type": "text/plain"});
@@ -141,6 +145,9 @@ class StoppingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         *HttpServer s = server;
         s.stop();
         stopped.push(gettid());
@@ -255,6 +262,9 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(gettid());
         release.get(HangTimeout);
         *HttpServer s = server;

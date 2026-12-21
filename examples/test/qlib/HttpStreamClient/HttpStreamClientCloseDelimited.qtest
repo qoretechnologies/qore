@@ -18,6 +18,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpStreamClient
 
@@ -93,7 +94,7 @@ class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
             done.push(result);
         }
         try {
-            s = listener.accept(Timeout);
+            s = TestConnectionCount::acceptOwn(listener, Timeout);
             if (!s) {
                 throw "TEST-TIMEOUT", "no connection";
             }

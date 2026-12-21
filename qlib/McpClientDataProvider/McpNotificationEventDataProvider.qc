@@ -231,6 +231,7 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
         started = True;
         registerCallbacks();
         try {
+            initializeMcpClient();
             mcp.startSseListener();
         } catch (hash<ExceptionInfo> ex) {
             started = False;

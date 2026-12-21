@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -12,6 +13,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestInterpreter.qm
 %requires QUnit
 %requires Mime
 %requires HttpServerUtil
@@ -30,6 +33,9 @@ class EchoRequestHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests.push({"hdr": hdr, "trailers": cx.trailers, "body": body});
         return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": {"Content-Type": MimeTypeText}};
     }
@@ -70,7 +76,7 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
     list<Socket> connect() {
         Socket client();
         client.connectINET(server_info.address, server_info.port, 30s, server_info.family);
-        Socket conn = server.accept(30s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 30s);
         return (client, conn);
     }
 
@@ -155,7 +161,7 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
         hash<auto> li = listener.getSocketInfo(False);
         Socket c();
         c.connectINET(li.address, li.port, 30s, li.family);
-        Socket accepted = listener.accept(30s);
+        Socket accepted = TestConnectionCount::acceptOwn(listener, 30s);
         assertFalse(accepted.getHttpFieldsAtTopLevel(), "the accepted socket takes the listener's setting");
     }
 
@@ -170,7 +176,7 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
         background sub () {
             on_exit served.dec();
             foreach data response in (responses) {
-                Socket s = server.accept(30s);
+                Socket s = TestConnectionCount::acceptOwn(server, 30s);
                 hash<auto> hdr = s.readHTTPHeader(30s);
                 if (reqs) {
                     reqs.push(hdr);
@@ -557,6 +563,12 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
         hs.setDefaultHandler("echo", handler);
         int port = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         hs.waitForAsyncIo();
+        # A request from a separate process must not enter this test's history.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'HTTPClient c({\"url\": \"http://localhost:%d\", "
+            "\"error_passthru\": True}); c.get(\"/foreign\");'", interpreter, port));
+        assertEq(0, rc, "foreign client completed its request");
+
 
         Socket s();
         s.connect("localhost:" + port, 30s);

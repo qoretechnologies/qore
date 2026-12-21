@@ -17337,19 +17337,22 @@ on_exit printf("SQL> %s\n", sql);
             }
         }
 
-        string drv;
-        string mn = AbstractDatabase::loadModule(nds, \drv);
-
-        # try to get AbstractTable object
+        # try to get AbstractTable object; when "datasource_of" names a source object, create the table in that
+        # object's method context so a table derived from a lent object inherits lent_state from construction time
+        # (qore#8774)
         AbstractTable t;
-        try {
-            t = call_function(mn + "::" + "get_table", nds, nname, opts);
-        } catch (hash<ExceptionInfo> ex) {
-            rethrow "TABLE-DRIVER-ERROR", sprintf("%s: error retrieving AbstractTable object for driver %y: %s: %s",
-                get_ex_pos(ex), drv, ex.err, ex.desc);
-        }
         if (owner_src) {
+            t = AbstractSqlUtilBase::createTableFromSource(owner_src, nds, nname, opts);
             t.takeDatasourceOwnerOf(owner_src);
+        } else {
+            string drv;
+            string mn = AbstractDatabase::loadModule(nds, \drv);
+            try {
+                t = call_function(mn + "::" + "get_table", nds, nname, opts);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow "TABLE-DRIVER-ERROR", sprintf("%s: error retrieving AbstractTable object for driver %y: %s: %s",
+                    get_ex_pos(ex), drv, ex.err, ex.desc);
+            }
         }
         if (given_ds && t.created_for_confined) {
             t.caller_datasource_pgm = SandboxManager::getCallerProgramId();

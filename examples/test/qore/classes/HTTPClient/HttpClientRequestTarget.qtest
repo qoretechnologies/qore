@@ -12,6 +12,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Logger
@@ -136,6 +137,11 @@ class RawHttpServer {
             if (head =~ /^STOP\r\n/) {
                 return;
             }
+            # Empty and partial sends above are checked after disconnect. A complete request still
+            # has its client waiting for our response. Check it before consuming a response slot.
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
+            }
             list<string> lines = head.split("\r\n");
             # the body, so that closing the connection does not reset it before the client reads the response
             string body_start = head.substr(head.find("\r\n\r\n") + 4);
@@ -172,6 +178,9 @@ class TargetHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ports.push(cx."peer-info".port);
         targets.push(cx.orig_path ?? cx.raw_path ?? hdr.path);
         return <HttpResponseInfo>{"code": 200, "body": "ok"};
@@ -186,6 +195,9 @@ class ConnectRecorder inherits AbstractHttpSocketHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         targets.push(cx.orig_path ?? cx.raw_path ?? hdr.path);
         return <HttpResponseInfo>{"code": 200, "streaming": True};
     }
@@ -209,6 +221,9 @@ class RecordingMcpServerHandler inherits McpServerHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         targets.push(hdr.method + " " + (cx.orig_path ?? cx.raw_path ?? hdr.path));
         return McpServerHandler::handleRequest(cx, hdr, body);
     }

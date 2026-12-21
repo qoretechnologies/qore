@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../RawHttp2TestServer.qm
 %requires ../../TestCertificates.qm
@@ -47,7 +48,7 @@ public class Http2ClientDuplex inherits QUnit::Test {
         listener.bind("127.0.0.1:0", True);
         listener.listen();
         client.connect("127.0.0.1:" + listener.getPort(), Guard);
-        Socket peer = listener.accept(Guard);
+        Socket peer = TestConnectionCount::acceptOwn(listener, Guard);
         client.setAlpnProtocols(("h2",));
         peer.setAlpnProtocols(("h2",));
         Counter tls(1);

@@ -57,6 +57,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -87,6 +88,9 @@ class OkHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         handled.push(hdr.path);
         return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
     }
@@ -320,6 +324,81 @@ class ManualAcceptController inherits HttpAsyncSocketIoController {
     }
 }
 
+#! A dedicated socket handler: its connection stays open, in the handler's start(), until the server stops the handler
+class DedicatedHandler inherits AbstractHttpSocketHandler {
+    private {
+        #! zero when the connection of the handler has started
+        Counter started(1);
+        #! zero when the server has stopped the handler's connection
+        Counter release(1);
+        Mutex sm();
+        bool stop_seen = False;
+        #! the number of the handler's stops
+        int stops = 0;
+    }
+
+    #! waits for the handler's connection to start; returns True if it did within the time
+    bool waitStarted(timeout t) {
+        return !started.waitForZero(t);
+    }
+
+    #! waits for the server to stop the handler's connection; returns True if it did within the time
+    bool waitReleased(timeout t) {
+        return !release.waitForZero(t);
+    }
+
+    int getStops() {
+        AutoLock al(sm);
+        return stops;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "deleted-listener-test", "Connection": "Upgrade"}};
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        started.dec();
+        release.waitForZero();
+        return False;
+    }
+
+    private stopImpl(string lid) {
+        stopped();
+    }
+
+    private stopImpl() {
+        stopped();
+    }
+
+    #! counts the stop and releases the connection of the handler
+    private stopped() {
+        AutoLock al(sm);
+        ++stops;
+        if (!stop_seen) {
+            stop_seen = True;
+            release.dec();
+        }
+    }
+
+    #! releases the connection of the handler, for a test that failed before the server stopped it
+    forceRelease() {
+        AutoLock al(sm);
+        if (!stop_seen) {
+            stop_seen = True;
+            release.dec();
+        }
+    }
+}
+
+#! A dedicated socket handler of a class whose uniqueHash() is the same for all of its objects: the server tells the
+#! handlers apart by the engine's identity of the object, which no method can change (qore#9099)
+class SameHashDedicatedHandler inherits DedicatedHandler {
+    string uniqueHash() {
+        return "the-same-for-every-dedicated-handler";
+    }
+}
+
 #! A server whose async target is a DeletingTarget
 class TestServer inherits HttpServer {
     public {
@@ -381,6 +460,26 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "stop, and the server stops", \deletedListenerInStopTest(), (False, True, True));
         addTestCase("h1: the listener is deleted by a request while its stop and the server's stop run; both stops "
             "end", \deletedListenerInStopTest(), (False, True, False, True));
+        # qore#9595
+        addTestCase("h1: the stop of a listener ends with a connected dedicated socket handler, without a drain",
+            \dedicatedStopTest(), False);
+        addTestCase("h1: the stop of a listener ends with a connected dedicated socket handler, with a drain",
+            \dedicatedStopTest(), True);
+        addTestCase("h1: the listener is deleted before its stop reached its dedicated socket handlers, which are all "
+            "stopped whatever their classes answer to uniqueHash(), with no drain", \deletedBeforeHandlersStopTest(),
+            False);
+        addTestCase("h1: the listener is deleted before its stop reached its dedicated socket handlers, which are all "
+            "stopped whatever their classes answer to uniqueHash(), with a drain", \deletedBeforeHandlersStopTest(),
+            True);
+        addTestCase("h1: the listener is deleted by a request while its stop runs with a connected dedicated socket "
+            "handler; the stop ends and the handler is stopped", \deletedListenerInStopTest(),
+            (False, True, False, False, True));
+        addTestCase("h1: the listener is deleted by a request while its stop drains a connected dedicated socket "
+            "handler; the stop ends and the handler is stopped", \deletedListenerInStopTest(),
+            (True, True, False, False, True));
+        addTestCase("h1: the listener is deleted by another thread while its stop waits, with a connected dedicated "
+            "socket handler; the stop ends and the handler is stopped", \deletedListenerInStopTest(),
+            (False, False, False, False, True));
         addTestCase("controller: the listening socket is deleted; the listener stops accepting and is removed by its "
             "hash", \deletedListeningSocketTest(), "remove");
         addTestCase("controller: the listening socket is deleted; the controller drains, the listener is removed, "
@@ -819,9 +918,11 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         thread, while the stop waits for the request)
         @param paired_quic the listener has a paired QUIC listener (TLS, HTTP/3), which is stopped with it
         @param server_stop the server's stop starts too while the listener's stop waits for the request
+        @param dedicated a client is connected to a dedicated socket handler of the listener, whose connection ends
+        only when the server stops the handler (qore#9595)
     */
     deletedListenerInStopTest(bool drain, bool by_request = True, bool paired_quic = False,
-            bool server_stop = False) {
+            bool server_stop = False, bool dedicated = False) {
         if (paired_quic && !Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available");
         }
@@ -829,6 +930,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
         logger.addAppender(mlog);
         OkHandler h();
+        DedicatedHandler dh();
         TestServer srv(<HttpServerOptionInfo>{
             "logger": logger,
             "drain_timeout": drain ? HangTimeout : 0s,
@@ -837,10 +939,14 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             if (srv.dt.go.getCount()) {
                 srv.dt.go.dec();
             }
+            dh.forceRelease();
             srv.stopImmediate();
         }
         srv.setHandler("ok", "", NOTHING, h);
         srv.setDefaultHandler("ok", h);
+        if (dedicated) {
+            srv.setHandler("ded", "/ded", NOTHING, dh, NOTHING, False);
+        }
         hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         if (paired_quic) {
             lopts += <HttpListenerOptionInfo>{
@@ -882,6 +988,19 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             sock.connectSSL("127.0.0.1:" + li.port, HangTimeout);
         } else {
             sock.connect("127.0.0.1:" + li.port, HangTimeout);
+        }
+        # the client of the dedicated socket handler, whose connection the listener's stop must end
+        Socket dsock();
+        on_exit dsock.close();
+        if (dedicated) {
+            if (paired_quic) {
+                dsock.setSslVerifyMode(SSL_VERIFY_NONE);
+                dsock.connectSSL("127.0.0.1:" + li.port, HangTimeout);
+            } else {
+                dsock.connect("127.0.0.1:" + li.port, HangTimeout);
+            }
+            dsock.send("GET /ded HTTP/1.1\r\nHost: x\r\nUpgrade: deleted-listener-test\r\nConnection: Upgrade\r\n\r\n");
+            assertTrue(dh.waitStarted(HangTimeout), "the dedicated socket handler started");
         }
         string path = by_request ? "/dellistener-held" : "/held";
         sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
@@ -941,6 +1060,10 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             assertEq(0, srv_stop_done.waitForZero(HangTimeout), "the stop of the server returns");
             assertEq(NOTHING, srv_stop_err, "the stop of the server raises no exception");
         }
+        if (dedicated) {
+            assertTrue(dh.waitReleased(HangTimeout), "the connection of the dedicated socket handler was ended");
+            assertGt(0, dh.getStops(), "the dedicated socket handler was stopped");
+        }
         assertEq({}, srv.getListeners(), "the listener is removed from the server");
         assertEq(0, srv.getRunningListenerCount(), "the server counts no running listener");
         assertGt(0, mlog.matching("^Removed listener ").size(), "the listener is removed from the controller");
@@ -960,6 +1083,119 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         # and its error is logged as such (and closes its connection)
         string exempt = by_request ? "" : "(?!Error handling keep-alive request |async I/O error for )";
         assertEq((), mlog.matching("^" + exempt + ".*(" + DeletedObjectErrors + ")"), "no deleted object is used");
+    }
+
+    #! The stop of a listener ends when a dedicated socket handler is connected, whose connection ends only when the
+    #! server stops the handler (qore#9595)
+    /** @param drain the server drains the listener's connections (or else closes them at once)
+    */
+    dedicatedStopTest(bool drain) {
+        Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
+        DedicatedHandler dh();
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "drain_timeout": drain ? HangTimeout : 0s,
+        });
+        on_exit {
+            dh.forceRelease();
+            srv.stopImmediate();
+        }
+        srv.setHandler("ded", "/ded", NOTHING, dh, NOTHING, False);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        Socket dsock();
+        on_exit dsock.close();
+        dsock.connect("127.0.0.1:" + li.port, HangTimeout);
+        dsock.send("GET /ded HTTP/1.1\r\nHost: x\r\nUpgrade: deleted-listener-test\r\nConnection: Upgrade\r\n\r\n");
+        assertTrue(dh.waitStarted(HangTimeout), "the dedicated socket handler started");
+        Counter stop_done(1);
+        *hash<ExceptionInfo> stop_err;
+        background sub () {
+            on_exit stop_done.dec();
+            try {
+                srv.stopListenerID(li.id);
+            } catch (hash<ExceptionInfo> ex) {
+                stop_err = ex;
+            }
+        }();
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the listener returns");
+        assertEq(NOTHING, stop_err, "the stop of the listener raises no exception");
+        assertTrue(dh.waitReleased(HangTimeout), "the connection of the dedicated socket handler was ended");
+        assertGt(0, dh.getStops(), "the dedicated socket handler was stopped");
+        assertEq({}, srv.getListeners(), "the listener is removed from the server");
+    }
+
+    #! A listener that is deleted when its stop starts, before the stop reached its dedicated socket handlers, is
+    #! stopped with all of them, whatever their classes answer to uniqueHash() (qore#9595, qore#9099)
+    /** The stop's test hook deletes the listener once it has marked it as stopping, so that the end of the stop of a
+        deleted listener (see HttpServer::endDeletedListenerStop()) stops the handlers: it waits for the requests,
+        and the dispatch of a dedicated connection ends only when its handler stops.  A handler that is left out of
+        its stop, as two handlers of the same uniqueHash() are by a stop that keys them by it, keeps the wait from
+        ending.
+
+        @param drain the server drains the listener's connections (or else closes them at once)
+    */
+    deletedBeforeHandlersStopTest(bool drain) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the stopping hook of listeners exists only in a debug build of the library");
+        }
+        SameHashDedicatedHandler a();
+        SameHashDedicatedHandler b();
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": drain ? HangTimeout : 0s,
+        });
+        on_exit {
+            call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook");
+            a.forceRelease();
+            b.forceRelease();
+            srv.stopImmediate();
+        }
+        srv.setHandler("da", "/da", NOTHING, a, NOTHING, False);
+        srv.setHandler("db", "/db", NOTHING, b, NOTHING, False);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        Socket sa();
+        Socket sb();
+        on_exit {
+            sa.close();
+            sb.close();
+        }
+        foreach hash<auto> c in (({"s": sa, "p": "/da"}, {"s": sb, "p": "/db"})) {
+            c.s.connect("127.0.0.1:" + li.port, HangTimeout);
+            c.s.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\nUpgrade: deleted-listener-test\r\nConnection: Upgrade\r\n\r\n",
+                c.p));
+        }
+        assertTrue(a.waitStarted(HangTimeout), "the first dedicated socket handler started");
+        assertTrue(b.waitStarted(HangTimeout), "the second dedicated socket handler started");
+
+        # the stop deletes its listener at once, before it stops the handlers
+        string target = get_object_unique_hash(srv.getListenerObject(li.id));
+        Counter deleted(1);
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener l) {
+            if (get_object_unique_hash(l) == target && deleted.getCount()) {
+                object o = l;
+                deleted.dec();
+                delete o;
+            }
+        });
+        Counter stop_done(1);
+        *hash<ExceptionInfo> stop_err;
+        background sub () {
+            on_exit stop_done.dec();
+            try {
+                srv.stopListenerID(li.id);
+            } catch (hash<ExceptionInfo> ex) {
+                stop_err = ex;
+            }
+        }();
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the listener returns");
+        assertEq(NOTHING, stop_err, "the stop of the listener raises no exception");
+        assertEq(0, deleted.getCount(), "the listener was deleted by its stop");
+        assertTrue(a.waitReleased(HangTimeout), "the connection of the first dedicated socket handler was ended");
+        assertTrue(b.waitReleased(HangTimeout), "the connection of the second dedicated socket handler was ended");
+        assertGt(0, a.getStops(), "the first dedicated socket handler was stopped");
+        assertGt(0, b.getStops(), "the second dedicated socket handler was stopped");
+        assertEq({}, srv.getListeners(), "the listener is removed from the server");
     }
 
     #! Returns \c "refused" if a connection to the given port is refused, or else the result of the connection

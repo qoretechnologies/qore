@@ -338,8 +338,16 @@ list<string> types = http_split_list(accept);
     @ref restclientintro "RestClient" with an OAuth2 token) can authenticate to its own server.  Once a listener or a
     handler is added to the server by other code, or with a handler of another class, the server withholds the field
     as described above for good; so does a server that trusted code created, and the handler of the request with an
-    authenticator of trusted code.  Only the dispatch of the server itself gives a handler the field this way: a host
-    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders().
+    authenticator of trusted code.  The handler and the authenticator count only if their classes are declared by
+    that %Program: an object of a class of a module (such as a ready-made handler of a module, or a
+    @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator" that the %Program creates as it is) is not the
+    %Program's own, so a server with such a handler withholds the field from all its handlers, and a handler with such
+    an authenticator does not get it; a %Program that wants the field declares a subclass of the module's class.
+    The server's dispatch (also of a request that a handler answers inline) gives a handler the field this way; a host
+    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders(), or gives the request the
+    \c own_credentials key when it starts the request with the capability of its dispatch (the \c beginRequest()
+    method of the capability that
+    @ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()" returns).
 
     The trusted code of the hierarchy of a request handler gets the raw request of the request that it serves with
     @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()", and a handler that dispatches
@@ -522,6 +530,16 @@ class MyHandler inherits AbstractHttpRequestHandler {
       received, not changed by code of the handler)
     - the handler of a restricted %Program gets the \c Authorization field of its requests by default when the
       server's dispatch says that the server is that %Program's own (see
+      @ref httpserverutil_own_program_credentials,
+      <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - the dispatch capability of the HTTP server reads the record of the loaded HttpServer module in its
+      system-policy call, so that the stream requests of a server of a %Program restricted from external
+      information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") are served; a record that withholds the
+      path of the module refuses the request without disabling the capability, and restricted code still gets no
+      module paths (<a href="https://github.com/qoretechnologies/qore/issues/9584">issue 9584</a>)
+    - the trusted code of a host that dispatches requests itself with the capability of
+      @ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()" can give a request the
+      \c own_credentials key, as the server does for the handlers of the %Program that owns it (see
       @ref httpserverutil_own_program_credentials,
       <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
 
@@ -2104,12 +2122,13 @@ public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
       the mark that
       @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
       reads, which exists while the dispatch calls the handler's authentication (its \c authenticateRequest(), an
-      override of it, or \c authenticateRestrictedRequest()) and which code of a restricted %Program that the
-      authentication calls invalidates for the rest of the call (while the dispatch calls the handler's own code, such
-      as \c preprocessRequest() or \c handleRequest(), and for any other code, a call is not the server's own
-      authentication), and the request of another handler is not being authenticated in the meantime (only the
-      innermost authentication of the thread counts: a request that is dispatched while another is authenticated has
-      its own);
+      override of it, or \c authenticateRestrictedRequest()) and which the server's own calls into code of a restricted
+      %Program (a restricted handler's \c authenticateRequest() or a restricted authenticator) invalidate for the rest
+      of the call — trusted code that itself calls restricted code while the mark is valid gives that code the server's
+      answer (while the dispatch calls the handler's own code, such as \c preprocessRequest() or \c handleRequest(),
+      and for any other code, a call is not the server's own authentication), and the request of another handler is not
+      being authenticated in the meantime (only the innermost authentication of the thread counts: a request that is
+      dispatched while another is authenticated has its own);
     - the authentication is that of the request whose context has the ID \c cx.id (the ID of the connection that
       the request arrived on, which the requests of one connection share); and
     - the credentials in \a hdr (the \c Authorization and \c Cookie header fields, the query string of the path and
@@ -2131,14 +2150,16 @@ public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
       another handler while this handler's authentication runs is not told apart from the server's call: for it the
       function answers @ref True for this handler's request, as the mark that it reads
       (@ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "serverAuthenticating()") also exists
-      then.  Only code that the handler's authentication runs can do that, and a restricted %Program's code
-      invalidates the mark first.
+      then.  Only code that the handler's authentication runs can do that, and the server's own calls into a restricted
+      %Program's code invalidate the mark first (trusted code that calls restricted code itself while the mark is valid
+      gives that code the server's answer).
     - The arguments are typed: @ref NOTHING or a deleted handler, or a value of another type for \a cx or \a hdr,
       raises the usual type error, as for any call with such an argument.
     - A request that the server dispatches without taking its credentials (a request that reaches the handler by
       another path than the server's dispatch of an HTTP request, or one whose carriers cannot be digested) has no
       digest: for it the function answers @ref False (fails closed).
-    - The server takes the credentials of a request only for a handler that has an authenticator (see
+    - The server takes the credentials of a request only for a handler that has an authenticator when the server
+      received the request (see
       @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "AbstractHttpRequestHandler::setAuthenticator()"):
       for a handler without one, also one that overrides \c authenticateRequest(), the function always answers
       @ref False (fails closed).
@@ -4717,13 +4738,24 @@ class HttpServerDispatchCapability {
         refused while its other requests are served.  The file is never resolved with the policy of the caller
         instead, and the check is never skipped.
 
-        @return the call, or @ref NOTHING if it cannot be created
+        The call also reads the record of the loaded module: the path of a module is external information, which code
+        that a caller restricted from it (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") calls does not get,
+        while the system-policy call lends it, so that the check is made the same for every caller (qore#9584)
+
+        @return the call, or @ref NOTHING if it cannot be created; the call returns a hash with \c loaded: @ref True
+        if a module named HttpServer is loaded, \c path: the canonical path of its file, if it has one, and
+        \c path_visible: @ref True if the record gives the path of the file (@ref False if it is withheld from the
+        code of the call)
     */
     private:internal static *code initResolve() {
         try {
-            return call_static_method("SandboxManager", "createSystemPolicyCall", *string sub () {
-                *string filename = get_module_hash().HttpServer.filename;
-                return filename ? realpath(filename) : NOTHING;
+            return call_static_method("SandboxManager", "createSystemPolicyCall", hash<auto> sub () {
+                *hash<auto> rec = get_module_hash().HttpServer;
+                return {
+                    "loaded": exists rec,
+                    "path": rec.filename ? realpath(rec.filename) : NOTHING,
+                    "path_visible": rec.hasKey("filename"),
+                };
             });
         } catch (hash<ExceptionInfo> ex) {
             # no call: the capability of the HTTP server fails closed (see check())
@@ -4788,9 +4820,18 @@ class HttpServerDispatchCapability {
         digest, so that it is never the server's own authentication), \c cx: the request context as received (read
         for the digest only), \c id: the ID of the request (the \c id key of its context), \c raw_path:
         the raw request target as received, \c mask_path: the code that makes the masked path of a raw target as the
-        dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>)
+        dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>), and \c own_credentials:
+        @ref True if the handler gets the \c Authorization field of its request by default (see
+        @ref httpserverutil_own_program_credentials; the scope keeps it only for a handler without an authenticator or
+        with one of a class of the handler's %Program)
 
         @return an object with the method \c endRequest(), which is of a class that is not public
+
+        @note \c own_credentials is taken from every holder of a capability: the HTTP server passes it for a handler
+        of the restricted %Program that owns the whole server, and the trusted code of a host that dispatches requests
+        with a capability of its own (claimHostDispatch()) can pass it for its handlers as well, as an alternative to
+        AbstractHttpRequestHandler::setRequestCredentialHeaders() for one request; restricted code cannot hold a host
+        capability, and a sandboxed caller of a host capability is refused
     */
     object beginRequest(AbstractHttpRequestHandler handler, *hash<auto> request) {
         # a host's capability that trusted code exposes by mistake gives sandboxed code no scope
@@ -4867,10 +4908,10 @@ class HttpServerDispatchCapability {
     #! checks that the module that claimed the capability is the HttpServer module that is loaded (its record)
     /** A capability whose module is not the loaded HttpServer module is unusable: it makes no request current, so that
         the stream requests of its dispatch are refused (fails closed) while its other requests are served.  A check
-        that cannot be made (the file of the module cannot be resolved now) makes no request current for the request
-        being dispatched, and is made again for the next one.  A capability without the system-policy call that
-        resolves the file (see initResolve()) is unusable: the check is never made with the policy of the caller
-        instead.  Each is reported once (see takeWarning()).
+        that cannot be made (the file of the module cannot be resolved now, or the record of the module withholds its
+        path) makes no request current for the request being dispatched, and is made again for the next one.  A
+        capability without the system-policy call that resolves the file (see initResolve()) is unusable: the check is
+        never made with the policy of the caller instead.  Each is reported once (see takeWarning()).
 
         @return @ref True if the capability makes the request current
     */
@@ -4889,13 +4930,15 @@ class HttpServerDispatchCapability {
             return False;
         }
         # a private copy of the module (Program::loadApplyToPrivateUserModule()) has no record of its own: it is
-        # checked against the record of the HttpServer module loaded in the process, if any
-        *hash<auto> rec;
-        *string rp;
+        # checked against the record of the HttpServer module loaded in the process, if any; the record is read in the
+        # system-policy call, as the path of a module is withheld from the code that a caller restricted from external
+        # information calls, such as the dispatch of a listener of a sandboxed Program (qore#9584)
+        hash<auto> loaded;
         try {
-            rec = get_module_hash().HttpServer;
-            if (rec.filename) {
-                rp = resolve();
+            loaded = resolve();
+            # a record without the path of its file: not decided, as the path cannot be compared (fails closed)
+            if (loaded.loaded && !loaded.path_visible) {
+                throw "HTTP-SERVER-ERROR", "the path of the loaded HttpServer module is withheld";
             }
         } catch (hash<ExceptionInfo> ex) {
             # not decided: the stream requests of this request are refused, and the check is made again
@@ -4907,7 +4950,8 @@ class HttpServerDispatchCapability {
             return False;
         }
         checked = True;
-        if (rec && rp != path) {
+        *string rp = loaded.path;
+        if (loaded.loaded && rp != path) {
             unusable = True;
             warning = sprintf("the dispatch capability of the HTTP server was claimed by the initialization of a module "
                 "(%y) that is not the loaded HttpServer module (%y): its stream requests are refused", path, rp);

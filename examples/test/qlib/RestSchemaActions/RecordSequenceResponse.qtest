@@ -3,6 +3,7 @@
 # Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires RestSchemaActions
 %requires HttpServer
@@ -38,6 +39,9 @@ class RecordSequenceHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(lock);
         accept = hdr.accept;
         return makeResponse(200, "{\"status\":\"generated\",\"translated\":false}\n{\"content\":\"Hello \"}\n"

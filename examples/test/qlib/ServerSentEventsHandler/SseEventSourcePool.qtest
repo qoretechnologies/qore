@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  SseEventSourcePool.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -775,7 +777,7 @@ class SseEventSourcePoolTest inherits QUnit::Test {
         Socket client();
         client.connect(sprintf("localhost:%d", listener.getSocketInfo().port), HangTimeout);
         on_exit client.close();
-        Socket server = listener.accept(HangTimeout);
+        Socket server = TestConnectionCount::acceptOwn(listener, HangTimeout);
         on_exit server.close();
         server.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": content_type});
         return client.readHTTPHeader(HangTimeout);

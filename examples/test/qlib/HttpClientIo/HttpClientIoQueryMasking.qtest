@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}"
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Mime
@@ -189,6 +190,9 @@ class RawServer {
                 if (stopping || !conn) {
                     return;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(conn)) {
+                continue;
             }
             threads.inc();
             background serve(conn);

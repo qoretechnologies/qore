@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  HttpHeaderNul.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -30,6 +31,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpHeaderNulTest
@@ -56,7 +58,7 @@ public class HttpHeaderNulTest inherits QUnit::Test {
     list<Socket> connect() {
         Socket client();
         client.connectINET(server_info.address, server_info.port, 30s, server_info.family);
-        Socket conn = server.accept(30s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 30s);
         return (client, conn);
     }
 
@@ -123,7 +125,7 @@ public class HttpHeaderNulTest inherits QUnit::Test {
         Counter served(1);
         background sub () {
             on_exit served.dec();
-            Socket s = server.accept(30s);
+            Socket s = TestConnectionCount::acceptOwn(server, 30s);
             s.readHTTPHeader(30s);
             s.send("HTTP/1.1 200 OK\r\nX-A: a\x00b\r\nContent-Length: 2\r\n\r\nok");
             # waits for the client to close the connection

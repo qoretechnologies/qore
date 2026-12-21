@@ -1,11 +1,13 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires ConnectionProvider
@@ -625,7 +627,7 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
                 on_exit done.dec();
                 on_exit srv.close();
                 try {
-                    *Socket cli = srv.accept(5s);
+                    *Socket cli = TestConnectionCount::acceptOwn(srv, 5s);
                     if (cli) {
                         on_exit cli.close();
                         cli.readHTTPHeader(5s);
@@ -661,7 +663,7 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
                 on_exit done.dec();
                 on_exit srv.close();
                 try {
-                    *Socket cli = srv.accept(5s);
+                    *Socket cli = TestConnectionCount::acceptOwn(srv, 5s);
                     if (cli) {
                         on_exit cli.close();
                         hash<auto> hdr = cli.readHTTPHeader(5s);

@@ -242,6 +242,10 @@ nothing SQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS] {
 
     Any arguments previously bound will be released when this call is made.
 
+    @note Calling @c bind() without arguments is equivalent to passing an empty list to SQLStatement::bindArgs().
+    The driver receives no values for the placeholders. For example, SQLite3 silently binds SQL @c NULL to
+    every value placeholder. To reuse the current bindings, call SQLStatement::exec() without arguments instead.
+
     @note You can also bind directly when calling SQLStatement::exec() or SQLStatement::execArgs() as a shortcut as well, in which case it's not necessary to make an extra call to this method.
 
     @param ... Arguments to placeholder specifications (if required by the underlying DBI driver) and bind by value arguments
@@ -271,6 +275,10 @@ nothing SQLStatement::bind(...) {
     Arguments to buffer specifications must be given in the same order as declared in the string given to the SQLStatement::prepare() method.
 
     Any arguments previously bound will be released when this call is made.
+
+    @note Passing an empty list to @c bindArgs() is equivalent to calling SQLStatement::bind() without arguments.
+    The driver receives no values for the placeholders. For example, SQLite3 silently binds SQL @c NULL to
+    every value placeholder. To reuse the current bindings, call SQLStatement::exec() without arguments instead.
 
     @note You can also bind directly when calling SQLStatement::exec() or SQLStatement::execArgs() as a shortcut as well, in which case it's not necessary to make an extra call to this method.
 

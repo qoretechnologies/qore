@@ -114,10 +114,10 @@ public:
 
     //! copies the configuration of a pool for a copy of the pool, which \a copier makes (qore#6142)
     /** The creators of the copy are \a copier and the creators of \a old; the setter of the values and options stays
-        the code that configured \a old; the event queue of \a old is kept only with \a events
+        the code that configured \a old; the event queue of \a old is not kept (qore#9059); the copy gets its mutation
+        context from the pool that copies it (setMutationContext(); qore#9040)
     */
-    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
-            bool events = true);
+    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier);
 
     //! creates the configuration of a pool from the copy snapshot of a datasource (qore#8320)
     /** The values, the options and the code that set each of them, and the creators (the copier and the creators of
@@ -250,6 +250,13 @@ public:
     }
 
     DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const;
+
+    //! sets the mutation context of a configuration that has none, before its first connection is created; takes the
+    //! reference passed (qore#9040)
+    DLLLOCAL void setMutationContext(SqlMutationContext* ctx) {
+        assert(!mctx);
+        mctx = ctx;
+    }
 };
 
 class DatasourcePool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock, public DatasourceStatementHelper,
@@ -399,8 +406,12 @@ protected:
     };
 
     //! copies the pool with the lock of the pool that is copied held, which the caller acquires with \a lock
-    /** With \a mn and \a mx not 0, the copy has those limits instead of those of \a old, and neither the event
-        queue nor the warning callback of \a old: a pool of its own for the code that makes it (newPool(), qore#8320)
+    /** With \a mn and \a mx not 0 (newPool()), the copy has those limits instead of those of \a old, and it keeps
+        no warning callback of \a old: a pool of the code that makes it, whose mutation context inherits that of \a old
+        (the observer of \a old observes it as well, but it is not changed through it); with \a mx 0 (copy()), it keeps
+        the warning callback and shares the mutation context of \a old, as it keeps the owner of \a old; the mutation
+        context of \a old is created first, so that an observer that is registered later applies as well (qore#9040);
+        no copy keeps the event queue of \a old (qore#8320, qore#9059)
     */
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
             CopyLock&& lock, ExceptionSink* xsink, unsigned mn = 0, unsigned mx = 0);
@@ -450,8 +461,10 @@ public:
 
     //! creates a pool with the limits \a mn and \a mx from the copy snapshot of a datasource (Datasource::newPool(),
     //! qore#8320)
+    /** The mutation context of the pool inherits \a mctx, the context of the datasource (qore#9040)
+    */
     DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_copy_snapshot&& snap, unsigned mn,
-            unsigned mx);
+            unsigned mx, SqlMutationContext* mctx);
 
     //! returns a new pool with the configuration of this pool and the limits \a mn and \a mx, which the calling code
     //! makes as a copier (qore#8320)
@@ -586,6 +599,14 @@ public:
     DLLLOCAL bool hasMutationObserver() const;
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
     DLLLOCAL int popMutationDeclaration(ExceptionSink* xsink);
+    //! pushes a declaration of the calling code, which \a scope describes (qore#9040); see
+    //! SqlMutationContext::pushDeclaration()
+    DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+            SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink);
+    //! removes a declaration of the calling code, which \a scope describes (qore#9040); see
+    //! SqlMutationContext::popDeclaration()
+    DLLLOCAL int popMutationDeclaration(const SqlMutationDeclarationScope& scope, SqlMutationDeclarationTicket* ticket,
+            ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* getMutationDeclaration() const;
     DLLLOCAL int reportMutationStreamBegin(int64 declared_bytes, ExceptionSink* xsink);
     DLLLOCAL int reportMutationStreamProgress(int64 consumed_bytes, ExceptionSink* xsink);

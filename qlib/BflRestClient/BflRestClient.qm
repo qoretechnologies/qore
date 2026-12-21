@@ -30,7 +30,7 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires DataProvider >= 3.14
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.1
 %requires QoreAsyncJobUtils
 %requires QoreMediaUtils >= 1.1
 %requires json

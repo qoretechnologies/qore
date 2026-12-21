@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires GoogleDocumentAiRestClient
@@ -26,6 +27,9 @@ class DocumentAiAuthHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock lock(mutex);
         if (cx.raw_path == "/token") {
             ++token_calls;

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 #include <qore/QoreColumnarResult.h>
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QC_Datasource.h"
@@ -42,6 +43,7 @@
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
 DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
@@ -1151,18 +1153,30 @@ Datasource new_ds = ds.copy();
       copy keeps the setters of the values and options that it copies: a copy is never judged less restricted than the
       original or the code that copied it by a driver that judges a connection by the code that chose it (since %Qore
       3.0; see @ref sandbox_datasource_connect_choosers)
-    - the copy keeps the event queue of the original and its argument (see setEventQueue()), so the events of a copy
-      that other code makes reach the queue of the original's owner; a host that lends a datasource with an event
-      queue to other code accepts that, or lends one without an event queue (newDatasource() does not keep it; see
-      @ref sandbox_raw_datasource_host_duties)
+    - the copy keeps no event queue (see setEventQueue()): the events of a copy, which any code that holds the
+      datasource can make, do not reach the queue of the original's owner (since %Qore 3.0)
+    - the copy keeps the owner of the original (see @ref sandbox_object_ownership) and shares its mutation observer
+      (see setMutationObserver()), also one that is registered after the copy is made: setting or removing the
+      observer on either changes it for both; the operations of a datasource or pool that newDatasource() or newPool()
+      give are observed by it as well, but it is not changed through them (since %Qore 3.0)
 */
 Datasource::copy() {
-    self->setPrivate(CID_DATASOURCE, ds->copy());
+    // the copy shares the mutation context of this datasource, which is created first, so that an observer that is
+    // registered on either later observes both (qore#9040)
+    ds->getOrCreateMutationContext();
+    ManagedDatasource* nds = ds->copy();
+    // the events of the copy's connection do not reach the queue of this datasource (qore#9059)
+    nds->setEventQueue(nullptr, QoreValue(), xsink);
+    self->setPrivate(CID_DATASOURCE, nds);
 }
 
 //! Returns a new datasource with the configuration of this datasource and the code that chose it
 /** The new datasource is a copy (see copy()) without the event queue of this datasource (see setEventQueue()): the
-    new datasource is the calling code's own, whose events do not reach the code that set the queue on this datasource.
+    new datasource is the calling code's own, whose events do not reach the code that set the queue on this
+    datasource.  The mutation observer of this datasource (see setMutationObserver()), also one that is registered
+    later, observes the operations of the new datasource as well, and it cannot be changed or removed through the new
+    datasource: setMutationObserver() and clearMutationObserver() on the new datasource register and remove an
+    observer of its own, which is called after the inherited one (since %Qore 3.0).
     The calling code is recorded as the code that copied it, which does not choose its target (see
     @ref sandbox_raw_datasources), and the creators and the setters of the connection values and options are kept.  Library code that needs a connection of its own to the target of a datasource or
     pool that it was given uses this method or newPool() instead of creating one from getConfigHash(), which would
@@ -1178,18 +1192,29 @@ Datasource exec_ds = cast<Datasource>(ds.newDatasource());
     @since %Qore 3.0
 */
 AbstractDatasource Datasource::newDatasource() {
-    ManagedDatasource* nds = ds->copy();
-    // the new datasource is the caller's own: the events of its connection do not reach this datasource's queue
+    // the new datasource inherits the mutation context of this datasource, which is created first, so that an
+    // observer that is registered on this datasource later observes the new one as well (qore#9040)
+    ds->getOrCreateMutationContext();
+    ReferenceHolder<ManagedDatasource> nds(ds->copy(), xsink);
+    // the new datasource is the caller's own: the events of its connection do not reach this datasource's queue, and
+    // the observer of this datasource observes its operations, which the caller does not change through it
+    // (qore#9040)
     nds->setEventQueue(nullptr, QoreValue(), xsink);
+    if (qore_ds_private::get(**nds)->inheritMutationContext(xsink)) {
+        return QoreValue();
+    }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
-    rv->setPrivate(CID_DATASOURCE, nds);
+    rv->setPrivate(CID_DATASOURCE, nds.release());
     return rv;
 }
 
 //! Returns a new pool with the configuration of this datasource and the code that chose it
 /** As newDatasource(), but the result is a @ref Qore::SQL::DatasourcePool "DatasourcePool": the calling code is
     recorded as the code that copied it, and the creators of this datasource and the setters of its connection values
-    and options are kept for every connection of the pool.  The event queue is not kept.
+    and options are kept for every connection of the pool.  The event queue is not kept; the mutation observer of this
+    datasource observes the operations of the new pool as well, as for newDatasource().
 
     @param min the minimum number of connections of the pool, which are opened when it is created
     @param max the maximum number of connections of the pool
@@ -1217,12 +1242,16 @@ AbstractDatasource Datasource::newPool(softint min = 3, softint max = 10) [flags
         return QoreValue();
     }
     qore_ds_private* dspriv = qore_ds_private::get(*ds);
+    // the new pool inherits the mutation context of this datasource, which is created first (qore#9040)
+    SqlMutationContext* mctx = ds->getOrCreateMutationContext();
     SimpleRefHolder<DatasourcePool> pool(new DatasourcePool(xsink, const_cast<DBIDriver*>(ds->getDriver()),
-        dspriv->getCopySnapshot(qore_ds_option_setter::getCopier()), (unsigned)min, (unsigned)max));
+        dspriv->getCopySnapshot(qore_ds_option_setter::getCopier()), (unsigned)min, (unsigned)max, mctx));
     if (*xsink) {
         pool->destructor(xsink);
         return QoreValue();
     }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
     rv->setPrivate(CID_DATASOURCEPOOL, pool.release());
     return rv;
@@ -1283,6 +1312,12 @@ db.commit();
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+    @throw DATASOURCE-COMMIT-OUTCOME-UNKNOWN the commit failed or the connection was aborted during commit without a
+    driver exception, leaving the transaction outcome unknown (since %Qore 3.0)
+
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
@@ -1300,6 +1335,10 @@ db.rollback();
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
@@ -1909,6 +1948,10 @@ db.beginTransaction();
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
  */
 nothing Datasource::beginTransaction() {
     ds->beginTransaction(xsink);
@@ -2753,6 +2796,8 @@ AbstractSQLStatement Datasource::getSQLStatement() {
         return QoreValue();
     }
 
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     return new QoreObject(QC_SQLSTATEMENT, getProgram(), new QoreSQLStatement(ds));
 }
 
@@ -2813,7 +2858,12 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
     @param arg an argument reported unchanged in the \c "arg" key of every event
 
     @note
-    - observer registration is scoped to this object; there is no process-global registry
+    - observer registration is scoped to this object and the copies made with copy(), which share it (setting or
+      removing it on any of them changes it for all); there is no process-global registry; it also observes the
+      operations of the objects that newDatasource() and newPool() give, whose own observer is called after it, and
+      which do not change it (since %Qore 3.0)
+    - only code that owns the object registers or removes its observer under tenant isolation (see
+      @ref sandbox_mutation_observer_owner)
     - an observer that queries this object captures it weakly, or the object is never destroyed: see
       @ref sql_mutation_observer_capture
 
@@ -2822,10 +2872,17 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
       for the full observer contract
     - @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration"
 
+    @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
+    not own the object (see @ref sandbox_mutation_observer_owner)
+
     @since %Qore 3.0
 */
 nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
         [flags=NAMED_ARGS] {
+    // only the owner registers the observer, which can refuse the operations of every user of the object (qore#9040)
+    if (qore_check_caller_owns_object(*self, "set the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
     QoreRegisteredStore rs(self);
     if (rs.check(args, "set the mutation observer of", xsink)) {
@@ -2836,11 +2893,21 @@ nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash
 }
 
 //! Removes any registered mutation observer from the Datasource
-/** @see setMutationObserver()
+/** An observer that the datasource inherits from the object that it was made from with newDatasource() is not removed
+    (see setMutationObserver())
+
+    @see setMutationObserver()
+
+    @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
+    not own the object (see @ref sandbox_mutation_observer_owner)
 
     @since %Qore 3.0
 */
 nothing Datasource::clearMutationObserver() {
+    // only the owner removes the observer (qore#9040)
+    if (qore_check_caller_owns_object(*self, "remove the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
     // governs (qore#6948)
     QoreRegisteredStore rs(self);
@@ -2852,7 +2919,10 @@ nothing Datasource::clearMutationObserver() {
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the Datasource
-/** @see setMutationObserver()
+/** Also an observer that the object inherits from the object that it was made from with newDatasource() or newPool()
+    (since %Qore 3.0)
+
+    @see setMutationObserver()
 
     @since %Qore 3.0
 */
@@ -2868,6 +2938,10 @@ bool Datasource::hasMutationObserver() [flags=RET_VALUE_ONLY] {
 
     @throw SQL-MUTATION-DECLARATION-ERROR the declaration is invalid; nothing was pushed
 
+    @note under tenant isolation, a declaration that code pushes on an object that it does not own describes only the
+    operations of the code of its sandbox, and it ends with the declaration of the owner that it is pushed in (see
+    @ref sandbox_mutation_observer_owner)
+
     @since %Qore 3.0
 */
 nothing Datasource::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=NAMED_ARGS] {
@@ -2876,17 +2950,30 @@ nothing Datasource::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=N
     if (rs.check(args, "push a mutation declaration to", xsink)) {
         return QoreValue();
     }
-    ds->pushMutationDeclaration(info, xsink);
+    // a declaration of code that does not own the object describes only the operations of its sandbox (qore#9040)
+    SqlMutationDeclarationScope scope(*self);
+    ds->pushMutationDeclaration(info, scope, sql_mutation_push_ticket(self), xsink);
     rs.end();
 }
 
 //! Removes the innermost mutation declaration for the current thread
 /** @throw SQL-MUTATION-DECLARATION-ERROR there is no active declaration in this thread to remove
 
+    @note under tenant isolation, code that does not own the object removes only a declaration of its sandbox (see
+    @ref sandbox_mutation_observer_owner)
+
     @since %Qore 3.0
 */
 nothing Datasource::popMutationDeclaration() {
-    ds->popMutationDeclaration(xsink);
+    // a SqlMutationDeclaration object removes the declaration that it pushed, whatever code destroys it (qore#9040)
+    if (SqlMutationDeclarationTicket* ticket = sql_mutation_pop_ticket(self)) {
+        SqlMutationDeclarationScope scope;
+        ds->popMutationDeclaration(scope, ticket, xsink);
+        return QoreValue();
+    }
+    // code that does not own the object removes only a declaration of its sandbox (qore#9040)
+    SqlMutationDeclarationScope scope(*self);
+    ds->popMutationDeclaration(scope, nullptr, xsink);
 }
 
 //! Returns the innermost mutation declaration for the current thread, if any
@@ -3007,6 +3094,8 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     if (!ds) {
         return QoreValue();
     }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
     rv->setPrivate(CID_DATASOURCE, ds);
     return rv;
@@ -3084,6 +3173,8 @@ Datasource DatasourceCreatorProof::newDatasource(softstring config) {
     if (!ds) {
         return QoreValue();
     }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
     rv->setPrivate(CID_DATASOURCE, ds);
     return rv;
@@ -3103,6 +3194,8 @@ Datasource DatasourceCreatorProof::newDatasource(hash<auto> config) {
     if (!ds) {
         return QoreValue();
     }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
     rv->setPrivate(CID_DATASOURCE, ds);
     return rv;
@@ -3122,6 +3215,8 @@ AbstractDatasource DatasourceCreatorProof::newPool(hash<auto> config) {
     if (!dsp) {
         return QoreValue();
     }
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
     rv->setPrivate(CID_DATASOURCEPOOL, dsp);
     return rv;
@@ -3143,6 +3238,8 @@ AbstractDatasource DatasourceCreatorProof::newPool(hash<auto> config) {
     @since %Qore 3.0 (qore#8361)
 */
 DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(hash<auto> config) {
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
     rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
         new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));
@@ -3161,6 +3258,8 @@ DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(hash<auto> config)
     @since %Qore 3.0 (qore#8361)
 */
 DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(string config) {
+    // the object is the caller's: the creator of this object gains no right over it (qore#9040)
+    QoreReceiverCallerCreationScope creation_scope(self);
     QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
     rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
         new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));

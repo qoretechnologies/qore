@@ -8,6 +8,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires Mime
 %requires QUnit
@@ -54,7 +55,7 @@ class HttpTestServer {
     }
 
     private startListener(Socket s) {
-        Socket s1 = s.accept();
+        Socket s1 = TestConnectionCount::acceptOwn(s, 60s);
         hdr = s1.readHTTPHeader();
         if (hdr."content-length")
             body = s1.recv(hdr."content-length");
@@ -176,7 +177,9 @@ class EchoHandler inherits AbstractHttpRequestHandler {
         # the request context gives the client's certificate: the socket of an HTTP/2 or HTTP/3 request is the
         # handler's own, not connected (qore#7214); the code that serves a stream request gets the request without the
         # server's objects, so the handler's own code reads it from the raw request (qore#6843)
-        remote_cert = getRawRequest().cx."client-cert";
+        if (!TestConnectionCount::foreignTcpRequest(cx)) {
+            remote_cert = getRawRequest().cx."client-cert";
+        }
         if (hdr."x-test-disconnect") {
             return new TestDisconnectStreamRequest(listener, self, s, cx, hdr, body);
         }
@@ -680,6 +683,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # no connection within the accept timeout
                     continue;
                 }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
                 if (tls) {
                     if (hold_tls) {
                         tls_gate.get();
@@ -806,7 +812,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             on_exit done.dec();
             *Socket conn;
             try {
-                conn = listener.accept(30s);
+                conn = TestConnectionCount::acceptOwn(listener, 30s);
             } catch (hash<ExceptionInfo> ex) {
                 # the client may give up before the accept completes
             }
@@ -897,7 +903,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             on_exit done.dec();
             try {
-                Socket conn = server.accept(30s);
+                Socket conn = TestConnectionCount::acceptOwn(server, 30s);
                 on_exit conn.close();
 
                 req = conn.readHTTPHeader(5s);
@@ -1307,7 +1313,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 proxy.listen();
                 q.push(proxy.getSocketInfo().port);
 
-                Socket peer = proxy.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(proxy, 15s);
                 hash<auto> hdr = peer.readHTTPHeader(15s);
                 q.push(hdr);
                 peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
@@ -1355,7 +1361,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 hash<auto> hdr = peer.readHTTPHeader(15s);
                 q.push(hdr);
                 peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
@@ -1393,7 +1399,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 origin_q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 hash<auto> hdr = peer.readHTTPHeader(15s);
                 origin_q.push(hdr);
                 peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
@@ -1413,7 +1419,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 proxy.listen();
                 proxy_q.push(proxy.getSocketInfo().port);
 
-                Socket peer = proxy.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(proxy, 15s);
                 hash<auto> hdr = peer.readHTTPHeader(15s);
                 proxy_q.push(hdr);
                 peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
@@ -1465,7 +1471,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 string raw;
                 while (!(raw =~ /\r\n\r\n/)) {
                     raw += peer.recv(1, 5s);
@@ -1510,7 +1516,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 q.push(True);
                 peer.recv(1, 15s);
                 peer.close();
@@ -1549,7 +1555,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 hash<auto> hdr = peer.readHTTPHeader(15s);
                 q.push(hdr);
                 peer.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"

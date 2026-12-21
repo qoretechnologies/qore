@@ -58,6 +58,13 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     private {
         #! Disable checking the request type
         bool disable_request_type_check;
+
+        #! The path parameters that a request gives in its \c path field, as the URI path leaves them open
+        /** They are the path parameters of the operation whose segment of the URI path is the template segment
+            itself (\c "{id}"), or the wildcard \c "*" of the data provider's path for a segment that is just a
+            template (\c "/orders/*" for \c "/orders/{id}")
+        */
+        *hash<string, bool> request_path_params;
     }
 
     #! Creates the object from the arguments
@@ -69,6 +76,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         self.op := op;
 
         resolve_uri = valueNeedsResolution(uri_path);
+        if (!resolve_uri) {
+            setupPathParams();
+        }
 
         # check for any successful response data structure
         foreach hash<auto> i in (op.responses.responses.pairIterator()) {
@@ -85,6 +95,41 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # shared with (qore#7104); getRecordTypeImpl() builds it for them
         if (DataProvider::mayRegisterShared()) {
             record_type = getRecordTypeIntern();
+        }
+    }
+
+    #! Finds the path parameters that the URI path leaves open, and gives their segments the template's form
+    /** A segment of the data provider's path that is the wildcard \c "*", where the operation's path has a segment
+        that is just a template (\c "{id}"), is replaced with that segment, so that a request can give its value
+    */
+    private setupPathParams() {
+        list<string> tsegs = OpenApi3::PathComponent::splitPath(op.path);
+        list<string> usegs = OpenApi3::PathComponent::splitPath(uri_path);
+        if (tsegs.size() != usegs.size()) {
+            return;
+        }
+        bool changed;
+        foreach string tseg in (tsegs) {
+            if (index(tseg, "{") < 0) {
+                continue;
+            }
+            int i = $#;
+            if (usegs[i] == "*" && tseg =~ /^\{[^{}]+\}$/) {
+                usegs[i] = tseg;
+                changed = True;
+            }
+            if (usegs[i] != tseg) {
+                continue;
+            }
+            foreach string name in (tseg =~ x/\{([^{}]+)\}/g) {
+                *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
+                if (param && param.inLoc == "path") {
+                    request_path_params{name} = True;
+                }
+            }
+        }
+        if (changed) {
+            uri_path = usegs.join("/");
         }
     }
 
@@ -164,7 +209,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # inherits ParameterBase, which addFieldsFromParameters() accepts
         *hash<string, ParameterBase> params = pio.parameters + op.parameters;
         if (params) {
-            schema.addFieldsFromParameters(rv, params, \required);
+            schema.addFieldsFromParameters(rv, params, \required, request_path_params);
         }
         # OpenAPI 3 requestBody is injected as a synthetic ParameterObject named "body"
         # by OperationObject::constructor (qlib/OpenApi3.qm). pio.body is the path-level
@@ -379,7 +424,28 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         AbstractRestClient rest = getRestClient();
         # make URI path with any query args
         string uri_path = getUriPath();
+        # the path parameters that the URI path leaves open; each is one segment, so every reserved character in a
+        # value is escaped
+        if (exists req.path) {
+            foreach hash<auto> i in (req.path.pairIterator()) {
+                if (!request_path_params{i.key}) {
+                    throw "INVALID-REQUEST", sprintf("%s %s: %y is not a path parameter that the URI path leaves "
+                        "open; path parameters of the request: %y", op.method.upr(), self.uri_path, i.key,
+                        keys request_path_params);
+                }
+                uri_path = replace(uri_path, "{" + i.key + "}", getUriPathArg(i.key, i.value));
+            }
+            remove req.path;
+        }
         map uri_path = replace(uri_path, "{" + $1.key + "}", $1.value.toString()), options.path_vars.pairIterator();
+        # a request without the value of an open path parameter would be sent to the template's path
+        foreach string name in (keys request_path_params) {
+            if (uri_path.find("{" + name + "}") >= 0) {
+                throw "INVALID-REQUEST", sprintf("%s %s: missing a value for path parameter %y; give it in the "
+                    "\"path\" field of the request or in the \"path_vars\" request option", op.method.upr(),
+                    self.uri_path, name);
+            }
+        }
         if (req.query) {
             uri_path += "?" +
                 (foldl $1 + "&" + $2,
@@ -408,9 +474,12 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         try {
             *data body = op.getRequestBody(pio, req_body, \hdr, disable_request_type_check);
 
-            # ensure we specify JSON for the response if possible
-            if (!hdr.Accept && op.produces{MimeTypeJson}) {
-                hdr.Accept = MimeTypeJson;
+            # accept the media types of the operation's responses, in order of preference; without an Accept header
+            # the REST client's default one is sent, which can make the server answer in a type that the operation
+            # does not declare and so that the response validation rejects; an Accept header of the request (any
+            # case of the name) or of the client's default headers is kept
+            if (exists (*string accept = rest.getOperationAcceptHeader(hdr, op.getResponseContentTypes()))) {
+                hdr.Accept = accept;
             }
 
             # The schema owns the namespace; compose it once before explicit absolute dispatch.
@@ -445,6 +514,38 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             # preserve it and fall back to "info" only when there is no original arg
             rethrow ex.err, ex.desc, ex.arg ?? info;
         }
+    }
+
+    #! Returns the value of a path parameter in the URI path, serialized in the parameter's style
+    /** A parameter with \c content is serialized in its media type; otherwise the value is serialized in the
+        \c simple style, the default style of path parameters: a list as its elements separated by commas.  Every
+        reserved character of a value or of an element is escaped, so that the value is one segment.
+
+        The \c label and \c matrix styles and object values are not supported: the request validation of the schema
+        reads a path parameter as one value in the \c simple style, so a request in another style would be validated
+        with a value that is not the one that it sends, and an object value cannot be read from a path; a value in
+        another style can be given serialized in the \c path_vars request option
+
+        @throw INVALID-REQUEST the parameter has a style other than \c simple, or the value is a hash
+    */
+    private string getUriPathArg(string name, auto value) {
+        *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
+        if (param.content) {
+            return encode_url(param.serializeContent(value), True);
+        }
+        if (param.style && param.style != "simple") {
+            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has style %y; the \"path\" field of a request "
+                "supports the \"simple\" style only; give the serialized value in the \"path_vars\" request option",
+                op.method.upr(), self.uri_path, name, param.style);
+        }
+        switch (value.typeCode()) {
+            case NT_LIST:
+                return (map encode_url(getUriValue($1), True), value).join(",");
+            case NT_HASH:
+                throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the request "
+                    "validation of the schema cannot read from a URI path", op.method.upr(), self.uri_path, name);
+        }
+        return encode_url(getUriValue(value), True);
     }
 
     #! Returns the value for the given query argument

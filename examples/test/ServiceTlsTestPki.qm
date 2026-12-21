@@ -23,6 +23,7 @@
 */
 
 %modern
+%requires ./TestConnectionCount.qm
 %requires Util
 %requires Mime
 %requires json
@@ -340,6 +341,9 @@ public class TlsTestEndpoint inherits AbstractHttpRequestHandler {
 
     #! Answers a request
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         {
             AutoLock al(m);
             ++hits;

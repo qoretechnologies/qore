@@ -258,6 +258,16 @@ void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
             }
         }
     } detached_owner{undetached};
+    // a builtin method that creates the object for its caller, while the frames of its receiver cannot be told from
+    // the others (a record of an elided frame is missing): the provenance names every sandbox of the thread, also that
+    // of the receiver's creator, so it cannot be the owner; the object is given the owner that matches no sandboxed
+    // caller (fails closed, qore#7921, qore#9040), and every sandbox of the thread still governs it
+    if (qore_creation_receiver_lost()) {
+        QoreSandboxContext* unrecorded = qore_sandbox_unrecorded_owner();
+        unrecorded->ref();
+        sandbox_owner.store(unrecorded, std::memory_order_relaxed);
+        return;
+    }
     const QoreSandboxContext* owner_provenance = nullptr;
     if (!qore_creator_is_sandbox_owner(owner_provenance)) {
         return;
@@ -401,6 +411,13 @@ bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) 
     // reflection construction (Class::newObject(), ConstructorMethod::call()) attributes ownership to the caller
     // of the reflection method, matching a direct `new` expression (qore#8630)
     qore_resolve_reflection_creator(pgm, self);
+    // a builtin method that creates an object for its caller (QoreReceiverCallerCreationScope): the object of the
+    // calling code decides, not the receiver, whose owner is not the creator of the new object; the calling code is
+    // compared without the receiver's frames (qore#9040)
+    const QoreObject* creation_receiver = qore_creation_receiver();
+    if (creation_receiver && self == creation_receiver) {
+        self = runtime_get_caller_object();
+    }
     if (pgm && qore_program_is_sandboxed(pgm)) {
         return true;
     }
@@ -412,7 +429,9 @@ bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) 
     }
     // an object whose owner could not be recorded (qore_sandbox_unrecorded_owner()) matches no caller: what trusted
     // class code creates in its methods while sandboxed code exists takes that owner too (fails closed, qore#7921)
-    if (self_owner != qore_sandbox_unrecorded_owner() && !qore_sandbox_current_code_created(self_owner, true)) {
+    if (self_owner != qore_sandbox_unrecorded_owner() && !(creation_receiver
+            ? qore_receiver_caller_created(self_owner, creation_receiver)
+            : qore_sandbox_current_code_created(self_owner, true))) {
         return false;
     }
     owner_provenance = self_owner;

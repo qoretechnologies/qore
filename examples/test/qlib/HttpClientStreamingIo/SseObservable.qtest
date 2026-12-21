@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  SseObservable.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -24,6 +25,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -475,6 +477,9 @@ class SseObservableTest inherits Test {
                 try {
                     *Socket client = listener.accept(250ms);
                     if (!client) {
+                        continue;
+                    }
+                    if (TestConnectionCount::rejectForeign(client)) {
                         continue;
                     }
                     background sub () {

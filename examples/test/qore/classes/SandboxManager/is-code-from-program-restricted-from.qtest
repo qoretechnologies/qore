@@ -34,6 +34,10 @@ class Made {
 string sub f() {
     return \"f\";
 }
+# imports f() into the Program given (importedFunctionTest())
+sub export_f(Program t) {
+    t.importFunction(\"f\");
+}
 code sub closure() {
     return string sub () { return \"c\"; };
 }
@@ -145,6 +149,8 @@ class Sub inherits HostBase {
         addTestCase("a child Program takes the restrictions of the restricted Program that creates it",
             \childProgramTest());
         addTestCase("a callback bound to the sandbox of its registration", \boundCallTest());
+        addTestCase("the guard of a thread capability fails closed", \capabilityGuardTest());
+        addTestCase("a sandboxed Program's function imported into a trusted Program", \importedFunctionTest());
         set_return_value(main());
     }
 
@@ -413,6 +419,66 @@ sub change() {
         assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(cl, DOM_DATABASE), "closure: before the delete");
         delete p;
         assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(cl, DOM_DATABASE), "closure: after the delete");
+
+        # a method and a static method of a plain user class of a deleted Program: the class's Program is released;
+        # the host keeps the object of the method reference, as the reference does not keep its object alive (the
+        # static method reference has no object, so only the method's class is checked for it)
+        p = getProgram();
+        code mr = p.callFunction("method_ref");
+        object made = p.getGlobalVariable("kept_made");
+        code sr = p.callFunction("static_ref");
+        assertEq("m", mr(), "the method reference runs");
+        assertEq("sm", sr(), "the static method reference runs");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(mr, DOM_DATABASE), "method: before the delete");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(sr, DOM_DATABASE),
+            "static method: before the delete");
+        delete p;
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(mr, DOM_DATABASE), "method: after the delete");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(sr, DOM_DATABASE),
+            "static method: after the delete");
+        # the host still holds the object of the method reference, but its class went with the Program: its methods
+        # cannot be called any more
+        assertThrows("PROGRAM-ERROR", "has already been deleted", sub () { made.className(); }, NOTHING,
+            "the object of the method reference");
+    }
+
+    #! the guard of a capability of a thread capability scope (get_thread_capability()) wraps the capability's code,
+    #! which has no Program of its own: its restrictions are unknown, so it is restricted (fails closed)
+    capabilityGuardTest() {
+        ThreadCapabilityScope scope({"start_thread": int sub (code c) { return 0; }});
+        *code guard = get_thread_capability("start_thread");
+        assertTrue(guard.callp(), "the guard of the capability");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(guard, DOM_DATABASE), "the guard fails closed");
+        # a host closure like the capability's code is not restricted
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(int sub (code c) { return 0; }, AllDomains),
+            "a host closure");
+    }
+
+    #! a function of a sandboxed Program that its code imports into a trusted Program that the host gave it: a call
+    #! reference to it made in the trusted Program runs the sandboxed Program's code, so it is restricted
+    /** SandboxManager::isCodeFromRestrictedProgram() reports the Program of the reference (the trusted Program) for a
+        function reference: the host passed the trusted Program to the sandboxed code, a capability (see its
+        documentation)
+    */
+    importedFunctionTest() {
+        Program s = getProgram(0, new SandboxManager());
+        Program t(PO_NEW_STYLE);
+        s.callFunction("export_f", t);
+        t.parse("code sub get_ref() { return \\f(); }", "trusted");
+        code r = t.callFunction("get_ref");
+        assertEq("f", r(), "the imported function runs");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(r, DOM_DATABASE), "the sandboxed Program's code");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(r, AllDomains), "for every domain");
+        # no domain asked: only a sandbox that governs the reference itself counts, and none governs its Program
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(r, 0), "no domain");
+        assertFalse(SandboxManager::isCodeFromRestrictedProgram(r), "the Program of the reference is trusted");
+        # the same function imported from a trusted Program is not restricted
+        Program u = getProgram();
+        Program t2(PO_NEW_STYLE);
+        u.callFunction("export_f", t2);
+        t2.parse("code sub get_ref() { return \\f(); }", "trusted");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(t2.callFunction("get_ref"), AllDomains),
+            "a trusted Program's function");
     }
 
     #! the closure of a child Program that a Program restricted by parse options creates: the child takes the

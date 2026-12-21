@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class StmtBindNoArgsTest
+
+#! SQLStatement::bind(), bindPlaceholders() and bindValues() with no argument
+/** These methods declare no parameter and read extra arguments only (\c "(...)"); they bind their argument list
+    without checking that there is one, and a call with no argument gave them none: the process crashed, also when
+    sandboxed code that a host gave a statement made the call (qore#9594).  A call with no argument now gives them an
+    empty argument list, which binds nothing, as SQLStatement::bindArgs() and the others do with an empty list.
+
+    The mock dbitest driver is used so that this runs with no external database.
+*/
+public class StmtBindNoArgsTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+
+        #! the methods called with no argument
+        const Methods = ("bind", "bindPlaceholders", "bindValues", "exec");
+
+        #! the code of the sandboxed Program, which gets a statement from its host
+        const SandboxedSource = "
+nothing sub direct(object s, string m) {
+    switch (m) {
+        case \"bind\": s.bind(); break;
+        case \"bindPlaceholders\": s.bindPlaceholders(); break;
+        case \"bindValues\": s.bindValues(); break;
+        case \"exec\": s.exec(); break;
+    }
+}
+auto sub dynamic(object s, string m) { return call_object_method(s, m); }
+auto sub dynamic_args(object s, string m) { return call_object_method_args(s, m); }
+";
+    }
+
+    private {
+        #! the rows of the mock driver's select
+        list<hash<auto>> rows;
+    }
+
+    constructor() : Test("StmtBindNoArgsTest", "1.0", \ARGV) {
+        addTestCase("calls", \callTest());
+        addTestCase("sandboxed calls", \sandboxTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Datasource ds(ConnStr);
+        SQLStatement stmt(ds);
+        stmt.prepare("select * from t");
+        stmt.exec();
+        rows = stmt.fetchRows();
+        stmt.rollback();
+        assertGt(0, rows.size());
+    }
+
+    callTest() {
+        Datasource ds(ConnStr);
+        foreach string m in (Methods) {
+            map checkCall(ds, m, $1.value, $1.key), {
+                "direct": sub (SQLStatement s) {
+                    switch (m) {
+                        case "bind": s.bind(); break;
+                        case "bindPlaceholders": s.bindPlaceholders(); break;
+                        case "bindValues": s.bindValues(); break;
+                        case "exec": s.exec(); break;
+                    }
+                },
+                "call_object_method": sub (SQLStatement s) { call_object_method(s, m); },
+                "call_object_method_args": sub (SQLStatement s) { call_object_method_args(s, m); },
+                "call_object_method_args ()": sub (SQLStatement s) { call_object_method_args(s, m, ()); },
+                "call reference": sub (SQLStatement s) {
+                    code c;
+                    switch (m) {
+                        case "bind": c = \s.bind(); break;
+                        case "bindPlaceholders": c = \s.bindPlaceholders(); break;
+                        case "bindValues": c = \s.bindValues(); break;
+                        case "exec": c = \s.exec(); break;
+                    }
+                    c();
+                },
+            }.pairIterator();
+        }
+    }
+
+    sandboxTest() {
+        # a sandbox whose host allows it database access makes the calls
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS
+            | (PO_LOCKDOWN & ~PO_NO_DATABASE));
+        p.setSandboxManager(new SandboxManager());
+        p.parse(SandboxedSource, "sandboxed");
+        Datasource ds(ConnStr);
+        foreach string m in (Methods) {
+            foreach string f in (("direct", "dynamic", "dynamic_args")) {
+                checkCall(ds, m, sub (SQLStatement s) { p.callFunction(f, s, m); }, "sandboxed " + f);
+            }
+        }
+
+        # one with PO_LOCKDOWN is refused the calls before the methods run
+        Program locked(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS
+            | PO_LOCKDOWN);
+        locked.setSandboxManager(new SandboxManager());
+        locked.parse(SandboxedSource, "locked");
+        foreach string m in (Methods) {
+            foreach string f in (("direct", "dynamic", "dynamic_args")) {
+                SQLStatement stmt(ds);
+                on_exit stmt.rollback();
+                stmt.prepare("select * from t");
+                assertThrows("INVALID-FUNCTION-ACCESS", \locked.callFunction(), (f, stmt, m),
+                    sprintf("%s(): locked %s", m, f));
+            }
+        }
+    }
+
+    #! prepares a statement, makes the call with no argument, and checks that the statement executes as before
+    private checkCall(Datasource ds, string m, code call, string label) {
+        SQLStatement stmt(ds);
+        on_exit stmt.rollback();
+        stmt.prepare("select * from t");
+        string desc = sprintf("%s(): %s", m, label);
+        try {
+            call(stmt);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", desc, ex.err, ex.desc));
+            return;
+        }
+        if (m != "exec") {
+            stmt.exec();
+        }
+        assertEq(rows, stmt.fetchRows(), desc);
+    }
+}

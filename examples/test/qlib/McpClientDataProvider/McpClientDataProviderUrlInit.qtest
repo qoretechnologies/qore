@@ -1,0 +1,539 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP requests of several threads to loopback MCP servers and the error of a refused connection
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  An McpClientDataProvider created from the url option created its McpClient without initializing it, so that every
+    request failed with MCP-NOT-INITIALIZED (qore#9607).  The data providers now initialize the client once, when the
+    first request needs it: the client is shared with the child data providers, concurrent first requests perform
+    one initialization, a client that is already initialized is used as it is, and a failed initialization is tried
+    again by the next request.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Mime
+%requires Logger
+%requires HttpServer
+%requires DataProvider
+%requires McpServerHandler
+%requires McpClient
+%requires McpClientDataProvider
+
+%exec-class McpClientDataProviderUrlInitTest
+
+#! An MCP server that counts the handshakes of its clients and can hold or refuse them
+class CountingMcpServerHandler inherits McpServerHandler {
+    private {
+        Mutex count_lck();
+        #! the number of initialize requests
+        int init_count = 0;
+        #! the number of server/discover requests
+        int discover_count = 0;
+        #! if set, the first initialize request waits until it reaches zero
+        *Counter hold_init;
+        #! receives "init" when the held initialize request arrives
+        *Queue init_arrived;
+        #! if True, initialize requests are answered with a JSON-RPC error
+        bool refuse_init = False;
+    }
+
+    constructor(bool modern) : McpServerHandler(new Logger("mcp-9607", LoggerLevel::getLevelError()),
+            new PermissiveAuthenticator()) {
+        setModernEnabled(modern);
+        registerTool("echo", "Echoes the input", NOTHING, \echo());
+        registerResource("file:///test.txt", "Test File", "A test file", "text/plain", \readTestFile());
+        registerResource("file:///whoami", "Client", "The client information of the request", "text/plain",
+            \readWhoami());
+        registerPrompt("greeting", "A greeting prompt", (
+            {"name": "name", "description": "The name to greet", "required": True},
+        ), \greeting());
+    }
+
+    hash<auto> echo(*hash<auto> args) {
+        return args ?? {};
+    }
+
+    string readTestFile(hash<auto> cx, string uri) {
+        return "Hello, World!";
+    }
+
+    string readWhoami(hash<auto> cx, string uri) {
+        return sprintf("%s/%s", cx.mcp_client_info.name ?? "-", cx.mcp_client_info.version ?? "-");
+    }
+
+    list<hash<auto>> greeting(hash<auto> cx, *hash<auto> arguments) {
+        return ({
+            "role": "user",
+            "content": {
+                "type": "text",
+                "text": "Hello, " + (arguments.name ?? "World"),
+            },
+        },);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        *hash<auto> req;
+        if (b) {
+            try {
+                auto v = parse_json(b.typeCode() == NT_BINARY ? binary_to_string(b) : b);
+                if (v.typeCode() == NT_HASH) {
+                    req = v;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # not a JSON-RPC request; left to the handler
+            }
+        }
+        if (req.method == "initialize") {
+            *Counter hold;
+            {
+                count_lck.lock();
+                on_exit count_lck.unlock();
+                ++init_count;
+                if (refuse_init) {
+                    return <HttpResponseInfo>{
+                        "code": 200,
+                        "hdr": {"Content-Type": MimeTypeJson},
+                        "body": make_json({
+                            "jsonrpc": "2.0",
+                            "id": req.id,
+                            "error": {"code": -32603, "message": "the server is not ready"},
+                        }),
+                    };
+                }
+                if (init_count == 1 && hold_init) {
+                    hold = hold_init;
+                    init_arrived.push("init");
+                }
+            }
+            if (hold) {
+                hold.waitForZero();
+            }
+        } else if (req.method == "server/discover") {
+            count_lck.lock();
+            on_exit count_lck.unlock();
+            ++discover_count;
+        }
+        return McpServerHandler::handleRequest(cx, hdr, b);
+    }
+
+    int getInitCount() {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        return init_count;
+    }
+
+    int getDiscoverCount() {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        return discover_count;
+    }
+
+    setRefuseInit(bool refuse) {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        refuse_init = refuse;
+    }
+
+    #! Holds the first initialize request until @p hold reaches zero; @p arrived receives "init" when it arrives
+    holdInit(Counter hold, Queue arrived) {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        hold_init = hold;
+        init_arrived = arrived;
+    }
+
+    resetCounts() {
+        count_lck.lock();
+        on_exit count_lck.unlock();
+        init_count = 0;
+        discover_count = 0;
+        remove hold_init;
+        remove init_arrived;
+    }
+}
+
+#! An MCP server on a loopback port of its own
+class TestServer {
+    public {
+        CountingMcpServerHandler handler;
+        HttpServer server;
+        int port;
+        string url;
+    }
+
+    constructor(bool modern) {
+        handler = new CountingMcpServerHandler(modern);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("http-9607", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("mcp", "", MimeTypeJson, handler);
+        server.setDefaultHandler("mcp", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d/mcp", port);
+    }
+
+    destructor() {
+        server.stop();
+    }
+}
+
+#! An observer that records events and signals their arrival
+class EventObserver inherits Observer {
+    private {
+        Mutex m();
+        Condition cond();
+        hash<string, list<hash<auto>>> events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        m.lock();
+        on_exit m.unlock();
+        events{event_id} += (data_,);
+        cond.broadcast();
+    }
+
+    #! Returns the first event of the given type, waiting for it; the timeout only ends a failing test
+    *hash<auto> waitForEvent(string event_id, timeout limit = 30s) {
+        date deadline = now_us() + limit;
+        m.lock();
+        on_exit m.unlock();
+        while (!events{event_id}) {
+            int ms = (deadline - now_us()).durationMilliseconds();
+            if (ms <= 0 || cond.wait(m, ms)) {
+                break;
+            }
+        }
+        return events{event_id}[0];
+    }
+}
+
+public class McpClientDataProviderUrlInitTest inherits QUnit::Test {
+    private {
+        TestServer modern;
+        TestServer legacy;
+    }
+
+    constructor() : QUnit::Test("McpClientDataProviderUrlInit", "1.0") {
+        addTestCase("url option: every request child, modern server", \modernRequests());
+        addTestCase("url option: every request child, handshake server", \legacyRequests());
+        addTestCase("url option: events", \events());
+        addTestCase("url option: factory string", \factoryString());
+        addTestCase("url option: client information", \clientInfo());
+        addTestCase("url option: children share one client", \sharedClient());
+        addTestCase("url option: concurrent first requests", \concurrentFirstRequests());
+        addTestCase("mcp option: initialized client", \initializedClient());
+        addTestCase("mcp option: uninitialized client", \uninitializedClient());
+        addTestCase("McpClient::initializeIfNeeded()", \initializeIfNeeded());
+        addTestCase("negative: server down", \serverDown());
+        addTestCase("negative: failed initialization is not cached", \failedInitNotCached());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        modern = new TestServer(True);
+        legacy = new TestServer(False);
+    }
+
+    globalTearDown() {
+        delete modern;
+        delete legacy;
+    }
+
+    setUp() {
+        modern.handler.resetCounts();
+        modern.handler.setRefuseInit(False);
+        legacy.handler.resetCounts();
+        legacy.handler.setRefuseInit(False);
+    }
+
+    #! Returns a new data provider of the url option, whose client is not initialized
+    private McpClientDataProvider urlProvider(TestServer s, *hash<auto> opts) {
+        McpClientDataProvider dp({"url": s.url} + opts);
+        assertFalse(dp.getMcpClient().isInitialized(), "the url option creates no connection");
+        return dp;
+    }
+
+    #! Runs the request of a child of a new url-option data provider, the first request of its client
+    private auto firstRequest(TestServer s, list<string> path, auto req, string label) {
+        AbstractDataProvider dp = urlProvider(s);
+        McpClient mcp = cast<McpClientDataProvider>(dp).getMcpClient();
+        foreach string name in (path) {
+            dp = dp.getChildProviderEx(name);
+        }
+        auto rv = dp.doRequest(req);
+        assertTrue(mcp.isInitialized(), label + ": initialized");
+        return rv;
+    }
+
+    private checkRequests(TestServer s, string era) {
+        hash<auto> rv = firstRequest(s, ("tools", "list"), NOTHING, era + " tools/list");
+        assertEq(("echo",), (map $1.name, rv.tools), era + " tools/list");
+
+        rv = firstRequest(s, ("tools", "call"), {"name": "echo", "arguments": {"msg": "hi"}}, era + " tools/call");
+        assertEq({"msg": "hi"}, parse_json(rv.content[0].text), era + " tools/call");
+
+        rv = firstRequest(s, ("resources", "list"), NOTHING, era + " resources/list");
+        assertEq(("file:///test.txt", "file:///whoami"), sort(map $1.uri, rv.resources), era + " resources/list");
+
+        rv = firstRequest(s, ("resources", "read"), {"uri": "file:///test.txt"}, era + " resources/read");
+        assertEq("Hello, World!", rv.contents[0].text, era + " resources/read");
+
+        rv = firstRequest(s, ("prompts", "list"), NOTHING, era + " prompts/list");
+        assertEq(("greeting",), (map $1.name, rv.prompts), era + " prompts/list");
+
+        rv = firstRequest(s, ("prompts", "get"), {"name": "greeting", "arguments": {"name": "World"}},
+            era + " prompts/get");
+        assertEq("Hello, World", rv.messages[0].content.text, era + " prompts/get");
+
+        rv = firstRequest(s, ("completion",), {
+            "ref_type": "ref/prompt",
+            "ref_name": "greeting",
+            "argument_name": "name",
+            "argument_value": "W",
+        }, era + " completion");
+        assertEq(Type::List, rv.values.type(), era + " completion");
+    }
+
+    modernRequests() {
+        checkRequests(modern, "modern");
+
+        # the discover child exists only with a modern server, which is known when the client is initialized
+        hash<auto> rv = firstRequest(modern, ("discover",), NOTHING, "modern discover");
+        assertTrue(rv.supportedVersions.contains(MCP_Version_Latest), "modern discover");
+
+        McpClientDataProvider dp = urlProvider(modern);
+        assertThrows("INVALID-CHILD-PROVIDER", \dp.getChildProviderEx(), "ping");
+        assertTrue(dp.getMcpClient().isModern(), "modern era");
+        list<string> children = dp.getChildProviderNames();
+        assertTrue(children.contains("discover"), "modern children");
+        assertFalse(children.contains("ping"), "modern children");
+    }
+
+    legacyRequests() {
+        checkRequests(legacy, "legacy");
+        # each data provider made one handshake
+        assertEq(7, legacy.handler.getInitCount(), "one handshake per client");
+
+        hash<auto> rv = firstRequest(legacy, ("ping",), NOTHING, "legacy ping");
+        assertEq(Type::Hash, rv.type(), "legacy ping");
+
+        McpClientDataProvider dp = urlProvider(legacy);
+        assertThrows("INVALID-CHILD-PROVIDER", \dp.getChildProviderEx(), "discover");
+        assertTrue(dp.getMcpClient().isInitialized(), "initialized by the era-dependent child");
+        assertFalse(dp.getMcpClient().isModern(), "handshake era");
+        list<string> children = dp.getChildProviderNames();
+        assertTrue(children.contains("ping"), "legacy children");
+        assertFalse(children.contains("discover"), "legacy children");
+    }
+
+    events() {
+        McpClientDataProvider dp = urlProvider(legacy);
+        McpNotificationEventDataProvider events = cast<McpNotificationEventDataProvider>(
+            dp.getChildProviderEx("events"));
+        EventObserver obs();
+        events.registerObserver(obs, EVENT_MCP_CONNECTED, EVENT_MCP_LOG_MESSAGE);
+        events.observersReady();
+        on_exit events.stopEvents();
+        assertTrue(dp.getMcpClient().isInitialized(), "events: initialized");
+        assertEq(EVENT_MCP_CONNECTED, obs.waitForEvent(EVENT_MCP_CONNECTED).event, "events: connected");
+
+        legacy.handler.sendLogMessage("info", "test-logger", "test message");
+        *hash<auto> ev = obs.waitForEvent(EVENT_MCP_LOG_MESSAGE);
+        assertEq("test message", ev.data, "events: log message");
+        assertEq(1, legacy.handler.getInitCount(), "events: one handshake");
+    }
+
+    factoryString() {
+        foreach TestServer s in (modern, legacy) {
+            AbstractDataProvider dp = DataProvider::getFactoryObjectFromString(
+                sprintf("mcpclient{url=%s}/tools/call", s.url));
+            hash<auto> rv = dp.doRequest({"name": "echo", "arguments": {"a": 1}});
+            assertEq({"a": 1}, parse_json(rv.content[0].text), "factory string " + s.url);
+        }
+    }
+
+    clientInfo() {
+        # the client information of the client_name and client_version options is reported to the server
+        McpClientDataProvider dp = urlProvider(modern, {"client_name": "test-9607", "client_version": "4.5"});
+        hash<auto> rv = dp.getChildProviderEx("resources").getChildProviderEx("read").doRequest({
+            "uri": "file:///whoami",
+        });
+        assertEq("test-9607/4.5", rv.contents[0].text, "client_name and client_version");
+
+        dp = urlProvider(modern);
+        rv = dp.getChildProviderEx("resources").getChildProviderEx("read").doRequest({"uri": "file:///whoami"});
+        assertEq("QoreDataProvider/1.0", rv.contents[0].text, "default client information");
+    }
+
+    sharedClient() {
+        McpClientDataProvider dp = urlProvider(legacy);
+        McpClient mcp = dp.getMcpClient();
+        AbstractDataProvider tools = dp.getChildProviderEx("tools");
+        AbstractDataProvider list_dp = tools.getChildProviderEx("list");
+        assertEq(mcp, cast<McpClientDataProviderBase>(list_dp).getMcpClient(), "the child has the parent's client");
+        list_dp.doRequest();
+        assertEq(1, legacy.handler.getInitCount(), "first request");
+
+        # requests of other children of the same parent use the initialized client
+        tools.getChildProviderEx("call").doRequest({"name": "echo"});
+        dp.getChildProviderEx("resources").getChildProviderEx("list").doRequest();
+        dp.getChildProviderEx("prompts").getChildProviderEx("list").doRequest();
+        dp.getChildProviderEx("ping").doRequest();
+        list_dp.doRequest();
+        assertEq(1, legacy.handler.getInitCount(), "one handshake for all children");
+
+        # a client that was closed is initialized again by the next request
+        mcp.close();
+        assertFalse(mcp.isInitialized());
+        list_dp.doRequest();
+        assertTrue(mcp.isInitialized(), "initialized again after close()");
+        assertEq(2, legacy.handler.getInitCount(), "handshake after close()");
+    }
+
+    concurrentFirstRequests() {
+        McpClientDataProvider dp = urlProvider(legacy);
+        AbstractDataProvider tools = dp.getChildProviderEx("tools");
+        int n = 8;
+        list<AbstractDataProvider> children = map tools.getChildProviderEx("list"), xrange(n);
+
+        # the first handshake is held at the server until every thread has made its request; the queue receives
+        # "init" when it arrives, and "end" from each thread that ends
+        Counter hold(1);
+        Queue signals();
+        legacy.handler.holdInit(hold, signals);
+        on_exit if (hold.getCount()) {
+            hold.dec();
+        }
+
+        Counter started(n);
+        Counter done(n);
+        Mutex m();
+        list<auto> results = ();
+        list<hash<ExceptionInfo>> errors = ();
+        foreach AbstractDataProvider child in (children) {
+            background sub () {
+                on_exit {
+                    signals.push("end");
+                    done.dec();
+                }
+                try {
+                    started.dec();
+                    hash<auto> rv = child.doRequest();
+                    m.lock();
+                    on_exit m.unlock();
+                    results += rv;
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    errors += ex;
+                }
+            }();
+        }
+        started.waitForZero();
+        # with the fix, the first handshake arrives while the other threads wait for it; a thread that ends before
+        # (when no handshake is made) releases the wait as well
+        assertEq("init", signals.get(), "a handshake was made");
+        hold.dec();
+        done.waitForZero();
+
+        assertEq((), map sprintf("%s: %s", $1.err, $1.desc), errors, "no errors");
+        assertEq(n, results.size(), "every request succeeded");
+        map assertEq(("echo",), (map $1.name, $1.tools)), results;
+        assertEq(1, legacy.handler.getInitCount(), "concurrent first requests made one handshake");
+    }
+
+    initializedClient() {
+        McpClient mcp(legacy.url);
+        mcp.initialize(<McpClientInfo>{"name": "own", "version": "1"});
+        assertEq(1, legacy.handler.getInitCount());
+
+        foreach McpClientDataProvider dp in (new McpClientDataProvider({"mcp": mcp}),
+                new McpClientDataProvider(mcp)) {
+            hash<auto> rv = dp.getChildProviderEx("tools").getChildProviderEx("list").doRequest();
+            assertEq(("echo",), (map $1.name, rv.tools), "initialized client");
+            dp.getChildProviderEx("ping").doRequest();
+        }
+        assertEq(1, legacy.handler.getInitCount(), "an initialized client is not initialized again");
+        assertThrows("MCP-INIT-ERROR", \mcp.initialize(), <McpClientInfo>{"name": "own", "version": "1"});
+        mcp.close();
+    }
+
+    uninitializedClient() {
+        McpClient mcp(modern.url, {"client_info": <McpClientInfo>{"name": "mine", "version": "2"}});
+        McpClientDataProvider dp({"mcp": mcp});
+        hash<auto> rv = dp.getChildProviderEx("resources").getChildProviderEx("read").doRequest({
+            "uri": "file:///whoami",
+        });
+        assertTrue(mcp.isInitialized(), "an uninitialized client of the mcp option is initialized");
+        assertEq("mine/2", rv.contents[0].text, "client_info option of the client");
+        mcp.close();
+    }
+
+    initializeIfNeeded() {
+        McpClient mcp(legacy.url);
+        assertTrue(mcp.initializeIfNeeded(), "first call initializes");
+        assertFalse(mcp.initializeIfNeeded(), "second call does not");
+        assertEq(1, legacy.handler.getInitCount());
+        assertThrows("MCP-INIT-ERROR", "already initialized", \mcp.initialize(),
+            <McpClientInfo>{"name": "x", "version": "1"});
+        mcp.close();
+        # the client information of the last initialization is used again
+        assertTrue(mcp.initializeIfNeeded(<McpClientInfo>{"name": "y", "version": "3"}), "after close()");
+        assertEq(2, legacy.handler.getInitCount());
+        mcp.close();
+
+        # the client_info option is a hash with string name and version members
+        foreach auto v in ("x", {"name": "x"}, {"version": "1"}, {"name": "x", "version": 1}) {
+            assertThrows("MCP-CLIENT-ERROR", "client_info", sub () { new McpClient(legacy.url, {"client_info": v}); },
+                NOTHING, sprintf("client_info %y", v));
+        }
+
+        # modern: the default client information
+        mcp = new McpClient(modern.url);
+        assertTrue(mcp.initializeIfNeeded());
+        hash<auto> rv = mcp.readResource("file:///whoami");
+        assertEq(sprintf("%s/%s", McpClientName, McpClientVersion), rv.contents[0].text, "default client info");
+        mcp.close();
+    }
+
+    serverDown() {
+        # a port with no listener: the listener of a server that is stopped
+        int port;
+        {
+            HttpServer s(<HttpServerOptionInfo>{"logger": new Logger("down-9607", LoggerLevel::getLevelError())});
+            port = s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            s.stop();
+        }
+        McpClientDataProvider dp({"url": sprintf("http://127.0.0.1:%d/mcp", port)});
+        AbstractDataProvider list_dp = dp.getChildProviderEx("tools").getChildProviderEx("list");
+        *hash<ExceptionInfo> err;
+        try {
+            list_dp.doRequest();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "server down: an error is raised");
+        assertNeq("MCP-NOT-INITIALIZED", err.err, "server down: the connection error, not MCP-NOT-INITIALIZED");
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, "server down: the connection error");
+        assertFalse(dp.getMcpClient().isInitialized(), "server down: not initialized");
+    }
+
+    failedInitNotCached() {
+        legacy.handler.setRefuseInit(True);
+        McpClientDataProvider dp = urlProvider(legacy);
+        AbstractDataProvider list_dp = dp.getChildProviderEx("tools").getChildProviderEx("list");
+        assertThrows("MCP-INIT-ERROR", "the server is not ready", \list_dp.doRequest());
+        assertFalse(dp.getMcpClient().isInitialized(), "refused: not initialized");
+        assertEq(1, legacy.handler.getInitCount());
+
+        # the server is ready now: the next request initializes the client
+        legacy.handler.setRefuseInit(False);
+        hash<auto> rv = list_dp.doRequest();
+        assertEq(("echo",), (map $1.name, rv.tools), "the next request initializes the client");
+        assertTrue(dp.getMcpClient().isInitialized(), "initialized by the next request");
+        assertEq(2, legacy.handler.getInitCount());
+    }
+}

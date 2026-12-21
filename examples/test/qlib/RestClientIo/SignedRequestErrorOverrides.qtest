@@ -129,7 +129,7 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
     }
 
     private check(string what, string err, code build, string body) {
-        string signature = "signature-" + get_random_string(16);
+        string signature = "signature-RZNrLD5Mb7hGSQUy";
         hash<auto> raw = {
             "status_code": 404,
             "status_message": "Not Found",
@@ -153,13 +153,13 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
         string url = sprintf("http://127.0.0.1:%d", port);
         LegacyEightParamOverrideClient client({"url": url});
         on_exit client.close();
-        string ok_sig = "sig-legacy-ok-" + get_random_string(16);
+        string ok_sig = "sig-legacy-ok-ku99ZwPvySSlyrmT";
         hash<RestClient::RestResponseInfo> ok_resp = client.doSignedRequest("X-Signature",
             string sub (hash<auto> req) { return ok_sig; }, "GET", "/ok", NOTHING);
         assertEq(200, ok_resp.status_code, "8-param override: sync signed 200 OK succeeds");
         assertEq("<redacted>", ok_resp.request_headers."X-Signature" ?? ok_resp.request_headers."x-signature",
             "8-param override: signature is redacted in sync 200 OK request_headers");
-        string ok_async_sig = "sig-legacy-async-ok-" + get_random_string(16);
+        string ok_async_sig = "sig-legacy-async-ok-5TOKDy4eJMv8sODM";
         hash<RestClient::RestResponseInfo> ok_async_resp = client.doSignedRequestAsync("X-Signature",
             string sub (hash<auto> req) { return ok_async_sig; }, "GET", "/ok", NOTHING).get();
         assertEq(200, ok_async_resp.status_code, "8-param override: async signed 200 OK succeeds");
@@ -169,7 +169,7 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
         assertEq(-1, sprintf("%y", ok_async_resp).find(ok_async_sig),
             "8-param override: signature does not appear in async 200 OK response");
         foreach bool async in ((False, True)) {
-            string signature = "sig-legacy-" + get_random_string(16);
+            string signature = "sig-legacy-Uq5wmNGPK7MApXol";
             code signer = string sub (hash<auto> req) { return signature; };
             string what = async ? "async 8-param override" : "sync 8-param override";
             try {
@@ -187,7 +187,7 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
             }
         }
 
-        string cred_val = "cred-direct-" + get_random_string(16);
+        string cred_val = "cred-direct-p8aEWufJXzlUnhHt";
         DirectThrowEightParamOverrideClient direct({
             "url": url,
             "headers": {"X-Cred-Val": cred_val},
@@ -195,7 +195,7 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
         });
         on_exit direct.close();
         foreach bool async in ((False, True)) {
-            string signature = "sig-direct-" + get_random_string(16);
+            string signature = "sig-direct-0wccaq90HWYBYLKp";
             code signer = string sub (hash<auto> req) { return signature; };
             string what = async ? "async direct-throw 8-param override" : "sync direct-throw 8-param override";
             try {

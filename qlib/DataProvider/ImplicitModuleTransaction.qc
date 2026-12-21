@@ -76,8 +76,11 @@ public class ImplicitModuleTransaction {
     }
 
     private:internal {
-        #! the answer of the first call of registerScopeOwner() of each %Program, by its ID: the token that the
-        #! %Program was given, or @ref False if it was refused; later calls get nothing (qore#9062)
+        #! the token that registerScopeOwner() gave each %Program, by its ID; later calls of the %Program get nothing
+        #! (qore#9062)
+        /** A refusal is not kept, so restricted code, which can create %Programs without bound, adds no entry; the
+            \c ConnectionProvider module asks only once, so a refusal of its initialization is final (qore#9062)
+        */
         static hash<string, auto> scope_tokens = {};
 
         #! the lock of scope_tokens
@@ -91,6 +94,11 @@ public class ImplicitModuleTransaction {
     */
     destructor() {
         if (active_exception()) {
+            # no scope is open when the object is destroyed: each Priv::RegistrationScope holds a strong reference to
+            # the object and ends its scope in its own destructor before it releases the reference, so the object is
+            # destroyed only after every scope has ended, whoever holds the scope (also code that read the token by
+            # reflection), and a scope is stored only once it is opened in full (see openScopeImpl()); the clamp is
+            # defence in depth for that invariant (qore#9062)
             int end = bases ? bases[0] : rollback_list.size();
             if (end) {
                 map $1(), reverse(rollback_list[0..end - 1]);
@@ -163,10 +171,16 @@ public class ImplicitModuleTransaction {
     }
 
     #! Internal helper of the scopes of keepRegistrations(): opens a scope at the current savepoint
+    /** Both lists of the scope are made before either is stored, and no check point (where a sandbox's limits are
+        raised; an allocation itself never raises them) lies between the two stores, so no half-opened scope is ever
+        stored (qore#9062)
+    */
     int openScopeImpl() {
         int base = rollback_list.size();
-        bases += base;
-        base_sps += open_sps.size();
+        list<int> new_bases = bases + base;
+        list<int> new_base_sps = base_sps + open_sps.size();
+        bases = new_bases;
+        base_sps = new_base_sps;
         return base;
     }
 
@@ -338,9 +352,12 @@ public class ImplicitModuleTransaction {
         its rollback closure would only run if the thread ended with an exception: the initialization of a pending
         connection scheme that runs then is run in a scope of keepRegistrations(), as for a restricted caller, so that
         the death of a thread that restricted code started, which made the lookup through a function of the host,
-        cannot remove the host's scheme (qore#9062).  A registration that runs while a savepoint is open is recorded
-        in it, whoever opened the savepoint: if the savepoint is rolled back (a failed module load, for example), its
-        rollback removes the registration too, also a pending registration of the host that the load ran (qore#9062).
+        cannot remove the host's scheme (qore#9062).  A registration that trusted code makes while a savepoint is open
+        is recorded in it, whoever opened the savepoint, unless it runs in a scope of keepRegistrations() (the pending
+        initializations that run for a caller that a sandbox governs or that is restricted from process control): if
+        the savepoint is rolled back (a failed module load, for example), its rollback removes the registration too,
+        also a pending registration of the host that the load ran; the closures of restricted code are not recorded
+        (see add(); qore#9062).
         A savepoint that its opener never ends stays open until the thread ends.
 
         It reveals only the state of the current thread's own transaction, so it declares no functional domain.
@@ -421,10 +438,13 @@ public class ImplicitModuleTransaction {
     #! Gives the %Program of the \c ConnectionProvider module the token with which its code opens the scopes of
     #! keepRegistrations(); for the module, when it is loaded
     /** Only the first call of each %Program is answered: the immediate caller (SandboxManager::getImmediateCaller())
-        must be known and not restricted, and its %Program is given a token, which no other code is given; the
-        %Program of a caller that is unknown or restricted is refused, and every later call of the %Program gets
-        nothing, also when the first was answered.  The module calls it when it is loaded, before any other code can
-        call the module's code, and keeps the token in a member that only its own class reaches
+        must be known and not restricted, and its %Program is given a token, which no other code is given; a caller
+        that is unknown or restricted is refused.  Every later call of a %Program that was given a token gets nothing.
+        A refusal is not kept, so that restricted code, which can create %Programs without bound, adds no entry, and a
+        later call of restricted code is refused again.  The module calls it only once, when it is loaded, before any
+        other code can call the module's code, so a refusal of its initialization is final (see
+        ConnectionProvider::ConnectionSchemeCache::initScopeOwner()), and keeps the token in a member that only its
+        own class reaches
         (\c private:internal), so code that calls a function of the module that calls code that it gives (a call
         reference to this method, for example), which makes the module's code the immediate caller, gets nothing.
         Any other unrestricted code can be given a token for its own %Program, which opens no scope, as its code is
@@ -432,12 +452,15 @@ public class ImplicitModuleTransaction {
         sandboxed code or a module of that name that restricted code loaded, is given none.  This holds wherever the
         module was loaded from (qore#9062)
 
-        @return the token of the caller's %Program, or nothing if the caller is unknown or restricted, or if its
-        %Program called it before (a copy of the module that restricted code loaded, for example, whose sandboxed and
-        restricted callers then cannot run the host's pending initializations)
+        @return the token of the caller's %Program, or nothing if the caller is unknown or restricted (a copy of the
+        module that restricted code loaded, for example, whose sandboxed and restricted callers then cannot run the
+        host's pending initializations), or if its %Program was given a token before
 
-        @note The answer is kept for each %Program for the life of the process, a refusal as well: a %Program whose
-        first call was refused is never given a token.  One small entry is kept for each %Program that calls it
+        @note A token is kept for the life of the process: one small entry for each %Program that is given one.  A
+        refusal is not kept, so restricted code adds no entry, and a %Program whose restricted call was refused is
+        given a token on a later call of unrestricted code; this matters only for the module named
+        \c ConnectionProvider (only its token opens a scope), which asks only once, in its initialization (see
+        ConnectionProvider::ConnectionSchemeCache::initScopeOwner())
 
         @since DataProvider 3.25
     */
@@ -452,7 +475,9 @@ public class ImplicitModuleTransaction {
             return;
         }
         if (caller.restricted) {
-            scope_tokens{caller.program_id} = False;
+            # a refusal is not kept, so restricted code, which can create Programs without bound, adds no entry; the
+            # ConnectionProvider module asks only once (ConnectionSchemeCache::initScopeOwner()), so a refusal of its
+            # initialization is final (qore#9062)
             return;
         }
         return scope_tokens{caller.program_id} = new Priv::RegistrationScopeToken();
@@ -511,6 +536,8 @@ class RegistrationScope {
 
     constructor(ImplicitModuleTransaction tx) {
         self.tx = tx;
+        # nothing may raise an exception between the opening of the scope and the assignment, as the destructor, which
+        # ends the scope, runs only for an object whose constructor finished (qore#9062)
         base = tx.openScopeImpl();
     }
 

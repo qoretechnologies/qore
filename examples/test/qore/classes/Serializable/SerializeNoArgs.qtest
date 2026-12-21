@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SerializeNoArgsTest
+
+/** A call with no argument of a builtin whose first parameter has no type and whose other parameters have no default
+    and accept no value (static binary Serializable::serialize(auto value, *int flags)) gets an empty argument list:
+    it serializes no value, as the call with NOTHING does, in every call path, also from a sandboxed Program with
+    PO_LOCKDOWN; it got no argument list and its builtin crashed reading its second parameter (qore#9594)
+*/
+class SerializeNoArgsTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Program
+        const SandboxedSource = "
+binary sub serialize() { return Serializable::serialize(); }
+hash<SerializationInfo> sub serialize_to_data() { return Serializable::serializeToData(); }
+binary sub serialize_trusted() { return Serializable::serializeTrusted(); }
+hash<SerializationInfo> sub serialize_trusted_to_data() { return Serializable::serializeTrustedToData(); }
+auto sub serialize_dynamic() { return call_static_method(\"Qore::Serializable\", \"serialize\"); }
+auto sub serialize_dynamic_args() { return call_static_method_args(\"Qore::Serializable\", \"serialize\"); }
+auto sub serialize_ref() { code c = \\Serializable::serialize(); return c(); }
+";
+    }
+
+    constructor() : Test("SerializeNoArgsTest", "1.0", \ARGV) {
+        addTestCase("static methods", \staticMethodTest());
+        addTestCase("Program methods", \programMethodTest());
+        addTestCase("sandboxed", \sandboxTest());
+        set_return_value(main());
+    }
+
+    staticMethodTest() {
+        binary expected = Serializable::serialize(NOTHING);
+        assertEq(NOTHING, Serializable::deserialize(expected));
+
+        assertEq(expected, Serializable::serialize());
+        assertEq(expected, Serializable::serializeTrusted());
+        assertEq(expected, call_static_method("Qore::Serializable", "serialize"));
+        assertEq(expected, call_static_method_args("Qore::Serializable", "serialize"));
+        assertEq(expected, call_static_method_args("Qore::Serializable", "serialize", ()));
+        code c = \Serializable::serialize();
+        assertEq(expected, c());
+        assertEq(expected, call_function(c));
+        assertEq(expected, call_function_args(c));
+
+        hash<SerializationInfo> data = Serializable::serializeToData(NOTHING);
+        assertEq(data, Serializable::serializeToData());
+        assertEq(data, Serializable::serializeTrustedToData());
+        assertEq(data, call_static_method("Qore::Serializable", "serializeToData"));
+        assertEq(data, call_static_method_args("Qore::Serializable", "serializeTrustedToData"));
+        assertEq(NOTHING, Serializable::deserialize(Serializable::serializeToData()));
+    }
+
+    programMethodTest() {
+        Program p(PO_NEW_STYLE);
+        binary expected = p.serialize(NOTHING);
+        assertEq(expected, p.serialize());
+        assertEq(expected, call_object_method(p, "serialize"));
+        assertEq(expected, call_object_method_args(p, "serialize"));
+        code c = \p.serialize();
+        assertEq(expected, c());
+
+        hash<SerializationInfo> data = p.serializeToData(NOTHING);
+        assertEq(data, p.serializeToData());
+        assertEq(data, call_object_method(p, "serializeToData"));
+        assertEq(data, call_object_method_args(p, "serializeToData"));
+    }
+
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS | PO_LOCKDOWN);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(SandboxedSource, "sandboxed");
+
+        binary expected = Serializable::serialize(NOTHING);
+        assertEq(expected, p.callFunction("serialize"));
+        # the builtin runs and refuses sandboxed code
+        assertThrows("SANDBOX-ACCESS-ERROR", \p.callFunction(), "serialize_trusted");
+        assertEq(expected, p.callFunction("serialize_dynamic"));
+        assertEq(expected, p.callFunction("serialize_dynamic_args"));
+        assertEq(expected, p.callFunction("serialize_ref"));
+        hash<SerializationInfo> data = Serializable::serializeToData(NOTHING);
+        assertEq(data, p.callFunction("serialize_to_data"));
+        assertThrows("SANDBOX-ACCESS-ERROR", \p.callFunction(), "serialize_trusted_to_data");
+    }
+}

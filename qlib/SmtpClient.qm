@@ -36,7 +36,7 @@
 
 %requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.10
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.3
 
 # assume local var scope, do not use "$" for vars, members, and method calls
 %modern

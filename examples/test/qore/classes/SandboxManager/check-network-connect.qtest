@@ -7,6 +7,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class CheckNetworkConnectTest
@@ -76,7 +77,7 @@ string sub connect(int port) {
         assertEq("NETWORK-ACCESS-DENIED", p.callFunction("connect", port));
         assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "127.0.0.1", port));
         # the check made no connection
-        assertFalse(listener.isDataAvailable(0));
+        assertFalse(TestConnectionCount::hasOwnPending(listener));
     }
 
     noSandboxTest() {

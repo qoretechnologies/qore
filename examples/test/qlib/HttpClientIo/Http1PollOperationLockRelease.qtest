@@ -7,6 +7,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires HttpServerUtil
@@ -149,7 +150,7 @@ class Http1PollOperationLockReleaseTest inherits QUnit::Test {
         # this thread drives the operation: its first step starts the connect, which completes when the connection
         # is accepted; each further step runs when the operation's socket is ready, until the operation is ready
         *hash<SocketPollInfo> info = op.continuePoll();
-        *Socket peer = listener.accept(PollWait);
+        *Socket peer = TestConnectionCount::acceptOwn(listener, PollWait);
         on_exit if (peer) { peer.close(); }
         assertTrue(exists peer, "the connection is accepted");
         while (!op.isReady() && info) {

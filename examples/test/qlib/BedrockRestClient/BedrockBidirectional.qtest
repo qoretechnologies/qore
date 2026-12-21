@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires BedrockRestClient
@@ -87,6 +88,9 @@ class BidirectionalHandler inherits AbstractHttpRequestHandler {
         return True;
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         Queue input(-1);
         cx."header-info".register_body_queue(input);
         if (cx."header-info".resume_body_streaming) cx."header-info".resume_body_streaming();

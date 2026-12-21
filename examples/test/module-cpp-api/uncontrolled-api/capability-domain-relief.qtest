@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - binary test modules and run-time resolution of builtin calls under restrictions
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolled-api/uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires uncontrolledprobe
+%requires QUnit
+
+%append-module-path "${SCRIPT_DIR}"
+# the trusted host loads the library first: its capabilities are created during trusted startup, and the restricted
+# callers then import the loaded module
+%requires CapabilityReliefLib
+
+%exec-class CapabilityDomainReliefTest
+
+#! Tests the capability-domain relief of SandboxManager::createSystemPolicyCall(code, int) (qore#8624)
+/** A library module that does not declare the uncontrolled-API domain offers a fixed operation through capabilities;
+    the module's code runs with the restrictions of its caller (a Program with PO_NO_UNCONTROLLED_APIS that a sandbox
+    governs).  A capability that declares DOM_UNCONTROLLED_API relieves the module's own code, while it runs in the
+    capability, of that restriction; nothing else
+*/
+public class CapabilityDomainReliefTest inherits QUnit::Test {
+    public {
+        const CallerSource = "%requires CapabilityReliefLib
+auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub direct() { return run(\\capability_relief_direct()); }
+auto sub plain() { return run(\\capability_relief_plain()); }
+auto sub fs() { return run(\\capability_relief_fs()); }
+auto sub ua() { return run(\\capability_relief_ua()); }
+auto sub fixed() { return run(\\capability_relief_fixed()); }
+auto sub fixed_ua() { return run(\\capability_relief_fixed_ua()); }
+auto sub net() { return run(\\capability_relief_net()); }
+auto sub cb_reenter() {
+    return run(sub () { return capability_relief_callback(sub () { return capability_relief_direct(); }); });
+}
+auto sub arg_ref() { return run(sub () { return capability_relief_callback(capability_relief_getref()); }); }
+auto sub arg_closure() { return run(sub () { return capability_relief_callback(capability_relief_getclosure()); }); }
+auto sub arg_object() { return run(sub () { return capability_relief_data(capability_relief_getobj()); }); }
+auto sub arg_nested() {
+    return run(sub () { return capability_relief_data((1, {\"a\": (2, capability_relief_getref())})); });
+}
+auto sub arg_data() { return run(sub () { return capability_relief_data((1, 2.5, 1.5n, 2026-01-02T03:04:05, <0a0b>, NULL, NOTHING, True, \"x\", {\"a\": (2, 3)})); }); }
+auto sub st_in_cap() {
+    return run(sub () {
+        capability_relief_store(sub () { return create_object(\"UncontrolledProbe::Probe\").value(); });
+        return capability_relief_run_stored();
+    });
+}
+auto sub st_reenter() {
+    return run(sub () {
+        capability_relief_store(sub () { return capability_relief_direct(); });
+        return capability_relief_run_stored();
+    });
+}
+auto sub st_libref() {
+    return run(sub () {
+        capability_relief_store(\\capability_relief_direct());
+        return capability_relief_run_stored();
+    });
+}
+auto sub thread_probe() { return run(\\capability_relief_thread()); }
+auto sub cb_in_cap() {
+    return run(sub () { return capability_relief_callback(sub () { return create_object(\"UncontrolledProbe::Probe\").value(); }); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("capability-domain-relief", "1.0") {
+        addTestCase("declared relief", \reliefTest());
+        addTestCase("feature test", \featureTest());
+        addTestCase("invalid declarations", \declarationTest());
+        addTestCase("caller supplied code gets no relief", \callbackTest());
+        addTestCase("unrestricted caller", \unrestrictedTest());
+        addTestCase("thread of the capability", \threadTest());
+        addTestCase("creation checks", \creationTest());
+        set_return_value(main());
+    }
+
+    #! the restricted caller: a Program with PO_NO_UNCONTROLLED_APIS that a sandbox governs
+    private Program getCaller(int po = PO_NO_UNCONTROLLED_APIS) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | po);
+        p.setSandboxManager(sm);
+        p.parse(CallerSource, "relief-caller");
+        return p;
+    }
+
+    reliefTest() {
+        Program p = getCaller();
+        # the module's operation outside a capability is refused for the restricted caller
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("direct"), "outside a capability: refused");
+        # a capability that declares nothing does not relieve it
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("plain"), "no declared relief: refused");
+        # a declared domain other than uncontrolled APIs does not relieve it
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("fs"), "an undeclared domain stays refused");
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("net"), "another undeclared domain stays refused");
+        # the declared domain relieves the module's own code in the capability
+        assertEq(42, p.callFunction("ua"), "the declared domain is relieved");
+        # and only there, also for the next call
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("direct"), "outside the capability again: refused");
+        assertEq(42, p.callFunction("ua"), "the relief applies to every call of the capability");
+        # a call whose variant was fixed when the code was parsed is decided as one resolved at run time (qore#8495)
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("fixed"), "fixed call, no declared relief: refused");
+        assertEq(42, p.callFunction("fixed_ua"), "fixed call, declared domain: relieved");
+    }
+
+    featureTest() {
+        assertTrue(Option::HAVE_SYSTEM_POLICY_CALL_RELIEF, "the feature constant");
+%ifndef HAVE_SYSTEM_POLICY_CALL_RELIEF
+        assertTrue(False, "the parse define");
+%endif
+    }
+
+    declarationTest() {
+        code cb = int sub () { return 1; };
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(), (cb, 0));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(), (cb, 1 << 40));
+        # an already bound callback is not registered again with a relief
+        code plain = SandboxManager::createSystemPolicyCall(cb);
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(),
+            (plain, DOM_UNCONTROLLED_API));
+    }
+
+    callbackTest() {
+        Program p = getCaller();
+        # a callback of the caller is not accepted as an argument of a capability with a declared relief
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("cb_in_cap"), "a callback argument is refused");
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("cb_reenter"), "a callback argument re-entering is refused");
+        # a callback of the caller that the module registered earlier and runs inside the capability gets no relief
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("st_in_cap"), "a registered callback gets no relief");
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("st_libref"), "a library function reference of the caller");
+        # nor does the module's own code that such a callback calls
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("st_reenter"), "a registered callback re-entering module code gets none");
+        # code that the capability's own Program made and the caller passes in is refused, not relieved
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("arg_ref"), "a callable of the module as an argument");
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("arg_closure"), "a closure of the module as an argument");
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("arg_object"), "an object of the module as an argument");
+        assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("arg_nested"), "a callable nested in a list and a hash");
+        # data is accepted, nested as well
+        assertEq(42, p.callFunction("arg_data"), "data arguments are accepted");
+    }
+
+    unrestrictedTest() {
+        # a caller without the restriction is unaffected by the declaration
+        Program p = getCaller(0);
+        assertEq(42, p.callFunction("direct"), "unrestricted caller: direct");
+        assertEq(42, p.callFunction("ua"), "unrestricted caller: capability");
+        assertEq(42, p.callFunction("fixed"), "unrestricted caller: fixed call in a capability");
+    }
+
+    threadTest() {
+        # a thread that the capability's code starts is no code of the capability: it gets no relief
+        Program p = getCaller();
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("thread_probe"), "a thread started in a capability gets no relief");
+        assertEq(42, p.callFunction("ua"), "the capability itself is relieved afterwards");
+    }
+
+    creationTest() {
+        # a capability over a callback of another Program is refused
+        Program other(PO_NEW_STYLE);
+        other.parse("code sub mk() { return int sub () { return 1; }; }", "other");
+        code ocb = other.callFunction("mk");
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(),
+            (ocb, DOM_UNCONTROLLED_API));
+        # a creator that is restricted from a domain that the capability declares is refused
+        Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        r.parse("code sub mk() { return SandboxManager::createSystemPolicyCall(\\f(), DOM_FILESYSTEM); }
+int sub f() { return 1; }", "restricted-creator");
+        assertThrows("SANDBOX-CAPABILITY-ERROR", sub () { r.callFunction("mk"); });
+        # a creator restricted from uncontrolled APIs cannot name the method at all (the check at creation is the second line)
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        p.setSandboxManager(sm);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p.parse("code sub mk() { return SandboxManager::createSystemPolicyCall(\\g(), DOM_UNCONTROLLED_API); }
+int sub g() { return 1; }", "sandboxed-creator");
+        });
+    }
+}

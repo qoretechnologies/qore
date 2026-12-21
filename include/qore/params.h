@@ -95,6 +95,13 @@ static inline QoreValue get_param_value(const QoreListNode* n, size_t i) {
 }
 
 //! returns the given type for hard typed parameters
+/** The argument list of a builtin variant that declares parameters or reads extra arguments (QCF_USES_EXTRA_ARGS)
+    is never null, also for a call with no argument (the shared empty list then), so the hard-typed parameter
+    accessors take it as given; any other variant without declared parameters can get a null list.
+
+    Module code must never const_cast and modify \c args: the list can be the shared empty list, or a list that the
+    caller still holds
+*/
 template <typename T>
 static inline T* get_hard_value_or_nothing_param(const QoreListNode* n, size_t i) {
     assert(n);
@@ -102,6 +109,13 @@ static inline T* get_hard_value_or_nothing_param(const QoreListNode* n, size_t i
 }
 
 //! returns the given type for hard typed parameters
+/** The argument list of a builtin variant that declares parameters or reads extra arguments (QCF_USES_EXTRA_ARGS)
+    is never null, also for a call with no argument (the shared empty list then), so the hard-typed parameter
+    accessors take it as given; any other variant without declared parameters can get a null list.
+
+    Module code must never const_cast and modify \c args: the list can be the shared empty list, or a list that the
+    caller still holds
+*/
 static QoreValue get_hard_value_param(const QoreListNode* n, size_t i) {
     assert(n);
     return n->retrieveEntry(i);

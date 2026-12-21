@@ -8,6 +8,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires HttpServerUtil
@@ -239,6 +240,9 @@ class SettingsHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx,
             hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         settings.push(cx."header-info"{"stream_send_min_rate", "stream_send_min_rate_window"});
         return AbstractHttpRequestHandler::makeResponse(200, "ok");
     }
@@ -252,6 +256,9 @@ class ViewHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         q.push({"rate": listener.getStreamSendMinRate(), "window": listener.getStreamSendMinRateWindow()});
         return AbstractHttpRequestHandler::makeResponse(200, "ok");
     }
@@ -267,6 +274,9 @@ class HeldStreamHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> hi = cx."header-info";
         if (hi.http3) {
             call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id);

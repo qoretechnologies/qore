@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -26,6 +27,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires FsUtil
 %requires Logger
@@ -232,7 +234,7 @@ class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
         listener.listen();
         Socket client();
         client.connectINET("127.0.0.1", listener.getPort());
-        Socket server = listener.accept();
+        Socket server = TestConnectionCount::acceptOwn(listener, 30s);
         on_exit {
             client.close();
             server.close();
@@ -261,7 +263,7 @@ class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         Socket client();
         client.connect("127.0.0.1:" + port, 5s);
-        Socket server = listener.accept(5s);
+        Socket server = TestConnectionCount::acceptOwn(listener, 5s);
         on_exit {
             try { server.close(); } catch () {}
             try { client.close(); } catch () {}

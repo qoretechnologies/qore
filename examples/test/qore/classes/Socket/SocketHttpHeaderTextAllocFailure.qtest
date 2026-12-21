@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -31,6 +32,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -63,7 +65,7 @@ class SocketHttpHeaderTextAllocFailureTest inherits QUnit::Test {
         checkDebug();
         hash<auto> client = startClient(Request);
         on_exit client.done.dec();
-        Socket conn = client.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
         on_exit conn.close();
         call_function("dbg_fail_http_header_text_alloc", "send-and-read-header");
         on_exit call_function("dbg_http_header_text_alloc_failed");
@@ -76,7 +78,7 @@ class SocketHttpHeaderTextAllocFailureTest inherits QUnit::Test {
         checkDebug();
         hash<auto> client = startClient(Request);
         on_exit client.done.dec();
-        Socket conn = client.server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
         on_exit conn.close();
         call_function("dbg_fail_http_header_text_alloc", "send-stream-and-read-header");
         on_exit call_function("dbg_http_header_text_alloc_failed");

@@ -1,11 +1,13 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires AsyncSocketIo
 %requires HttpClientIo
@@ -86,7 +88,7 @@ class AwsEventStreamQueueTest inherits QUnit::Test {
         Counter done(1);
         background sub () {
             on_exit done.dec();
-            Socket s = server.accept(30s);
+            Socket s = TestConnectionCount::acceptOwn(server, 30s);
             on_exit s.close();
             s.readHTTPHeader(30s);
             s.send("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.amazon.eventstream\r\n"

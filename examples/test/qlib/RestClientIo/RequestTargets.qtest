@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires RestClientIo
 %requires HttpServer
@@ -19,6 +20,9 @@
 class TargetEchoHandler inherits AbstractHttpRequestHandler {
     public { Queue token_paths(); Queue ping_paths(); Queue protocol_paths(); }
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (cx.raw_path =~ /\/v1\/(embeddings|rerank|messages)$/) {
             protocol_paths.push(cx.raw_path);
             auto response;

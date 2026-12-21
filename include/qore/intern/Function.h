@@ -297,6 +297,14 @@ public:
         return (unsigned)typeList.size();
     }
 
+    //! Returns true for the signature of a builtin variant that declares parameters or reads extra arguments
+    //! (QCF_USES_EXTRA_ARGS), whose code is always given an argument list (qore#9594)
+    /** Set once by BuiltinSignature, so that a call tests one flag (CodeEvaluationHelper::setBuiltinNoArgs())
+    */
+    DLLLOCAL bool needsBuiltinArgList() const {
+        return builtin_arg_list;
+    }
+
     // number of params with type information
     DLLLOCAL unsigned getParamTypes() const {
         return num_param_types;
@@ -380,6 +388,8 @@ protected:
     bool implied_return_type = false;
 
     bool declares_type_parameters = false;
+    //! a builtin signature with parameters or extra arguments (see needsBuiltinArgList())
+    bool builtin_arg_list = false;
     mutable std::atomic<signed char> type_param_substitution_cache {-1};
     //! the typed callable type of the signature; see getRuntimeCodeTypeInfo(); the low bit is set if the slot holds
     //! a reference to it, a mortal derived type (issue #6419); set once, released with the signature
@@ -1207,6 +1217,21 @@ public:
         assert(!*tmp);
         tmp.assign(true, n_args);
     }
+
+    //! gives a builtin variant that reads its argument list the shared empty list for a call with no argument
+    /** Called when the arguments of a call are ready.  A call with no argument has no argument list unless a default
+        argument or the check of a typed parameter created one, but builtin code reads the list without checking that
+        there is one: the hard-typed parameter accessors of qore/params.h that qpp generates for typed parameters
+        (a first parameter without a type and others that accept NOTHING:
+        static binary Serializable::serialize(auto value, *int flags)), and a variant that reads extra arguments
+        ("(...)": SQLStatement::bind(), which binds *args).  Such a variant gets the shared empty list (qore#9594): it
+        sees no argument, as it would without a list (no NOTHING argument is added, issue #3184), and no list is
+        allocated.  The holder does not own it (needs_deref is false), so a later edit of the arguments copies it
+        (QoreListNodeEvalOptionalRefHolder::editIntern()), and code that keeps the list takes a reference of its own.
+        Builtin code must therefore never edit its argument list in place; the shared empty list has a second
+        permanent reference, so that it is never unique (QoreListNode::is_unique(), see init_qore_types()).
+    */
+    DLLLOCAL void setBuiltinNoArgs(const AbstractFunctionSignature* sig);
 
     DLLLOCAL QoreListNodeEvalOptionalRefHolder& getArgHolder() {
         return tmp;

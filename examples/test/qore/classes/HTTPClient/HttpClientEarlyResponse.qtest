@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  HttpClientEarlyResponse.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -33,6 +34,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../../TestSocketRecv.qm
 
@@ -148,6 +150,7 @@ class EarlyPeer {
         int port;
         bool tls;
         *Counter signal;
+        Queue accepted();
         Queue observed();
         Queue started();
         Queue handed();
@@ -179,6 +182,13 @@ class EarlyPeer {
 
     int getPort() {
         return port;
+    }
+
+    #! Keep the client endpoint alive through the ownership check even when a hook closes it immediately.
+    waitForAccept() {
+        if (!accepted.get(PeerTimeout)) {
+            throw "PEER-ERROR", "the raw peer could not accept the connection";
+        }
     }
 
     #! Returns what the peer read of the next request: its request line or its path
@@ -238,7 +248,8 @@ class EarlyPeer {
         try {
             foreach hash<EarlyPlan> plan in (plans) {
                 if (!conn) {
-                    conn = listener.accept(PeerTimeout);
+                    conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
+                    accepted.push(True);
                     if (tls) {
                         conn.upgradeServerToSSL(PeerTimeout);
                     }
@@ -307,6 +318,7 @@ class EarlyPeer {
             }
         } catch (hash<ExceptionInfo> ex) {
             peer_ex = ex;
+            accepted.push(False);
             # unblock a test waiting for an exchange that will never be observed
             started.push(sprintf("%s: %s", ex.err, ex.desc));
             observed.push(sprintf("%s: %s", ex.err, ex.desc));
@@ -746,6 +758,8 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
         on_exit peer.stopAndCheck();
         HTTPClient hc = client(peer);
         on_exit hc.disconnect();
+        hc.connect();
+        peer.waitForAccept();
 
         Counter reached(1);
         call_function("dbg_hold_http1_socket_send", peer.getPort(), reached);
@@ -959,6 +973,7 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
         HTTPClient hc = client(peer);
         on_exit hc.disconnect();
         hc.connect();
+        peer.waitForAccept();
         headerReadFailure("request-sent", hash<auto> sub () {
             return hc.send("x", "POST", "/header-read", {"Content-Type": "application/octet-stream"}, True);
         });
@@ -973,6 +988,7 @@ public class HttpClientEarlyResponseTest inherits QUnit::Test {
         HTTPClient hc = client(peer);
         on_exit hc.disconnect();
         hc.connect();
+        peer.waitForAccept();
         int calls = 0;
         code send_callback = *data sub () {
             return ++calls == 1 ? binary(strmul(Pattern, ChunkSize / Pattern.size())) : NOTHING;

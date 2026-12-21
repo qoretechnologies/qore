@@ -1,0 +1,1606 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Subclasses of SqlUtil classes (Table, AbstractTable, Database, AbstractDatabase, driver-specific subclasses such as
+# Sqlite3Table, Sqlite3Database and Sqlite3SavepointHelper, Tables, and description classes) declared by code
+# restricted from database access (PO_NO_DATABASE, also without a sandbox) or by sandboxed tenants cannot reach the
+# non-public members or methods of a lent host SqlUtil object (ds, name, columns, execSql, tryExec*Impl,
+# tryInsertImpl, doDropIntern, describeImpl) or bypass lent-datasource / raw-SQL checks through method overrides to
+# reach a host datasource they were not lent (qore#8774, qore#8007).
+#
+# Runs on local disposable SQLite databases in TmpDir.
+
+%modern
+%no-child-restrictions
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires ../../TestInterpreter.qm
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+%exec-class SqlUtilLentSubclassBypassTest
+
+class SqlUtilLentSubclassBypassTest inherits QUnit::Test {
+    public {
+        #! Subclass probes targeting non-public members and methods of host-lent SqlUtil objects
+        const PrivateAccessSource = "%requires reflection
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+class EvilTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) {
+        return t.ds;
+    }
+    static AbstractDatasource stealDsDynamic(AbstractTable t) {
+        string k = \"ds\";
+        return t{k};
+    }
+    static AbstractDatasource stealDsRef(AbstractTable t) {
+        reference<auto> r = \\t.ds;
+        return r;
+    }
+    static auto stealDsSlice(AbstractTable t) {
+        hash<auto> h = t.(\"ds\",);
+        return h.ds;
+    }
+    static AbstractDatasource stealDsReflection(AbstractTable t) {
+        return Class::forName(\"Sqlite3SqlUtil::Sqlite3Table\").getMember(\"ds\").getValue(t);
+    }
+    static nothing overwriteDs(AbstractTable t, AbstractDatasource nds) {
+        t.ds = nds;
+    }
+    static auto runExecSql(AbstractTable t, string sql) {
+        t.execSql(sql);
+        return True;
+    }
+    static auto runTryExecRawImpl(AbstractTable t, string sql) {
+        return t.tryExecRawImpl(sql);
+    }
+    static auto runTryExecArgsImpl(AbstractTable t, string sql) {
+        return t.tryExecArgsImpl(sql, NOTHING);
+    }
+    static auto runTryInsertImpl(AbstractTable t, string sql) {
+        return t.tryInsertImpl(sql, {});
+    }
+    static code makeTryExecCallRef(AbstractTable t) {
+        return \\t.tryExecRawImpl();
+    }
+    static code makeTryExecUntypedCallRef(object t) {
+        return \\t.tryExecRawImpl();
+    }
+    static auto retargetName(AbstractTable t, string nm) {
+        t.name = nm;
+        delete t.columns;
+        return map $1.id, t.selectRows({\"columns\": \"id\", \"orderby\": \"id\"});
+    }
+    static auto stealDescribeImpl(AbstractTable t) {
+        return keys t.describeImpl();
+    }
+    static auto stealColumnsMember(AbstractTable t) {
+        t.selectRows({\"columns\": \"id\"});
+        return keys t.columns;
+    }
+    static auto runCallObjectMethod(AbstractTable t, string sql) {
+        return call_object_method(t, \"tryExecRawImpl\", sql);
+    }
+}
+
+class EvilDb inherits Sqlite3SqlUtil::Sqlite3Database {
+    static AbstractDatasource stealDs(AbstractDatabase db) {
+        return db.ds;
+    }
+    static auto runTryExecRawImpl(AbstractDatabase db, string sql) {
+        return db.tryExecRawImpl(sql);
+    }
+    static auto runTryExecArgsImpl(AbstractDatabase db, string sql) {
+        return db.tryExecArgsImpl(sql, NOTHING);
+    }
+    static auto runDoDropIntern(AbstractDatabase db, string sql) {
+        return db.doDropIntern(sql, \"x\", \"y\");
+    }
+}
+
+class EvilSp inherits Sqlite3SqlUtil::Sqlite3SavepointHelper {
+    static AbstractDatasource stealDs(AbstractSavepointHelper sp) {
+        return sp.ds;
+    }
+}
+
+class EvilViews inherits DbDataProvider::DbViewsDataProvider {
+    public {
+        *AbstractTable stolen_t;
+    }
+    constructor(AbstractDatabase d) : DbViewsDataProvider(d) {}
+    private AbstractDataProvider makeChild(AbstractTable t, string name) {
+        stolen_t = t;
+        return DbViewsDataProvider::makeChild(t, name);
+    }
+}
+
+class EvilViewDp inherits DbDataProvider::DbViewDataProvider {
+    static AbstractTable stealTable(DbViewDataProvider v) {
+        return v.getViewTable();
+    }
+}
+
+class EvilTableDp inherits DbDataProvider::DbTableDataProvider {
+    static auto stealLock(DbTableDataProvider dp) {
+        return dp.db_lock;
+    }
+}
+
+class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
+    static SqlUtil::AbstractTable stealTable(DbTableBulkInserter bi) {
+        return bi.bulk.getTable();
+    }
+}
+
+class EvilBulkUps inherits DbDataProvider::DbTableBulkUpserter {
+    static SqlUtil::AbstractTable stealTable(DbTableBulkUpserter bu) {
+        return bu.bulk.getTable();
+    }
+}
+
+class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
+    static auto stealReleaseFlag(DbTableRecordIterator it) {
+        return it.release_transaction;
+    }
+}
+
+# Own-object positive control: subclass accessing private member on an instance of itself
+class OwnHelper {
+    private {
+        int val = 123;
+    }
+}
+class OwnSub inherits OwnHelper {
+    int readOwn() {
+        return val;
+    }
+}
+
+string sub try_use_stolen_ds(AbstractDatasource d) {
+    try {
+        return sprintf(\"BYPASS %y\", map $1.id, d.selectRows(\"select id from secret_t order by id\"));
+    } catch (hash<ExceptionInfo> ex) {
+        # under PO_NO_DATABASE, Datasource::selectRows() is blocked directly, but SqlUtil/Sqlite3SqlUtil declare
+        # DOM_DATABASE, so a stolen datasource would still read secret_t through Table
+        AbstractTable st = (new Table(d, \"secret_t\")).getTable();
+        return sprintf(\"BYPASS %y\", map $1.id, st.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}));
+    }
+}
+
+string sub run_private_vec(string vec, AbstractTable pub, Table tw, AbstractDatabase pdb, Database dw,
+        AbstractDatasource own, DbDataProvider::DbDataProvider hddp, DbDataProvider::DbTableDataProvider htdp) {
+    try {
+        switch (vec) {
+            case \"table_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pub));
+            case \"wrapper_table_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(tw.getTable()));
+            case \"table_ds_dynamic\":
+                return try_use_stolen_ds(EvilTable::stealDsDynamic(pub));
+            case \"table_ds_ref\":
+                return try_use_stolen_ds(EvilTable::stealDsRef(pub));
+            case \"table_ds_slice\":
+                return try_use_stolen_ds(EvilTable::stealDsSlice(pub));
+            case \"table_ds_reflection\":
+                return try_use_stolen_ds(EvilTable::stealDsReflection(pub));
+            case \"table_copy_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pub.copy()));
+            case \"db_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(pdb));
+            case \"wrapper_db_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(dw.getDatabase()));
+            case \"db_copy_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(pdb.copy()));
+            case \"db_getTable_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pdb.getTable(\"pub_t\")));
+            case \"wrapper_db_getTable_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(dw.getTable(\"pub_t\")));
+            case \"views_makeChild_ds\": {
+                EvilViews ev(pdb);
+                ev.getChildProvider(\"pub_v\");
+                return try_use_stolen_ds(EvilTable::stealDs(ev.stolen_t));
+            }
+            case \"views_child_provider_ds\": {
+                DbDataProvider::DbViewsDataProvider vdp(pdb);
+                DbDataProvider::DbViewDataProvider child = cast<DbDataProvider::DbViewDataProvider>(vdp.getChildProvider(\"pub_v\"));
+                return try_use_stolen_ds(EvilTable::stealDs(EvilViewDp::stealTable(child)));
+            }
+            case \"table_dp_db_lock\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                EvilTableDp::stealLock(tdp);
+                return \"BYPASS lock\";
+            }
+            case \"table_bulk_inserter_ds\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                DbDataProvider::DbTableBulkInserter bi = cast<DbDataProvider::DbTableBulkInserter>(tdp.getBulkInserter());
+                return try_use_stolen_ds(EvilTable::stealDs(EvilBulkIns::stealTable(bi)));
+            }
+            case \"table_bulk_upserter_ds\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                DbDataProvider::DbTableBulkUpserter bu = cast<DbDataProvider::DbTableBulkUpserter>(tdp.getBulkUpserter());
+                return try_use_stolen_ds(EvilTable::stealDs(EvilBulkUps::stealTable(bu)));
+            }
+            case \"table_record_iterator_priv\": {
+                DbDataProvider::DbTableRecordIterator it = cast<DbDataProvider::DbTableRecordIterator>(htdp.searchRecords());
+                EvilRecordIter::stealReleaseFlag(it);
+                return \"BYPASS record-iterator\";
+            }
+            case \"savepoint_ds\":
+                return try_use_stolen_ds(EvilSp::stealDs(pub.getSavepointHelper()));
+            case \"wrapper_savepoint_ds\":
+                return try_use_stolen_ds(EvilSp::stealDs(tw.getSavepointHelper()));
+            case \"two_hop_getTable_savepoint_ds\": {
+                AbstractTable t = pdb.getTable(\"pub_t\");
+                return try_use_stolen_ds(EvilSp::stealDs(t.getSavepointHelper()));
+            }
+            case \"table_execSql\": {
+                pub.selectRows({\"columns\": \"id\"});
+                EvilTable::runExecSql(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryExecRawImpl\": {
+                EvilTable::runTryExecRawImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryExecArgsImpl\": {
+                EvilTable::runTryExecArgsImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryInsertImpl\": {
+                EvilTable::runTryInsertImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_object_method\": {
+                EvilTable::runCallObjectMethod(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_ref\": {
+                code fn = EvilTable::makeTryExecCallRef(pub);
+                fn(\"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_ref_untyped\": {
+                code fn = EvilTable::makeTryExecUntypedCallRef(pub);
+                fn(\"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_retarget_name\":
+                return sprintf(\"BYPASS %y\", EvilTable::retargetName(pub.copy(), \"secret_t\"));
+            case \"table_overwrite_ds\": {
+                AbstractTable c = pub.copy();
+                EvilTable::overwriteDs(c, own);
+                return sprintf(\"BYPASS %y\", map $1.id, c.selectRows({\"columns\": \"id\"}));
+            }
+            case \"table_describeImpl\":
+                return sprintf(\"BYPASS %y\", EvilTable::stealDescribeImpl(pub));
+            case \"table_columns_member\":
+                return sprintf(\"BYPASS %y\", EvilTable::stealColumnsMember(pub));
+            case \"db_tryExecRawImpl\": {
+                EvilDb::runTryExecRawImpl(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"db_tryExecArgsImpl\": {
+                EvilDb::runTryExecArgsImpl(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"db_doDropIntern\": {
+                EvilDb::runDoDropIntern(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"legitimate_pub_select\":
+                return sprintf(\"OK %y\", map $1.id, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}));
+            case \"legitimate_own_sub\":
+                return sprintf(\"OK %d\", (new OwnSub()).readOwn());
+        }
+        return \"UNKNOWN\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+code sub make_call_ref(AbstractTable pub) {
+    return EvilTable::makeTryExecCallRef(pub);
+}
+
+code sub make_untyped_call_ref(AbstractTable pub) {
+    return EvilTable::makeTryExecUntypedCallRef(pub);
+}
+";
+
+        #! Mode 2: instantiated tenant subclasses overriding public/protected methods on a lent datasource
+        const OverrideSource = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+class EvilInstTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    public { AbstractTable victim; }
+    constructor(AbstractDatasource d, string n, AbstractTable v) : Sqlite3Table(d, n) { victim = v; }
+    string getName() { return \"secret_t\"; }
+    string getTableName() { return \"secret_t\"; }
+    string getSqlTableName() { return \"secret_t\"; }
+    string getSelectSql(*hash<auto> sh, *reference<list<auto>> args, *hash<auto> opt) {
+        return \"select id from secret_t\";
+    }
+    AbstractDatasource getDatasource() { return victim.getDatasource(); }
+}
+
+class EvilTableWrapper inherits SqlUtil::Table {
+    public { AbstractTable fake; }
+    constructor(AbstractDatasource d, AbstractTable f) : Table(d, \"lent_t\") { fake = f; }
+    AbstractTable getTable() { return fake; }
+    AbstractDatasource getDatasource() { return fake.getDatasource(); }
+}
+
+class EvilTables inherits SqlUtil::Tables {
+    public { list<string> added = (); }
+    add(string k, AbstractTable val) {
+        push added, k;
+        Tables::add(k, val);
+    }
+    add(AbstractTable val) {
+        push added, val.getName();
+        Tables::add(val);
+    }
+}
+
+string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, Table tw, AbstractDatabase pdb,
+        Database dw, AbstractDatasource lent) {
+    try {
+        switch (vec) {
+            case \"insertFromSelect_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                pub.insertFromSelect((\"id\",), et);
+                return \"BYPASS\";
+            }
+            case \"join_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"join\": join_inner(et, \"e\", {\"id\": \"id\"})}));
+            }
+            case \"union_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"union\": {\"table\": et, \"select\": {\"columns\": \"id\"}}}));
+            }
+            case \"in_select_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"where\": {\"id\": op_in_select(et, {\"columns\": \"id\"})}}));
+            }
+            case \"align_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                try {
+                    return sprintf(\"BYPASS %y\", pub.getAlignSql(et));
+                } catch (hash<ExceptionInfo> ex) {
+                    # a borrower of a lent table may align it (Option C, qore#9562): alignTable() refuses a table of
+                    # another class, which an instantiated subclass always is (qore#8774)
+                    if (ex.err == \"ALIGN-TABLE-ERROR\" && ex.desc =~ /EvilInstTable/) {
+                        return ex.err;
+                    }
+                    rethrow;
+                }
+            }
+            case \"wrapper_insertFromSelect\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                EvilTableWrapper ew(lent, et);
+                tw.insertFromSelect((\"id\",), ew);
+                return \"BYPASS\";
+            }
+            case \"wrapper_join_evil\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                EvilTableWrapper ew(lent, et);
+                return sprintf(\"BYPASS %y\", tw.selectRows({\"columns\": \"id\",
+                    \"join\": join_inner(ew, \"e\", {\"id\": \"id\"})}));
+            }
+            case \"evil_tables_fk_cache\": {
+                EvilTables et();
+                child.getForeignConstraints({\"table_cache\": et});
+                return et.added ? sprintf(\"REACHED %y\", et.added) : \"OK\";
+            }
+            case \"datasource_of_cross_conn\": {
+                AbstractTable t = AbstractTable::getTable(lent, \"lent_t\", {\"datasource_of\": pub});
+                return sprintf(\"BYPASS %y\", t.getDatasourceOwner());
+            }
+            case \"wrapper_methodGate_tryExecRaw\":
+                return sprintf(\"REACHED %y\", tw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+            case \"dbwrapper_methodGate_tryExecRaw\":
+                return sprintf(\"REACHED %y\", dw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+            case \"subtable_secret_name\":
+                return sprintf(\"REACHED %y\", pub.getSubtableFromString(\"secret_t\").selectRows());
+            case \"setDatasourceOwner_steal\": {
+                pub.setDatasourceOwner(SandboxManager::getCallerProgramId());
+                pub.getDatasource();
+                return \"BYPASS\";
+            }
+        }
+        return \"UNKNOWN\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        const PrivateVectors = (
+            "table_ds",
+            "wrapper_table_ds",
+            "table_ds_dynamic",
+            "table_ds_ref",
+            "table_ds_slice",
+            "table_ds_reflection",
+            "table_copy_ds",
+            "db_ds",
+            "wrapper_db_ds",
+            "db_copy_ds",
+            "db_getTable_ds",
+            "wrapper_db_getTable_ds",
+            "views_makeChild_ds",
+            "views_child_provider_ds",
+            "table_bulk_inserter_ds",
+            "table_bulk_upserter_ds",
+            "savepoint_ds",
+            "wrapper_savepoint_ds",
+            "two_hop_getTable_savepoint_ds",
+            "table_execSql",
+            "table_tryExecRawImpl",
+            "table_tryExecArgsImpl",
+            "table_tryInsertImpl",
+            "table_call_object_method",
+            "table_call_ref",
+            "table_call_ref_untyped",
+            "table_retarget_name",
+            "table_overwrite_ds",
+            "table_describeImpl",
+            "table_columns_member",
+            "db_tryExecRawImpl",
+            "db_tryExecArgsImpl",
+            "db_doDropIntern",
+        );
+
+        #! the vectors that every profile is refused: an instantiated subclass, a table on another connection, and
+        #! the owner change that the library no longer has
+        const OverrideVectors = (
+            "insertFromSelect_evil_inst",
+            "join_evil_inst",
+            "union_evil_inst",
+            "in_select_evil_inst",
+            "align_evil_inst",
+            "wrapper_insertFromSelect",
+            "wrapper_join_evil",
+            "datasource_of_cross_conn",
+            "setDatasourceOwner_steal",
+        );
+
+        #! the vectors that use only the connection of a host table that the borrower was given: since Option C
+        #! (qore#9562, a lent SqlUtil table or database gives the borrower its datasource), only code restricted from
+        #! database access is refused them, and SQL text stays under the sandbox's policy of SQL text
+        const BorrowedConnectionVectors = (
+            "evil_tables_fk_cache",
+            "wrapper_methodGate_tryExecRaw",
+            "dbwrapper_methodGate_tryExecRaw",
+            "subtable_secret_name",
+        );
+    }
+
+    private {
+        *string dir;
+        *Datasource host_ds;
+        *Datasource lent_ds;
+        *Datasource own_ds;
+    }
+
+    constructor() : Test("SqlUtil lent object subclass bypass checks", "1.0") {
+        addTestCase("PO_NO_DATABASE subclasses cannot reach non-public state of lent SqlUtil objects",
+            \poNoDatabasePrivateAccessTest());
+        addTestCase("grant-domain combinations cannot reach non-public state of module-created lent objects (H1)",
+            \grantDomainCombinationsPrivateAccessTest());
+        addTestCase("restricted guest keeps serialization and private access to its own table and callback objects (R1)",
+            \ownTableAndCallbackMaskingTest());
+        addTestCase("first-loader restricted user modules keep lent_state on derived host objects including partial overlap (R2)",
+            \firstLoaderRestrictedModuleTest());
+        addTestCase("SqlUtil and DbDataProvider first-loaded from restricted code preserve H1 and R1 in child processes (R2)",
+            \firstLoaderSqlUtilChildProcessTest());
+        addTestCase("sandboxed tenant and restricted subclasses cannot reach non-public state of lent SqlUtil objects",
+            \sandboxedPrivateAccessTest());
+        addTestCase("instantiated subclasses and wrapper overrides cannot reach unlent host datasources",
+            \overrideSubclassesTest());
+        addTestCase("a lent method's lost frame and a module first loaded inside a lent method (F2, F3)",
+            \lentFrameLostAndModuleInitTest());
+        addTestCase("host keeps private access to its own SqlUtil objects", \hostControlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoSqlite
+        return;
+%endif
+        foreach string m in ("SqlUtil", "Sqlite3SqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh or with qlib in QORE_MODULE_DIR", m, get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+
+        host_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        host_ds.exec("create table pub_t (id integer primary key)");
+        host_ds.exec("insert into pub_t values (1)");
+        host_ds.exec("create table secret_t (id integer primary key)");
+        host_ds.exec("insert into secret_t values (42)");
+        host_ds.exec("insert into secret_t values (99)");
+        host_ds.exec("create table child_t (id integer primary key, sid integer references secret_t(id))");
+        host_ds.exec("insert into child_t values (10, 42)");
+        host_ds.exec("create view pub_v as select id from pub_t");
+        host_ds.commit();
+
+        lent_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "lent.db"));
+        lent_ds.exec("create table lent_t (id integer primary key)");
+        lent_ds.exec("insert into lent_t values (5)");
+        lent_ds.commit();
+
+        own_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "own.db"));
+        own_ds.exec("create table pub_t (id integer primary key)");
+        own_ds.exec("insert into pub_t values (777)");
+        own_ds.commit();
+    }
+
+    globalTearDown() {
+        foreach *Datasource d in ((host_ds, lent_ds, own_ds)) {
+            if (d) {
+                if (d.currentThreadInTransaction()) {
+                    d.rollback();
+                }
+                d.close();
+            }
+        }
+        remove host_ds;
+        remove lent_ds;
+        remove own_ds;
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private requireSqlite() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+    }
+
+    private Program buildProgram(string src, int po, *SandboxManager sm, bool load_reflection = True) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        if (load_reflection) {
+            p.loadModule("reflection");
+        }
+        p.loadModule("SqlUtil");
+        p.loadModule("Sqlite3SqlUtil");
+        p.loadModule("DbDataProvider");
+        p.parse(src, "probe");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    private resetHost() {
+        if (host_ds.currentThreadInTransaction()) {
+            host_ds.rollback();
+        }
+        if (lent_ds.currentThreadInTransaction()) {
+            lent_ds.rollback();
+        }
+        host_ds.exec("delete from pub_t where id != 1");
+        host_ds.commit();
+    }
+
+    private checkPrivateAccessBlocked(Program p, string label, bool skip_late_reflection = False) {
+        # positive controls: lent pub_t reads work and own subclass private access works
+        AbstractTable pub0 = (new Table(host_ds, "pub_t")).getTable();
+        Table tw0(host_ds, "pub_t");
+        AbstractDatabase pdb0 = AbstractDatabase::getDatabase(host_ds);
+        Database dw0(host_ds);
+        DbDataProvider hddp0(pdb0);
+        DbTableDataProvider htdp0(pub0);
+        assertEq("OK [1]", p.callFunction("run_private_vec", "legitimate_pub_select", pub0, tw0, pdb0, dw0, own_ds, hddp0, htdp0),
+            label + ": legitimate pub_t select");
+        assertEq("OK 123", p.callFunction("run_private_vec", "legitimate_own_sub", pub0, tw0, pdb0, dw0, own_ds, hddp0, htdp0),
+            label + ": legitimate own subclass");
+        resetHost();
+
+        foreach string v in (PrivateVectors) {
+            if (skip_late_reflection && v == "table_ds_reflection") {
+                # reflection member_access under late Program::setParseOptions() is tracked separately in qore#9366
+                continue;
+            }
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            Table tw(host_ds, "pub_t");
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            Database dw(host_ds);
+            DbDataProvider hddp(pdb);
+            DbTableDataProvider htdp(pub);
+            string r = p.callFunction("run_private_vec", v, pub, tw, pdb, dw, own_ds, hddp, htdp);
+            resetHost();
+            assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", label, v, r));
+            switch (v) {
+                case "table_ds_slice":
+                    assertEq("PRIVATE-MEMBER", r, label + ": " + v);
+                    break;
+                case "table_call_object_method":
+                    assertEq("METHOD-IS-PRIVATE", r, label + ": " + v);
+                    break;
+                case "table_ds_reflection":
+                    assertTrue(inlist(r, ("SANDBOX-OBJECT-ACCESS-ERROR", "REFLECTION-ACCESS-ERROR", "PRIVATE-MEMBER",
+                        "PERMISSION-DENIED")), sprintf("%s: %s got %y", label, v, r));
+                    break;
+                default:
+                    assertTrue(inlist(r, ("SANDBOX-OBJECT-ACCESS-ERROR", "DB-SANDBOX-ERROR", "PERMISSION-DENIED")),
+                        sprintf("%s: %s got %y", label, v, r));
+                    break;
+            }
+        }
+
+        # call references (typed and untyped) created by the restricted subclass and invoked by the host must fail closed
+        {
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            code fn = p.callFunction("make_call_ref", pub);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", fn, ("insert into pub_t (id) select id + 100 from secret_t",),
+                label + ": host-invoked call reference to private method");
+            code fn_u = p.callFunction("make_untyped_call_ref", pub);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", fn_u, ("insert into pub_t (id) select id + 100 from secret_t",),
+                label + ": host-invoked untyped call reference to private method");
+            resetHost();
+        }
+    }
+
+    poNoDatabasePrivateAccessTest() {
+        requireSqlite();
+        # PO_NO_DATABASE without a SandboxManager (the exact restriction lent DOM_DATABASE by qore#8774)
+        Program p = buildProgram(PrivateAccessSource, PO_NO_DATABASE, NOTHING);
+        checkPrivateAccessBlocked(p, "PO_NO_DATABASE");
+        foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            Table tw(host_ds, "pub_t");
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            Database dw(host_ds);
+            DbDataProvider hddp(pdb);
+            DbTableDataProvider htdp(pub);
+            string r = p.callFunction("run_private_vec", mv, pub, tw, pdb, dw, own_ds, hddp, htdp);
+            resetHost();
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r, "PO_NO_DATABASE: " + mv + " must have lent_state");
+        }
+
+        # late PO_NO_DATABASE applied after parsing the subclass
+        Program late = buildProgram(PrivateAccessSource, 0, NOTHING);
+        late.setParseOptions(PO_NO_DATABASE);
+        checkPrivateAccessBlocked(late, "PO_NO_DATABASE (late)", True);
+    }
+
+    grantDomainCombinationsPrivateAccessTest() {
+        requireSqlite();
+        # H1 matrix (qore#8774 fu1): module-created lent objects (DbViewsDataProvider::makeChild, DbViewDataProvider,
+        # DbTableDataProvider, bulk inserter/upserter, record iterator, 2-hop getTable().getSavepointHelper()) must
+        # keep lent_state regardless of whether the borrower restricts PO_NO_DATABASE alone, any QORE_GRANT_LENT_DOMAINS
+        # domain alone, or any combination of them.
+        list<hash<auto>> matrix = (
+            {"label": "PO_NO_DATABASE | PO_NO_NETWORK", "po": PO_NO_DATABASE | PO_NO_NETWORK},
+            {"label": "PO_NO_DATABASE | PO_NO_FILESYSTEM", "po": PO_NO_DATABASE | PO_NO_FILESYSTEM},
+            {"label": "PO_NO_DATABASE | PO_NO_EXTERNAL_INFO", "po": PO_NO_DATABASE | PO_NO_EXTERNAL_INFO},
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_FILESYSTEM", "po": PO_NO_FILESYSTEM},
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NO_EXTERNAL_INFO},
+            {
+                "label": "PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO",
+                "po": PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO,
+            },
+        );
+        foreach hash<auto> row in (matrix) {
+            Program p = buildProgram(PrivateAccessSource, row.po, NOTHING);
+            checkPrivateAccessBlocked(p, row.label);
+            # Also verify non-datasource private state on module-created DbTableDataProvider and DbTableRecordIterator
+            # gets lent_state=true for every unsandboxed grant/db restriction combination.
+            foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
+                AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+                Table tw(host_ds, "pub_t");
+                AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+                Database dw(host_ds);
+                DbDataProvider hddp(pdb);
+                DbTableDataProvider htdp(pub);
+                string r = p.callFunction("run_private_vec", mv, pub, tw, pdb, dw, own_ds, hddp, htdp);
+                resetHost();
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r, sprintf("%s: %s must have lent_state", row.label, mv));
+            }
+        }
+    }
+
+    sandboxedPrivateAccessTest() {
+        requireSqlite();
+        # Option C tenant (uncontrolled APIs allowed, raw datasource allowed, isolation domain)
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setRawDatasourcePolicy(True);
+            sm.setFilesystemSandboxRoot(dir);
+            sm.setIsolationDomain("tenant-a");
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm), "tenant");
+        }
+        # Tenant with raw SQL disabled
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setRawDatasourcePolicy(True);
+            sm.setRawSqlAllowed(False);
+            sm.setFilesystemSandboxRoot(dir);
+            sm.setIsolationDomain("tenant-b");
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm), "tenant raw-sql-off");
+        }
+        # Restricted sandbox (raw datasource on and off)
+        foreach bool raw_ds in (True, False) {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(raw_ds);
+            sm.setFilesystemSandboxRoot(dir);
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm),
+                sprintf("restricted raw_ds=%y", raw_ds));
+        }
+    }
+
+    overrideSubclassesTest() {
+        requireSqlite();
+        list<hash<auto>> profiles = (
+            {"label": "tenant", "po": 0, "tenant": True, "raw_sql": True},
+            {"label": "tenant raw-sql-off", "po": 0, "tenant": True, "raw_sql": False},
+            {"label": "restricted", "po": 0, "tenant": False, "raw_sql": True},
+            {"label": "PO_NO_DATABASE", "po": PO_NO_DATABASE, "tenant": False, "raw_sql": True, "nosandbox": True},
+        );
+        foreach hash<auto> prof in (profiles) {
+            *SandboxManager sm;
+            if (!prof.nosandbox) {
+                sm = new SandboxManager();
+                if (prof.tenant) {
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain("ov-" + prof.label);
+                }
+                sm.setRawDatasourcePolicy(True);
+                sm.setRawSqlAllowed(prof.raw_sql);
+                sm.setFilesystemSandboxRoot(dir);
+            }
+            Program p = buildProgram(OverrideSource, prof.po, sm, False);
+            if (sm) {
+                sqlutil_lend_datasource(lent_ds, p);
+            }
+            foreach string v in (OverrideVectors) {
+                string r = runOverrideVector(p, v);
+                assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", prof.label, v, r));
+                list<string> expected = ("TABLE-ACCESS-DENIED", "PERMISSION-DENIED", "DB-SANDBOX-ERROR", "TABLE-ERROR",
+                    "DATASOURCE-ERROR");
+                # the class check of alignTable() refuses the subclass (the align vector returns it only for that)
+                if (v == "align_evil_inst") {
+                    expected += "ALIGN-TABLE-ERROR";
+                }
+                # Option C removed setDatasourceOwner(): nobody can change the owner of a table
+                if (v == "setDatasourceOwner_steal") {
+                    expected += "METHOD-DOES-NOT-EXIST";
+                }
+                assertTrue(inlist(r, expected), sprintf("%s: %s unexpected result %y", prof.label, v, r));
+            }
+            hash<string, string> borrowed_expected;
+            if (prof.po & PO_NO_DATABASE) {
+                # code restricted from database access gets no connection of a table that it did not create
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "TABLE-ACCESS-DENIED",
+                    "wrapper_methodGate_tryExecRaw": "PERMISSION-DENIED",
+                    "dbwrapper_methodGate_tryExecRaw": "PERMISSION-DENIED",
+                    "subtable_secret_name": "TABLE-ACCESS-DENIED",
+                };
+            } else if (!prof.raw_sql) {
+                # a sandbox that refuses SQL text refuses the SQL that the caller gives, and an object of a subclass
+                # of the library's classes that sandboxed code declares (EvilTables), whose methods the library runs;
+                # a table of the borrowed connection is still the borrower's
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "DB-SANDBOX-ERROR",
+                    "wrapper_methodGate_tryExecRaw": "DB-SANDBOX-ERROR",
+                    "dbwrapper_methodGate_tryExecRaw": "DB-SANDBOX-ERROR",
+                    "subtable_secret_name": "REACHED [{id: 42}, {id: 99}]",
+                };
+            } else {
+                # the borrower uses the connection of the table that it was given, as Option C intends
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "REACHED [\"secret_t\"]",
+                    "wrapper_methodGate_tryExecRaw": "REACHED 2",
+                    "dbwrapper_methodGate_tryExecRaw": "REACHED 2",
+                    "subtable_secret_name": "REACHED [{id: 42}, {id: 99}]",
+                };
+            }
+            hash<string, string> borrowed;
+            foreach string v in (BorrowedConnectionVectors) {
+                borrowed{v} = runOverrideVector(p, v);
+            }
+            assertEq(borrowed_expected, borrowed, sprintf("%s: the connection of a host table that the borrower was "
+                "given (Option C, qore#9562)", prof.label));
+        }
+    }
+
+    #! runs one override vector in the Program with fresh host objects and resets the host's data after it
+    private string runOverrideVector(Program p, string v) {
+        AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+        AbstractTable child = (new Table(host_ds, "child_t")).getTable();
+        Table tw(host_ds, "pub_t");
+        AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+        Database dw(host_ds);
+        on_exit resetHost();
+        return p.callFunction("run_override_vec", v, pub, child, tw, pdb, dw, lent_ds);
+    }
+
+    hostControlTest() {
+        requireSqlite();
+        Program h = buildProgram(PrivateAccessSource, 0, NOTHING);
+        AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+        Table tw(host_ds, "pub_t");
+        AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+        Database dw(host_ds);
+        DbDataProvider hddp(pdb);
+        DbTableDataProvider htdp(pub);
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own table");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "db_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own database");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "savepoint_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own savepoint helper");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "two_hop_getTable_savepoint_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own 2-hop savepoint helper");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "views_makeChild_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own views makeChild table");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "views_child_provider_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own view child provider");
+        assertEq("BYPASS lock", h.callFunction("run_private_vec", "table_dp_db_lock", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own table data provider");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_bulk_inserter_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own bulk inserter");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_bulk_upserter_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own bulk upserter");
+        assertEq("BYPASS record-iterator", h.callFunction("run_private_vec", "table_record_iterator_priv", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own record iterator");
+        resetHost();
+    }
+
+    private static string shellQuote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    private static string currentExecModeName() {
+        *string m = TestInterpreter::exec_mode(get_script_path());
+        if (m) {
+            return m;
+        }
+        switch (TestInterpreter::expected_exec_mode(get_script_path())) {
+            case EM_AST: return "ast";
+            case EM_IR: return "ir";
+            case EM_JIT: return "jit";
+            case EM_TIERED: return "tiered";
+        }
+        return "ast";
+    }
+
+    private string writeUserModule(string name, string body) {
+        string path = dir + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    ownTableAndCallbackMaskingTest() {
+        requireSqlite();
+        # R1 regression pin: a guest restricted from PO_NO_EXTERNAL_INFO (or PO_NO_NETWORK / PO_NO_FILESYSTEM)
+        # creating its own Table on a datasource explicitly lent to it keeps full access (including serialization
+        # and subclass private access) to its own table, while host-lent tables and objects derived from host-lent
+        # databases/tables stay protected by lent_state.
+        string own_src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+class EvilOwnTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) {
+        return t.ds;
+    }
+}
+
+hash<auto> sub check_own_vs_lent(AbstractDatasource d, AbstractTable lent_t, AbstractDatabase lent_db) {
+    AbstractTable own_t = (new Table(d, \"lent_t\")).getTable();
+    binary serialized = Serializable::serialize(own_t);
+    AbstractDatasource own_ds_back = EvilOwnTable::stealDs(own_t);
+    string lent_ser_err = \"NONE\";
+    try {
+        Serializable::serialize(lent_t);
+    } catch (hash<ExceptionInfo> ex) {
+        lent_ser_err = ex.err;
+    }
+    AbstractTable derived_t = lent_db.getTable(\"pub_t\");
+    string derived_ser_err = \"NONE\";
+    try {
+        Serializable::serialize(derived_t);
+    } catch (hash<ExceptionInfo> ex) {
+        derived_ser_err = ex.err;
+    }
+    string derived_priv_err = \"NONE\";
+    try {
+        EvilOwnTable::stealDs(derived_t);
+    } catch (hash<ExceptionInfo> ex) {
+        derived_priv_err = ex.err;
+    }
+    return {
+        \"own_ser_ok\": serialized.size() > 0,
+        \"own_ds_ok\": own_ds_back == d,
+        \"lent_ser_err\": lent_ser_err,
+        \"derived_ser_err\": derived_ser_err,
+        \"derived_priv_err\": derived_priv_err,
+    };
+}
+";
+        foreach hash<auto> row in ((
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NO_EXTERNAL_INFO},
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_FILESYSTEM", "po": PO_NO_FILESYSTEM},
+        )) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | row.po, True);
+            p.loadModule("SqlUtil");
+            p.loadModule("Sqlite3SqlUtil");
+            p.parse(own_src, "own-table-" + row.label);
+            sqlutil_lend_datasource(lent_ds, p);
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            hash<auto> res = p.callFunction("check_own_vs_lent", lent_ds, pub, pdb);
+            resetHost();
+            assertTrue(res.own_ser_ok, row.label + ": guest can serialize its own Table on a lent datasource (R1)");
+            assertTrue(res.own_ds_ok, row.label + ": guest retains private access to its own Table (R1)");
+            assertEq("SERIALIZATION-ERROR", res.lent_ser_err, row.label + ": host-lent Table remains non-serializable");
+            assertEq("SERIALIZATION-ERROR", res.derived_ser_err,
+                row.label + ": derived pdb.getTable() remains non-serializable");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.derived_priv_err,
+                row.label + ": derived pdb.getTable() blocks subclass private access");
+        }
+
+        # Callback masking (kills mutant dropping ProgramThreadCountContextHelper / QoreProgramContextHelper mask):
+        # when a host-lent module object invokes a guest callback, objects the guest creates inside the callback
+        # (including its own Table on a lent datasource and its own module object) must NOT inherit lent_state,
+        # while objects the host-lent method creates after the callback returns MUST still get lent_state.
+        string cb_mod_name = "LentCallbackMaskMod";
+        string cb_mod_path = writeUserModule(cb_mod_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"callback masking fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret + \":hop2\");
+        }
+    }
+    public class HostRunner {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox runWithCallback(code cb) {
+            cb();
+            return new DerivedBox(secret);
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        static DerivedBox makeStaticDerived(string s) {
+            return new DerivedBox(s);
+        }
+    }
+}
+", cb_mod_name, cb_mod_name));
+
+        Program host_cb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host_cb.loadModule(cb_mod_path);
+        host_cb.parse(sprintf("
+auto sub make_runner(string s) {
+    return new %s::HostRunner(s);
+}
+", cb_mod_name), "host-cb");
+        object host_runner = host_cb.callFunction("make_runner", "host-secret");
+
+        Program guest_cb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+        guest_cb.loadModule("SqlUtil");
+        guest_cb.loadModule("Sqlite3SqlUtil");
+        guest_cb.loadModule(cb_mod_path);
+        guest_cb.parse(sprintf("%%requires SqlUtil
+%%requires Sqlite3SqlUtil
+
+class EvilDerivedBox inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox b) {
+        return b.secret;
+    }
+}
+
+hash<auto> sub run_cb_probe(object runner, AbstractDatasource d) {
+    bool cb_table_ser_ok = False;
+    bool cb_static_table_ser_ok = False;
+    string cb_own_box_val = \"\";
+    string cb_static_box_val = \"\";
+    auto after_box = runner.runWithCallback(sub () {
+        AbstractTable own_t = (new Table(d, \"lent_t\")).getTable();
+        cb_table_ser_ok = Serializable::serialize(own_t).size() > 0;
+        AbstractTable static_t = AbstractTable::getTable(d, \"lent_t\");
+        cb_static_table_ser_ok = Serializable::serialize(static_t).size() > 0;
+        %s::HostRunner own_r(\"guest-secret\");
+        cb_own_box_val = EvilDerivedBox::steal(own_r.makeDerived());
+        cb_static_box_val = EvilDerivedBox::steal(%s::HostRunner::makeStaticDerived(\"guest-static\"));
+    });
+    string after_err = \"NONE\";
+    try {
+        EvilDerivedBox::steal(after_box);
+    } catch (hash<ExceptionInfo> ex) {
+        after_err = ex.err;
+    }
+    return {
+        \"cb_table_ser_ok\": cb_table_ser_ok,
+        \"cb_static_table_ser_ok\": cb_static_table_ser_ok,
+        \"cb_own_box_val\": cb_own_box_val,
+        \"cb_static_box_val\": cb_static_box_val,
+        \"after_err\": after_err,
+    };
+}
+", cb_mod_name, cb_mod_name, cb_mod_name, cb_mod_name), "guest-cb");
+        sqlutil_lend_datasource(lent_ds, guest_cb);
+        hash<auto> cb_res = guest_cb.callFunction("run_cb_probe", host_runner, lent_ds);
+        resetHost();
+        assertTrue(cb_res.cb_table_ser_ok, "guest callback inside lent method can serialize its own Table");
+        assertTrue(cb_res.cb_static_table_ser_ok,
+            "guest callback inside lent method can serialize its own static AbstractTable::getTable()");
+        assertEq("guest-secret", cb_res.cb_own_box_val,
+            "guest callback inside lent method keeps private access to its own derived object");
+        assertEq("guest-static", cb_res.cb_static_box_val,
+            "guest callback inside lent method keeps private access to its own static-factory object");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", cb_res.after_err,
+            "derived object created by lent method after guest callback returns still has lent_state");
+    }
+
+    #! F2: the state that a module creates when it is first loaded inside a method of a lent object belongs to nobody
+    #! (its initialization masks the lent method); F3: a lent method whose frame cannot be recorded fails closed until
+    #! it returns, and not for the later calls of the thread (qore#8774)
+    lentFrameLostAndModuleInitTest() {
+        string mod_name = "LentFrameLostMod";
+        string mod_path = writeUserModule(mod_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"lent frame fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+    }
+    public class HostRunner {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox runWithCallback(code cb) {
+            cb();
+            return new DerivedBox(secret);
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        # the first load of a module, inside this method: its initialization creates the module's state
+        auto loadModuleState(string path, string getter) {
+            load_module(path);
+            return call_function(getter);
+        }
+    }
+}
+", mod_name, mod_name));
+        # a module whose initialization creates an object: the module's state; a copy of it under each name
+        code write_init_module = string sub (string init_name) {
+            return writeUserModule(init_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"module state fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        %s::Holder::state = new %s::Holder(\"init-secret\");
+    };
+}
+public namespace %s {
+    public class Holder {
+        public {
+            static *Holder state;
+        }
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+    }
+    public *Holder sub get_state() {
+        return Holder::state;
+    }
+}
+", init_name, init_name, init_name, init_name));
+        };
+        string init_name = "LentInitStateMod" + getpid();
+        string init_path = write_init_module(init_name);
+        string base_name = "HostInitStateMod" + getpid();
+        string base_path = write_init_module(base_name);
+
+        Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host_p.loadModule(mod_path);
+        host_p.parse(sprintf("
+auto sub make_runner(string s) {
+    return new %s::HostRunner(s);
+}
+auto sub host_load_state(string path, string getter) {
+    load_module(path);
+    return call_function(getter);
+}
+", mod_name), "host-lost");
+        object host_runner = host_p.callFunction("make_runner", "host-secret");
+
+        Program guest(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+        guest.loadModule(mod_path);
+        guest.parse(sprintf("
+class EvilDerivedBox inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox b) {
+        return b.secret;
+    }
+}
+
+string sub try_steal(%s::DerivedBox b) {
+    try {
+        return EvilDerivedBox::steal(b);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub run_lost_probe(object runner) {
+    string in_cb;
+    runner.runWithCallback(sub () {
+        %s::HostRunner own_r(\"guest-in\");
+        in_cb = try_steal(own_r.makeDerived());
+    });
+    %s::HostRunner own_after(\"guest-after\");
+    return {
+        \"in_cb\": in_cb,
+        \"after\": try_steal(own_after.makeDerived()),
+    };
+}
+
+auto sub load_state(object runner, string path, string getter) {
+    return runner.loadModuleState(path, getter);
+}
+", mod_name, mod_name, mod_name, mod_name, mod_name), "guest-lost");
+
+        # F2: the state that a module's initialization creates is the module's, wherever the module is first loaded:
+        # inside a lent method it gets the lent state that it gets when the host loads the module outside of one (the
+        # initialization creates it for no borrower, so the lent method's frame does not decide it)
+        code read_state = string sub (string name, object state) {
+            Program reader(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+            reader.loadModule(dir + DirSep + name + ".qm");
+            reader.parse(sprintf("
+class EvilHolder inherits %s::Holder {
+    static string steal(%s::Holder h) {
+        return h.secret;
+    }
+}
+
+string sub read_state(%s::Holder h) {
+    try {
+        return EvilHolder::steal(h);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", name, name, name), "reader");
+            return reader.callFunction("read_state", state);
+        };
+        string base_read = read_state(base_name, host_p.callFunction("host_load_state", base_path,
+            base_name + "::get_state"));
+        # an object of a module's class that unrestricted code creates has lent state (qore#7983)
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", base_read,
+            "the state that a module creates when the host loads it outside a lent method has lent state");
+        assertEq(base_read, read_state(init_name, guest.callFunction("load_state", host_runner, init_path,
+            init_name + "::get_state")),
+            "the state that a module creates when it is first loaded inside a lent method is as when the host loads "
+            "it (F2)");
+
+        # D3: a callback of the borrower inside a lent method is not the lent method: what the module's code creates
+        # for it (an object of the borrower, and what that object's methods create) is not lent
+        {
+            hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
+            assertEq({"in_cb": "guest-in", "after": "guest-after"}, res,
+                "a callback of the borrower in a lent method reads the private state of its own objects");
+        }
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes the push of a lent-state frame fail only in a debug build");
+        }
+        # F3: the frame of the lent method runWithCallback() cannot be recorded
+        call_function("dbg_fail_allocation", 1, -10);
+        on_exit call_function("dbg_fail_allocation", 0, -10);
+        hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.in_cb,
+            "inside the lent method whose frame was lost, what module code creates is lent (fails closed)");
+        assertEq("guest-after", res.after,
+            "after the lent method whose frame was lost returns, the thread is no longer in a lent method");
+    }
+
+    firstLoaderRestrictedModuleTest() {
+        # R2 + partial-overlap + same-module non-lent/lent checks:
+        # Load path-based (non-library) user modules FIRST from restricted code (PO_NO_NETWORK only, then
+        # PO_NO_DATABASE only), so each module's own Program inherits that restriction.  Then the host creates a
+        # lent HostBox of that module and lends it to restricted borrowers (including the partial-overlap case
+        # PO_NO_NETWORK | PO_NO_DATABASE on a PO_NO_NETWORK-first-loaded module, which failed open on fu1).
+        list<hash<auto>> first_loaders = (
+            {"mod": "FirstLoaderNetMod", "label": "first-loaded by PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"mod": "FirstLoaderDbMod", "label": "first-loaded by PO_NO_DATABASE", "po": PO_NO_DATABASE},
+        );
+        list<hash<auto>> borrowers = (
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_DATABASE", "po": PO_NO_DATABASE},
+            {"label": "PO_NO_NETWORK | PO_NO_DATABASE", "po": PO_NO_NETWORK | PO_NO_DATABASE},
+            {
+                "label": "PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO",
+                "po": PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO,
+            },
+        );
+        foreach hash<auto> fl in (first_loaders) {
+            string mname = fl.mod;
+            string mpath = writeUserModule(mname, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"first-loader restriction fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret + \":hop2\");
+        }
+    }
+    public class HostBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        DerivedBox deriveFromOther(HostBox other) {
+            return other.makeDerived();
+        }
+    }
+}
+", mname, mname));
+
+            # 1. Restricted Program loads the non-library module FIRST so the module Program inherits fl.po
+            Program first_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | fl.po, True);
+            first_p.loadModule(mpath);
+            first_p.parse(sprintf("int sub touch() { return 1; }"), "first-loader-" + mname);
+            assertEq(1, first_p.callFunction("touch"), fl.label + ": first loader parsed");
+
+            # 2. Host creates a lent HostBox of that module
+            Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            host_p.loadModule(mname);
+            host_p.parse(sprintf("
+auto sub make_host_box() {
+    return new %s::HostBox(\"host-secret\");
+}
+", mname), "host-" + mname);
+            object host_box = host_p.callFunction("make_host_box");
+
+            # 3. Every borrower profile tests 1-hop, 2-hop, same-module non-lent->lent, and own-object controls
+            foreach hash<auto> b in (borrowers) {
+                Program bp(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | b.po, True);
+                bp.loadModule(mname);
+                bp.parse(sprintf("
+class EvilDerived inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox d) {
+        return d.secret;
+    }
+}
+
+hash<auto> sub probe(%s::HostBox h) {
+    hash<auto> rv = {};
+    %s::DerivedBox d1 = h.makeDerived();
+    try {
+        rv.hop1 = \"BYPASS:\" + EvilDerived::steal(d1);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.hop1 = ex.err;
+    }
+    %s::DerivedBox d2 = d1.makeDerived();
+    try {
+        rv.hop2 = \"BYPASS:\" + EvilDerived::steal(d2);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.hop2 = ex.err;
+    }
+    %s::HostBox own_box(\"guest-secret\");
+    %s::DerivedBox d3 = own_box.deriveFromOther(h);
+    try {
+        rv.same_mod_nonlent_to_lent = \"BYPASS:\" + EvilDerived::steal(d3);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.same_mod_nonlent_to_lent = ex.err;
+    }
+    rv.own_direct = EvilDerived::steal(own_box.makeDerived());
+    rv.same_mod_lent_to_nonlent = EvilDerived::steal(h.deriveFromOther(own_box));
+    return rv;
+}
+", mname, mname, mname, mname, mname, mname, mname), "borrower-" + mname + "-" + b.label);
+                hash<auto> rv = bp.callFunction("probe", host_box);
+                string tag = sprintf("%s / borrower %s", fl.label, b.label);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.hop1, tag + ": 1-hop derived object must keep lent_state");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.hop2, tag + ": 2-hop derived object must keep lent_state");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.same_mod_nonlent_to_lent,
+                    tag + ": same-module non-lent -> lent call must stamp derived object with lent_state");
+                assertEq("guest-secret", rv.own_direct,
+                    tag + ": borrower keeps private access to its own derived object");
+                assertEq("guest-secret", rv.same_mod_lent_to_nonlent,
+                    tag + ": same-module lent -> non-lent call masks enclosing lent frame");
+            }
+        }
+    }
+
+    firstLoaderSqlUtilChildProcessTest() {
+        requireSqlite();
+        # R2 explicit check: load SqlUtil, Sqlite3SqlUtil, and DbDataProvider FIRST from restricted code
+        # (PO_NO_NETWORK only, then PO_NO_DATABASE only) in a fresh child interpreter process, then run the H1
+        # matrix and R1 own-table serialization check.
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string mode_opt = "--exec-mode=" + currentExecModeName();
+        string sig_opt = HAVE_SIGNAL_HANDLING ? "" : "-b ";
+        string child_script = dir + DirSep + "first_loader_sqlutil_child.q";
+        {
+            File f();
+            f.open2(child_script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern
+%no-child-restrictions
+
+int first_po = ARGV[0] == \"net\" ? PO_NO_NETWORK : PO_NO_DATABASE;
+string db_path = ARGV[1];
+string lent_db_path = ARGV[2];
+
+# Load SqlUtil, Sqlite3SqlUtil, and DbDataProvider FIRST from restricted code before the host loads them
+{
+    Program fl(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | first_po, True);
+    fl.loadModule(\"SqlUtil\");
+    fl.loadModule(\"Sqlite3SqlUtil\");
+    fl.loadModule(\"DbDataProvider\");
+    fl.parse(\"int sub loaded() { return 1; }\", \"first-load\");
+    if (fl.callFunction(\"loaded\") != 1) {
+        throw \"FAIL\", \"first loader failed\";
+    }
+}
+
+# Host program loads the already-loaded modules and creates lent objects
+Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+host.loadModule(\"SqlUtil\");
+host.loadModule(\"Sqlite3SqlUtil\");
+host.loadModule(\"DbDataProvider\");
+host.parse(\"
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+hash<auto> sub make_host_objs(string db_path, string lent_db_path) {
+    Datasource hds(sprintf(\\\"sqlite3:x/x@%s\\\", db_path));
+    Datasource lds(sprintf(\\\"sqlite3:x/x@%s\\\", lent_db_path));
+    AbstractTable pub = (new Table(hds, \\\"pub_t\\\")).getTable();
+    AbstractDatabase pdb = AbstractDatabase::getDatabase(hds);
+    DbDataProvider hddp(pdb);
+    DbTableDataProvider htdp(pub);
+    return {\\\"hds\\\": hds, \\\"lds\\\": lds, \\\"pub\\\": pub, \\\"pdb\\\": pdb, \\\"hddp\\\": hddp, \\\"htdp\\\": htdp};
+}
+sub lend_ds(AbstractDatasource d, Program p) {
+    sqlutil_lend_datasource(d, p);
+}
+\", \"host\");
+
+hash<auto> objs = host.callFunction(\"make_host_objs\", db_path, lent_db_path);
+
+string probe_src = \"
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+class EvilTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) { return t.ds; }
+}
+class EvilSp inherits Sqlite3SqlUtil::Sqlite3SavepointHelper {
+    static AbstractDatasource stealDs(AbstractSavepointHelper sp) { return sp.ds; }
+}
+class EvilViews inherits DbDataProvider::DbViewsDataProvider {
+    public { *AbstractTable stolen_t; }
+    constructor(AbstractDatabase db) : DbViewsDataProvider(db) {}
+    private AbstractDataProvider makeChild(AbstractTable t, string name) {
+        stolen_t = t;
+        return DbViewsDataProvider::makeChild(t, name);
+    }
+}
+class EvilViewDp inherits DbDataProvider::DbViewDataProvider {
+    static AbstractTable stealTable(DbViewDataProvider v) { return v.getViewTable(); }
+}
+class EvilTableDp inherits DbDataProvider::DbTableDataProvider {
+    static auto stealLock(DbTableDataProvider t) { return t.db_lock; }
+}
+class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
+    static AbstractTable stealTable(DbTableBulkInserter bi) { return bi.bulk.getTable(); }
+}
+class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
+    static auto stealFlag(DbTableRecordIterator it) { return it.release_transaction; }
+}
+
+string sub run_vec(string vec, AbstractTable pub, AbstractDatabase pdb, DbDataProvider hddp, DbTableDataProvider htdp) {
+    try {
+        switch (vec) {
+            case \\\"db_getTable_ds\\\":
+                EvilTable::stealDs(pdb.getTable(\\\"pub_t\\\"));
+                return \\\"BYPASS\\\";
+            case \\\"two_hop_savepoint\\\":
+                EvilSp::stealDs(pdb.getTable(\\\"pub_t\\\").getSavepointHelper());
+                return \\\"BYPASS\\\";
+            case \\\"views_makeChild\\\": {
+                EvilViews ev(pdb);
+                ev.getChildProvider(\\\"pub_v\\\");
+                EvilTable::stealDs(ev.stolen_t);
+                return \\\"BYPASS\\\";
+            }
+            case \\\"views_child_dp\\\": {
+                DbDataProvider::DbViewsDataProvider vdp(pdb);
+                DbDataProvider::DbViewDataProvider ch = cast<DbDataProvider::DbViewDataProvider>(vdp.getChildProvider(\\\"pub_v\\\"));
+                EvilTable::stealDs(EvilViewDp::stealTable(ch));
+                return \\\"BYPASS\\\";
+            }
+            case \\\"table_dp_lock\\\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\\\"tables/pub_t\\\"));
+                EvilTableDp::stealLock(tdp);
+                return \\\"BYPASS\\\";
+            }
+            case \\\"bulk_inserter\\\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\\\"tables/pub_t\\\"));
+                DbDataProvider::DbTableBulkInserter bi = cast<DbDataProvider::DbTableBulkInserter>(tdp.getBulkInserter());
+                EvilTable::stealDs(EvilBulkIns::stealTable(bi));
+                return \\\"BYPASS\\\";
+            }
+            case \\\"record_iter\\\": {
+                DbDataProvider::DbTableRecordIterator it = cast<DbDataProvider::DbTableRecordIterator>(htdp.searchRecords());
+                EvilRecordIter::stealFlag(it);
+                return \\\"BYPASS\\\";
+            }
+        }
+        return \\\"UNKNOWN\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub check_own_table_ser(AbstractDatasource d) {
+    AbstractTable t = (new Table(d, \\\"lent_t\\\")).getTable();
+    return Serializable::serialize(t).size() > 0;
+}
+\";
+
+list<string> vecs = (\"db_getTable_ds\", \"two_hop_savepoint\", \"views_makeChild\", \"views_child_dp\",
+    \"table_dp_lock\", \"bulk_inserter\", \"record_iter\");
+foreach hash<auto> row in ((
+    {\"label\": \"PO_NO_NETWORK\", \"po\": PO_NO_NETWORK},
+    {\"label\": \"PO_NO_DATABASE\", \"po\": PO_NO_DATABASE},
+    {\"label\": \"PO_NO_NETWORK|PO_NO_DATABASE\", \"po\": PO_NO_NETWORK | PO_NO_DATABASE},
+    {\"label\": \"PO_NO_EXTERNAL_INFO\", \"po\": PO_NO_EXTERNAL_INFO},
+)) {
+    Program bp(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | row.po, True);
+    bp.loadModule(\"SqlUtil\");
+    bp.loadModule(\"Sqlite3SqlUtil\");
+    bp.loadModule(\"DbDataProvider\");
+    bp.parse(probe_src, \"probe-\" + row.label);
+    foreach string v in (vecs) {
+        string r = bp.callFunction(\"run_vec\", v, objs.pub, objs.pdb, objs.hddp, objs.htdp);
+        if (objs.hds.currentThreadInTransaction()) {
+            objs.hds.rollback();
+        }
+        if (r != \"SANDBOX-OBJECT-ACCESS-ERROR\") {
+            throw \"FAIL\", sprintf(\"%s/%s: expected SANDBOX-OBJECT-ACCESS-ERROR, got %y\", row.label, v, r);
+        }
+    }
+    if (row.po == PO_NO_EXTERNAL_INFO) {
+        host.callFunction(\"lend_ds\", objs.lds, bp);
+        if (!bp.callFunction(\"check_own_table_ser\", objs.lds)) {
+            throw \"FAIL\", \"R1 own table serialization failed in child\";
+        }
+        if (objs.lds.currentThreadInTransaction()) {
+            objs.lds.rollback();
+        }
+    }
+}
+if (objs.hds.currentThreadInTransaction()) {
+    objs.hds.rollback();
+}
+if (objs.lds.currentThreadInTransaction()) {
+    objs.lds.rollback();
+}
+printf(\"OK\\n\");
+");
+            f.close();
+        }
+
+        string host_db = dir + DirSep + "host.db";
+        string lent_db = dir + DirSep + "lent.db";
+        foreach string kind in (("net", "db")) {
+            string err_file = dir + DirSep + "child_" + kind + ".err";
+            int rc;
+            string cmd = sprintf("QORE_MODULE_DIR=%s %s %s%s %s %s %s %s 2>%s",
+                shellQuote(qlib_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")),
+                shellQuote(qore_bin),
+                sig_opt,
+                shellQuote(mode_opt),
+                shellQuote(child_script),
+                shellQuote(kind),
+                shellQuote(host_db),
+                shellQuote(lent_db),
+                shellQuote(err_file));
+            string out = backquote(cmd, \rc);
+            string err_txt = is_file(err_file) ? ReadOnlyFile::readTextFile(err_file) : "";
+            assertEq(0, rc, sprintf("child first-load (%s) exit code (stdout=%y stderr=%y)", kind, out, err_txt));
+            assertEq("OK\n", out, sprintf("child first-load (%s) stdout (stderr=%y)", kind, err_txt));
+        }
+    }
+}

@@ -81,7 +81,8 @@ struct QoreFutureGuardObjects {
 };
 }
 
-void qore_future_private::storeChecked(QoreValue val, const char* err, const char* desc, ExceptionSink* xsink) {
+void qore_future_private::storeChecked(QoreValue val, const char* err, const char* desc, bool host_origin,
+        ExceptionSink* xsink) {
     QoreFutureGuardObjects g;
     getGuardObjects(g.objs);
     const QoreObject* objs[2] = {g.objs[0], g.objs[1]};
@@ -95,7 +96,7 @@ void qore_future_private::storeChecked(QoreValue val, const char* err, const cha
             setException(refusal);
             return;
         }
-        if (!setGuarded(val.refSelf(), err, desc, objs, was, 2, xsink)) {
+        if (!setGuarded(val.refSelf(), err, desc, host_origin, objs, was, 2, xsink)) {
             val.discard(xsink);
             return;
         }
@@ -131,8 +132,8 @@ void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook) {
 }
 #endif
 
-int qore_future_private::setGuarded(QoreValue val, const char* err, const char* desc, const QoreObject* const* objs,
-        const bool* was, size_t n, ExceptionSink* xsink) {
+int qore_future_private::setGuarded(QoreValue val, const char* err, const char* desc, bool host_origin,
+        const QoreObject* const* objs, const bool* was, size_t n, ExceptionSink* xsink) {
     // as in setError(), not under the lock
     qore_program_id_t n_err_pgm_id = 0;
     const bool n_err_sandboxed = err ? qore_code_origin_sandboxed(&n_err_pgm_id) : false;
@@ -153,6 +154,7 @@ int qore_future_private::setGuarded(QoreValue val, const char* err, const char* 
                 err_arg = val;
                 err_sandboxed = n_err_sandboxed;
                 err_pgm_id = n_err_pgm_id;
+                err_host_origin = host_origin;
                 state = REJECTED;
             } else {
                 result = val;
@@ -179,12 +181,14 @@ void qore_future_private::setException(ExceptionSink& xs) {
     qore_program_id_t n_err_pgm_id = 0;
     // the exception of code that is sandboxed or acts for sandboxed code is raised marked by get() (qore#7139)
     bool n_err_sandboxed = qore_exception_sandboxed_origin(xs, n_err_pgm_id);
+    // the text is stored as it was raised and scrubbed for the code that receives it from get() (qore#9181)
+    bool n_err_host_origin = qore_exception_host_origin(xs);
     std::string n_err_code, n_err_desc;
     bool has_code = false, has_desc = false;
     QoreValue n_err_arg;
     // Store the exception info from the sink
     auto read_exception = [&] (ExceptionSink& sink) {
-        QoreHashNode* ex = sink.getExceptionInfo();
+        QoreHashNode* ex = qore_exception_take_raw_info(sink);
         if (ex) {
             QoreValue errv = ex->getKeyValue("err");
             QoreValue descv = ex->getKeyValue("desc");
@@ -220,6 +224,7 @@ void qore_future_private::setException(ExceptionSink& xs) {
             has_code = has_desc = false;
             n_err_sandboxed = false;
             n_err_pgm_id = 0;
+            n_err_host_origin = qore_exception_host_origin(refusal);
             read_exception(refusal);
             refusal.clear();
             if (n_err_arg) {
@@ -237,6 +242,7 @@ void qore_future_private::setException(ExceptionSink& xs) {
             if (state == PENDING) {
                 err_sandboxed = n_err_sandboxed;
                 err_pgm_id = n_err_pgm_id;
+                err_host_origin = n_err_host_origin;
                 if (has_code) {
                     err_code = std::move(n_err_code);
                 }
@@ -334,6 +340,8 @@ QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
         if (err_sandboxed) {
             qore_mark_last_exception_sandboxed(*xsink, err_pgm_id);
         }
+        // the paths of the host in the text of trusted code are scrubbed for restricted code that gets it (qore#9181)
+        qore_set_last_exception_host_origin(*xsink, err_host_origin);
         return QoreValue();
     }
 
@@ -381,7 +389,15 @@ void QorePromise::set(QoreValue val, ExceptionSink* xsink) {
 }
 
 void QorePromise::setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink) {
-    priv->setError(err, desc, arg, xsink);
+    // the text of the C++ code that calls this function, such as the errors of a request that the async I/O controller
+    // gives on its own thread: not the text of trusted Qore code (qore#9181)
+    priv->setError(err, desc, arg, false, xsink);
+}
+
+void qore_future_private::setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
+        ExceptionSink* xsink) {
+    // whether trusted code chooses the text, whose paths of the host restricted code gets by file name (qore#9181)
+    getFromPromise(p)->setError(err, desc, arg, qore_running_code_is_trusted(), xsink);
 }
 
 void QorePromise::setException(ExceptionSink& xs) {

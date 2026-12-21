@@ -50,6 +50,9 @@
 #include <set>
 
 class qore_ds_option_setter;
+class SqlMutationContext;
+class SqlMutationDeclarationScope;
+struct SqlMutationDeclarationTicket;
 
 // default timeout set to 120 seconds
 #define DEFAULT_TL_TIMEOUT 120000
@@ -323,6 +326,19 @@ public:
     DLLLOCAL void setMutationObserver(ResolvedCallReferenceNode* observer, int64 event_mask, QoreValue arg,
             ExceptionSink* xsink);
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
+    //! returns the mutation context of the datasource, which is created if it does not exist yet (qore#9040)
+    /** For copy() and newDatasource(), so that the copies share or inherit it, also if the observer is registered
+        later
+    */
+    DLLLOCAL SqlMutationContext* getOrCreateMutationContext();
+    //! pushes a declaration of the calling code, which \a scope describes (qore#9040); see
+    //! SqlMutationContext::pushDeclaration()
+    DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+            SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink);
+    //! removes a declaration of the calling code, which \a scope describes (qore#9040); see
+    //! SqlMutationContext::popDeclaration()
+    DLLLOCAL int popMutationDeclaration(const SqlMutationDeclarationScope& scope, SqlMutationDeclarationTicket* ticket,
+            ExceptionSink* xsink);
 
     DLLLOCAL int transactionTid() const {
         return lockTidInProcess();

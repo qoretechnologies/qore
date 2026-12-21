@@ -13,6 +13,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 # loaded by the test, so that the restricted Programs import it (a Program restricted from NETWORK cannot load it
 # itself, as the modules that it requires create NETWORK classes)
@@ -128,7 +129,7 @@ class ClientPollOpNetworkDomainTest inherits QUnit::Test {
             assertFalse(s.isOpen(), cls + ": the socket was not connected");
         }
         # no connection was made
-        assertEq(NOTHING, listener.accept(0));
+        assertFalse(TestConnectionCount::hasOwnPending(listener));
     }
 
     unrestrictedTest() {

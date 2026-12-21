@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires FileLocationHandler
 %requires HttpClientIo
@@ -92,7 +93,7 @@ class FileLocationHandlerNarrowedCallerHashTest inherits QUnit::Test {
     #! Accepts one connection, answers its request with a fixed text body, and queues the request headers
     static serveOne(Socket listener, Queue headers_queue) {
         try {
-            Socket s = listener.accept(30s);
+            Socket s = TestConnectionCount::acceptOwn(listener, 30s);
             on_exit s.close();
             hash<auto> hdr = s.readHTTPHeader(30s);
             s.sendHTTPResponse(200, "OK", "1.1", {

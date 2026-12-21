@@ -14,6 +14,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires QUnit
 %requires HttpServer
@@ -41,6 +42,9 @@ class TokenHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (hdr.path !~ /^\/?token/) {
             return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
         }

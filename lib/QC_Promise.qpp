@@ -77,7 +77,10 @@ void promise_store(QoreObject* self, QorePromise* p, QoreValue val, const char* 
             }
         }
 #endif
-        if (!fp->setGuarded(val.refSelf(), err, desc, objs, was, 2, xsink)) {
+        // the text of a rejection is that of the running code, whose paths of the host restricted code gets by file
+        // name if trusted code gives it (qore#9181)
+        if (!fp->setGuarded(val.refSelf(), err, desc, err ? qore_running_code_is_trusted() : false, objs, was, 2,
+                xsink)) {
             return;
         }
     }

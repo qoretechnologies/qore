@@ -18,6 +18,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -814,7 +815,7 @@ class RawPeer {
     private run() {
         on_exit done.dec();
         try {
-            Socket s = listener.accept(HangGuard);
+            Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
             on_exit s.close();
             hash<auto> h = s.readHTTPHeader(HangGuard);
             s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"

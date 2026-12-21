@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Mime
@@ -110,6 +111,9 @@ class HeadSseSocketHandler inherits ServerSentEventHandler::ServerSentEventHandl
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, b);
         if (hdr."x-track-after-send") {
             Queue q = after_send_results;
@@ -209,6 +213,9 @@ class HeadTestHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<HttpResponseInfo> rv;
         switch (cx.raw_path) {
             case "/ascii":

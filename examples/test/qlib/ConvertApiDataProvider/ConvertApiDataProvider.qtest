@@ -25,6 +25,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -86,6 +87,9 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests += {
             "method": hdr.method,
             "path": hdr.path,
@@ -1023,10 +1027,10 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
             handler.requests = ();
             handler.rate_limited = 2;
             handler.retry_after = "30";
-            hash<auto> result = provider.getChildProviderEx("compress-pdf").doRequest({
+            hash<auto> retried = provider.getChildProviderEx("compress-pdf").doRequest({
                 "url": "https://example.com/a.pdf",
             });
-            assertEq(binary("%PDF-1.7"), result.Files[0].FileData);
+            assertEq(binary("%PDF-1.7"), retried.Files[0].FileData);
             assertEq(("POST", "POST", "POST"), (map $1.method, handler.requests));
             assertEq(("convert/pdf/to/compress", "convert/pdf/to/compress", "convert/pdf/to/compress"),
                 (map $1.path, handler.requests));

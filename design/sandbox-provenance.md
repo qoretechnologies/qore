@@ -216,6 +216,46 @@ Internal composite managers are enforcement views: filesystem/network checks, in
 accounting fan out to the constituent managers. Configure, inspect and revoke the original managers, not these
 temporary views. Cleanup retains provenance, including when releasing a bound closure runs destructors.
 
+## The domains that a system-policy capability declares (qore#8624, qore#8495)
+
+`SandboxManager::createSystemPolicyCall(code, int domains)` registers a capability whose call also records a relief frame
+on the thread (`QoreCapabilityReliefHelper`, `ThreadData::capability_relief`); the one-argument form records a frame
+without a relief. The frame holds the Program of the callback, the declared mask and the Program context that was
+current when the capability was entered.
+
+`qore_capability_relief(code_pgm)` returns the mask only while the innermost frame is the one of `code_pgm`, the
+code running is the code of `code_pgm`, the Program context is still the one that the frame recorded, and any
+run-time override in effect was set for `code_pgm`. So a callback of the caller, a closure of the caller, and the
+library's own code that such a callback calls (it runs under another Program context) get no relief, and neither do
+threads or asynchronous tasks that the operation starts, which have no frame.
+
+The mask is explicit: `DOM_UNCONTROLLED_API | DOM_FILESYSTEM | DOM_NETWORK | DOM_EXTERNAL_PROCESS`; anything else
+is `SANDBOX-CAPABILITY-ERROR`. `DOM_UNCONTROLLED_API` is applied where the domains that a library module declares are
+lifted from the options of its own code (`qore_relieve_module_declared_domains()`); the class bits are added to the
+library relief of the restriction classes of uncontrolled APIs (`qore_uncontrolled_api_library_relief()`). The relief
+lifts only what module code takes from its caller; the policies of the sandbox and the library's own options stay.
+Creation is refused unless the callback is a callback of the creating Program (a function, static method or closure;
+not a bound callback or a capability) and the creating Program has none of the declared domains restricted.
+
+The frame cannot tell the capability's own code from other code of the same Program that runs in the same Program
+context (a closure or call reference that the library made and the caller passes back in, an object of a library
+class), so a capability with a declared relief takes plain data arguments only: any other type (a call reference, a
+closure, an object, a reference, any type not known to be data) in its arguments raises SANDBOX-CAPABILITY-ERROR
+(`SandboxBoundCallReference::refuseReliefCode()`, a whitelist; nested lists and hashes included, fail closed past a
+depth of 32). What it cannot see is the library's own state: a library that registers a callable of the caller (or a
+library-made callable that the caller handed back through another entry point) and runs it inside the capability runs
+that code with the relief. The relief is for the code path of the capability as a whole, and the author of a capability
+must never run in it a callable, object or name that the caller could have chosen; the documentation says so
+(`sandbox_capability_domain_relief`). Binding the relief to single functions would need a hook in every execution mode
+and is not done.
+The caller restriction snapshot that an operation takes for later (`qore_caller_restriction_snapshot_private`) leaves
+the declared relief out: it uses `qore_uncontrolled_api_library_relief(pgm, false)`.
+
+While a frame exists, a builtin variant of the uncontrolled-API domain that was fixed when the code was parsed is
+decided against the restrictions of the caller as a variant found at run time is
+(`check_sandbox_restricted_builtin()`), so a capability that declares nothing refuses both and one that declares the
+domain allows both. Outside a capability a fixed call is unchanged.
+
 ## Code compiled in another Program than the one it runs in (qore#7202)
 
 Rule: code runs in the Program that compiled it. Methods of imported classes and imported functions enter their
@@ -403,16 +443,40 @@ options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
 examples/test/qore/security/lent-object-format.qtest.
 
 The owner rules of the non-public members and methods of objects (qore#6842, qore#7033, qore#7102) apply to an object
-with lent state for the code of a class that code restricted from a lent domain declared (qore#8007):
+with lent state for the code of a class that code restricted from a lent domain declared (qore#8007, qore#8774):
 `qore_object_private::sandboxedWriterDeniedIntern()` and `heldReaderDeniedIntern()` answer for a class that sandboxed
 code did not declare with `lentStateDenied()`: the object has `lent_state`, a Program ever restricted a domain
 (`qore_program_restrictions_seen`), the object is not of the class or of a subclass of it (by class ID: the restricted
 code's own object), and the parse options of the class's source Program restrict a lent domain
-(`qore_program_restricts_lent_domain()`; a builtin class is trusted; a released class is judged by the options that its
-Program had then, `released_lent_restricted`). It is a rule of the class, as the sandboxed one, not of the caller walk:
-the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes
-that code's restrictions as its own options (`QoreModuleDependencyRestrictionHelper`), so its classes are restricted
-code too for this rule. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+(`qore_program_restricts_lent_domain()`, which covers `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` so that `PO_NO_DATABASE`
+subclasses cannot reach the private state of lent `SqlUtil` / driver objects whose modules declare `DOM_DATABASE`, while
+host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects of module classes created by module code while
+executing inside a module method of an existing `lent_state` object — tracked on `ThreadData::lent_state_method_frames`
+across `CalleeContextHelper`, `ObjectSubstitutionHelper`, and `CodeContextHelperBase` (pushed only when
+`td->current_pgm` is a module Program, so host classes inheriting module classes such as `QUnit::Test` do not leak a
+lent-state frame into plain functions of restricted modules), masked on entry to a non-builtin non-lent object or
+non-module Program (`ProgramThreadCountContextHelper`, `QoreProgramContextHelper`), so builtin helpers such as
+`Reflection::Class::newObject()` called inside a lent method preserve derivation, and cleared across module
+initialization (`td->module_init_seq`); a lent-state frame that cannot be recorded (`std::bad_alloc`) treats the thread
+as inside a lent-state method until the helper that failed to record it leaves its context
+(`ThreadData::lent_state_method_lost_helper`, fails closed for that call only) — keep `lent_state` regardless of which subset of
+`QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS` the caller restricts and regardless of any restrictions that a non-library
+module inherited from its first loader, closing the partial-overlap fail-open case where a module loaded first by
+`PO_NO_NETWORK` code is later used by a `PO_NO_NETWORK | PO_NO_DATABASE` borrower; `AbstractTable::getTable()` with the
+internal `datasource_of` option constructs the table inside `owner_src.createTableOnDatasource()` so tables derived from
+a lent database or table keep `lent_state` from construction time; objects directly instantiated by restricted code
+itself, created on behalf of a non-lent object such as a guest's own `Table` on a lent datasource, or created inside a
+guest callback invoked from a lent method do not receive `lent_state`; a builtin class is trusted; a
+released class is judged by the options that its Program had then, `released_lent_restricted`). It is a rule of the
+class, as the sandboxed one, not of the caller walk:
+the host's subclass that restricted code calls keeps its access. A non-library module (loaded by path or from a
+Program-added module directory) that restricted code loads first takes that code's restrictions as its own options
+(`get_inherited_module_parse_options()` / `QoreModuleDependencyRestrictionHelper`), so its classes are restricted code
+too for `lentStateDenied()`, while library modules found on the process-wide module path keep their own options
+(`qore_module_load_has_own_options()`, qore#6874); in either case, `lent_state` propagation follows active lent-state
+receiver derivation (`qore_in_lent_state_method()`), not the module Program's inherited parse options, so host-lent
+objects of a restricted-first-loaded module still protect their derived objects and a restricted borrower's own objects
+of that module still do not get `lent_state`. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
 calls of every execution mode refuse it, through the paths that already check sandboxed classes;
 `QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
 either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
@@ -430,10 +494,11 @@ the code of a class whose source Program ever restricted a lent domain takes the
 call, the dispatch of the getters and setters that AOT code inlines, the cold member checks); the code of every other
 class pays the gate's load and the class context's flag; the process-wide flag is set only once such a class exists (a
 class that takes a set gate, or a Program that may have classes before it sets theirs), so a process whose restricted
-Programs declare no class pays nothing more. A method call reference that the code of such a class creates is called in
-the class context of its creator (`qore_call_ref_lent_ctx()` in `CallReferenceNode.cpp`), so that the check of the
-non-public method that it selects is the creator's, also when code without a class context or trusted code (a callback)
-calls it. The rules of sandboxed code only (object ownership at creation, deletion, whole-object reads without a class
+Programs declare no class pays nothing more. A method call reference that the code of such a class (or of a class declared by sandboxed code, whose `lent_gate` is
+also set by `qore_program_private::setSandboxedFlag()`, qore#8774) creates is called in the class context of its
+creator (`qore_call_ref_lent_ctx()` in `CallReferenceNode.cpp`, `RunTimeObjectMethodReferenceNode::evalInContext()`,
+and the fast-call guard in `JITRuntime.cpp`), so that the check of the non-public method that it selects is the
+creator's, also when code without a class context or trusted code (a callback) calls it. The rules of sandboxed code only (object ownership at creation, deletion, whole-object reads without a class
 context) keep their own gate, `qore_sandbox_owner_rules_active()` (`qore_sandboxed_code_present`). Tests:
 examples/test/qore/security/lent-object-private-access.qtest.
 

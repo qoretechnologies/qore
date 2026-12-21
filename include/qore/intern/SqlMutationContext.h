@@ -40,9 +40,12 @@
 #include <qore/QoreThreadLock.h>
 
 #include <atomic>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
+
+struct QoreReceiverLocationView;
 
 /** @defgroup sql_mutation_event_codes SQL mutation observer event codes
 
@@ -184,6 +187,101 @@
 
 class Datasource;
 class ResolvedCallReferenceNode;
+class QoreSandboxContext;
+class QoreObject;
+
+//! how a mutation declaration is pushed or removed: by the code that owns the datasource or pool, or by other code
+//! (qore#9040)
+/** A declaration that code pushes on a datasource or pool that it does not own (sandboxed code under tenant isolation
+    that uses an object that the host lends it) is scoped to that code's sandbox: only operations that the code of that
+    sandbox issues carry it, and only that code removes it; so a declaration that such code leaves pushed on a thread
+    describes no later operation of other code on that thread, and such code cannot remove a declaration of the owner.
+    A declaration of the owner describes the operations of every code on the thread, as before.
+*/
+class SqlMutationDeclarationScope {
+public:
+    //! the scope of a push or removal by the calling code on \a obj
+    DLLLOCAL explicit SqlMutationDeclarationScope(const QoreObject& obj);
+
+    //! the scope of the owner (the C++ API, which trusted code calls)
+    DLLLOCAL SqlMutationDeclarationScope() = default;
+
+    DLLLOCAL ~SqlMutationDeclarationScope();
+
+    SqlMutationDeclarationScope(const SqlMutationDeclarationScope&) = delete;
+    SqlMutationDeclarationScope& operator=(const SqlMutationDeclarationScope&) = delete;
+
+    //! returns true if the calling code owns the object
+    DLLLOCAL bool isOwner() const {
+        return !sandbox;
+    }
+
+    //! returns a new reference to the sandbox of the calling code if it does not own the object, otherwise nullptr
+    DLLLOCAL QoreSandboxContext* refSandbox() const;
+
+    //! returns the object of the push or removal, or nullptr for the scope of the owner
+    DLLLOCAL const QoreObject* getReceiver() const {
+        return receiver;
+    }
+
+private:
+    //! the sandbox of the code that does not own the object; never nullptr for such code
+    QoreSandboxContext* sandbox = nullptr;
+    //! the object of the push or removal; its provenance is not the calling code's sandbox (qore#9040)
+    const QoreObject* receiver = nullptr;
+};
+
+//! the declaration that a SqlMutationDeclaration object pushes and removes (qore#9040)
+/** The constructor of SqlMutationDeclaration pushes the declaration through the object's own API, which records here
+    the entry that it pushed; its destructor removes that entry, whatever code destroys the object, so that code that
+    hands its declaration object to other code does not make that code remove another declaration.
+*/
+struct SqlMutationDeclarationTicket {
+    //! the datasource or pool object
+    const QoreObject* ds;
+    //! the identity of the entry pushed; 0 = none, or removed
+    int64 id = 0;
+    //! the thread that pushed the entry, whose declaration stack it is on
+    int tid = 0;
+    //! true while the entry is pushed, false while it is removed
+    bool push = true;
+
+    DLLLOCAL SqlMutationDeclarationTicket(const QoreObject* ds) : ds(ds) {
+    }
+};
+
+//! the ticket of the SqlMutationDeclaration object that pushes or removes a declaration in this thread, if any
+DLLLOCAL extern constinit thread_local SqlMutationDeclarationTicket* sql_mutation_declaration_ticket;
+
+//! returns the ticket of the SqlMutationDeclaration object that pushes a declaration on \a ds in this thread, if any
+DLLLOCAL inline SqlMutationDeclarationTicket* sql_mutation_push_ticket(const QoreObject* ds) {
+    SqlMutationDeclarationTicket* t = sql_mutation_declaration_ticket;
+    // only the first push on the object records its entry
+    return (t && t->ds == ds && t->push && !t->id) ? t : nullptr;
+}
+
+//! returns the ticket of the SqlMutationDeclaration object that removes its declaration from \a ds in this thread,
+//! if any
+DLLLOCAL inline SqlMutationDeclarationTicket* sql_mutation_pop_ticket(const QoreObject* ds) {
+    SqlMutationDeclarationTicket* t = sql_mutation_declaration_ticket;
+    return (t && t->ds == ds && !t->push) ? t : nullptr;
+}
+
+//! sets the ticket of a SqlMutationDeclaration object for the calls that it makes in this thread
+class SqlMutationDeclarationTicketHelper {
+public:
+    DLLLOCAL SqlMutationDeclarationTicketHelper(SqlMutationDeclarationTicket* t)
+            : prev(sql_mutation_declaration_ticket) {
+        sql_mutation_declaration_ticket = t;
+    }
+
+    DLLLOCAL ~SqlMutationDeclarationTicketHelper() {
+        sql_mutation_declaration_ticket = prev;
+    }
+
+private:
+    SqlMutationDeclarationTicket* prev;
+};
 
 //! a single mutation observer event; all fields are supplied by the core
 struct SqlMutationEvent {
@@ -232,13 +330,29 @@ struct SqlMutationEvent {
     transaction, and what keeps two pools in the same process independent.
 
     The context is created lazily; qore_ds_private::mutation_ctx is nullptr until an observer or a
-    declaration is registered, so unmonitored datasources cost one null pointer test per operation.
+    declaration is registered, or until the object is copied (copy(), newDatasource() and newPool()
+    create it first, so that the copy shares or inherits it; qore#9040), so unmonitored datasources
+    cost one null pointer test per operation.
 
     All public methods are thread-safe.
 */
 class SqlMutationContext {
 public:
     DLLLOCAL SqlMutationContext() = default;
+
+    //! creates the context of a new datasource or pool that the calling code makes from one whose context is
+    //! \a inherited (newDatasource(), newPool(); qore#9040)
+    /** The observer of \a inherited (and of the context that it inherits from, if any) observes the operations on
+        the new object as well, with the declarations pushed on the new object, and it is not changed through the new
+        object: setObserver() and clearObserver() change only the new object's own observer, which is called after
+        it.  The owner of the original changes it on the original, which changes it for the new object as well.  A
+        new object can be made from a new object again, so the chain of inherited contexts can be of any length: every
+        walk of it (hasObserver(), observes(), dispatch(), deref()) is a loop, never a recursion.
+
+        @param inherited the context of the original, which is referenced for the new one
+    */
+    DLLLOCAL explicit SqlMutationContext(SqlMutationContext* inherited) : inherited(inherited->refSelf()) {
+    }
 
     DLLLOCAL ~SqlMutationContext();
 
@@ -251,38 +365,82 @@ public:
     //! dereferences the object and deletes it when the last reference is removed
     DLLLOCAL void deref(ExceptionSink* xsink);
 
-    //! returns true if an observer is currently registered
-    /** this is the fast-path check; it performs a single relaxed atomic load
+    //! returns true if an observer is currently registered, also an inherited one (see SqlMutationContext(SqlMutationContext*))
+    /** this is the fast-path check; it performs a single relaxed atomic load for a context that inherits no observer
     */
     DLLLOCAL bool hasObserver() const {
-        return observer_active.load(std::memory_order_relaxed);
+        // the chain of inherited contexts is walked in a loop: it can be of any length (qore#9040)
+        for (const SqlMutationContext* c = this; c; c = c->inherited) {
+            if (c->observer_active.load(std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    //! returns true if an observer is registered and the given mask bit is selected
+    //! returns true if an observer is registered and the given mask bit is selected, also an inherited one
     DLLLOCAL bool observes(int64 mask_bit) const {
-        return observer_active.load(std::memory_order_relaxed)
-            && (event_mask.load(std::memory_order_relaxed) & mask_bit);
+        // the chain of inherited contexts is walked in a loop: it can be of any length (qore#9040)
+        for (const SqlMutationContext* c = this; c; c = c->inherited) {
+            if (c->observer_active.load(std::memory_order_relaxed)
+                    && (c->event_mask.load(std::memory_order_relaxed) & mask_bit)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    //! registers an observer; takes ownership of the callback reference and the argument
+    //! registers the own observer of the context; takes ownership of the callback reference and the argument
+    /** An inherited observer is not changed (see SqlMutationContext(SqlMutationContext*)).  The view of the calling
+        code is kept with the observer (qore#9255); if it cannot be captured (out of memory), an exception is raised in
+        \a xsink, the callback and the argument are released and nothing is changed
+    */
     DLLLOCAL void setObserver(ResolvedCallReferenceNode* cb, int64 mask, QoreValue arg, ExceptionSink* xsink);
 
-    //! removes any registered observer
+    //! removes the own observer of the context, if any; an inherited observer is not changed
     DLLLOCAL void clearObserver(ExceptionSink* xsink);
 
     //! validates and pushes a declaration for the current thread
-    /** @return 0 for OK, -1 if the declaration is invalid, in which case an exception has been
+    /** @param info the declaration
+        @param scope the code that pushes it (see SqlMutationDeclarationScope); the sandbox of code that does not own
+        the object is taken from it
+        @param ticket if not nullptr, the entry pushed is recorded in it
+
+        @return 0 for OK, -1 if the declaration is invalid, in which case an exception has been
         raised in \a xsink and nothing has been pushed
     */
-    DLLLOCAL int pushDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
+    DLLLOCAL int pushDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+            SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink);
 
-    //! pops the innermost declaration for the current thread
-    /** @return 0 for OK, -1 if there was no declaration to pop, in which case an exception has been
+    //! validates and pushes a declaration of the owner for the current thread (the C++ API)
+    DLLLOCAL int pushDeclaration(const QoreHashNode* info, ExceptionSink* xsink) {
+        SqlMutationDeclarationScope scope;
+        return pushDeclaration(info, scope, nullptr, xsink);
+    }
+
+    //! pops a declaration for the current thread
+    /** With \a ticket, the entry recorded in it, if it is still pushed (a declaration that code that does not own
+        the object left pushed is removed with the owner's declaration that it was pushed in; qore#9040).  Otherwise,
+        for the owner, the innermost declaration of the owner, and with it any declaration of other code that was left
+        pushed after it; for code that does not own the object, the innermost declaration of its sandbox.
+
+        @return 0 for OK, -1 if there was no declaration to pop, in which case an exception has been
         raised in \a xsink
     */
-    DLLLOCAL int popDeclaration(ExceptionSink* xsink);
+    DLLLOCAL int popDeclaration(const SqlMutationDeclarationScope& scope, SqlMutationDeclarationTicket* ticket,
+            ExceptionSink* xsink);
 
-    //! returns a new reference to the innermost declaration for the current thread or nullptr
+    //! pops the innermost declaration of the owner for the current thread (the C++ API)
+    DLLLOCAL int popDeclaration(ExceptionSink* xsink) {
+        SqlMutationDeclarationScope scope;
+        return popDeclaration(scope, nullptr, xsink);
+    }
+
+    //! returns a new reference to the innermost declaration for the current thread that describes the operations of
+    //! the calling code, or nullptr
+    /** A declaration that code that does not own the object pushed describes only the operations of the code of its
+        sandbox (qore#9040)
+    */
     DLLLOCAL QoreHashNode* getDeclaration() const;
 
     //! returns a new unique transaction identity for this context
@@ -345,6 +503,9 @@ public:
         reported before an observer exception, and so that an observer never sees a partially
         unwound exception state.
 
+        An inherited observer (see SqlMutationContext(SqlMutationContext*)) is called first, with the declarations
+        of this context; if it rejects an admission event, the own observer is not called for it (qore#9040).
+
         @return 0 to continue; -1 if an admission event was rejected or raised an exception, in
         which case the caller must not execute the operation.  Notification events always return 0:
         an observer can never change an outcome that has already happened.
@@ -352,9 +513,18 @@ public:
     DLLLOCAL int dispatch(const SqlMutationEvent& event, const Datasource& ds, ExceptionSink* xsink);
 
 private:
+    //! a declaration pushed in a thread
+    struct DeclEntry {
+        QoreHashNode* decl;
+        //! the identity of the entry, unique in the context
+        int64 id;
+        //! the sandbox of the code that pushed it if it does not own the object; nullptr for the owner (qore#9040)
+        QoreSandboxContext* sandbox;
+    };
+
     //! per-thread declaration stack and re-entrancy depth
     struct ThreadState {
-        typedef std::vector<QoreHashNode*> decl_stack_t;
+        typedef std::vector<DeclEntry> decl_stack_t;
 
         decl_stack_t decls;
         //! non-zero while an observer callback is running in this thread
@@ -370,13 +540,24 @@ private:
     mutable QoreThreadLock m;
     mutable QoreReferenceCounter refs;
 
+    //! the context of the object that the object of this context was made from with newDatasource() or newPool(),
+    //! whose observer observes the operations on this one as well; nullptr if none (qore#9040)
+    SqlMutationContext* const inherited = nullptr;
+
     ResolvedCallReferenceNode* observer = nullptr;
     QoreValue observer_arg;
+    //! the view of the call-stack locations of the code that registered \a observer, captured when it registered:
+    //! the driver exceptions given to the observer are converted with it, not with the view of the code that runs
+    //! the SQL (qore#9255); set and read with \a m held, with \a observer
+    std::shared_ptr<const QoreReceiverLocationView> observer_view;
 
     //! fast-path flags; only ever written with the lock held
     std::atomic<bool> observer_active{false};
     std::atomic<bool> decl_active{false};
     std::atomic<int64> event_mask{0};
+
+    //! the identity counter of the declarations pushed; written with the lock held
+    int64 decl_counter = 0;
 
     //! transaction identity counter for this context
     std::atomic<int64> tx_counter{0};
@@ -409,6 +590,21 @@ private:
 
     //! validates a declaration hash; returns 0 for OK, -1 with an exception raised
     DLLLOCAL static int checkDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
+
+    //! returns true if the declaration describes the operations of the calling code (qore#9040)
+    DLLLOCAL static bool visibleToCaller(const DeclEntry& e);
+
+    //! releases the declarations given; called without the lock held
+    DLLLOCAL static void releaseEntries(std::vector<DeclEntry>& v, ExceptionSink* xsink);
+
+    //! returns the innermost declaration visible to the calling code, from the declarations of a thread copied with
+    //! references; releases the copies
+    DLLLOCAL static QoreHashNode* selectVisible(std::vector<DeclEntry>& v);
+
+    //! delivers an event to the own observer of this context; \a decls is the context whose declarations describe
+    //! the operation
+    DLLLOCAL int dispatchOwn(const SqlMutationEvent& ev, const Datasource& ds, const SqlMutationContext& decls,
+            ExceptionSink* xsink);
 
     //! decrements the observer re-entrancy depth for the given thread
     DLLLOCAL void endDispatch(int tid);

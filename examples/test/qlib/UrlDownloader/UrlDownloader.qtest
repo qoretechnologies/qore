@@ -161,7 +161,7 @@ class TruncatingServer {
     private serve() {
         on_exit done.dec();
         # the client connects as soon as the test has started; this only limits a failing test
-        Socket s = listener.accept(30s);
+        Socket s = TestConnectionCount::acceptOwn(listener, 30s);
         string req = "";
         while (req !~ /\r\n\r\n/) {
             req += s.recv(-1, 30s);

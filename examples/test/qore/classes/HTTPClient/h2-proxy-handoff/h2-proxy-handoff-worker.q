@@ -10,6 +10,7 @@
 
 # the worker runs in its own process: it must load the modules of this source tree, not installed ones
 %prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires ../../../../TestConnectionCount.qm
 %requires HttpServer
 %requires Logger
 %requires Mime
@@ -80,6 +81,9 @@ class CoalescingProxy {
             if (!s) {
                 # the listener was closed
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             threads.inc();
             background serve(s);

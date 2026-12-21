@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider
+%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) DataProvider >= 3.0
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes
 %requires(reexport) SearchIndexDataProvider

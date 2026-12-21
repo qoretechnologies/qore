@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires DataProvider
@@ -129,7 +130,7 @@ class RawHandshakeServer {
     private:internal serve() {
         on_exit done.dec();
         try {
-            *Socket conn = sock.accept(30s);
+            *Socket conn = TestConnectionCount::acceptOwn(sock, 30s);
             if (!conn) {
                 return;
             }

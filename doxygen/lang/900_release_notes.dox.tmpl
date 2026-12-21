@@ -90,11 +90,26 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
+    root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
+    only; see @ref error_message_paths (<a href="https://github.com/qoretechnologies/qore/issues/9181">issue 9181</a>).
 
     @par SQLStatement Executions Start a Server Transaction
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
     transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
     nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
+    @par Registering Capabilities That Enter a Sandboxed Program
+    Code governed by a sandbox can no longer register a capability that enters a sandboxed Program in a
+    @ref sandbox_process_wide_registries "process-wide registry", even when the callback itself is allowed
+    (<a href="https://github.com/qoretechnologies/qore/issues/9037">issue 9037</a>).
+
+    @par Lost Connections During Commit or Rollback Raise Errors
+    @ref Qore::SQL::Datasource::commit() "Datasource::commit()" and \c rollback(), and their DatasourcePool and SQLStatement
+    forms, keep the transaction state visible until the driver returns, so a driver that detects a lost connection
+    (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
+    mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
 
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
@@ -176,9 +191,9 @@
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">#9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
-    @ref Qore::get_thread_call_stack() "get_thread_call_stack()", @ref Qore::get_parent_caller_location()
-    "get_parent_caller_location()" and caught exceptions keep every frame but give sandboxed, tenant and
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other %Programs as \c <builtin>:-1
+    Call stacks, caller locations, caught exceptions, logging events, SQL mutation observer events and thread events
+    give sandboxed, tenant and @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other
+    %Programs as \c <builtin>:-1, keeping every frame
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
@@ -255,6 +270,12 @@
     capped, and hits after the first replay emit the first error marked as failed earlier); files fixed after a failed
     @ref requires "%requires", @ref try-module "%try-module", or @ref Qore::Program::loadModule() are unseen until the
     session ends or a module, path, or module parse-option mask changes (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
+
+    @par A Copy of a Datasource or Pool Keeps No Event Queue
+    @ref Qore::SQL::Datasource::copy() "Datasource::copy()" and @ref Qore::SQL::DatasourcePool::copy()
+    "DatasourcePool::copy()" no longer keep the event queue of the original, so that the events of a copy that other
+    code makes do not reach the queue of the original's owner; set it on the copy to get its events
+    (<a href="https://github.com/qoretechnologies/qore/issues/9059">issue 9059</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
@@ -804,10 +825,10 @@
     (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
-    The code of a class that code restricted from the file system, the network or external information declared, also
-    by parse options only, cannot use the non-public members and methods of an object of a trusted class that the host
-    lent it through inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
-    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>).
+    The code of a class declared by code restricted from the file system, network, external information or database
+    access, also by parse options only, cannot use non-public members or methods of lent host objects through
+    inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
+    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>, <a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>).
 
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
     A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
@@ -3895,6 +3916,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
       - the classes of the sockets of a request that the dispatch capability of a host registers are a checked
         process-wide registration (see @ref httputil1_14; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
+        the server's own dispatch is authenticating a request with its original credentials
       - see @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref httputil1_10,
         @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
@@ -3916,6 +3939,9 @@
       - added functions that mask the credentials in log messages, values and exceptions, such as
         @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (see @ref logger_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - @ref Qore::Logger::RestrictedLogger "RestrictedLogger" gives code that may not change a logger only its logging
+        methods (see @ref sandbox_logger_restricted; <a href="https://github.com/qoretechnologies/qore/issues/9040">issue
+        9040</a>)
       - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -4099,6 +4125,10 @@
         echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_12;
         <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+      - REST, DataStream, and OAuth2 clients also scrub token request secrets and client passwords, in values of any
+        encoding, such as UTF-16 bodies, and with JSON escapes decoded, and the scrub no longer throws (see
+        @ref restclientv2_14; <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -4127,7 +4157,8 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_12, @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9,
+      - see @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+        @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -4760,6 +4791,14 @@
     - @ref Qore::StreamReader::readLine() "Line readers" and @ref Qore::ReadOnlyFile::readLine() "file reads"
       skip a leading UTF-8 byte order mark so that it does not count towards the first fixed-length record
       (<a href="https://github.com/qoretechnologies/qore/issues/9163">issue 9163</a>)
+    - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
+      parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
+      with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the
+      process, also from sandboxed code (<a href="https://github.com/qoretechnologies/qore/issues/9594">issue 9594</a>)
+    - @ref restclientintro "RestClient" and @ref restclientiointro "RestClientIo" with a schema validator send the
+      media types of the operation's responses in the \c Accept header instead of their default one, whose YAML
+      preference made a server answer in a type that the response validation rejected
+      (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

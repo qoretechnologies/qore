@@ -141,7 +141,7 @@ QoreString DatasourceConfig::getMaskedDesc() const {
 }
 
 DatasourceConfig::DatasourceConfig(const DatasourceConfig& old,
-        const std::shared_ptr<const qore_ds_option_setter>& copier, bool events) :
+        const std::shared_ptr<const qore_ds_option_setter>& copier) :
         driver(old.driver), user(old.user), pass(old.pass), db(old.db), encoding(old.encoding), host(old.host),
         port(old.port), opt_setter(old.opt_setter),
         // the code that copies the pool and the creators of the original (qore#6142); created before the references
@@ -149,8 +149,9 @@ DatasourceConfig::DatasourceConfig(const DatasourceConfig& old,
         creators(qore_ds_merge_creators(copier, old.creators)),
         opt_setters(old.opt_setters),
         opts(old.opts ? old.opts->hashRefSelf() : nullptr),
-        q(events && old.q ? old.q->queueRefSelf() : nullptr), arg(events ? old.arg.refSelf() : QoreValue()),
-        mctx(old.mctx ? old.mctx->refSelf() : nullptr) {
+        // a copy keeps no event queue (qore#8320, qore#9059); the pool that copies the configuration sets its
+        // mutation context (qore#9040)
+        q(nullptr) {
     for (unsigned i = 0; i < QDCP_COUNT; ++i) {
         param_setters[i] = old.param_setters[i];
     }
@@ -266,8 +267,8 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
     DatasourcePool(old, copier, CopyLock(old), xsink) {
 }
 
-// the configuration, the timeouts and the warning callback of the pool that is copied are changed with its lock held,
-// so they are copied with it held as well
+// the configuration and the timeouts of the pool that is copied are changed with its lock held, so they are copied
+// with it held as well
 DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
         CopyLock&& lock, ExceptionSink* xsink, unsigned mn, unsigned mx) :
     min(mx ? mn : old.min),
@@ -276,22 +277,35 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
     capacity(0),
     wait_count(0),
     wait_max(0),
-    tl_warning_ms(old.tl_warning_ms),
+    // a copy (DatasourcePool::copy(), \a mx 0) keeps the warning callback and the mutation observer of the original,
+    // as it keeps the original's owner; a new pool that the caller owns (newPool()) keeps no warning callback, and
+    // the mutation observer of the original observes it, which it cannot change; no copy keeps the event queue
+    // (qore#8320, qore#9059, qore#9040)
+    tl_warning_ms(mx ? 0 : old.tl_warning_ms),
     tl_timeout_ms(old.tl_timeout_ms),
     stats_reqs(0),
     stats_hits(0),
     warning_callback(nullptr),
-    // a pool of its own (newPool()) keeps no event queue (qore#8320)
-    config(old.config, copier, !mx),
+    config(old.config, copier),
     connection_name(old.connection_name),
     valid(false) {
-    // the references are taken once the members that can fail are created, so that they cannot leak; a pool of its
-    // own (newPool()) keeps no warning callback (qore#8320)
+    // the mutation context of the copy, before its connections are created: shared with the original for a copy,
+    // inherited from it for a new pool; the original's is created first, with its lock held, so that an observer
+    // that is registered on it later applies to the copy as well (qore#9040)
+    try {
+        // the context of the pool that is copied is changed, as by its setMutationObserver(), with its lock held
+        SqlMutationContext* octx = const_cast<DatasourcePool&>(old).getOrCreateMutationContext();
+        config.setMutationContext(mx ? new SqlMutationContext(octx) : octx->refSelf());
+    } catch (const std::bad_alloc&) {
+        lock.unlock();
+        qore_raise_allocation_failure(xsink, "the mutation context of a DatasourcePool");
+        forkRegister();
+        return;
+    }
+    // the references are taken once the members that can fail are created, so that they cannot leak
     if (!mx) {
         warning_callback = old.warning_callback ? old.warning_callback->refRefSelf() : nullptr;
         callback_arg = old.callback_arg.refSelf();
-    } else {
-        tl_warning_ms = 0;
     }
     // the connections of the copy are opened without the lock of the pool that was copied
     lock.unlock();
@@ -300,7 +314,7 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
 }
 
 DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_copy_snapshot&& snap, unsigned mn,
-        unsigned mx) :
+        unsigned mx, SqlMutationContext* mctx) :
     min(mn),
     max(mx),
     cmax(0),
@@ -315,6 +329,16 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_co
     config(ndsl, std::move(snap)),
     valid(false) {
     assert(mn > 0 && mx >= mn);
+    assert(mctx);
+    // the mutation observer of the datasource observes the new pool as well, which does not change it (qore#9040);
+    // set before the connections are created
+    try {
+        config.setMutationContext(new SqlMutationContext(mctx));
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the mutation context of a DatasourcePool");
+        forkRegister();
+        return;
+    }
     init(xsink);
     forkRegister();
 }
@@ -327,8 +351,27 @@ DatasourcePool* DatasourcePool::newPool(unsigned mn, unsigned mx, ExceptionSink*
 
 ManagedDatasource* DatasourcePool::newDatasource(ExceptionSink* xsink) const {
     qore_ds_setter_t copier = qore_ds_option_setter::getCopier();
+    // the new datasource inherits the mutation context of the pool, which is created first, so that an observer that
+    // is registered on the pool later observes it as well (qore#9040); the context is changed with the pool lock held
+    SqlMutationContext* mctx;
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        mctx = const_cast<DatasourcePool*>(this)->getOrCreateMutationContext();
+    }
     // the configuration is immutable apart from the queue, which is not read
-    return config.newDatasource(copier, xsink);
+    ReferenceHolder<ManagedDatasource> nds(config.newDatasource(copier, xsink), xsink);
+    if (!nds) {
+        return nullptr;
+    }
+    SqlMutationContext* nctx;
+    try {
+        nctx = new SqlMutationContext(mctx);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the mutation context of a Datasource");
+        return nullptr;
+    }
+    qore_ds_private::get(**nds)->setMutationContext(nctx, xsink);
+    return nds.release();
 }
 
 DatasourcePool::~DatasourcePool() {
@@ -1448,26 +1491,42 @@ bool DatasourcePool::hasMutationObserver() const {
 }
 
 int DatasourcePool::pushMutationDeclaration(const QoreHashNode* info, ExceptionSink* xsink) {
+    SqlMutationDeclarationScope scope;
+    return pushMutationDeclaration(info, scope, nullptr, xsink);
+}
+
+int DatasourcePool::popMutationDeclaration(ExceptionSink* xsink) {
+    SqlMutationDeclarationScope scope;
+    return popMutationDeclaration(scope, nullptr, xsink);
+}
+
+int DatasourcePool::pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+        SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink) {
     SqlMutationContext* mctx;
     {
         AutoLocker al((QoreThreadLock*)this);
         mctx = getOrCreateMutationContext();
     }
-    return mctx->pushDeclaration(info, xsink);
+    return mctx->pushDeclaration(info, scope, ticket, xsink);
 }
 
-int DatasourcePool::popMutationDeclaration(ExceptionSink* xsink) {
+int DatasourcePool::popMutationDeclaration(const SqlMutationDeclarationScope& scope,
+        SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink) {
     SqlMutationContext* mctx;
     {
         AutoLocker al((QoreThreadLock*)this);
         mctx = config.getMutationContext();
     }
     if (!mctx) {
+        // a declaration object whose entry was removed with the context
+        if (ticket) {
+            return 0;
+        }
         xsink->raiseException(SQL_MUTATION_DECLARATION_ERR, "there is no active mutation declaration in this thread "
             "to remove");
         return -1;
     }
-    return mctx->popDeclaration(xsink);
+    return mctx->popDeclaration(scope, ticket, xsink);
 }
 
 QoreHashNode* DatasourcePool::getMutationDeclaration() const {

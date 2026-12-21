@@ -1,0 +1,498 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class MutationDeclarationScopeTest
+
+#! a mutation declaration that code pushes on an object that it does not own is scoped to its sandbox (qore#9040)
+/** Code that is sandboxed under tenant isolation and uses a datasource or pool that the host lends it may declare its
+    operations, but its declaration describes only the operations of the code of its sandbox: a declaration that it
+    leaves pushed on a thread does not describe the later operations of the host on the thread, it cannot remove a
+    declaration of the host, and a declaration object that it hands to the host removes only its own declaration.
+
+    The "dbitest" mock driver needs no server.
+*/
+class MutationDeclarationScopeTest inherits QUnit::Test {
+    public {
+        const DsConnStr = "dbitest:u/p@db";
+        const PoolConnStr = "dbitest:u/p@db{min=1,max=1}";
+        const DeclErr = "SQL-MUTATION-DECLARATION-ERROR";
+        #! the sandbox presets at the enforcement level of tenant isolation
+        const Modes = ("tenant-isolation", "lockdown");
+
+        const HostInfo = <SqlMutationInfo>{
+            "op_id": "host-op",
+            "path_id": "host.insert",
+            "op_code": 1,
+            "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+            "max_growth_bytes": 2048,
+        };
+
+        const TenantSource = "%modern
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<SqlMutationInfo> sub info(string id) {
+    return <SqlMutationInfo>{
+        \"op_id\": id,
+        \"path_id\": \"tenant.insert\",
+        \"op_code\": 1,
+        \"effect\": SQL_MUTATION_EFFECT_MAY_GROW,
+        \"max_growth_bytes\": 1024,
+    };
+}
+
+#! pushes a declaration and leaves it pushed
+string sub leave(AbstractDatasource d, string id) {
+    return run(sub () { d.pushMutationDeclaration(info(id)); });
+}
+
+#! pops a declaration
+string sub pop(AbstractDatasource d) {
+    return run(sub () { d.popMutationDeclaration(); });
+}
+
+#! returns the op_id of the declaration that describes the tenant's operations
+*string sub current(AbstractDatasource d) {
+    return d.getMutationDeclaration().op_id;
+}
+
+#! issues an operation
+string sub run_op(AbstractDatasource d) {
+    d.exec(\"insert into t values (1)\");
+    d.rollback();
+    return \"ok\";
+}
+
+#! pushes a declaration and calls the host code given, which issues operations for the tenant, then pops it
+auto sub with_decl(AbstractDatasource d, code host) {
+    d.pushMutationDeclaration(info(\"for-tenant\"));
+    on_exit d.popMutationDeclaration();
+    return host();
+}
+
+#! returns a datasource of the tenant's own
+AbstractDatasource sub own() {
+    return new Datasource(\"dbitest:u/p@db\");
+}
+
+#! returns a datasource of the tenant's own, created from one that it uses
+AbstractDatasource sub derive(AbstractDatasource d) {
+    return d.newDatasource();
+}
+
+#! returns a pool of the tenant's own, created from a datasource that it uses
+AbstractDatasource sub derive_pool(AbstractDatasource d) {
+    return cast<Datasource>(d).newPool(1, 1);
+}
+
+#! returns a declaration object for the host to hold
+SqlMutationDeclaration sub decl_object(AbstractDatasource d, string id) {
+    return new SqlMutationDeclaration(d, info(id));
+}
+
+#! pushes a declaration and pops it, as a well-behaved tenant does
+hash<auto> sub balanced(AbstractDatasource d) {
+    hash<auto> rv;
+    rv.push = run(sub () { d.pushMutationDeclaration(info(\"balanced\")); });
+    rv.current = d.getMutationDeclaration().op_id;
+    rv.pop = run(sub () { d.popMutationDeclaration(); });
+    rv.after = d.getMutationDeclaration().op_id;
+    {
+        SqlMutationDeclaration decl(d, info(\"scoped\"));
+        rv.scoped = d.getMutationDeclaration().op_id;
+    }
+    rv.scoped_after = d.getMutationDeclaration().op_id;
+    return rv;
+}
+";
+    }
+
+    constructor() : QUnit::Test("MutationDeclarationScopeTest", "1.0", \ARGV) {
+        addTestCase("a tenant's balanced declarations on a lent object", \testBalanced());
+        addTestCase("a declaration that a tenant leaves pushed does not describe the host's operations",
+            \testLeftOver());
+        addTestCase("the host's operations are observed without the tenant's declaration", \testLeftOverObserved());
+        addTestCase("a tenant cannot remove the host's declaration", \testTenantPopsHost());
+        addTestCase("the host's declaration describes the tenant's operations", \testHostDescribesTenant());
+        addTestCase("a declaration object that a tenant hands to the host", \testHandedObject());
+        addTestCase("the declarations of a tenant on its own object", \testOwnObject());
+        addTestCase("host code that a tenant calls sees the tenant's declaration", \testHostActsForTenant());
+        addTestCase("a declaration object destroyed in another thread", \testCrossThreadDestruction());
+        addTestCase("another tenant's declaration on a tenant's object", \testOtherTenant());
+        set_return_value(main());
+    }
+
+    testBalanced() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                assertEq({
+                    "push": "ok",
+                    "current": "balanced",
+                    "pop": "ok",
+                    "after": NOTHING,
+                    "scoped": "scoped",
+                    "scoped_after": NOTHING,
+                }, t.callFunction("balanced", d), what);
+                assertNothing(d.getMutationDeclaration(), what + ": nothing is left for the host");
+            }
+        }
+    }
+
+    testLeftOver() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                assertEq("ok", t.callFunction("leave", d, "left-over"), what);
+                # the tenant's declaration describes the tenant's operations
+                assertEq("left-over", t.callFunction("current", d), what + ": the tenant sees its declaration");
+                # and not the host's
+                assertNothing(d.getMutationDeclaration(), what + ": the host does not see it");
+                # the host cannot remove it: it is not the host's
+                assertThrows(DeclErr, \d.popMutationDeclaration(), NOTHING,
+                    what + ": the host has no declaration to pop");
+                assertEq("left-over", t.callFunction("current", d), what + ": the tenant's declaration is kept");
+
+                # the host's declaration hides it and ends it
+                {
+                    SqlMutationDeclaration decl(d, HostInfo);
+                    assertEq("host-op", d.getMutationDeclaration().op_id, what + ": the host's declaration");
+                    assertEq("ok", t.callFunction("leave", d, "in-host-scope"), what);
+                    assertEq("in-host-scope", t.callFunction("current", d), what + ": the tenant's innermost");
+                    assertEq("host-op", d.getMutationDeclaration().op_id,
+                        what + ": the host still sees its own declaration");
+                }
+                # the declaration left in the host's scope ended with it; the one pushed before it is kept
+                assertNothing(d.getMutationDeclaration(), what + ": nothing for the host after its scope");
+                assertEq("left-over", t.callFunction("current", d), what + ": the declaration before the scope");
+                assertEq("ok", t.callFunction("pop", d), what + ": the tenant pops its declaration");
+                assertNothing(t.callFunction("current", d), what + ": the tenant has no declaration left");
+                assertEq(DeclErr, t.callFunction("pop", d), what + ": nothing more to pop");
+            }
+        }
+    }
+
+    testLeftOverObserved() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                list<auto> seen = ();
+                d.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                    if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                        seen += ev.info.op_id ?? "<none>";
+                    }
+                }, SQL_MUTATION_MASK_DEFAULT);
+                assertEq("ok", t.callFunction("leave", d, "left-over"), what);
+                # the tenant's operation carries its declaration
+                assertEq("ok", t.callFunction("run_op", d), what);
+                # the host's does not
+                d.exec("insert into t values (2)");
+                d.rollback();
+                # the host's own declaration describes the host's operation
+                {
+                    SqlMutationDeclaration decl(d, HostInfo);
+                    d.exec("insert into t values (3)");
+                    d.rollback();
+                }
+                assertEq(("left-over", "<none>", "host-op"), seen, what);
+                assertEq("ok", t.callFunction("pop", d), what);
+                d.clearMutationObserver();
+            }
+        }
+    }
+
+    testTenantPopsHost() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                SqlMutationDeclaration decl(d, HostInfo);
+                assertEq(DeclErr, t.callFunction("pop", d), what + ": the tenant cannot pop the host's declaration");
+                assertEq("host-op", d.getMutationDeclaration().op_id, what + ": the host's declaration is kept");
+                delete decl;
+                assertNothing(d.getMutationDeclaration(), what + ": the host's scope removes it");
+            }
+        }
+    }
+
+    testHostDescribesTenant() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                SqlMutationDeclaration decl(d, HostInfo);
+                assertEq("host-op", t.callFunction("current", d), what);
+            }
+        }
+    }
+
+    testHandedObject() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                SqlMutationDeclaration decl(d, HostInfo);
+                {
+                    # the host holds the tenant's declaration object and destroys it
+                    SqlMutationDeclaration tdecl = t.callFunction("decl_object", d, "handed");
+                    assertEq("handed", t.callFunction("current", d), what + ": the tenant's declaration");
+                    delete tdecl;
+                }
+                # only the tenant's declaration was removed
+                assertEq("host-op", t.callFunction("current", d), what + ": the tenant's declaration was removed");
+                assertEq("host-op", d.getMutationDeclaration().op_id, what + ": the host's declaration is kept");
+
+                # a declaration object whose declaration ended with the host's scope removes nothing
+                SqlMutationDeclaration tdecl;
+                {
+                    SqlMutationDeclaration inner(d, cast<hash<SqlMutationInfo>>(HostInfo + {"op_id": "host-inner"}));
+                    tdecl = t.callFunction("decl_object", d, "outlives");
+                }
+                assertEq("host-op", d.getMutationDeclaration().op_id, what + ": the outer host declaration");
+                assertEq("host-op", t.callFunction("current", d), what + ": the tenant's ended with the scope");
+                delete tdecl;
+                assertEq("host-op", d.getMutationDeclaration().op_id, what + ": still the outer host declaration");
+            }
+        }
+    }
+
+    testOwnObject() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            # an object that the tenant creates is its own: its declarations are the owner's
+            AbstractDatasource d = t.callFunction("own");
+            assertEq("ok", t.callFunction("leave", d, "owner"), mode);
+            assertEq("owner", d.getMutationDeclaration().op_id, mode + ": a declaration of the owner");
+            assertEq("ok", t.callFunction("pop", d), mode);
+            assertNothing(d.getMutationDeclaration(), mode);
+        }
+    }
+
+    #! host code that the tenant calls acts for it: the tenant's declaration describes its operations
+    testHostActsForTenant() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            foreach AbstractDatasource d in (newDs(), newPool()) {
+                string what = sprintf("%s: %s", mode, d.className());
+                list<auto> seen = ();
+                d.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                    if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                        seen += ev.info.op_id ?? "<none>";
+                    }
+                }, SQL_MUTATION_MASK_DEFAULT);
+                *string current = t.callFunction("with_decl", d, *string sub () {
+                    d.exec("insert into t values (1)");
+                    d.rollback();
+                    return d.getMutationDeclaration().op_id;
+                });
+                assertEq("for-tenant", current, what + ": the host code sees the tenant's declaration");
+                assertEq(("for-tenant",), seen, what + ": the host code's operation carries it");
+                assertNothing(d.getMutationDeclaration(), what + ": nothing is left");
+                d.clearMutationObserver();
+            }
+        }
+    }
+
+    #! a declaration object that is destroyed in another thread than the one that pushed its declaration (qore#9040)
+    testCrossThreadDestruction() {
+        foreach AbstractDatasource d in (newDs(), newPool()) {
+            string what = d.className();
+            list<auto> seen = ();
+            d.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                    seen += ev.info.op_id ?? "<none>";
+                }
+            }, SQL_MUTATION_MASK_DEFAULT);
+            on_exit d.clearMutationObserver();
+
+            *SqlMutationDeclaration decl = new SqlMutationDeclaration(d, HostInfo);
+            assertEq("host-op", d.getMutationDeclaration().op_id, what + ": the declaration of this thread");
+            # destroyed in another thread: the destruction raises an error there, and the declaration is removed from
+            # the declarations of this thread, so that it does not describe its later operations
+            assertEq(DeclErr, deleteInThread(\decl), what + ": destroyed in another thread");
+            assertNothing(d.getMutationDeclaration(), what + ": the declaration was removed from this thread");
+            d.exec("insert into t values (1)");
+            d.rollback();
+            assertEq(("<none>",), seen, what + ": the later operation of this thread carries no declaration");
+            assertThrows(DeclErr, \d.popMutationDeclaration(), NOTHING, what + ": nothing is left to pop");
+
+            # the declaration of this thread that encloses the removed one is kept
+            d.pushMutationDeclaration(<SqlMutationInfo>{
+                "op_id": "outer",
+                "path_id": "host.outer",
+                "op_code": 1,
+                "effect": SQL_MUTATION_EFFECT_NONE,
+            });
+            decl = new SqlMutationDeclaration(d, HostInfo);
+            assertEq(DeclErr, deleteInThread(\decl), what + ": the inner one destroyed in another thread");
+            assertEq("outer", d.getMutationDeclaration().op_id, what + ": the outer declaration is kept");
+            d.popMutationDeclaration();
+            assertNothing(d.getMutationDeclaration(), what + ": nothing is left");
+
+            # a declaration that was removed already (here by the pop of this thread) is not looked for
+            decl = new SqlMutationDeclaration(d, HostInfo);
+            d.popMutationDeclaration();
+            assertEq("ok", deleteInThread(\decl), what + ": a declaration removed before is not an error");
+            assertNothing(d.getMutationDeclaration(), what + ": nothing is left");
+
+            # destroyed in the thread that pushed it: no error
+            decl = new SqlMutationDeclaration(d, HostInfo);
+            delete decl;
+            assertNothing(d.getMutationDeclaration(), what + ": removed in the same thread");
+        }
+    }
+
+    #! deletes the object in another thread; returns "ok" or the exception code
+    private static string deleteInThread(reference<*SqlMutationDeclaration> decl) {
+        SqlMutationDeclaration d = decl;
+        remove decl;
+        Queue q();
+        background sub () {
+            try {
+                delete d;
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        return q.get();
+    }
+
+    #! returns a datasource of the mock driver, or skips the test
+    private Datasource newDs() {
+        Qore::DbiTest::fail_next_open(False);
+        try {
+            Datasource ds(DsConnStr);
+            ds.getServerVersion();
+            return ds;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+    }
+
+    #! the declaration that a tenant pushes on an object of another tenant describes only its own operations (qore#9040)
+    /** The provenance of the object, which names the tenant that created it, is not the sandbox of the code that
+        calls its methods: the declaration of the other tenant does not describe the operations of the owner, or of
+        the host, and the other tenant still sees and removes its own declaration
+    */
+    testOtherTenant() {
+        # under a sandbox that restricts the network, no code runs operations on a datasource whose target a tenant
+        # chose: a raw one (the tenant may not choose a target) or a derived one (the mock driver cannot report its
+        # destinations); the declarations are checked all the same
+        foreach string mode in (Modes) {
+            Program a = tenant(mksm(mode));
+            Program b = tenant(mksm(mode));
+            checkOtherTenant(mode + ": own Datasource", a, b, a.callFunction("own"), "DATASOURCE-ACCESS-DENIED");
+            checkOtherTenant(mode + ": Datasource of a Datasource", a, b, a.callFunction("derive", newDs()),
+                "NETWORK-ACCESS-DENIED");
+            checkOtherTenant(mode + ": Datasource of a DatasourcePool", a, b, a.callFunction("derive", newPool()),
+                "NETWORK-ACCESS-DENIED");
+        }
+        # under one that does not, the derived objects run the operations of both tenants and of the host
+        Program a = tenant(openSm());
+        Program b = tenant(openSm());
+        checkOtherTenant("open: Datasource of a Datasource", a, b, a.callFunction("derive", newDs()));
+        checkOtherTenant("open: Datasource of a DatasourcePool", a, b, a.callFunction("derive", newPool()));
+        checkOtherTenant("open: DatasourcePool of a Datasource", a, b, a.callFunction("derive_pool", newDs()));
+    }
+
+    #! checks the declarations of tenant \a b on the object \a d of tenant \a a
+    /** @param refused the error that refuses every operation on \a d, if one does; then the refusal is checked
+    */
+    private checkOtherTenant(string what, Program a, Program b, AbstractDatasource d, *string refused) {
+        list<string> seen = ();
+        d.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                seen += ev.info.op_id ?? "<none>";
+            }
+        }, SQL_MUTATION_MASK_DEFAULT);
+        on_exit d.clearMutationObserver();
+        assertEq("ok", a.callFunction("leave", d, "owner-A"), what);
+        # the other tenant cannot remove the owner's declaration
+        assertEq(DeclErr, b.callFunction("pop", d), what + ": the other tenant has nothing to pop");
+        assertEq("ok", b.callFunction("leave", d, "foreign-B"), what);
+        # the other tenant's declaration describes only its own operations
+        assertEq("owner-A", a.callFunction("current", d), what + ": the owner does not see the other's");
+        assertEq("owner-A", d.getMutationDeclaration().op_id, what + ": the host does not see the other's");
+        assertEq("foreign-B", b.callFunction("current", d), what + ": the other tenant sees its own");
+        if (!refused) {
+            assertEq("ok", a.callFunction("run_op", d), what);
+            assertEq("ok", b.callFunction("run_op", d), what);
+            d.exec("insert into t values (2)");
+            d.rollback();
+            assertEq(("owner-A", "foreign-B", "owner-A"), seen,
+                what + ": each operation carries the declaration of its code");
+        } else {
+            # the target of the datasource was chosen by sandboxed code: no code runs operations on it
+            foreach Program t in ((a, b)) {
+                assertThrows(refused, sub () { t.callFunction("run_op", d); }, NOTHING,
+                    what + ": a tenant does not use a datasource whose target sandboxed code chose");
+            }
+            assertThrows(refused, sub () { d.exec("insert into t values (2)"); }, NOTHING,
+                what + ": the host does not use a datasource whose target sandboxed code chose");
+            assertEq((), seen, what + ": no operation ran");
+        }
+        # the other tenant removes its own declaration, after which the owner's describes its operations
+        assertEq("ok", b.callFunction("pop", d), what + ": the other tenant pops its own");
+        assertEq("owner-A", b.callFunction("current", d), what + ": the owner's declaration is left");
+        assertEq(DeclErr, b.callFunction("pop", d), what + ": the other tenant has nothing more to pop");
+        assertEq("ok", a.callFunction("pop", d), what + ": the owner pops its own");
+        assertNothing(a.callFunction("current", d), what + ": no declaration is left");
+    }
+
+    #! returns a pool of the mock driver, or skips the test
+    private DatasourcePool newPool() {
+        Qore::DbiTest::fail_next_open(False);
+        try {
+            DatasourcePool pool(PoolConnStr);
+            pool.getServerVersion();
+            return pool;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+    }
+
+    #! returns a sandbox manager at the enforcement level of tenant isolation for the given preset
+    private static SandboxManager mksm(string mode) {
+        SandboxManager sm = mode == "lockdown" ? SandboxManager::createLockdown() : new SandboxManager();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        return sm;
+    }
+
+    #! returns a sandbox manager at the enforcement level of tenant isolation that does not restrict the network or the
+    #! file system
+    private static SandboxManager openSm() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    #! creates a tenant Program with the given sandbox manager
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        p.run();
+        return p;
+    }
+}

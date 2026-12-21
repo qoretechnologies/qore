@@ -894,6 +894,32 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         ds_owner = src.ds_owner;
     }
 
+    # creates an AbstractTable on this object's connection in this object's method context, so a table derived from a
+    # lent object through the internal "datasource_of" option inherits lent_state from construction time even when
+    # invoked from a static factory or a non-lent wrapper (qore#8774)
+    final private:internal AbstractTable createTableOnDatasource(string nname, *hash<auto> opts) {
+        string drv;
+        string mn = AbstractDatabase::loadModule(ds, \drv);
+        try {
+            return call_function(mn + "::get_table", ds, nname, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow "TABLE-DRIVER-ERROR", sprintf("%s: error retrieving AbstractTable object for driver %y: %s: %s",
+                get_ex_pos(ex), drv, ex.err, ex.desc);
+        }
+    }
+
+    # static trampoline inside AbstractSqlUtilBase's class context so AbstractTable::getTable() can dispatch to
+    # createTableOnDatasource() on any AbstractSqlUtilBase sibling (such as AbstractDatabase); requires the caller to
+    # present the matching datasource so no untrusted subclass can mint tables on a lent object's hidden datasource
+    final private static AbstractTable createTableFromSource(AbstractSqlUtilBase owner_src, AbstractDatasource nds,
+            string nname, *hash<auto> opts) {
+        if (!owner_src.usesDatasource(nds)) {
+            throw "TABLE-ERROR", sprintf("the internal option \"datasource_of\" gives an object of another "
+                "connection than the table %y", nname);
+        }
+        return owner_src.createTableOnDatasource(nname, opts);
+    }
+
     #! returns the database driver name
     string getDriverName() {
         return ds.getDriverName();

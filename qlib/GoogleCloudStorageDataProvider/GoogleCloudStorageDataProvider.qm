@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires GoogleCloudStorageRestClient
 %requires GcpAuth
 %requires RestClientIo
