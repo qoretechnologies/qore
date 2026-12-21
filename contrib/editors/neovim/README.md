@@ -36,3 +36,7 @@ ln -s /path/to/qore/modules/astparser/grammars/tree-sitter-qore/queries ~/.confi
 ```
 
 This enables `highlights.scm`, `indents.scm`, `folds.scm`, `locals.scm`, and `textobjects.scm` alongside QLS semantic tokens, completion, hover, diagnostics, and go-to-definition.
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

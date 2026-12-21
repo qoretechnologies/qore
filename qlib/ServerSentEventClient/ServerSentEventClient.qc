@@ -311,6 +311,7 @@ ServerSentEventClient sse(\event(), {
         @endcode
 
         @param opts an option hash for the @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient constructor"
+        (the client sends <tt>Accept: text/event-stream</tt> unless its \c headers option gives an \c Accept header)
         plus the following keys:
         - \c last_event_id: Request to the server to resend messages starting after this ID
         - \c logger: an optional @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
@@ -1222,6 +1223,15 @@ sse.setEventQueue();
         # unconditionally remove any "token_type" option
         remove http_opts.token_type;
 
+        # the request accepts an event stream (WHATWG HTML, "Accept: text/event-stream"), unless the headers option
+        # gives an Accept header of its own: a server can refuse a request that does not accept one (qore#9583)
+        if (!ServerSentEventClient::hasHeader(http_opts.headers, "accept")) {
+            # set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>)
+            hash<auto!> hdr = http_opts.headers ?? {};
+            hdr.Accept = MimeTypeSse;
+            http_opts.headers = hdr;
+        }
+
         hc = new HTTPClient(http_opts);
         if (sensitive_headers) {
             hc.addSensitiveHeaders(keys sensitive_headers);
@@ -1860,6 +1870,16 @@ sse.setEventQueue();
 
     private logWarn(string fmt, ...) {
         logArgs(LoggerLevel::WARN, fmt, argv);
+    }
+
+    #! Returns @ref True if a hash of headers has a header with the given lower-case name, compared without regard to case
+    private static bool hasHeader(*hash<auto> hdr, string lname) {
+        foreach string k in (keys hdr) {
+            if (k.lwr() == lname) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns the request information of a failed connection for the log and the exception (qore#9192)

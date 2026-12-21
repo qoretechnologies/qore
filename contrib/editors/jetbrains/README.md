@@ -14,10 +14,14 @@ All JetBrains IDEs ship with the **TextMate Bundles** plugin enabled by default:
 ## 2. LSP Support (`qls` via LSP4IJ)
 
 1. Install the free **LSP4IJ** plugin from the JetBrains Marketplace.
-2. Open **Settings / Preferences → Languages & Frameworks → Language Servers** and click **+** (New Language Server):
+2. Open **Settings / Preferences → Languages & Frameworks → Language Servers (LSP4IJ)** (IntelliJ IDEA 2026.3 also has a separate built-in **Language Servers** page) and click **+** (New Language Server):
    - **Name**: `QLS (Qore Language Server)`
    - **Command**: `qls` (or `/usr/local/bin/qls`)
    - **Mappings → File name patterns**:
      `*.q;*.qm;*.qr;*.qtest;*.qc;*.ql;*.qsd;*.qfd;*.qwf;*.qjob;*.qclass;*.qconst;*.qconn;*.qsm;*.qstep;*.qmc`
    - **Language ID**: `qore`
 3. Click **Apply**. You now get QLS semantic tokens, hover docs, completion, signature help, diagnostics, go-to-definition, find references, rename, and formatting.
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

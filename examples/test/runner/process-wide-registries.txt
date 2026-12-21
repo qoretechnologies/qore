@@ -213,6 +213,7 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::checkRestrictedSend
 gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCaFileOption
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
 entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetHeaderRedactionBuildFault header-redaction-debug
@@ -565,6 +566,8 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
 gate - qlib/HttpServer.qm HttpServer::handleRequest
+gate - qlib/HttpServer.qm HttpServer::init
+gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
@@ -723,7 +726,6 @@ getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::ge
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
-gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec

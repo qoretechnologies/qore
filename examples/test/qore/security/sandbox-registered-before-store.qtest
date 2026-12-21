@@ -1935,7 +1935,10 @@ int sub decision_of(code c) {
             q.push(l);
             push ql, q;
         }
-        checkedRefusal(p, "checked-bound", ql, "holds too many values");
+        # the refusal names the limits of the check
+        checkedRefusal(p, "checked-bound", ql, "holds too many values to be checked \\(the check follows at most 256 "
+            "levels of nesting below the value itself and visits at most 1000000 values in all\\), which a "
+            "registration");
         # and a governed registration of the same value is refused too
         assertRegex("SANDBOX-REGISTRATION-ERROR",
             p.callFunction("call", sub () { set_app_registry(key("checked-bound-reg"), ql); }));

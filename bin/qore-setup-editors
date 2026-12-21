@@ -190,8 +190,12 @@ if [ $((WANT_EMACS + WANT_NEOVIM + WANT_HELIX)) -gt 0 ]; then
         echo "qore-setup-editors: C compiler '$CC_BIN' not found (required to build tree-sitter-qore)" >&2
         exit 1
     fi
-    TMP_DIR="$(mktemp -d)"
-    TS_LIB="${TMP_DIR}/libtree-sitter-qore.${SHLIB_EXT}"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        TS_LIB="<temporary-directory>/libtree-sitter-qore.${SHLIB_EXT}"
+    else
+        TMP_DIR="$(mktemp -d)"
+        TS_LIB="${TMP_DIR}/libtree-sitter-qore.${SHLIB_EXT}"
+    fi
     echo "Building tree-sitter-qore grammar from ${GRAMMAR_DIR}..."
     run_cmd "$CC_BIN" $SHLIB_FLAGS -fPIC -O2 \
         -I"${GRAMMAR_DIR}/src" \
@@ -380,7 +384,9 @@ if [ "$WANT_ZED" -eq 1 ]; then
     run_cmd cp "${EDITORS_DIR}/zed/Cargo.toml" "${ZED_EXT}/Cargo.toml"
     run_cmd cp "${EDITORS_DIR}/zed/src/lib.rs" "${ZED_EXT}/src/lib.rs"
     run_cmd cp "${EDITORS_DIR}/zed/languages/qore/config.toml" "${ZED_EXT}/languages/qore/config.toml"
-    run_cmd cp "${GRAMMAR_DIR}/queries/"*.scm "${ZED_EXT}/languages/qore/"
+    # Zed uses its own capture names for indentation and Vim text objects.
+    run_cmd cp "${GRAMMAR_DIR}/queries/"{highlights,folds,locals}.scm "${ZED_EXT}/languages/qore/"
+    run_cmd cp "${EDITORS_DIR}/zed/languages/qore/"{indents,textobjects}.scm "${ZED_EXT}/languages/qore/"
     echo "  Staged Zed dev extension in ${ZED_EXT}"
     echo "  In Zed, run 'zed: install dev extension' and select ${ZED_EXT}"
 fi

@@ -1280,7 +1280,10 @@ authenticate();
     creates the objects and callbacks of library code that it registers in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()".  The check walks the value: the
     elements of lists and hashes, the members of objects at every access level, the values that closures captured and
-    the private data of builtin classes.  The private data of a builtin class is accepted only if the class declares
+    the private data of builtin classes; a value with more than 256 levels of nesting below it, or one that holds more
+    than 1000000 values in all (the value itself included), is refused, as the check cannot walk it whole (see
+    @ref sandbox_published_objects for the remedy).
+    The private data of a builtin class is accepted only if the class declares
     that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
     checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
     class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
@@ -2005,7 +2008,11 @@ authenticate();
       or remove through a reference or a weak list or hash reference that the object holds; to change those, it
       registers a new value, which the registration checks in full.  A weak reference that the object holds counts as
       no reference to its target: a change that drops one is allowed, and its target, which it does not hold, stays
-      as it is
+      as it is.  A change of a member whose current value has more than 256 levels of nesting below it, or holds more
+      than 1000000 values in all (the value itself included), is refused, as the value cannot be compared with its new
+      value; the refusal names the current value as the cause, and code that no sandbox governs can change the member.
+      The current values of the members that one change replaces share that count: if they exceed it only together,
+      the refusal says so, and a change of fewer members at a time can pass
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed
@@ -2123,6 +2130,16 @@ authenticate();
     restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Weak references to lists and hashes are
     not followed, as for a registration; a reference is refused for code that a sandbox governs, and a publication of
     code that no sandbox governs follows it as its registration does.
+
+    A value that the check cannot walk whole is also refused (\c SANDBOX-REGISTRATION-ERROR): one with more than 256
+    levels of nesting below it (lists, hashes and the members of objects; a list that holds 256 levels of nested lists
+    passes, one that holds 257 does not), or one that holds more than 1000000 values in all (the value itself
+    included).  It is refused whatever code publishes it (the check fails closed), and the description names these
+    limits: keep such data (a large table or index, for example) out of the published value, and create it in the code
+    that uses it, for example when the registered factory creates its object.  The same limits apply to the values
+    that a registration checks (see @ref sandbox_process_wide_registries), to the values that code a sandbox governs
+    stores in a registered object (see @ref sandbox_registered_objects) and to the value of a lazy shared value (see
+    @ref sandbox_lazy_shared_values).
 
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
@@ -2361,6 +2378,13 @@ authenticate();
     marked as shared.  The publication is the trusted build's, whoever calls \c get() first, so the admission of the
     calling code does not apply to it; if it is refused, nothing is stored and the next caller builds the value again.
     The value of a private object is never published.
+
+    The check of the value of a process-shared object walks it whole, so a value with more than 256 levels of nesting
+    below it, or one that holds more than 1000000 values in all (the value itself included), is refused with
+    \c SHARED-INIT-ERROR, whatever code built it (the check fails closed), and nothing is stored; the refusal names
+    the limit and the limits of the check.  A large value is split into smaller values that are built separately, for
+    example the entries of a @ref Qore::Thread::LazySharedMap "LazySharedMap", each of which is checked on its own.
+    The value of a private object is not checked, and these limits do not apply to it.
 
     @since %Qore 3.0
 
@@ -4254,6 +4278,12 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
     -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
 
+    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
+    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
+    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
+    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
+    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
+
     The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
     enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with
     its own policy and level, so a bind is allowed only if all of them allow it.  Raising the enforcement level of a
@@ -5204,7 +5234,14 @@ assert(sm.limitsRestrict() && !sm.networkRestricts());
     that withholds from untrusted code what it gives trusted code asks whether a governing sandbox refuses
     uncontrolled APIs: @ref Qore::SandboxManager::isRestricted() "isRestricted()" for the code that calls it, and
     @ref Qore::SandboxManager::isFromRestrictedProgram() "isFromRestrictedProgram()" for the %Program of the class of an
-    object; both are evaluated at each call and fail closed.
+    object; both are evaluated at each call and fail closed.  Library code that hands data to a callback that another
+    component registered with it, also when no sandbox governs the callback's code, asks
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "isCodeFromProgramRestrictedFrom()" whether the
+    %Program of the code that a call of the callback runs is restricted from given functional domains by its parse
+    options (qore#9492); without a sandbox, a call reference that such a %Program's code makes to builtin or host code
+    is not restricted, also when the call delivers the data to that %Program (such as a reference to the \c push()
+    method of a queue that it holds), so code that must refuse such callbacks checks the code that registers them
+    (@ref Qore::SandboxManager::isCallerRestricted() "isCallerRestricted()") or relies on a sandbox.
 
     @anchor sandbox_restriction_epoch
     Library code that checks the same object or code for each request keeps an answer that it is trusted with the

@@ -25,6 +25,11 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "unreserved characters (letters, digits, '-', '.', '_' and '~'), which can be percent-encoded after the "
             "RFC 6874 delimiter \"%25\" (ex: \"http://[fe80::1%25eth0]\" or \"http://[fe80::1%eth0]\")";
 
+        #! the message of the error for a host that QURL_DECODE decodes to a forbidden host code point (qore#9545)
+        const DecodedHostMsg = "URL has a character in the host that a host cannot have once it is percent-decoded: "
+            "control characters, space and '\\', '@', ':', '/', '?', '#', '[', ']', '%', '<', '>', '^' and '|' are not "
+            "allowed";
+
         #! URLs with a zone after the RFC 6874 delimiter and the host that parse_url() gives for them
         const EncodedHosts = {
             "http://[fe80::1%25eth0]": "fe80::1%eth0",
@@ -267,7 +272,13 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
     otherHostTest() {
         # a host that is not in brackets is not affected
         assertEq("host%25x", parse_url("http://host%25x:80/p").host);
-        assertEq("host%x", parse_url("http://host%25x:80/p", QURL_DECODE).host);
+        # a host that QURL_DECODE decodes to a forbidden host code point ('%', '\\') is refused, also an element of a
+        # host list (qore#9545)
+        foreach string url in ("http://host%25x:80/p", "http://h%5Cx/p", "mongodb://h%25:1,h2:2/db") {
+            hash<ExceptionInfo> ex = getError(sub () { parse_url(url, QURL_DECODE); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(DecodedHostMsg, ex.desc, url);
+        }
         assertEq("h%41", parse_url("http://h%41/p").host);
         assertEq("hA", parse_url("http://h%41/p", QURL_DECODE).host);
         assertEq("127.0.0.1", parse_url("http://127.0.0.1:8080").host);

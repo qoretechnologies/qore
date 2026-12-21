@@ -243,19 +243,32 @@ private:
 /** The value is published as it is: an object or callable value in it (also in lists and hashes, and with \a deep in
     the members of objects and the values of closures) that sandboxed code created or that records the restrictions of
     the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
-    becomes the value of every caller
+    becomes the value of every caller; a value nested too deeply or holding too many values to be checked is refused
+    too (fails closed).  A provenance refusal keeps the origin clause; a limit refusal names the limit that the value
+    exceeds, the limits of the check and a remedy for a lazy value (qore#8245)
 */
 int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
     // restrictions of the creating code, no code of a sandboxed Program; fails closed
     try {
         std::string desc;
-        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
+        bool provenance_failure = false;
+        if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
+                "separately, for example the entries of a LazySharedMap", &provenance_failure)) {
             return 0;
         }
-        xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
-            "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
-            desc.c_str());
+        if (provenance_failure) {
+            // desc names only the offending value (e.g. "an object of class 'X'" or "a closure"), so keep the origin
+            // clause explaining why it is refused
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
+                "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+                desc.c_str());
+        } else {
+            // non-provenance refusal (limit, reference, unreadable/busy members, unwalkable private data, stopped
+            // check): desc already names the true cause, so do not append the sandbox origin clause
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
+                desc.c_str());
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
     }

@@ -54,9 +54,14 @@ Publication mode of `QoreDetachedValueCheck`:
 - members are read with `getMemberValuesForCheck(..., try_lock=true)`; `QRMV_BUSY` fails the walk as busy; a closure's
   captured variables are read with the `busy` out-parameter; a private-data visitor that returns nullptr with
   `qore_private_data_values_busy()` set fails as busy
-- the shared count of values is bounded (1M), and every 4096 values the cancellation and interrupts of the thread
-  (host: `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
-  checked; a stop refuses
+- the nesting is bounded (`MaxDepth`, 256 levels below the value itself, which is at depth 0) and the shared count of
+  values too (`MaxValues`, 1M, the value itself included); a value beyond either is refused with a description that
+  names the limits and the remedy (`qore_value_limit_desc()`, also used by the registered-value check, the drop rule
+  of a change of a registered object, whose description names the member's current value as the cause, or the current
+  values of several members together with the remedy of changing fewer members at a time, the marking
+  walk and the check of a lazy shared value, whose remedy is to split the value), and every 4096 values the
+  cancellation and interrupts of the thread (host: `qore_check_cancel_no_limits()`) or the limits of the governed
+  caller's sandbox (`qore_check_cancel()`) are checked; a stop refuses
 - host mode (`pub_host`): weak list/hash references are skipped (not followed, as in the host marking walk), every
   reference (an element, a member, or one that a closure captured) is followed to the storage that it designates
   (`QoreDetachedValueCheck::checkReference()`, as the host marking walk follows it, qore#9043), and the

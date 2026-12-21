@@ -321,8 +321,25 @@ list<string> types = http_split_list(accept);
       has no authenticator, or a @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator", and it opts in
       to receive the field
       (@ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()",
-      which only trusted code can call: it refuses restricted callers); a credential that the platform consumed is
-      never given
+      which only trusted code can call: it refuses restricted callers), or the server is the restricted %Program's own
+      (see @ref httpserverutil_own_program_credentials); a credential that the platform consumed is never given
+
+    @anchor httpserverutil_own_program_credentials
+    <b>The Server of a Restricted %Program</b>
+
+    A handler of a restricted %Program gets the \c Authorization field of its requests by default, as if trusted code
+    had opted it in with
+    @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()", when
+    the %Program owns the whole server: the server was created by the restricted code of that %Program, every
+    listener and handler of the server was added by the code of that %Program with handlers whose classes are of that
+    %Program, and the handler has no authenticator, or an authenticator whose class is of that %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).  The %Program owns the listener
+    and could read the field from the socket, so withholding it protects nothing, and its own clients (such as a
+    @ref restclientintro "RestClient" with an OAuth2 token) can authenticate to its own server.  Once a listener or a
+    handler is added to the server by other code, or with a handler of another class, the server withholds the field
+    as described above for good; so does a server that trusted code created, and the handler of the request with an
+    authenticator of trusted code.  Only the dispatch of the server itself gives a handler the field this way: a host
+    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders().
 
     The trusted code of the hierarchy of a request handler gets the raw request of the request that it serves with
     @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()", and a handler that dispatches
@@ -497,6 +514,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     - added @ref HttpServer::isServerAuthentication(), which tells trusted code that the HTTP server's own dispatch is
       authenticating the request that the code is given (the credentials of the request are those that the server
       received, not changed by code of the handler)
+    - the handler of a restricted %Program gets the \c Authorization field of its requests by default when the
+      server's dispatch says that the server is that %Program's own (see
+      @ref httpserverutil_own_program_credentials,
+      <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
 
     @section httputil1_12 HttpServerUtil 1.12
     - the masking functions are implemented by the masking functions of the \c Logger module, with the same
@@ -7523,8 +7544,22 @@ class HttpRequestAuthScope {
             target = new HttpRequestTarget(request.id, request.raw_path,
                 request.mask_path.callp() ? request.mask_path : NOTHING);
         }
+        # the server gives the handler the Authorization field of its request by default only with no authenticator
+        # or one of the handler's own Program (qore#9583)
+        bool own_credentials = request.own_credentials === True
+            && (!exists configured || HttpRequestAuthScope::isOfProgramOf(configured, handler));
         push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state,
-            "target": target};
+            "target": target, "own_credentials": own_credentials};
+    }
+
+    #! Returns @ref True if an object is of the sandboxed %Program of the handler; fails closed
+    private:internal static bool isOfProgramOf(auto obj, AbstractHttpRequestHandler handler) {
+        try {
+            *int own = SandboxManager::getSandboxedProgramId(handler);
+            return exists own && obj.typeCode() == NT_OBJECT && own === SandboxManager::getSandboxedProgramId(obj);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Returns the target of the request of the handler with the ID of the request context that is dispatched on this
@@ -7613,14 +7648,19 @@ class HttpRequestAuthScope {
     }
 
     #! Returns the authenticator of the request that this thread serves for the handler, if any
-    /** @return a hash with the key \c authenticator (which can be no value, or a deleted object), or no value if no
-        request of the handler has a scope on this thread
+    /** @return a hash with the key \c authenticator (which can be no value, or a deleted object) and the key
+        \c own_credentials (@ref True if the server gives the handler the \c Authorization field of its request by
+        default, see @ref httpserverutil_own_program_credentials), or no value if no request of the handler has a scope
+        on this thread
     */
     static *hash<auto> get(AbstractHttpRequestHandler handler) {
         HttpRequestAuthScope::dropInvalid();
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
             if (http_request_auths[i].handler === handler) {
-                return {"authenticator": http_request_auths[i].authenticator};
+                return {
+                    "authenticator": http_request_auths[i].authenticator,
+                    "own_credentials": http_request_auths[i].own_credentials,
+                };
             }
         }
     }
@@ -8707,7 +8747,7 @@ public class AbstractHttpRequestHandler {
             <HttpRequestFilterOptions>{
                 # the authenticator consumes the credentials: none was consumed before it
                 "platform_authenticated": False,
-                "own_headers": request_credential_headers,
+                "own_headers": requestCredentialHeaders(),
                 "platform_headers": declared.headers,
                 "platform_query_params": declared.query_params,
             });
@@ -9890,6 +9930,22 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return auth;
     }
 
+    #! returns the credential header fields addressed to this handler that the code serving its request gets
+    /** Those that trusted code set with setRequestCredentialHeaders(); without them, the
+        @ref AbstractStreamRequest::OwnCredentialHeaders "OwnCredentialHeaders" (the \c Authorization field) when the
+        server that dispatches the request on this thread gives them to the handler by default: a handler of the
+        restricted %Program that created the server, on a server with no part of other code (see
+        @ref httpserverutil_own_program_credentials, qore#9583)
+    */
+    private:internal *list<string> requestCredentialHeaders() {
+        if (request_credential_headers) {
+            return request_credential_headers;
+        }
+        if (HttpRequestAuthScope::get(self).own_credentials) {
+            return AbstractStreamRequest::OwnCredentialHeaders;
+        }
+    }
+
     #! returns the options of the filter of this handler with the given authenticator, which is read once
     /** The argument is not of a class type: a deleted authenticator is no value for one, and counts as an
         authenticator here (its credentials are withheld), as it fails closed when it authenticates
@@ -9900,7 +9956,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             # the handler's authenticator consumed the credentials that it reads, unless it accepts every request; a
             # deleted one (no value for the class type of authenticator) counts as one
             "platform_authenticated": exists configured && !(authenticator instanceof PermissiveAuthenticator),
-            "own_headers": request_credential_headers,
+            "own_headers": requestCredentialHeaders(),
         };
         # the authorization context that the authenticator of trusted code sets
         if (authenticator && !HttpRawRequestScope::isRestricted(authenticator)) {
@@ -10106,11 +10162,12 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     private:internal *hash<string, bool> getTrailerKeep() {
         # the handler's authenticator consumed the credentials that it reads, unless it accepts every request
         auto configured = requestAuthenticator();
-        if ((exists configured && !(configured instanceof PermissiveAuthenticator)) || !request_credential_headers) {
+        *list<string> own_headers = requestCredentialHeaders();
+        if ((exists configured && !(configured instanceof PermissiveAuthenticator)) || !own_headers) {
             return;
         }
         hash<string, bool> rv;
-        foreach string name in (request_credential_headers) {
+        foreach string name in (own_headers) {
             name = name.lwr();
             if (inlist(name, AbstractStreamRequest::OwnCredentialHeaders)) {
                 rv{name} = True;

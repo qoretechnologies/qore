@@ -39,6 +39,11 @@ public hashdecl CompletionItem {
     bool isCallable = False;
     #! Whether the callable has only a single no-argument variant
     bool noArgsOnly = False;
+    #! The qualified name of the builtin symbol that the item completes, if the item completes one
+    /** Identifies the symbol whose documentation a client can request later, as other symbols can have the same
+        name; items of symbols in the source code have none
+    */
+    *string builtinName;
 }
 
 #! Completion context: no completable token

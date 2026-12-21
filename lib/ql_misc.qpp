@@ -1929,8 +1929,13 @@ hash<UrlInfo> h = parse_url(url_string, True);
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
     that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
     host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
-    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
-    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH, which also refuses WHATWG-forbidden host characters such as \c "/",
+    \c "@", \c ":", \c "?", \c "#", \c "%", \c "[", \c "]", \c "<", \c ">", \c "^", \c "|", and space; in
+    comma-separated host lists each element is checked separately, keeping raw bracketed IPv6 literals validated by the
+    zone rule and at most one raw \c ":port" per element; full-width Unicode forms pass as ordinary UTF-8 with no
+    IDNA/NFKC mapping), raises
+    \c PARSE-URL-ERROR with a message that gives no text of the URL (percent-encode them in user information, ex:
+    \c "%5C"); a bare URL without a scheme, user information, or a port
     is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
     characters or tabs and newlines inside the scheme
 */
@@ -2030,8 +2035,13 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
     that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
     host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
-    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
-    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH, which also refuses WHATWG-forbidden host characters such as \c "/",
+    \c "@", \c ":", \c "?", \c "#", \c "%", \c "[", \c "]", \c "<", \c ">", \c "^", \c "|", and space; in
+    comma-separated host lists each element is checked separately, keeping raw bracketed IPv6 literals validated by the
+    zone rule and at most one raw \c ":port" per element; full-width Unicode forms pass as ordinary UTF-8 with no
+    IDNA/NFKC mapping), raises
+    \c PARSE-URL-ERROR with a message that gives no text of the URL (percent-encode them in user information, ex:
+    \c "%5C"); a bare URL without a scheme, user information, or a port
     is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
     characters or tabs and newlines inside the scheme
 */

@@ -811,6 +811,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     */
     constructor(string name, string desc, string url, hash<auto> attributes, hash<auto> options, *Logger logger)
             : AbstractConnectionWithInfo(name, desc, url, attributes, options, logger) {
+        # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Creates the connection object
@@ -832,6 +834,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns @ref True, since this connection type supports the %Qore @ref Qore::Socket "Socket-based" polling API

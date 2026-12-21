@@ -106,10 +106,10 @@
     once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
 
     @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
-    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
-    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
-    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
-    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+    @ref Qore::parse_url() "parse_url()" and URL-configured clients/connections now refuse raw backslashes and ASCII
+    control characters in user information (percent-encode as \c "%5C") and in hosts with a non-\c file scheme,
+    userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
+    characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -2233,6 +2233,11 @@
     requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
     @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
+    @par Detecting Private Keys in PEM Data
+    @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
+    reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
@@ -3111,6 +3116,12 @@
     caller is restricted from a functional domain (see @ref sandbox_caller_domains; <a href="https://github.com/qoretechnologies/qore/issues/6257">issue 6257</a>), and
     @ref Qore::SandboxManager::isTerminalIoAllowed() "isTerminalIoAllowed()" whether it may use the terminal for it (see
     @ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>).
+
+    @par Asking Whether a Callback's Code Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()"
+    tells library code whether a closure or call reference runs code of a Program that a restricting sandbox governs or
+    that its parse options restrict from any of the functional domains given as its \c domain argument, also without a
+    sandbox (<a href="https://github.com/qoretechnologies/qore/issues/9492">issue 9492</a>).
 
     @par Asking Whether the Calling Code May Read the Host's Environment or Receive Its Secrets
     @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()",
@@ -4702,6 +4713,14 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
+      no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
+      error, which keeps its code and names the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
+      <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
