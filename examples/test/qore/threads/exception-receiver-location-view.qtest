@@ -1,0 +1,331 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ExceptionReceiverLocationViewTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Exceptions handed to code later, on another thread or in other code's context, have the locations that the code
+#! that receives them sees, not those that the code that converts them sees (qore#9255)
+/** Code restricted with PO_NO_EXTERNAL_INFO sees the locations of its own Program only (as in
+    get_thread_call_stack()).  It receives exceptions raised in the host's code through the error callback of a
+    ThreadPool that it owns, the observer that it registers on a Datasource, its subscription to the thread events of
+    a Program of the host, and the completion of an operation of its own that it submits to the AsyncIoController,
+    whose step calls the host's code; in each case the exception is
+    converted on another thread or while the host's code runs, so the conversion must use the view of the code that
+    registered.  The host, registered in the same way, gets every location.
+*/
+class ExceptionReceiverLocationViewTest inherits QUnit::Test {
+    public {
+        const RestrictedSource = "%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+
+ThreadPool sub make_pool(Queue q) {
+    ThreadPool tp(1);
+    tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+        q.push(ex);
+        return True;
+    });
+    return tp;
+}
+
+nothing sub observe_pool(DatasourcePool ds, Queue q) {
+    ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> e) {
+        if (e.ex) {
+            q.push(e.ex);
+        }
+    }, SQL_MUTATION_MASK_ALL);
+}
+
+nothing sub observe(Datasource ds, Queue q) {
+    ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> e) {
+        if (e.ex) {
+            q.push(e.ex);
+        }
+    }, SQL_MUTATION_MASK_ALL);
+}
+
+nothing sub subscribe(Program p, Queue q) {
+    p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{\"events\": PTE_FINISHED});
+}
+
+code sub get_failer() {
+    return sub () {
+        throw \"OWN-THREAD-ERROR\", \"raised by the restricted Program's code\";
+    };
+}
+
+# an operation whose continuePoll() calls the code that it is given, which throws
+class ThrowingOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        code thrower;
+        Queue q;
+    }
+    constructor(EventNotifier notifier, code thrower, Queue q) {
+        self.notifier = notifier;
+        self.thrower = thrower;
+        self.q = q;
+    }
+    string getGoal() { return \"fail\"; }
+    string getState() { return \"failing\"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        thrower();
+    }
+    onComplete(hash<SocketPollResultInfo> result) {
+        q.push(result.ex);
+    }
+}
+
+nothing sub submit(code thrower, Queue q, string key) {
+    EventNotifier n();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": new ThrowingOp(n, thrower, q),
+        \"key\": key, \"owner\": key});
+}
+";
+
+        const HostThreadSource = "%new-style
+nothing sub fail() {
+    throw \"HOST-THREAD-ERROR\", \"raised in a thread of the host's Program\";
+}
+nothing sub start() {
+    background fail();
+}
+nothing sub start_with(code c) {
+    background c();
+}
+";
+    }
+
+    public {
+        #! the label of the restricted code: a path, so that a view restricted from external information is seen to
+        #! give the file name of its own locations only
+        const RestrictedLabel = "/rlv-9255/src/restricted-receiver.q";
+    }
+
+    private {
+        string script_file = get_script_path();
+    }
+
+    constructor() : QUnit::Test("ExceptionReceiverLocationViewTest", "1.0") {
+        addTestCase("the error callback of a ThreadPool", \threadPoolTest());
+        addTestCase("an SQL mutation observer", \observerTest());
+        addTestCase("a subscription to the thread events of a Program", \threadEventsTest());
+        addTestCase("an operation submitted to the AsyncIoController", \asyncIoTest());
+        set_return_value(main());
+    }
+
+    threadPoolTest() {
+        # restricted: the pool and its callback are the restricted Program's; the host submits the task
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newRestricted(cfg);
+            Queue q();
+            ThreadPool tp = p.callFunction("make_pool", q);
+            on_exit tp.stopWait();
+            tp.submit(sub () {
+                throw "HOST-ERROR", "raised by the host's task";
+            });
+            checkRedacted(q.get(HangGuard), "HOST-ERROR", cfg.label + ": restricted pool owner");
+        }
+        # control: the host's own pool and callback
+        {
+            Queue q();
+            ThreadPool tp(1);
+            on_exit tp.stopWait();
+            tp.setTaskErrorCallback(*bool sub (code t, auto data, hash<ExceptionInfo> ex) {
+                q.push(ex);
+                return True;
+            });
+            tp.submit(sub () {
+                throw "HOST-ERROR", "raised by the host's task";
+            });
+            checkHost(q.get(HangGuard), "HOST-ERROR", script_file, "host pool owner");
+        }
+    }
+
+    observerTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        # restricted: the observer is the restricted Program's; the host runs the failing statement
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newRestricted(cfg);
+            Queue q();
+            Datasource ds("sqlite3:x@:memory:");
+            on_exit ds.close();
+            p.callFunction("observe", ds, q);
+            hostFailingSelect(ds);
+            checkRedacted(q.get(HangGuard), NOTHING, cfg.label + ": restricted observer");
+        }
+        # the same with a DatasourcePool
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newRestricted(cfg);
+            Queue q();
+            DatasourcePool ds("sqlite3:x@:memory:");
+            on_exit delete ds;
+            p.callFunction("observe_pool", ds, q);
+            hostFailingSelect(ds);
+            checkRedacted(q.get(HangGuard), NOTHING, cfg.label + ": restricted pool observer");
+        }
+        # control: the host's own observer
+        {
+            Queue q();
+            Datasource ds("sqlite3:x@:memory:");
+            on_exit ds.close();
+            ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> e) {
+                if (e.ex) {
+                    q.push(e.ex);
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            hostFailingSelect(ds);
+            checkHost(q.get(HangGuard), NOTHING, script_file, "host observer");
+        }
+%endif
+    }
+
+    threadEventsTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program h(PO_NEW_STYLE);
+            h.parse(HostThreadSource, "host-thread-program");
+            # restricted: the subscription is the restricted Program's
+            Program p = newRestricted(cfg);
+            Queue rq();
+            p.callFunction("subscribe", h, rq);
+            # control: the host's own subscription to the same events
+            Queue hq();
+            h.subscribeThreadEvents(hq, <ProgramThreadEventOptions>{"events": PTE_FINISHED});
+            # a second subscription of the restricted Program, with the same view as its first one
+            Queue rq2();
+            p.callFunction("subscribe", h, rq2);
+            h.callFunction("start");
+            checkRedacted(finishedError(rq), "HOST-THREAD-ERROR", cfg.label + ": restricted subscriber");
+            checkRedacted(finishedError(rq2), "HOST-THREAD-ERROR", cfg.label + ": second restricted subscriber");
+            checkHost(finishedError(hq), "HOST-THREAD-ERROR", "host-thread-program", cfg.label + ": host subscriber");
+        }
+        # a thread of the host fails in the restricted Program's code: the subscriber sees the location of its own
+        # code, with the file name only when it is restricted from external information
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program h(PO_NEW_STYLE);
+            h.parse(HostThreadSource, "host-thread-program");
+            Program p = newRestricted(cfg);
+            Queue q();
+            p.callFunction("subscribe", h, q);
+            h.callFunction("start_with", p.callFunction("get_failer"));
+            hash<ExceptionInfo> ex = finishedError(q);
+            assertEq("OWN-THREAD-ERROR", ex.err, cfg.label + ": own code: the exception");
+            string own_file = ownFile(cfg);
+            assertEq(own_file, ex.file, cfg.label + ": own code: the location of the exception");
+            assertGt(0, ex.line, cfg.label + ": own code: the line of the exception");
+            list<string> files = map $1.file, ex.callstack, $1.typecode != CT_Builtin;
+            # the frames are the host's call sites, which are redacted
+            assertEq((), (select files, $1 != "<builtin>" && $1 != own_file),
+                cfg.label + ": own code: no location of the host's code");
+        }
+    }
+
+    asyncIoTest() {
+        code thrower = sub () {
+            throw "HOST-POLL-ERROR", "raised by the host's code in a poll step";
+        };
+        # restricted: the operation is submitted by the restricted Program
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newRestricted(cfg);
+            Queue q();
+            p.callFunction("submit", thrower, q, "rlv-restricted-" + cfg.label + "-" + gettid());
+            checkRedacted(q.get(HangGuard), "HOST-POLL-ERROR", cfg.label + ": restricted submitter");
+        }
+        # control: the same operation class in a Program without restrictions, which sees every location
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(RestrictedSource, "unrestricted-receiver");
+            Queue q();
+            p.callFunction("submit", thrower, q, "rlv-host-" + gettid());
+            checkHost(q.get(HangGuard), "HOST-POLL-ERROR", script_file, "unrestricted submitter");
+        }
+    }
+
+    #! the restricted configurations of the receiving Program: restricted from external information, and a tenant
+    #! (a sandbox with an isolation domain that allows the APIs that the routes use)
+    private list<hash<auto>> getRestrictedConfigs() {
+        return (
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO},
+            {"label": "tenant", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("tenant-9255-receiver");
+                return sm;
+            }},
+        );
+    }
+
+    #! a restricted Program with the routes' code
+    private Program newRestricted(hash<auto> cfg) {
+        Program p(cfg.po);
+        if (cfg.sm) {
+            p.setSandboxManager(call_function(cfg.sm));
+        }
+        p.parse(RestrictedSource, RestrictedLabel);
+        return p;
+    }
+
+    #! the host runs a statement that fails in the driver
+    private hostFailingSelect(AbstractDatasource ds) {
+        try {
+            ds.select("select * from no_such_table_9255");
+            assertTrue(False, "the select failed");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("^SQLITE3-", ex.err, "the driver's exception");
+        }
+    }
+
+    #! returns the error of the first FINISHED event in the queue
+    private hash<ExceptionInfo> finishedError(Queue q) {
+        while (True) {
+            hash<auto> e = q.get(HangGuard);
+            if (e.event == "FINISHED") {
+                assertEq("EXCEPTION", e.outcome, "the thread ended with an exception");
+                return e.error;
+            }
+        }
+    }
+
+    #! the file name of the restricted Program's own code as the restricted Program sees it
+    private string ownFile(hash<auto> cfg) {
+        return (cfg.po & PO_NO_EXTERNAL_INFO) ? basename(RestrictedLabel) : RestrictedLabel;
+    }
+
+    #! the code that registered is restricted: no location of the host's code is in the exception
+    private checkRedacted(hash<ExceptionInfo> ex, *string err, string label) {
+        if (err) {
+            assertEq(err, ex.err, label + ": the exception");
+        }
+        assertEq("<builtin>", ex.file, label + ": the location of the exception is redacted");
+        assertEq(-1, ex.line, label + ": the line of the exception is redacted");
+        list<string> files = map $1.file, ex.callstack, $1.typecode != CT_Builtin;
+        assertEq((), (select files, $1 != "<builtin>" && $1 != RestrictedLabel && $1 != basename(RestrictedLabel)),
+            label + ": no frame has a location of the host's code");
+    }
+
+    #! the code that registered is the host's: the exception has the location of the host's code
+    private checkHost(hash<ExceptionInfo> ex, *string err, string file, string label) {
+        if (err) {
+            assertEq(err, ex.err, label + ": the exception");
+        }
+        assertEq(file, ex.file, label + ": the location of the exception");
+        assertGt(0, ex.line, label + ": the line of the exception");
+    }
+}

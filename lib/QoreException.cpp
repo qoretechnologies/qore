@@ -1341,6 +1341,13 @@ QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int l
         : makeExceptionObjectImpl<false>(level, nullptr);
 }
 
+QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLocationView& rv, int level) const {
+    // the view of the code that receives the exception, not of the code running on the thread (qore#9255)
+    QoreCallStackLocationView view(rv);
+    QoreCallStackLocationView* vp = view.isRestricted() ? &view : nullptr;
+    return rv.no_external_info ? makeExceptionObjectImpl<true>(level, vp) : makeExceptionObjectImpl<false>(level, vp);
+}
+
 //! Gives the location of the exception \a e (as QoreException::getLocation() does) for code with the restricted
 //! view \a view, or \c <builtin>:-1 if the view does not see it (qore#9255)
 /** The location of an exception raised without one (at \c <builtin>:-1) is that of the first entry of its call stack
@@ -1525,6 +1532,11 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
 QoreHashNode* QoreException::makeExceptionObjectWithoutChain() const {
     // the chain is added only below the maximum level
     return makeExceptionObject(QORE_MAX_EXCEPTIONS);
+}
+
+QoreHashNode* QoreException::makeExceptionObjectWithoutChainForReceiver(const QoreReceiverLocationView& rv) const {
+    // the chain is added only below the maximum level
+    return makeExceptionObjectForReceiver(rv, QORE_MAX_EXCEPTIONS);
 }
 
 QoreHashNode *QoreException::makeExceptionObjectAndDelete(ExceptionSink *xsink) {

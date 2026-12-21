@@ -23460,7 +23460,8 @@ namespace {
             }
             // how the thread's code ended, the exceptions that ended it, and the first exception of its teardown
             ProgramThreadOutcome outcome = ProgramThreadOutcome::COMPLETED;
-            ReferenceHolder<QoreHashNode> error(nullptr);
+            // as each subscription to the Program's thread events sees them (qore#9255)
+            ProgramThreadEventError error;
             int64 exception_count = 0;
 
             // the thread runs the Program's code for its whole life: it enters the Program here, which runs the
@@ -23545,7 +23546,7 @@ namespace {
                     // the outcome is taken before the teardown adds exceptions to the sink; a cancellation request
                     // made from now on is not published
                     outcome = program_thread_get_outcome(xsink, entered);
-                    error = program_thread_event_error(xsink, 0);
+                    hub->makeEventError(xsink, 0, error);
                     exception_count = program_thread_count_exceptions(xsink);
                     {
                         // every request claimed for the thread is published before its FINISHED event, also when
@@ -23602,8 +23603,8 @@ namespace {
                 td->del(&xsink);
 
                 // the first exception added by the teardown, after the exceptions of the code
-                ReferenceHolder<QoreHashNode> cleanup_error(program_thread_event_error(xsink, exception_count),
-                    nullptr);
+                ProgramThreadEventError cleanup_error;
+                hub->makeEventError(xsink, exception_count, cleanup_error);
 
                 xsink.handleExceptions();
 
@@ -23624,7 +23625,7 @@ namespace {
 
                 // the thread has ended: it publishes FINISHED while it still holds its TID, so a thread that reuses
                 // the TID cannot publish STARTED first
-                hub->threadFinished(thread_id, outcome, error.release(), exception_count, cleanup_error.release());
+                hub->threadFinished(thread_id, outcome, error, exception_count, cleanup_error);
                 hub.reset();
 
                 // the thread is joined by the reaper, not detached (issue #6412)
@@ -25203,6 +25204,46 @@ QoreHashNode* qore_get_parent_caller_location_for_caller(size_t offset, Exceptio
     }
 }
 
+QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, QoreCallStackFramePids& pids) {
+    pids = QoreCallStackFramePids();
+    ThreadData* td = thread_data.get();
+    // a thread that is not registered with Qore (module code in a thread of its own) has no call stack (qore#7594)
+    if (!td) {
+        return nullptr;
+    }
+    // the frame at the offset from the innermost one, as get_thread_call_stack() lists them (qore#7564)
+    const QoreStackLocation* w = td->current_stack_location.load(std::memory_order_relaxed);
+    for (; w && offset; w = w->getNext()) {
+        --offset;
+    }
+    if (!w) {
+        return nullptr;
+    }
+    QoreHashNode* rv = QoreThreadList::getCallStackHash(*w);
+    if (rv) {
+        pids = qore_get_call_stack_frame_pids(w);
+    }
+    return rv;
+}
+
+QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
+        ExceptionSink* xsink) {
+    if (!loc) {
+        return nullptr;
+    }
+    try {
+        // the view of the code that receives the location, as for the exceptions that it catches (qore#9255)
+        QoreCallStackLocationView view;
+        if (!view.isRestricted() || view.keepLocation(pids)) {
+            return loc->hashRefSelf();
+        }
+        return QoreCallStackLocationView::getRedactedHash(*loc, view.redactedProgramId(pids));
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "qore_get_location_for_caller()");
+        return nullptr;
+    }
+}
+
 QoreCallStackFramePids qore_get_runtime_location_pids() {
     QoreCallStackFramePids rv;
     ThreadData* td = thread_data.get();
@@ -25378,6 +25419,26 @@ QoreCallStackLocationView::QoreCallStackLocationView() {
 
 QoreCallStackLocationView::QoreCallStackLocationView(const QoreThreadVisibility& vis) : restricted(vis.restricted),
         tenant(vis.tenant), scope_pgm_id(vis.scope_pgm_id) {
+}
+
+QoreCallStackLocationView::QoreCallStackLocationView(const QoreReceiverLocationView& rv) : restricted(rv.restricted),
+        tenant(rv.tenant), scope_pgm_id(rv.scope_pgm_id) {
+}
+
+void QoreReceiverLocationView::capture() {
+    // the rule of QoreException::makeExceptionObject() for the code running on the thread
+    no_external_info = runtime_no_external_info();
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return;
+    }
+    QoreThreadVisibility vis;
+    qore_get_thread_visibility_intern(vis, td);
+    qore_extend_call_stack_visibility(vis, td);
+    restricted = vis.restricted;
+    tenant = std::move(vis.tenant);
+    scope_pgm_id = vis.scope_pgm_id;
 }
 
 bool QoreCallStackLocationView::pidInTenant(qore_program_id_t pid) {

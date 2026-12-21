@@ -35,6 +35,7 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreAllocFailure.h"
 
 #include <algorithm>
@@ -123,16 +124,12 @@ int64 program_thread_count_exceptions(ExceptionSink& xsink) {
     return rv;
 }
 
-QoreHashNode* program_thread_event_error(ExceptionSink& xsink, int64 index) {
-    QoreException* e = qore_exception_sink_ops(xsink).getException();
-    for (int64 i = 0; e && i < index; ++i) {
-        e = e->next;
-    }
-    if (!e) {
-        return nullptr;
-    }
-    QoreHashNode* h = e->makeExceptionObjectWithoutChain();
-    qore_hash_private* ph = qore_hash_private::get(*h);
+//! returns the hash<ExceptionInfo> of a lifecycle event for an exception, as the code with \a view sees it
+/** @throw std::bad_alloc if memory cannot be allocated
+*/
+static QoreHashNode* pth_event_error_hash(const QoreException& e, const QoreReceiverLocationView& view) {
+    ReferenceHolder<QoreHashNode> h(e.makeExceptionObjectWithoutChainForReceiver(view), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     for (const char* key : {"err", "desc", "arg"}) {
         // a key without a value needs no scan
         if (needs_scan(h->getKeyValue(key))) {
@@ -140,7 +137,51 @@ QoreHashNode* program_thread_event_error(ExceptionSink& xsink, int64 index) {
             ph->setKeyValueIntern(key, QoreValue());
         }
     }
-    return h;
+    return h.release();
+}
+
+void ProgramThreadHub::makeEventError(ExceptionSink& xsink, int64 index, ProgramThreadEventError& rv) const {
+    assert(rv.empty());
+    QoreException* e = qore_exception_sink_ops(xsink).getException();
+    for (int64 i = 0; e && i < index; ++i) {
+        e = e->next;
+    }
+    if (!e) {
+        return;
+    }
+    // the views of the subscriptions that take FINISHED events; the exception is converted without the hub's lock,
+    // a leaf lock, as the conversion looks up Programs
+    std::vector<std::shared_ptr<const QoreReceiverLocationView>> views;
+    {
+        AutoLocker al(lck);
+        for (const Subscription& sub : subs) {
+            if (sub.events & QORE_PTE_FINISHED) {
+                // set when it subscribed, always
+                assert(sub.view);
+                views.push_back(sub.view);
+            }
+        }
+    }
+    rv.by_view.reserve(views.size());
+    for (auto& v : views) {
+        // once for each distinct view: subscriptions that see the same locations share the hash
+        QoreHashNode* h = nullptr;
+        for (const auto& i : rv.by_view) {
+            if (*i.first == *v) {
+                h = i.second->hashRefSelf();
+                break;
+            }
+        }
+        if (!h) {
+            h = pth_event_error_hash(*e, *v);
+        }
+        // no allocation: the capacity is reserved
+        rv.by_view.emplace_back(std::move(v), h);
+    }
+    // a subscription made from now on sees no location of any code (fails closed)
+    QoreReceiverLocationView none;
+    none.restricted = true;
+    rv.fallback = pth_event_error_hash(*e, none);
 }
 
 ProgramThreadHub::ProgramThreadHub(qore_program_id_t pgm_id) : pgm_id(pgm_id) {
@@ -183,7 +224,8 @@ QoreHashNode* ProgramThreadHub::makeThreadEvent(const char* event, const ThreadR
     return h.release();
 }
 
-void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint64_t gen) {
+void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint64_t gen,
+        const ProgramThreadEventError* error, const ProgramThreadEventError* cleanup_error) {
     qore_hash_private* ph = qore_hash_private::get(*event);
     ph->setKeyValueIntern("seq", ++seq);
     for (Subscription& sub : subs) {
@@ -200,6 +242,14 @@ void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint6
         // held until it is pushed: memory that cannot be allocated for a member (std::bad_alloc) frees it (qore#8772)
         ReferenceHolder<QoreHashNode> h(event->copy(), nullptr);
         qore_hash_private::get(**h)->setKeyValueIntern("subscription_id", sub.id);
+        // the errors as the subscriber sees them (qore#9255)
+        if (error && !error->empty()) {
+            qore_hash_private::get(**h)->setKeyValueIntern("error", error->get(sub.view.get())->hashRefSelf());
+        }
+        if (cleanup_error && !cleanup_error->empty()) {
+            qore_hash_private::get(**h)->setKeyValueIntern("cleanup_error",
+                cleanup_error->get(sub.view.get())->hashRefSelf());
+        }
         // the queue has no maximum size, so this never blocks; it takes the reference, and releases it if the queue
         // is in an error state, which runs no Qore code, as the event refers to no objects or code
         sub.queue->pushAndTakeRef(h.release());
@@ -415,14 +465,11 @@ std::string qore_dbg_thread_finished_error() {
 }
 #endif
 
-void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outcome, QoreHashNode* error,
-        int64 exception_count, QoreHashNode* cleanup_error) {
+void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outcome,
+        const ProgramThreadEventError& error, int64 exception_count, const ProgramThreadEventError& cleanup_error) {
 #ifdef DEBUG
     QoreDbgThreadFinishedScope dbg_scope;
 #endif
-    ReferenceHolder<QoreHashNode> error_holder(error, nullptr);
-    ReferenceHolder<QoreHashNode> cleanup_error_holder(cleanup_error, nullptr);
-
     int64 end_epoch_us = pth_epoch_us();
     int64 end_mono_us = q_clock_getmicros_monotonic();
     // the thread is removed, and the hub closed, also when an event cannot be built (std::bad_alloc); the failure is
@@ -472,13 +519,8 @@ void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outc
                 ph->setKeyValueIntern("duration_us", duration_us < 0 ? 0 : duration_us);
                 ph->setKeyValueIntern("outcome", new QoreStringNode(program_thread_outcome_name(outcome)));
                 ph->setKeyValueIntern("exception_count", exception_count);
-                if (error) {
-                    ph->setKeyValueIntern("error", error_holder.release());
-                }
-                if (cleanup_error) {
-                    ph->setKeyValueIntern("cleanup_error", cleanup_error_holder.release());
-                }
-                publishIntern(QORE_PTE_FINISHED, *event);
+                // each subscription's copy gets the errors as it sees them (qore#9255)
+                publishIntern(QORE_PTE_FINISHED, *event, 0, &error, &cleanup_error);
             } catch (const std::bad_alloc&) {
                 event_failed = true;
             }
@@ -559,6 +601,21 @@ QoreHashNode* ProgramThreadHub::subscribe(Queue* queue, int64 events, uint64_t g
         return nullptr;
     }
 
+    // the view of the subscribing code, for which the errors of its events are made (qore#9255)
+    std::shared_ptr<const QoreReceiverLocationView> view;
+    try {
+        auto v = std::make_shared<QoreReceiverLocationView>();
+        v->capture();
+        view = std::move(v);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "Program::subscribeThreadEvents()");
+        if (activity) {
+            removeActivityInterest();
+        }
+        queue->deref(xsink);
+        return nullptr;
+    }
+
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclProgramThreadSubscription, nullptr), xsink);
     ReferenceHolder<QoreListNode> l(new QoreListNode(hashdeclProgramThreadInfo->getTypeInfo()), xsink);
 
@@ -576,7 +633,7 @@ QoreHashNode* ProgramThreadHub::subscribe(Queue* queue, int64 events, uint64_t g
             }
 
             int64 id = program_thread_sub_id_counter.fetch_add(1, std::memory_order_relaxed) + 1;
-            subs.push_back(Subscription{id, queue, events, sub_gen});
+            subs.push_back(Subscription{id, queue, events, sub_gen, std::move(view)});
 
             // in the order the threads started: thread IDs are given by the starting threads, which can start
             // them in another order
