@@ -15,6 +15,8 @@ class RegexSplitParityTest inherits QUnit::Test {
         addTestCase("anchored JIT fallback decisions", \anchoredJitDecisions());
         addTestCase("match-limit and backtracking parity between splitRegex and JIT",
             \matchLimitAndBacktrackingParity());
+        addTestCase("backtracking verb and recursion-loop parity between short and long splitRegex",
+            \backtrackingVerbAndRecursionParity());
         addTestCase("anchored verbs, captures, substitutions, and embedded NUL", \anchoredVerbsAndSemantics());
         addTestCase("lazy and eager split agree across patterns and options", \corpus());
         set_return_value(main());
@@ -158,24 +160,28 @@ class RegexSplitParityTest inherits QUnit::Test {
                 "short unanchored 3-arg splitRegex skips upfront JIT");
             assertEq(0, jit_delta(sub () { strmul("a", 512).splitRegex("a", RE_Anchored, False, 1); }),
                 "limit == 1 splitRegex skips upfront JIT");
+            assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False, 1); }),
+                "limit == 1 splitRegex with (*SKIP skips upfront JIT");
+            assertEq(expect_jit, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
+                "short unanchored (*SKIP splitRegex compiles JIT upfront (B1)");
             assertEq(expect_jit, jit_delta(sub () { strmul("a", 256).splitRegex("a", RE_Anchored, False); }),
                 "long anchored splitRegex (256 bytes) compiles JIT upfront");
             assertEq(expect_jit, jit_delta(sub () { strmul("abc12345", 128).splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
                 "long anchored splitRegex (1024 bytes / split128) compiles JIT upfront");
             assertEq(expect_jit, jit_delta(sub () {
                 try { "a,b,c".splitRegex("(*LIMIT_DEPTH=1),", False); } catch (hash<ExceptionInfo> ex) {}
-            }), "short splitRegex hitting DEPTHLIMIT lazily compiles JIT once across all pieces");
+            }), "short splitRegex with (*LIMIT_DEPTH=1) compiles JIT upfront once across all pieces");
             assertEq(expect_jit, jit_delta(sub () {
                 try { (strmul("a", 30) + "c").splitRegex("(a|aa)+$", False); } catch (hash<ExceptionInfo> ex) {}
-            }), "short splitRegex hitting MATCHLIMIT (B1) lazily compiles JIT once");
+            }), "short splitRegex hitting MATCHLIMIT lazily compiles JIT once");
             assertEq(0, jit_delta(sub () {
                 try { "a".splitRegex("(*LIMIT_DEPTH=1)(?:a(*SKIP)(*FAIL)|a)", RE_Anchored, False); }
                 catch (hash<ExceptionInfo> ex) {}
             }), "short anchored (*SKIP splitRegex never compiles JIT even on DEPTHLIMIT");
             assertEq(0, jit_delta(sub () {
-                try { binary_to_string(<ff>, "UTF-8").splitRegex("(*LIMIT_DEPTH=1)a", 0, False); }
+                try { binary_to_string(<ff>, "UTF-8").splitRegex("(a|aa)+$", 0, False); }
                 catch (hash<ExceptionInfo> ex) {}
-            }), "invalid UTF-8 subject fails before lazy JIT compilation");
+            }), "invalid UTF-8 subject fails before lazy JIT compilation on deferred pattern");
         }
 %endif
 
@@ -323,6 +329,82 @@ class RegexSplitParityTest inherits QUnit::Test {
             string bad = binary_to_string(<ff>, "UTF-8");
             assertThrows("INVALID-ENCODING", sub () { bad.splitRegex("(*LIMIT_DEPTH=1)a", 0, False); });
             assertThrows("INVALID-ENCODING", sub () { bad.splitRegex("(*LIMIT_MATCH=1)(a|aa)+$", 0, False); });
+        }
+    }
+
+    private hash<auto> evalOpWithCode(code fn) {
+        try {
+            return {"ok": True, "val": fn()};
+        } catch (hash<ExceptionInfo> ex) {
+            *list<*string> m = (ex.desc =~ x/error\s+(-\d+)/);
+            return {"ok": False, "err": ex.err, "code": m ? m[0] : ex.desc};
+        }
+    }
+
+    #! Verifies that short one-shot splitRegex() agrees with StringRegexSplitIterator, regex(), and >= 256-byte
+    #! subjects for backtracking control verbs (B1) and recursion-loop error codes (L1) (qore#9534).
+    backtrackingVerbAndRecursionParity() {
+        bool jit_active = regexEngine("a", 0) == "jit";
+
+        # Exact B1 reproducer: "abc".splitRegex("a*(*SKIP)(*FAIL)|b") must match iterator and 256+ byte subjects.
+        {
+            string pat = "a*(*SKIP)(*FAIL)|b";
+            list<string> want_short = jit_active ? ("a", "c") : ("abc",);
+            assertEq(want_short, "abc".splitRegex(pat, False), "B1 3-arg splitRegex on short subject");
+            assertEq(want_short, "abc".splitRegex(pat, 0, False), "B1 4-arg splitRegex on short subject");
+            assertEq(want_short, collect("abc".splitLinesRegex(pat, 0)), "B1 iterator on short subject");
+            string padded = strmul("x", 260) + "abc";
+            list<string> want_long = jit_active ? (strmul("x", 260) + "a", "c") : (padded,);
+            assertEq(want_long, padded.splitRegex(pat, False), "B1 3-arg splitRegex on long subject");
+            assertEq(want_long, collect(padded.splitLinesRegex(pat, 0)), "B1 iterator on long subject");
+            # Non-UTF-8 pattern encodings (UTF-16, ISO-8859-1) must still detect (* after UTF-8 conversion.
+            string pat_utf16 = convert_encoding(pat, "UTF-16");
+            string pat_latin1 = convert_encoding(pat, "ISO-8859-1");
+            assertEq(want_short, "abc".splitRegex(pat_utf16, False), "B1 UTF-16 pattern encoding");
+            assertEq(want_short, "abc".splitRegex(pat_latin1, False), "B1 ISO-8859-1 pattern encoding");
+        }
+
+        # Backtracking control verb family across short and >= 256-byte subjects.
+        string pad260 = strmul("x", 260);
+        foreach string pat in ((
+            "a*(*SKIP)(*FAIL)|b",
+            "a*(*PRUNE)(*F)|b",
+            "a*+(*SKIP)x|b",
+            "é*(*SKIP)(*F)|b",
+            "a*(*COMMIT)(*FAIL)|b",
+            "a*(*THEN)(*FAIL)|b",
+            "a*(*ACCEPT)x|b",
+            "(*MARK:A)a*(*SKIP:A)(*FAIL)|b",
+            "(*:A)a*(*PRUNE:A)(*FAIL)|b",
+        )) {
+            foreach string base_s in (("ab", "abc", "aabc", "ébc", "abcbac")) {
+                foreach string subj in ((base_s, pad260 + base_s)) {
+                    list<string> it = collect(subj.splitLinesRegex(pat, 0));
+                    assertEq(it, subj.splitRegex(pat, False),
+                        sprintf("3-arg verb parity pat=%y len=%d", pat, subj.size()));
+                    assertEq(it, subj.splitRegex(pat, 0, False),
+                        sprintf("4-arg verb parity pat=%y len=%d", pat, subj.size()));
+                }
+            }
+        }
+
+        # L1: recursion-loop patterns (both with and without (*LIMIT_MATCH=...)) must report the exact same PCRE2
+        # error code (-47 vs -52) as StringRegexSplitIterator on short and long subjects.
+        foreach hash<auto> row in ((
+            {"pat": "(*LIMIT_MATCH=5)((?1)|a)", "subj": "a"},
+            {"pat": "(*LIMIT_MATCH=5)(?:a|(?R))+", "subj": "aa"},
+            {"pat": "(*LIMIT_MATCH=5)(a|(?R))*b", "subj": "ab"},
+            {"pat": "(*LIMIT_MATCH=5)(?:(?R)|a)c", "subj": "ac"},
+            {"pat": "((?1)|a)", "subj": "a"},
+            {"pat": "(?:(?R)|a)c", "subj": "ac"},
+            {"pat": "((?1)|a)", "subj": strmul("a", 255)},
+            {"pat": "((?1)|a)", "subj": strmul("a", 256)},
+        )) {
+            hash<auto> it = evalOpWithCode(auto sub () { return collect(row.subj.splitLinesRegex(row.pat, 0)); });
+            hash<auto> sp3 = evalOpWithCode(auto sub () { return row.subj.splitRegex(row.pat, False); });
+            hash<auto> sp4 = evalOpWithCode(auto sub () { return row.subj.splitRegex(row.pat, 0, False); });
+            assertEq(it, sp3, sprintf("L1 3-arg recursion parity pat=%y len=%d", row.pat, row.subj.size()));
+            assertEq(it, sp4, sprintf("L1 4-arg recursion parity pat=%y len=%d", row.pat, row.subj.size()));
         }
     }
 

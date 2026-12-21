@@ -812,8 +812,10 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, int options = 0, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    bool enable_jit = limit != 1 && str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD;
-    QoreRegex qr(*separator_pattern, options, xsink, enable_jit);
+    QoreRegex::JitPolicy jit_policy = limit == 1 ? QoreRegex::JitPolicy::Disabled
+        : (str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD
+            ? QoreRegex::JitPolicy::Upfront : QoreRegex::JitPolicy::Deferred);
+    QoreRegex qr(*separator_pattern, options, xsink, jit_policy);
     if (*xsink) {
         return QoreValue();
     }
@@ -850,8 +852,10 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY] {
-    bool enable_jit = limit != 1 && str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD;
-    QoreRegex qr(*separator_pattern, 0, xsink, enable_jit);
+    QoreRegex::JitPolicy jit_policy = limit == 1 ? QoreRegex::JitPolicy::Disabled
+        : (str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD
+            ? QoreRegex::JitPolicy::Upfront : QoreRegex::JitPolicy::Deferred);
+    QoreRegex qr(*separator_pattern, 0, xsink, jit_policy);
     if (*xsink) {
         return QoreValue();
     }

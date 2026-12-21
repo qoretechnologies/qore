@@ -58,7 +58,7 @@ void qore_regex_set_named_capture(QoreHashNode& groups, const char* utf8_name, Q
 QoreRegex::QoreRegex() : QoreRegexBase(new QoreString(QCS_UTF8)) {
 }
 
-QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, bool enable_jit)
+QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, JitPolicy jit_policy)
         : QoreRegexBase(PCRE2_UTF | (int)opts),
           global(opts & QRE_GLOBAL ? true : false) {
     if (check_re_options(options)) {
@@ -66,7 +66,7 @@ QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, bool
         options = 0;
     }
     setPatternCache(s.c_str());  // preserve pattern for AOT serialization
-    parseRT(&s, xsink, enable_jit);
+    parseRT(&s, xsink, jit_policy);
 }
 
 QoreRegex::QoreRegex(const char* s, int64 opts, ExceptionSink* xsink) : QoreRegexBase(PCRE2_UTF | (int)opts),
@@ -88,17 +88,17 @@ void QoreRegex::concat(char c) {
    str->concat(c);
 }
 
-void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, bool enable_jit) {
+void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
     // convert to UTF-8 if necessary
     TempEncodingHelper t(pattern, QCS_UTF8, xsink);
     if (*xsink) {
         return;
     }
 
-    parseRT(t->c_str(), xsink, enable_jit);
+    parseRT(t->c_str(), xsink, jit_policy);
 }
 
-void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, bool enable_jit) {
+void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
     int errorcode;
     PCRE2_SIZE eo;
 
@@ -116,8 +116,11 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, bool enable_j
             eo, pattern, buffer);
         return;
     }
+    if (jit_policy == JitPolicy::Disabled) {
+        return;
+    }
     size_t pat_len = pattern ? std::strlen(pattern) : 0;
-    if (enable_jit) {
+    if (jit_policy == JitPolicy::Upfront || patternRequiresUpfrontJit(pattern, pat_len)) {
         jitCompile(pattern, pat_len);
     } else {
         jit_deferred = canJitCompile(pattern, pat_len);
