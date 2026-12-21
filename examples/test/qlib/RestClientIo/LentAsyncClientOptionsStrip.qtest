@@ -158,14 +158,9 @@ hash<auto> sub test_bedrock_opts(object aws_rc) {
             p.parse(BorrowerCode, "s3-borrower-tenant");
             rv.tenant = p;
         }
-        # 4. borrowers restricted only from functional domains other than NETWORK get the host's logger only in a
-        # RestrictedLogger as well (A2)
-        foreach hash<auto> i in ({"PO_NO_FILESYSTEM": PO_NO_FILESYSTEM, "PO_NO_DATABASE": PO_NO_DATABASE}
-                .pairIterator()) {
-            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | i.value);
-            p.parse(BorrowerCode, "s3-borrower-" + i.key);
-            rv{i.key} = p;
-        }
+        # code that is restricted only by parse options from other functional domains (PO_NO_FILESYSTEM,
+        # PO_NO_DATABASE) is not sandboxed and gets the host's logger itself (12-20 rule): see
+        # Logger/ParseOptionRestrictedLogger.qtest
         return rv;
     }
 

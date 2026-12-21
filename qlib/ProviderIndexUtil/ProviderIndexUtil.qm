@@ -36,7 +36,7 @@
 %define NoMsgPack
 %endtry
 
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger
 %requires Util
 %requires reflection
 
@@ -300,9 +300,6 @@ if (inspection.diagnostics.truncated) {
 
 
     @section providerindexutil_v1_6 ProviderIndexUtil v1.6
-    - @ref ProviderIndexUtil::ProviderIndexUtil::getGlobalLogger() "ProviderIndexUtil::getGlobalLogger()" gives code
-      that is restricted from any functional domain the logger only in a \c Logger::RestrictedLogger (see
-      @ref sandbox_host_wide_objects)
     - Added @ref ProviderIndexUtil::ProviderIndexDiagnosticReason codes for catalog metadata, request type, action
       options, action output and registration failures during provider discovery (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - added @ref ProviderIndexUtil::ProviderIndexUtil::getIndexedActionInfo()

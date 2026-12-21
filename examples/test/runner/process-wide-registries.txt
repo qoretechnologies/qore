@@ -616,8 +616,6 @@ entry never-handed-out+code qlib/HuggingFaceDataProvider/HuggingFaceDataProvider
 entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProvider.qc LinkedInOrganizationsDataProvider::registerChild
-gate - qlib/Logger.qm LoggerWrapper::callerMayReceiveLogger  # whether the calling code may receive the logger that an object holds (A2)
-gate - qlib/Logger.qm LoggerWrapper::getHostWideLogger  # a process-wide logger only in a RestrictedLogger for restricted code (A2)
 gate - qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::callerIsRestricted
 entry never-handed-out+code qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::dbgSetMaskHook
 gate - qlib/Mapper.qm Mapper::getInputFromHashIntern

@@ -443,14 +443,14 @@ ServerSentEventClient sse(\event(), {
     }
 
     #! Returns the options the object was created with
-    /** @return the options passed to the constructor; code that is sandboxed or restricted from any functional
-        domain gets the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
+    /** @return the options passed to the constructor; code that is sandboxed or restricted from external
+        information gets the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
         but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
         "LoggerWrapper::getLoggerForCaller()"), as with \c RestClient::getConstructorOptions()
 
         @since
         - ServerSentEventClient 1.1
-        - ServerSentEventClient 1.3 restricted code gets the \c logger option in a
+        - ServerSentEventClient 1.5 sandboxed code gets the \c logger option in a
           @ref Logger::RestrictedLogger "RestrictedLogger"
     */
     hash<auto> getConstructorOptions() {

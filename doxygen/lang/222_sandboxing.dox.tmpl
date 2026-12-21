@@ -3055,8 +3055,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       \c getConstructorOptions() (also of \c ServerSentEventClient) give the logger itself only as
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()" decides, and a
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it to all code that is sandboxed (also of a tenant whose
-      sandbox did not create the object) or restricted from any functional domain (also only with
-      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also for the
+      sandbox did not create the object) or restricted from external information (see
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"); code that is restricted only by parse options from other
+      functional domains (for example with @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or
+      @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and is not sandboxed gets the logger itself, also for the
       clients that a lent connection creates for it, for the copies that it makes of a lent client (\c copyWithUrl()
       and \c copyForOtherOrigin(), also in the data providers that make them) and for the data providers that return
       such clients (see @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()")
@@ -3069,16 +3071,12 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       methods log into the logger for any caller
     - the global loggers of the data provider modules
       (@ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" and
-      @ref ProviderIndexUtil::ProviderIndexUtil::getGlobalLogger() "ProviderIndexUtil::getGlobalLogger()"):
-      sandboxed code and code restricted from external information do not get them, and code restricted from terminal
-      I/O does not get the ProviderIndexUtil logger.  Other code restricted from a functional domain gets them only in
-      a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also through the library code that it calls, such as a
-      subclass of \c ConnectionProvider::RestartableIoHelper or a method of a library object that the host lends it
-      (see @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()").  Host code that
-      such code calls, such as a function or closure of the host or a method of a class of the host, answers for
-      itself: it gets the logger itself, and the host must not give it on to the code that called it
+      @ref ProviderIndexUtil::ProviderIndexUtil::getGlobalLogger() "ProviderIndexUtil::getGlobalLogger()"): sandboxed
+      code and code restricted from external information do not get them, and code restricted from terminal I/O does
+      not get the ProviderIndexUtil logger; no restricted code gets them in a wrapper, as such code cannot change them
+      (the host configures them, and code that a sandbox governs gets no logger)
 
-    Code restricted from a functional domain that gave such an object a logger that it created itself gets that
+    Sandboxed code that gave such an object a logger that it created itself gets that
     logger in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to
     the logger, with which it changes the logger directly.  The rules for the secrets and the stored options of the
     object are those above, which this rule does not change.
@@ -3086,9 +3084,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     Under tenant isolation, code that holds a client or connection of another tenant (or of the host) is authorized
     to it as to any lent object (see @ref sandbox_lent_ownership): it gets the object's logger in a
     @ref Qore::Logger::RestrictedLogger "RestrictedLogger" like all restricted code, with which it can log into that logger
-    and read its name, level and additivity and its chain of parent loggers (\c getParent(), which gives each parent in
-    another @ref Qore::Logger::RestrictedLogger "RestrictedLogger"), also after it no longer holds the object, but not change
-    the logger or its parents or reach their appenders.
+    and read its name and level, also after it no longer holds the object, but not change the logger or its parents or
+    reach their appenders.
 
     A method of an object that restricted code created runs for that code, also when the host calls it: host code that
     calls \c getLogger() of a client that a borrower created gets the logger in a

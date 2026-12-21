@@ -426,9 +426,8 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
             rv."code-safety" = p;
         }
         rv.PO_NO_EXTERNAL_INFO = new Program(PO_NO_EXTERNAL_INFO | PO_NO_CHILD_PO_RESTRICTIONS);
-        rv.PO_NO_NETWORK = new Program(PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS);
-        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
-        rv.PO_NO_DATABASE = new Program(PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS);
+        # code restricted only by parse options from other functional domains is not sandboxed and gets the logger
+        # itself: see Logger/ParseOptionRestrictedLogger.qtest
         foreach hash<auto> i in (rv.pairIterator()) {
             i.value.parse(BorrowerCode, "borrower-" + i.key);
         }

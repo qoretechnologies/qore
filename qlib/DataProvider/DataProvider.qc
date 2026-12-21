@@ -591,20 +591,13 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         such code still go to the logger.  Code restricted from external information
         (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") does not get it either, as it receives the messages of
         every caller, which can name host information (an appender that such code added to it would get them; see
-        @ref sandbox_ambient_host_data).  Other code that is restricted from any functional domain, also through
-        library code that it calls, gets the logger only in a @ref Logger::RestrictedLogger "RestrictedLogger", with
-        which it logs into the logger but cannot change it (see
-        @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()" and
-        @ref sandbox_host_wide_objects)
+        @ref sandbox_ambient_host_data)
 
         @return the global data provider logger, or @ref nothing "NOTHING" if none is set or if the caller is code that
-        is sandboxed or acts for sandboxed code, or that may not read external information; a
-        @ref Logger::RestrictedLogger "RestrictedLogger" for it if the caller is other restricted code
+        is sandboxed or acts for sandboxed code, or that may not read external information
 
         @since DataProvider 3.0
         @since DataProvider 3.12 sandboxed code and code restricted from external information do not get the logger
-        @since DataProvider 3.24 other restricted code gets the logger only in a
-        @ref Logger::RestrictedLogger "RestrictedLogger"
     */
     static *LoggerInterface getGlobalLogger() {
         # the logger is process-wide and configured by the host: not handed to sandboxed code (qore#6746), nor to
@@ -612,8 +605,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         if (!SandboxManager::isProcessWideRegistrationAllowed() || !SandboxManager::callerMayReadExternalInfo()) {
             return;
         }
-        # other restricted code gets it only in a RestrictedLogger, as it is a host-wide object (optc-logger-a2)
-        return LoggerWrapper::getHostWideLogger(DataProviderGlobalLogger::logger, SandboxManager::getImmediateCaller());
+        return DataProviderGlobalLogger::logger;
     }
 
     #! Adds the given global data provider options

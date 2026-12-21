@@ -322,9 +322,6 @@ if (laq.isFull()) {
     - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
       \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
-    - added @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()", which gives a
-      process-wide logger to restricted code, also through the library code that it calls, only in a
-      @ref Qore::Logger::RestrictedLogger "RestrictedLogger"
 
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
@@ -3130,13 +3127,17 @@ public class LoggerWrapper inherits LoggerInterface {
           objects that hold the logger
         - code that may receive the host's secrets
           (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()",
-          @ref False for all sandboxed code) and that is restricted from no functional domain, also as the code that a
-          lent object was lent to (@ref Qore::SandboxManager::isLentToRestricted()
-          "SandboxManager::isLentToRestricted()")
+          @ref False for all sandboxed code) and that is not restricted from
+          @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO", also as the code that a lent object was lent to
+          (@ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()"); code that is
+          restricted only by parse options from other functional domains (for example with
+          @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and not
+          sandboxed is not given a @ref Qore::Logger::RestrictedLogger "RestrictedLogger": only sandboxed code needs
+          protection from a logger that changes what the whole host logs
 
-        All other code, which is sandboxed code and code restricted from any functional domain (for example with
-        @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), gets a
-        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also for a logger that it created itself and gave the object, of which it keeps its own
+        All other code, which is sandboxed code (and code that acts for it) and code restricted from external
+        information, gets a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also for a logger that it created
+        itself and gave the object, of which it keeps its own
         reference.
 
         The level methods of this class (setLevel(), decLevel() and incLevel()) refuse code that may not receive the
@@ -3149,15 +3150,30 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @return @ref True if the calling code may receive \a logger itself
 
-        @since Logger 1.3
+        @since Logger 1.5
     */
     static bool callerMayReceiveLogger(LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
         # unrestricted library code holds the logger in the objects that it creates
         if (caller && caller.library && !caller.restricted) {
             return True;
         }
-        # code that is not restricted (-1: every functional domain), also as a borrower
-        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(-1);
+        return LoggerWrapper::callerMayReceiveHostLoggers();
+    }
+
+    #! Returns @ref True if the calling code may receive the logger of a host object itself, whichever object it is
+    /** The rule of callerMayReceiveLogger() without the immediate caller: sandboxed code and code that acts for it
+        (also a borrower of a lent object) may not, nor may code restricted from
+        @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO", the boundary of the host's secrets
+        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()");
+        code that is restricted only by parse options from other functional domains (for example with
+        @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") may
+
+        @return @ref True if the calling code may receive the logger of a host object itself
+
+        @since Logger 1.5
+    */
+    static bool callerMayReceiveHostLoggers() {
+        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(DOM_EXTERNAL_INFO);
     }
 
     #! Returns the given logger if the calling code may receive it itself, otherwise a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it
@@ -3175,54 +3191,13 @@ public class LoggerWrapper inherits LoggerInterface {
 }
         @endcode
 
-        @since Logger 1.3
+        @since Logger 1.5
     */
     static *LoggerInterface getLoggerForCaller(*LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
         if (!logger || logger instanceof RestrictedLogger || LoggerWrapper::callerMayReceiveLogger(logger, caller)) {
             return logger;
         }
         return new RestrictedLogger(logger);
-    }
-
-    #! Returns a process-wide logger, or a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it if the caller is restricted code
-    /** A getter of a logger that the host configures for the whole process (such as the global logger of the data
-        provider modules) returns it with this method: unlike getLoggerForCaller(), it also gives the logger only in a
-        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" when the immediate caller is library code that restricted code reached, such as a method
-        of a library class that a subclass of restricted code calls
-
-        Code of the host that restricted code calls (a function or closure of the host, or a method of a class of the
-        host) answers for itself and gets the logger itself: the host must not give it on to the restricted code
-
-        @param logger the logger, if any
-        @param caller the immediate caller of the getter (see
-        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()")
-
-        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING"; a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for \a logger
-        if the immediate caller may not receive it itself (see callerMayReceiveLogger()), or if the code that called
-        into the library modules, also through other modules, is restricted from any functional domain, also one that
-        an object lent to it lends
-        (@ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()"); otherwise
-        \a logger
-
-        @par Example:
-        @code{.py}
-static *LoggerInterface getGlobalLogger() {
-    return LoggerWrapper::getHostWideLogger(global_logger, SandboxManager::getImmediateCaller());
-}
-        @endcode
-
-        @since Logger 1.3
-    */
-    static *LoggerInterface getHostWideLogger(*LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
-        if (!logger || logger instanceof RestrictedLogger) {
-            return logger;
-        }
-        # isLentToRestricted() also finds the restricted code past the library modules that it called, and restricted
-        # code that calls a lent object (which runs its methods with the lent domains)
-        if (!LoggerWrapper::callerMayReceiveLogger(logger, caller) || SandboxManager::isLentToRestricted(-1)) {
-            return new RestrictedLogger(logger);
-        }
-        return logger;
     }
 
     #! Returns the given options with their \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive that logger itself
@@ -3241,7 +3216,7 @@ static *LoggerInterface getGlobalLogger() {
 hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @endcode
 
-        @since Logger 1.3
+        @since Logger 1.5
     */
     static hash<auto> restrictLogger(hash<auto> opts) {
         return (opts.logger instanceof LoggerInterface)
@@ -3652,7 +3627,7 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
         @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
-        callerMayReceiveLogger(); since Logger 1.3)
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(*LoggerLevel level) {
         checkLevelChange();
@@ -3669,7 +3644,7 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
         @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
-        callerMayReceiveLogger(); since Logger 1.3)
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(string level) {
         checkLevelChange();
@@ -3686,7 +3661,7 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
         @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
-        callerMayReceiveLogger(); since Logger 1.3)
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(int level) {
         checkLevelChange();
@@ -3703,7 +3678,7 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
         @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
-        callerMayReceiveLogger(); since Logger 1.3)
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     *LoggerLevel decLevel() {
         checkLevelChange();
@@ -3720,7 +3695,7 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
         @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
-        callerMayReceiveLogger(); since Logger 1.3)
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     *LoggerLevel incLevel() {
         checkLevelChange();
