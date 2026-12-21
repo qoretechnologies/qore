@@ -6848,6 +6848,27 @@ int Socket::checkIdleDataForAsyncPoll() {
     return qore_socket_object_private(s).checkIdleDataForAsyncPoll(xsink);
 }
 
+//! Returns the number of bytes in the socket's send buffer that the peer has not acknowledged yet
+/** The bytes that a send has written to the socket minus this count are the bytes that the peer has taken, as far
+    as the system tells: a sender that measures the progress of a peer (for a minimum send rate, for example) sees
+    the peer's progress in the bytes that it acknowledges, and not in the room that the send finds in the local
+    send buffer.  The call does not block, and it can be made in the \c continuePoll() method of an operation that
+    an async I/O controller runs.
+
+    @par Example:
+    @code{.py}
+int delivered = bytes_written - sock.getUnacknowledgedSendBytes();
+    @endcode
+
+    @return the number of bytes in the send buffer that the peer has not acknowledged, or 0 if the system does not
+    tell (the platforms other than Linux and macOS), or if the socket is not open
+
+    @since %Qore 3.0
+*/
+int Socket::getUnacknowledgedSendBytes() [flags=RET_VALUE_ONLY] {
+    return qore_socket_object_private(s).getUnacknowledgedSendBytes();
+}
+
 //! Returns @ref True or @ref False depending on whether all the data has been written to the socket
 /** With a timeout of zero this method returns immediately.
 
@@ -9924,10 +9945,12 @@ int Socket::waitForQuicClientStreamFlushed(int stream_id, timeout timeout_ms = 5
 
     The bounds of a connection are set once, with its first body; later calls are ignored.  Set on a socket that has
     no HTTP/2 session yet, they apply to the session that it gets; the bodies submitted before the bounds are set are
-    not bounded.  Without bounds, the minimum rate of a connection is set by the first check of a send that a handler
-    thread makes (see @ref checkHttp2StreamSendRate()); its stall time only by the bounds.
+    not bounded.  Bounds with a rate of 0, or no bounds, leave the connection without a rate: the first check of a
+    send of a handler thread that brings a rate of its own sets it (see @ref checkHttp2StreamSendRate()); its stall
+    time is set only by the bounds.
 
-    @param min_rate the minimum rate in bytes per second; 0 disables the check
+    @param min_rate the minimum rate in bytes per second; 0: the bounds set no rate (the bodies are not checked for
+    a rate)
     @param window the window of the minimum rate
     @param stall_timeout the time without progress after which a body is ended; a value that is not positive keeps
     the default of 30 minutes
@@ -9965,9 +9988,14 @@ nothing Socket::setHttp2InputStreamSendBound(int min_rate, timeout window, timeo
     are ended as the bounds end them (on HTTP/2, a body whose end is already in the connection's send buffer ends
     the connection), and each waiting sender is told so by its next call.
 
-    The rate of a connection is its bounds' (set when it is accepted, or a listener's default on HTTP/3); on a
-    connection without bounds, the first call of this method sets it, and the bounds replace it once they are set.
-    The \a min_rate and \a window arguments are ignored otherwise.
+    The rate of a connection is that of its bounds (set when it is accepted, or a listener's default on HTTP/3), which
+    covers every send and the bodies of the bounds.  A connection whose bounds have no rate (a listener rate of 0), or
+    that has no bounds, has no rate of its own: the first call of this method with a non-zero \a min_rate sets it,
+    which then covers the sends that bring a rate (not the bodies of the bounds, nor a send without a rate of its
+    own), until bounds with a rate replace it.  A connection rate that is set governs: the \a min_rate and \a window
+    arguments are ignored then.  A rate of a handler is therefore never disabled by a listener without one; a send
+    that must not be checked does not call this method.  See @ref getHttp2SendMinRate() and
+    @ref getQuicSendMinRate() for the rate that governs.
 
     @par Example:
     @code{.py}
@@ -9978,7 +10006,8 @@ nothing Socket::setHttp2InputStreamSendBound(int min_rate, timeout window, timeo
 
     @param stream_id the stream ID of the send
     @param waiting @ref True while the send waits for the client, @ref False once it is done
-    @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet; 0 for none
+    @param min_rate the minimum rate in bytes per second of the send, which sets the connection's rate if it has
+    none; 0 for a send without a rate of its own, which only the rate of the connection's bounds covers
     @param window the window of the minimum rate, if the connection's rate is not set yet
 
     @return @ref True if the connection was found below the minimum rate while the send waited, so that the send
@@ -10011,6 +10040,44 @@ bool Socket::checkHttp2StreamSendRate(int stream_id, bool waiting, int min_rate,
     }
     int rv = qore_socket_object_h2_check_stream_send_rate(s, stream_id, waiting, min_rate, window, xsink);
     return rv < 0 ? QoreValue() : QoreValue(rv > 0);
+}
+
+//! Returns the minimum send rate of the HTTP/2 connection in bytes per second, or 0 if it has none
+/** The rate that governs the sends of the connection that wait for the client (see @ref checkHttp2StreamSendRate()):
+    that of its bounds (see @ref setHttp2InputStreamSendBound()), or the rate that the first send that brought one set
+
+    @par Example:
+    @code{.py}
+    int min_rate = sock.getHttp2SendMinRate();
+    @endcode
+
+    @return the minimum rate in bytes per second, or 0 if the connection has none
+
+    @throw HTTP2-ERROR no HTTP/2 session is active
+
+    @since %Qore 3.0
+*/
+int Socket::getHttp2SendMinRate() [guard=none; flags=CONSTANT] {
+    return qore_socket_object_h2_send_rate_info(s, false, xsink);
+}
+
+//! Returns the check interval of the minimum send rate of the HTTP/2 connection in milliseconds, or -1 if none
+/** A sender that waits for the client calls @ref checkHttp2StreamSendRate() at least this often: the window of the
+    connection's rate divided by 16
+
+    @par Example:
+    @code{.py}
+    int check_ms = sock.getHttp2SendRateCheckInterval();
+    @endcode
+
+    @return the check interval in milliseconds, or -1 if the connection has no minimum rate
+
+    @throw HTTP2-ERROR no HTTP/2 session is active
+
+    @since %Qore 3.0
+*/
+int Socket::getHttp2SendRateCheckInterval() [guard=none; flags=CONSTANT] {
+    return qore_socket_object_h2_send_rate_info(s, true, xsink);
 }
 
 //! Returns the number of bytes of an HTTP/2 stream's buffered data that the connection has taken so far
@@ -10778,12 +10845,16 @@ int Socket::submitQuicStreamData(int session_id, int stream_id, *data body,
     The bounds of a connection are set once, with its first body; later calls are ignored.  They replace the default
     of the listener that the connection was accepted on
     (@ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()"); the
-    bodies submitted before the bounds are set are not bounded.  Without bounds, the minimum rate of a connection is
-    set by the first check of a send that a handler thread makes (see @ref checkQuicStreamSendRate()); its stall time
-    only by the bounds.
+    bodies submitted before the bounds are set are not bounded.  The rate of the listener's default is a floor, as it
+    also covers the streams of the other handlers on the connection: bounds with a rate of 0, or with a rate that is
+    not stricter, keep it, and only a higher rate in a window that is not longer replaces it.  Bounds with a rate of
+    0, or no bounds, on a connection whose listener sets no rate leave it without a rate: the first check of a send of
+    a handler thread that brings a rate of its own sets it (see @ref checkQuicStreamSendRate()).  The stall time is
+    set only by the bounds.
 
     @param session_id the QUIC session ID of the connection
-    @param min_rate the minimum rate in bytes per second; 0 disables the check
+    @param min_rate the minimum rate in bytes per second; 0: the bounds set no rate (the bodies are not checked for
+    a rate)
     @param window the window of the minimum rate
     @param stall_timeout the time without progress after which a body is ended; a value that is not positive keeps
     the default of 30 minutes
@@ -10929,9 +11000,14 @@ int Socket::waitForQuicStreamDrain(int session_id, int stream_id,
     are ended as the bounds end them (on HTTP/2, a body whose end is already in the connection's send buffer ends
     the connection), and each waiting sender is told so by its next call.
 
-    The rate of a connection is its bounds' (set when it is accepted, or a listener's default on HTTP/3); on a
-    connection without bounds, the first call of this method sets it, and the bounds replace it once they are set.
-    The \a min_rate and \a window arguments are ignored otherwise.
+    The rate of a connection is that of its bounds (set when it is accepted, or a listener's default on HTTP/3), which
+    covers every send and the bodies of the bounds.  A connection whose bounds have no rate (a listener rate of 0), or
+    that has no bounds, has no rate of its own: the first call of this method with a non-zero \a min_rate sets it,
+    which then covers the sends that bring a rate (not the bodies of the bounds, nor a send without a rate of its
+    own), until bounds with a rate replace it.  A connection rate that is set governs: the \a min_rate and \a window
+    arguments are ignored then.  A rate of a handler is therefore never disabled by a listener without one; a send
+    that must not be checked does not call this method.  See @ref getHttp2SendMinRate() and
+    @ref getQuicSendMinRate() for the rate that governs.
 
     @par Example:
     @code{.py}
@@ -10943,7 +11019,8 @@ int Socket::waitForQuicStreamDrain(int session_id, int stream_id,
     @param session_id the QUIC session ID
     @param stream_id the stream ID of the send
     @param waiting @ref True while the send waits for the client, @ref False once it is done
-    @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet; 0 for none
+    @param min_rate the minimum rate in bytes per second of the send, which sets the connection's rate if it has
+    none; 0 for a send without a rate of its own, which only the rate of the connection's bounds covers
     @param window the window of the minimum rate, if the connection's rate is not set yet
 
     @return @ref True if the connection was found below the minimum rate while the send waited, so that the send
@@ -10973,6 +11050,48 @@ bool Socket::checkQuicStreamSendRate(int session_id, int stream_id, bool waiting
     int rv = qore_socket_object_quic_check_stream_send_rate(s, session_id, stream_id, waiting, min_rate, window,
         xsink);
     return rv < 0 ? QoreValue() : QoreValue(rv > 0);
+}
+
+//! Returns the minimum send rate of a QUIC connection in bytes per second, or 0 if it has none
+/** The rate that governs the sends of the connection that wait for the client (see @ref checkQuicStreamSendRate()):
+    that of its bounds (see @ref setQuicInputStreamSendBound()), or the rate that the first send that brought one set
+
+    @par Example:
+    @code{.py}
+    int min_rate = sock.getQuicSendMinRate(session_id);
+    @endcode
+
+    @param session_id the QUIC session ID
+
+    @return the minimum rate in bytes per second, or 0 if the connection has none
+
+    @throw QUIC-SESSION-ERROR there is no such QUIC session
+
+    @since %Qore 3.0
+*/
+int Socket::getQuicSendMinRate(int session_id) [guard=none; flags=CONSTANT,NAMED_ARGS] {
+    return qore_socket_object_quic_send_rate_info(s, session_id, false, xsink);
+}
+
+//! Returns the check interval of the minimum send rate of a QUIC connection in milliseconds, or -1 if it has none
+/** A sender that waits for the client calls @ref checkQuicStreamSendRate() at least this often: the window of the
+    connection's rate divided by 16
+
+    @par Example:
+    @code{.py}
+    int check_ms = sock.getQuicSendRateCheckInterval(session_id);
+    @endcode
+
+    @param session_id the QUIC session ID
+
+    @return the check interval in milliseconds, or -1 if the connection has no minimum rate
+
+    @throw QUIC-SESSION-ERROR there is no such QUIC session
+
+    @since %Qore 3.0
+*/
+int Socket::getQuicSendRateCheckInterval(int session_id) [guard=none; flags=CONSTANT,NAMED_ARGS] {
+    return qore_socket_object_quic_send_rate_info(s, session_id, true, xsink);
 }
 
 //! Returns the number of bytes of an HTTP/3 stream's data that the peer has acknowledged

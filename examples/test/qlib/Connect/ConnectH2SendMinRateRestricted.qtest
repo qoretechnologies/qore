@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - HTTP/2 flow control and stream resets of Connect, timers of a sandboxed Program
+
+%modern
+
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class ConnectH2SendMinRateRestrictedTest
+
+#! The Connect streams of a handler of a sandboxed Program restricted from thread and process control are bounded by
+#! the minimum send rate of their connection (qoretechnologies/qore#7280)
+/** Connect arms the timers of the checks of the minimum send rate of its server streams with the AsyncIoController
+    builtins, which are tagged \c THREAD_CONTROL, and declares the domain in its module header; a sandboxed Program
+    restricted with \c PO_NO_THREAD_CONTROL and \c PO_NO_PROCESS_CONTROL, as a Qorus interface is, that loads it first
+    still serves its streams, and the module's own timers bound them.  The tenant's handler sets a rate of 0 in its own
+    copy of the request context: the module's trusted code takes the rate of the server's context, so a client that
+    takes no data of a stream is still dropped within the rate's window, and the next write on the stream fails.
+
+    The check runs in a child process of its own (ConnectH2SendMinRateRestrictedChild.q; a module is loaded once in a
+    process), whose tenant code is in ConnectH2SendMinRateRestrictedService.q.
+*/
+class ConnectH2SendMinRateRestrictedTest inherits QUnit::Test {
+    public {
+        #! the output of the child
+        const Expected = "keep-up client: ended: True reset: False data: True
+stream rate: 1024000
+stalled client: reset: 8 data: 0
+dropped within the bound: True
+second write: STREAM-SEND-TIMEOUT
+";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string mod_dir;
+        string child;
+        string service;
+    }
+
+    constructor() : QUnit::Test("ConnectH2SendMinRateRestricted", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string script_dir = realpath(get_script_dir());
+        child = script_dir + DirSep + "ConnectH2SendMinRateRestrictedChild.q";
+        service = script_dir + DirSep + "ConnectH2SendMinRateRestrictedService.q";
+        # the module path, where a module's domain declaration applies: the qlib modules
+        mod_dir = realpath(script_dir + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            mod_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+
+        addTestCase("the Connect streams of a restricted tenant that loads Connect first are bounded by the listener's "
+            "rate", \testRestricted());
+        set_return_value(main());
+    }
+
+    testRestricted() {
+        TmpDir tmp("qore-connect-h2-send-min-rate-restricted-");
+        string err = tmp.path + DirSep + "stderr.txt";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, mod_dir);
+        string out = backquote(sprintf("%s %s -b %s %s 2>%s", env, qore_bin, child, service, err));
+        assertEq(Expected, out, "the child's output; its standard error: " + ReadOnlyFile::readTextFile(err));
+    }
+}

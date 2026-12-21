@@ -459,6 +459,37 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         return m_send_timeout;
     }
 
+    #! Returns the minimum rate in bytes per second of the sends of a request while their data waits for the client
+    /** The rate of the listener of the request (its \c stream_send_min_rate option; see
+        @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate"),
+        which applies to the connection, across all its streams, on HTTP/2 and HTTP/3 (see @ref connect_send_min_rate,
+        qoretechnologies/qore#7280)
+
+        The streams of the handler's responses get the rate of the server's context of the request, which the trusted
+        code of this class reads with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess": a change that the
+        code of a handler of restricted code makes in its own context does not change it.
+
+        @param cx the context of the request
+
+        @return the minimum rate in bytes per second; 0 if there is none
+
+        @since Connect 1.6
+    */
+    static int getSendMinRate(hash<auto> cx) {
+        return cx."header-info".stream_send_min_rate ?? HttpServer::DefaultStreamSendMinRate;
+    }
+
+    #! Returns the window of the minimum rate of the sends of a request
+    /** @param cx the context of the request
+
+        @return the window of the listener of the request (its \c stream_send_min_rate_window option)
+
+        @since Connect 1.6
+    */
+    static date getSendMinRateWindow(hash<auto> cx) {
+        return cx."header-info".stream_send_min_rate_window ?? CONNECT_DEFAULT_SEND_MIN_RATE_WINDOW;
+    }
+
     #! returns the access to the server's values of the requests of handlers of restricted code; none if it cannot be
     #! claimed (fails closed: such a handler then gets no code of the server's I/O)
     private:internal static *HttpServer::HttpServerValueAccess claimServerValues() {
@@ -474,7 +505,13 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess"; qore#9161): this class's trusted code gets it
     */
     private:internal hash<auto> getServerInfo(hash<auto> cx) {
-        return (server_values ? server_values.getContext(self, cx) : cx)."header-info" ?? {};
+        return getServerContext(cx)."header-info" ?? {};
+    }
+
+    #! Returns the server's context of the request: the context of a handler of restricted code has none of the
+    #! server's objects and code, and its values may have been changed by the handler's code (qore#9161)
+    private:internal hash<auto> getServerContext(hash<auto> cx) {
+        return server_values ? server_values.getContext(self, cx) : cx;
     }
 
     #! HttpServer handler entry point
@@ -734,9 +771,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Create server stream for handler to write responses.  Forward
         # io_wake (from HttpServer's async-controller bridge) so the stream
         # can use the *Async Socket methods without a handler-thread flush.
-        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
+        # the server's values of the request: the code of its I/O, the minimum rate of its listener and its logger,
+        # which the context of a handler of restricted code does not have, or may have changed (qore#9161,
+        # qoretechnologies/qore#7280)
+        hash<auto> server_cx = getServerContext(cx);
+        *code<nothing()> io_wake = server_cx."header-info".io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, (),
-            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
+            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout,
+            ConnectHandler::getSendMinRate(server_cx), ConnectHandler::getSendMinRateWindow(server_cx),
+            ConnectPriv::ConnectStreamRateSender::getWarningCallback(server_cx.logger));
 
         *hash<ConnectErrorInfo> error;
         # set if the stream of the response failed: nothing more can be sent on it (qoretechnologies/qore#7282)
@@ -779,17 +822,9 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             binary end_frame = ConnectHelper::frameEndStream(
                 stream.getTrailingMetadata().size() > 0 ? stream.getTrailingMetadata() : NOTHING,
                 error);
-            if (http3) {
-                # bounded by the time without progress (qoretechnologies/qore#7282)
-                ConnectHelper::sendQuicStreamData(s, session_id, stream_id, end_frame, True, m_send_timeout, io_wake);
-            } else {
-                # Async H2 end-of-stream write + io_wake to flush promptly.
-                # Replaces the former sendHttp2StreamData + flushHttp2 sync pair.
-                s.sendHttp2StreamData(stream_id, end_frame, True);
-                if (io_wake) {
-                    io_wake();
-                }
-            }
+            # bounded on HTTP/3 by the time without progress (qoretechnologies/qore#7282), and on both by the minimum
+            # rate of the connection, on HTTP/2 also after the handler has returned (qoretechnologies/qore#7280)
+            stream.sendFrame(end_frame, True);
         } catch (hash<ExceptionInfo> ex) {
             # the stream failed while the end of the response was sent: see above
             if (!isStreamFailure(ex)) {
@@ -831,9 +866,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
 
         # Create server stream with pre-parsed messages
-        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
+        # the server's values of the request: the code of its I/O, the minimum rate of its listener and its logger,
+        # which the context of a handler of restricted code does not have, or may have changed (qore#9161,
+        # qoretechnologies/qore#7280)
+        hash<auto> server_cx = getServerContext(cx);
+        *code<nothing()> io_wake = server_cx."header-info".io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, messages,
-            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
+            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout,
+            ConnectHandler::getSendMinRate(server_cx), ConnectHandler::getSendMinRateWindow(server_cx),
+            ConnectPriv::ConnectStreamRateSender::getWarningCallback(server_cx.logger));
 
         auto response;
         *hash<ConnectErrorInfo> error;
@@ -877,29 +918,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 # Send the response as a framed message
                 binary encoded = codec.serialize(response);
                 binary framed = ConnectHelper::frameMessage(encoded);
-                if (http3) {
-                    # bounded by the time without progress (qoretechnologies/qore#7282)
-                    ConnectHelper::sendQuicStreamData(s, session_id, stream_id, framed, False, m_send_timeout, io_wake);
-                } else {
-                    s.sendHttp2StreamData(stream_id, framed, False);
-                }
+                stream.sendFrame(framed);
             }
 
             # Send EndStreamResponse
             binary end_frame = ConnectHelper::frameEndStream(
                 stream.getTrailingMetadata().size() > 0 ? stream.getTrailingMetadata() : NOTHING,
                 error);
-            if (http3) {
-                # bounded by the time without progress (qoretechnologies/qore#7282)
-                ConnectHelper::sendQuicStreamData(s, session_id, stream_id, end_frame, True, m_send_timeout, io_wake);
-            } else {
-                # Async H2 end-of-stream write + io_wake to flush promptly.
-                # Replaces the former sendHttp2StreamData + flushHttp2 sync pair.
-                s.sendHttp2StreamData(stream_id, end_frame, True);
-                if (io_wake) {
-                    io_wake();
-                }
-            }
+            # bounded on HTTP/3 by the time without progress (qoretechnologies/qore#7282), and on both by the minimum
+            # rate of the connection, on HTTP/2 also after the handler has returned (qoretechnologies/qore#7280)
+            stream.sendFrame(end_frame, True);
         } catch (hash<ExceptionInfo> ex) {
             # the stream failed while the end of the response was sent: see above
             if (!isStreamFailure(ex)) {
@@ -935,9 +963,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
 
         # Create server stream with pre-parsed messages
-        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
+        # the server's values of the request: the code of its I/O, the minimum rate of its listener and its logger,
+        # which the context of a handler of restricted code does not have, or may have changed (qore#9161,
+        # qoretechnologies/qore#7280)
+        hash<auto> server_cx = getServerContext(cx);
+        *code<nothing()> io_wake = server_cx."header-info".io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, messages,
-            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
+            m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout,
+            ConnectHandler::getSendMinRate(server_cx), ConnectHandler::getSendMinRateWindow(server_cx),
+            ConnectPriv::ConnectStreamRateSender::getWarningCallback(server_cx.logger));
 
         *hash<ConnectErrorInfo> error;
         # set if the stream of the response failed: nothing more can be sent on it (qoretechnologies/qore#7282)
@@ -980,17 +1014,9 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             binary end_frame = ConnectHelper::frameEndStream(
                 stream.getTrailingMetadata().size() > 0 ? stream.getTrailingMetadata() : NOTHING,
                 error);
-            if (http3) {
-                # bounded by the time without progress (qoretechnologies/qore#7282)
-                ConnectHelper::sendQuicStreamData(s, session_id, stream_id, end_frame, True, m_send_timeout, io_wake);
-            } else {
-                # Async H2 end-of-stream write + io_wake to flush promptly.
-                # Replaces the former sendHttp2StreamData + flushHttp2 sync pair.
-                s.sendHttp2StreamData(stream_id, end_frame, True);
-                if (io_wake) {
-                    io_wake();
-                }
-            }
+            # bounded on HTTP/3 by the time without progress (qoretechnologies/qore#7282), and on both by the minimum
+            # rate of the connection, on HTTP/2 also after the handler has returned (qoretechnologies/qore#7280)
+            stream.sendFrame(end_frame, True);
         } catch (hash<ExceptionInfo> ex) {
             # the stream failed while the end of the response was sent: see above
             if (!isStreamFailure(ex)) {

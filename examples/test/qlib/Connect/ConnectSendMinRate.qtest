@@ -1,0 +1,243 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ConnectSendMinRate.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A Connect server's send on an HTTP/3 stream whose send buffer is full is also bounded by the minimum rate of the
+# stream's connection, across all its streams (qoretechnologies/qore#7280): ConnectHelper::sendQuicStreamData() checks
+# the connection with Socket::checkQuicStreamSendRate() at least every check interval while it waits, and once more
+# when it is done.  The socket is a fake whose send buffer is full a given number of times, on a connection with a
+# virtual clock that the drain waits advance, so that no network and no timing is involved.  When the connection has
+# a rate of its own (its listener's), it governs: the waits are capped at its check interval, and an error gives its
+# rate.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires Connect
+
+%exec-class ConnectSendMinRateTest
+
+#! a rate of exactly 1000 bytes per millisecond
+const Rate = 1024000;
+
+#! the window of the rate in milliseconds
+const WindowMs = 1000;
+
+#! the check interval of the rate: the window divided by 16
+const CheckMs = 62;
+
+#! a socket whose HTTP/3 stream sends find a full buffer a given number of times
+class RateSocket inherits Socket {
+    public {
+        #! the number of sends refused for a full buffer before one is accepted; -1 refuses every send
+        int full_sends;
+        #! the rate in bytes per second at which the connection takes data
+        int conn_rate = 0;
+        #! the time of the connection in milliseconds, which each drain wait advances by its time
+        int virtual_ms = 0;
+        #! the connection's measurement, created by the first check
+        *SendRateMonitor rate;
+        #! True once the connection was found below the rate
+        bool below = False;
+        #! the checks of the rate: waiting, min_rate, window
+        list<hash<auto>> checks = ();
+        #! the time of each drain wait
+        list<int> drain_waits = ();
+        #! the streams cancelled
+        list<int> cancelled = ();
+        #! the number of sends accepted
+        int sent = 0;
+        #! an error raised by each check of the rate, as when the session is gone
+        *string check_error;
+    }
+
+    constructor(int full_sends, int bound_rate = 0) {
+        self.full_sends = full_sends;
+        # the rate of the connection's bounds (its listener's), which governs
+        if (bound_rate) {
+            rate = newRate(bound_rate, WindowMs);
+        }
+    }
+
+    int getQuicSendMinRate(int session_id) {
+        return rate ? rate.getMinRate() : 0;
+    }
+
+    int getQuicSendRateCheckInterval(int session_id) {
+        return rate ? rate.getCheckInterval() : -1;
+    }
+
+    private static SendRateMonitor newRate(int min_rate, int window) {
+        SendRateMonitor rv(min_rate, window);
+        rv.enableProgressSteps();
+        rv.setMaxWaitCharge(2 * rv.getCheckInterval());
+        return rv;
+    }
+
+    int submitQuicStreamData(int session_id, int stream_id, *data body, softbool end_stream = False) {
+        if (full_sends) {
+            if (full_sends > 0) {
+                --full_sends;
+            }
+            return 1;
+        }
+        ++sent;
+        return 0;
+    }
+
+    int waitForQuicStreamDrain(int session_id, int stream_id, timeout timeout_ms = 5s) {
+        drain_waits += timeout_ms;
+        if (timeout_ms > 0) {
+            virtual_ms += timeout_ms;
+        }
+        return 1;
+    }
+
+    int getQuicStreamAckedBytes(int session_id, int stream_id) {
+        return 0;
+    }
+
+    nothing cancelQuicStream(int session_id, int stream_id) {
+        cancelled += stream_id;
+    }
+
+    #! a connection with one stream: its rate is the first check's, and a verdict is given once
+    bool checkQuicStreamSendRate(int session_id, int stream_id, bool waiting, int min_rate, timeout window) {
+        checks += {"waiting": waiting, "min_rate": min_rate, "window": window};
+        if (check_error) {
+            throw check_error, "no session";
+        }
+        if (!rate && min_rate) {
+            rate = newRate(min_rate, window);
+        }
+        if (below) {
+            return False;
+        }
+        if (rate && rate.update(virtual_ms * conn_rate / 1000, waiting, virtual_ms)) {
+            below = True;
+            return True;
+        }
+        return False;
+    }
+}
+
+class ConnectSendMinRateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConnectSendMinRate", "1.0") {
+        addTestCase("a connection that takes nothing ends the send after a whole window", \belowTest());
+        addTestCase("a connection above the rate keeps the send", \aboveTest());
+        addTestCase("a connection at exactly the rate keeps the send", \atRateTest());
+        addTestCase("no rate by default", \noRateTest());
+        addTestCase("a send that does not wait is not checked", \noWaitTest());
+        addTestCase("a check that fails does not end the send", \checkErrorTest());
+        addTestCase("invalid settings", \invalidTest());
+        addTestCase("the rate of a request is its listener's", \requestRateTest());
+        addTestCase("the connection's rate governs, with its check interval", \connectionGovernsTest());
+        set_return_value(main());
+    }
+
+    private send(RateSocket s, int min_rate = Rate, bool end_stream = False) {
+        Connect::ConnectHelper::sendQuicStreamData(s, 1, 4, <0102>, end_stream, 0, NOTHING, min_rate, WindowMs);
+    }
+
+    belowTest() {
+        RateSocket s(-1);
+        assertThrows("STREAM-SEND-TIMEOUT", "less than the minimum rate of 1024000 bytes/s on its connection",
+            \send(), (s,));
+        assertEq(0, s.sent, "nothing is sent");
+        assertEq((4,), s.cancelled, "the stream is cancelled");
+        # the first check starts the measurement; each wait of one check interval is charged, until a whole window
+        assertEq(17 * CheckMs, s.virtual_ms, "ended at the first check after a whole window of waiting");
+        foreach int ms in (s.drain_waits) {
+            assertEq(CheckMs, ms, "each wait is capped at the check interval");
+        }
+        assertEq({"waiting": True, "min_rate": Rate, "window": WindowMs}, s.checks[0]);
+        assertFalse(s.checks.last().waiting, "the wait is ended");
+    }
+
+    aboveTest() {
+        RateSocket s(40);
+        s.conn_rate = 2 * Rate;
+        send(s);
+        assertEq(1, s.sent);
+        assertEq((), s.cancelled);
+        assertEq(41, s.checks.size(), "a check before each wait, and the end of the wait");
+        assertFalse(s.checks.last().waiting);
+    }
+
+    atRateTest() {
+        RateSocket s(100);
+        s.conn_rate = Rate;
+        send(s);
+        assertEq(1, s.sent);
+        assertFalse(s.below);
+    }
+
+    noRateTest() {
+        RateSocket s(40);
+        Connect::ConnectHelper::sendQuicStreamData(s, 1, 4, <0102>, False, 0);
+        assertEq(1, s.sent);
+        assertEq((), s.checks, "the connection is not asked");
+        # a rate of 0 as well
+        s = new RateSocket(40);
+        send(s, 0);
+        assertEq(1, s.sent);
+        assertEq((), s.checks);
+    }
+
+    noWaitTest() {
+        RateSocket s(0);
+        send(s);
+        assertEq(1, s.sent);
+        assertEq((), s.checks, "a send that the transport takes at once is not counted");
+    }
+
+    checkErrorTest() {
+        RateSocket s(3);
+        s.check_error = "QUIC-SESSION-ERROR";
+        send(s);
+        assertEq(1, s.sent, "the send goes on, and its next attempt reports the state of the stream");
+        assertEq(4, s.checks.size(), "three checks while waiting, and the end of the wait");
+        assertEq((), s.cancelled);
+    }
+
+    invalidTest() {
+        RateSocket s(1);
+        assertThrows("SEND-RATE-ERROR", \Connect::ConnectHelper::sendQuicStreamData(),
+            (s, 1, 4, <0102>, False, 0, NOTHING, -1, WindowMs));
+        assertThrows("SEND-RATE-ERROR", \Connect::ConnectHelper::sendQuicStreamData(),
+            (s, 1, 4, <0102>, False, 0, NOTHING, 1024, 0));
+        assertEq(0, s.sent, "nothing is sent with invalid settings");
+        Connect::YamlConnectCodec codec();
+        assertThrows("SEND-RATE-ERROR", sub () {
+            Connect::ConnectServerStream x(s, codec, 4, True, 1, (), Connect::CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
+                NOTHING, NOTHING, NOTHING, 30s, -1);
+        });
+    }
+
+    requestRateTest() {
+        assertEq(HttpServer::DefaultStreamSendMinRate, Connect::ConnectHandler::getSendMinRate({}),
+            "the default without a listener's setting");
+        assertEq(Connect::CONNECT_DEFAULT_SEND_MIN_RATE_WINDOW, Connect::ConnectHandler::getSendMinRateWindow({}));
+        hash<auto> cx = {"header-info": {"stream_send_min_rate": 0, "stream_send_min_rate_window": 5s}};
+        assertEq(0, Connect::ConnectHandler::getSendMinRate(cx), "a listener's rate of 0");
+        assertEq(5s, Connect::ConnectHandler::getSendMinRateWindow(cx));
+        cx."header-info".stream_send_min_rate = 4096;
+        assertEq(4096, Connect::ConnectHandler::getSendMinRate(cx));
+    }
+
+    connectionGovernsTest() {
+        # the send's own rate of 1 byte/s in a window of 16 s would be checked every second and never end the send;
+        # the connection's rate of 1000 bytes/ms ends it after a whole window of its own
+        RateSocket s(-1, Rate);
+        assertThrows("STREAM-SEND-TIMEOUT", "less than the minimum rate of 1024000 bytes/s on its connection",
+            sub () { Connect::ConnectHelper::sendQuicStreamData(s, 1, 4, <0102>, False, 0, NOTHING, 1, 16s); },
+            NOTHING, "the error gives the connection's rate, which decided");
+        assertEq(17 * CheckMs, s.virtual_ms, "after a whole window of the connection's rate");
+        foreach int ms in (s.drain_waits) {
+            assertEq(CheckMs, ms, "each wait is capped at the connection's check interval");
+        }
+        assertEq({"waiting": True, "min_rate": 1, "window": 16000}, s.checks[0], "the send's own rate is given");
+    }
+}

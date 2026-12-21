@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - non-blocking socket sends and the unacknowledged bytes of the TCP send queue
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Socket::getUnacknowledgedSendBytes() and SocketPollOperation::getBytesSent(), which a sender uses to measure the
+# progress of its peer for a minimum send rate (qoretechnologies/qore#7280)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SocketSendProgressTest
+
+#! The bound of every blocking wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The size of the send: far larger than the socket buffers of a loopback connection
+const SendSize = 32 * 1024 * 1024;
+
+class SocketSendProgressTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SocketSendProgress", "1.0") {
+        addTestCase("the count of unacknowledged bytes of a socket that is not open", \notOpenTest());
+        addTestCase("the bytes written by a send operation", \bytesSentTest());
+        set_return_value(main());
+    }
+
+    notOpenTest() {
+        Socket s();
+        assertEq(0, s.getUnacknowledgedSendBytes(), "a socket that is not open has nothing to send");
+    }
+
+    bytesSentTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Socket client();
+        SocketPollOperation cop = client.startPollConnect("127.0.0.1:" + port);
+        while (*hash<SocketPollInfo> info = cop.continuePoll()) {
+            Socket::poll((info,), HangGuard);
+        }
+        assertEq(-1, cop.getBytesSent(), "a connect operation is not a send operation");
+        Socket peer = listener.accept(HangGuard);
+        on_exit {
+            peer.close();
+            client.close();
+            listener.close();
+        }
+
+        # far more than the send buffer of the client and the receive buffer of the peer together: the peer reads
+        # nothing until the send waits for it
+        binary data = binary(strmul("x", SendSize));
+        SocketPollOperation op = client.startPollSend(data);
+        assertGe(0, op.getBytesSent(), "nothing or a part was written before the operation ran");
+        int last = 0;
+        # the operation waits for the peer when the socket does not become writable at once: the peer has taken
+        # nothing, and the buffers between them are full
+        *hash<SocketPollInfo> info;
+        while (True) {
+            info = op.continuePoll();
+            if (!info) {
+                break;
+            }
+            int sent = op.getBytesSent();
+            assertGe(last, sent, "the count never decreases");
+            last = sent;
+            if (!Socket::poll((info,), 0)) {
+                break;
+            }
+        }
+        assertTrue(exists info, "the send waits for a peer that reads nothing");
+        int sent = op.getBytesSent();
+        assertGt(0, sent, "a part of the data was written while the send waits");
+        assertLt(data.size(), sent, "not all the data was written while the send waits");
+        int unacked = client.getUnacknowledgedSendBytes();
+        if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+            # the data in the client's send buffer has not been acknowledged by the peer, whose window is closed
+            assertGt(0, unacked, "the bytes written that the peer has not acknowledged while the send waits");
+        } else {
+            assertGe(0, unacked);
+        }
+        assertLe(sent, unacked, "the unacknowledged bytes are at most the bytes written");
+
+        # the peer reads all the data on a thread of its own, and the send completes
+        Counter read_done(1);
+        *binary received;
+        *hash<ExceptionInfo> read_err;
+        background sub () {
+            on_exit read_done.dec();
+            try {
+                received = peer.recvBinary(data.size(), HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                read_err = ex;
+            }
+        }();
+        while (info) {
+            assertTrue(Socket::poll((info,), HangGuard).size() > 0, "the socket becomes writable as the peer reads");
+            info = op.continuePoll();
+            int now_sent = op.getBytesSent();
+            assertGe(last, now_sent, "the count never decreases");
+            last = now_sent;
+        }
+        assertTrue(op.goalReached());
+        assertEq(data.size(), op.getBytesSent(), "the whole data once the goal is reached");
+        assertEq(0, read_done.waitForZero(HangGuard), "the peer read the data");
+        assertNothing(read_err);
+        assertEq(data.size(), received.size(), "the peer received the data");
+        assertEq(data, received);
+
+        # the peer has acknowledged everything that it read: at most the bytes written are unacknowledged
+        unacked = client.getUnacknowledgedSendBytes();
+        assertGe(0, unacked);
+        assertLe(data.size(), unacked);
+    }
+}
