@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - compiles a temporary module with qcc -m and checks its stderr advisories
+# test-platform: macos - AOT qcc compilation and IR-size advisory diagnostic formatting (qore#9336)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AotIrSizeAdvisoryTest
+
+#! Verifies AOT IR-size advisories decode @qore-module:<mod>\n class refs onto a single line with
+#! source file:line location for both method and function variants (qore#9336).
+public class AotIrSizeAdvisoryTest inherits QUnit::Test {
+    private {
+        *string qcc_bin;
+        string libqore_dir;
+        string qlib_dir;
+    }
+
+    constructor() : QUnit::Test("AotIrSizeAdvisoryTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../qlib");
+
+        addTestCase("method and function IR-size advisories decode module class refs on one line with file:line",
+            \testDecodedSingleLineAdvisories());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\"'\"'") + "'";
+    }
+
+    private string buildEnvPrefix() {
+        string mod_env = ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir;
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_env));
+    }
+
+    testDecodedSingleLineAdvisories() {
+        if (!qcc_bin || !is_file(qcc_bin)) {
+            testSkip("qcc binary not found");
+        }
+
+        TmpDir td("aot-ir-advisory-");
+        string qm_path = td.path + "/AdvMod.qm";
+        string qmod_path = td.path + "/AdvMod.qmod";
+
+        # Generate a body that exceeds the 5000 IR-instruction advisory threshold (with outliner disabled via -O0
+        # or simple straight-line arithmetic that produces ~6000 IR instructions).
+        string body = "int acc = x + h.v;\n";
+        for (int i = 0; i < 600; ++i) {
+            body += sprintf("acc = acc + ((x + %d) * 3 - (acc %% 7));\n", i);
+        }
+        body += "return acc;\n";
+
+        string src = "%modern\n"
+            "module AdvMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"AOT IR advisory test module\";\n"
+            "    author = \"test\";\n"
+            "    url = \"http://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "public namespace AdvMod {\n"
+            "    public class Helper {\n"
+            "        public { int v = 1; }\n"
+            "    }\n"
+            "    public class BigClass {\n"
+            "        int bigMethod(AdvMod::Helper h, int x) {\n"
+            + body
+            + "        }\n"
+            "    }\n"
+            "    public int sub bigFunc(AdvMod::Helper h, int x) {\n"
+            + body
+            + "    }\n"
+            "}\n";
+
+        File f();
+        f.open2(qm_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+
+        string cmd = buildEnvPrefix() + shellQuote(qcc_bin) + " -m -O0 -o " + shellQuote(qmod_path) + " "
+            + shellQuote(qm_path);
+        hash<auto> res = ExecModeHarness::run_command(cmd);
+        assertEq(0, res.rc, "qcc -m -O0 succeeded: " + res.stderr);
+
+        # Raw @qore-module: internal encoding must never appear in advisories
+        assertFalse(res.stderr.contains("@qore-module:"), "no raw @qore-module: encoding in stderr: " + res.stderr);
+
+        # Both method and function advisories must appear on a single line with file:line and decoded class path
+        list<string> lines = res.stderr.split("\n");
+        *string meth_line = (select lines, $1 =~ /warning: method 'AdvMod::BigClass::bigMethod\(/)[0];
+        *string func_line = (select lines, $1 =~ /warning: function 'AdvMod::bigFunc\(/)[0];
+
+        assertTrue(exists meth_line, "method advisory emitted on a single line; stderr=" + res.stderr);
+        assertTrue(exists func_line, "function advisory emitted on a single line; stderr=" + res.stderr);
+        assertRegex("AdvMod\\.qm:14: warning: method "
+            + "'AdvMod::BigClass::bigMethod\\(object<AdvMod::Helper>,int\\)' has \\d+ IR instructions;",
+            meth_line, "method advisory format with declaration line and decoded class path");
+        assertRegex("AdvMod\\.qm:619: warning: function "
+            + "'AdvMod::bigFunc\\(object<AdvMod::Helper>,int\\)' has \\d+ IR instructions;",
+            func_line, "function advisory format with declaration line and decoded class path");
+    }
+}

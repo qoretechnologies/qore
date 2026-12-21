@@ -573,7 +573,7 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopW
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWaitHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
-gate - qlib/HttpServer.qm HttpServer::handleRequest
+gate - qlib/HttpServer.qm HttpServer::handleRoutedRequest
 gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
