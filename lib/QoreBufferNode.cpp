@@ -1580,6 +1580,19 @@ void QoreBufferNode::unregisterSharedOwner(const QoreObject* obj) const {
     }
 }
 
+#ifdef DEBUG
+size_t qore_buffer_node_private::dbgSharedOwnerCount() const {
+    if (!buffer_track_count.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const QoreBufferNode* root = storageRoot();
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    auto i = st.map.find(root);
+    return i == st.map.end() ? 0 : i->second.owners.size();
+}
+#endif
+
 bool QoreBufferNode::hasSharedOwner() const {
     if (!buffer_track_count.load(std::memory_order_relaxed)) {
         return false;

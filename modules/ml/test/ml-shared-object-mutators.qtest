@@ -41,6 +41,12 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
             \bufferAliasAndRunToctouTest());
         addTestCase("a tenant Tensor's own storage handed to other holders is not written into (G1/G2, qore#9576)",
             \leakedStorageTest());
+        addTestCase("debug live-owner counter: Tensor/binding release paths (M15, #9574 N1/N2)",
+            \sharedOwnerRetentionAndOutlivedLifecycleTest());
+        addTestCase("DataFrame dropped-column and non-dense buffer owner retention (#9576 nit 3)",
+            \dataFrameDroppedColumnRetentionTest());
+        addTestCase("concurrent attach/detach/share across 4 threads (qore#9574, qore#9576)",
+            \concurrentSharedOwnerAttachDetachTest());
         set_return_value(main());
     }
 
@@ -1519,6 +1525,219 @@ list<auto> sub own_aliased(ML::OnnxModel m) {
         }
 %endif
     }
+
+
+    #! Verifies live shared-owner registration/unregistration counts via dbg_buffer_shared_owner_count(),
+    #! killing #9576 mutant M15 and covering #9574 N1 (W2/W5 release paths) and N2 without requiring Valgrind
+    sharedOwnerRetentionAndOutlivedLifecycleTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_buffer_shared_owner_count");
+        }
+        binary model_bytes = identityModel();
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+
+        # 1. Direct Tensor, view, and zero-copy alias registration/unregistration (kills #9576 M15)
+        {
+            ML::Tensor t(data: ((1.0, 2.0),), dtype: "float32");
+            auto buf = t.getBuffer();
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf), "source tensor registered");
+
+            ML::Tensor v = t.reshape((2, 1));
+            assertEq(2, call_function("dbg_buffer_shared_owner_count", buf), "view registered on same root");
+
+            ML::Tensor alias(buf, (1, 2), "float32", True);
+            assertEq(3, call_function("dbg_buffer_shared_owner_count", buf), "zero-copy alias registered on same root");
+
+            delete alias;
+            assertEq(2, call_function("dbg_buffer_shared_owner_count", buf), "alias unregistered on destroy");
+
+            delete v;
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf), "view unregistered on destroy");
+
+            delete t;
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf),
+                "source tensor unregistered on destroy (kills M15)");
+        }
+
+        # 2. #9574 W2 (input binding outlives QoreObject) and W5 (output binding outlives shared QoreObject)
+        {
+            ML::OnnxIoBinding b_in = model.createBinding();
+            auto buf;
+            {
+                ML::Tensor t(data: ((3.0,),), dtype: "float32");
+                ML::Tensor t2(data: ((4.0,),), dtype: "float32");
+                buf = t.getBuffer();
+                b_in.bindInputs({"a_in": t, "b_in": t2});
+                assertEq(1, call_function("dbg_buffer_shared_owner_count", buf), "input-bound tensor registered");
+            }
+            # QoreObject deleted, OnnxBoundOrtValue still holds QoreTensor -> owner stays registered until clearInputs
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf),
+                "W2: held QoreTensor keeps weak owner registered while bound");
+            b_in.clearInputs();
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf),
+                "W2: clearInputs releases QoreTensor and unregisters owner");
+        }
+
+        {
+            ML::OnnxIoBinding b_out = model.createBinding();
+            auto buf2;
+            ML::Tensor unshared_alias;
+            {
+                ML::Tensor t(data: ((5.0,),), dtype: "float32");
+                buf2 = t.getBuffer();
+                # Host creates an unshared zero-copy Tensor alias BEFORE sharing t (so it genuinely shares buf2)
+                unshared_alias = new ML::Tensor(buf2, (1, 1), "float32", True);
+                b_out.bindOutputTensor("a_out", t);
+                shareObj(t);
+                assertEq(2, call_function("dbg_buffer_shared_owner_count", buf2),
+                    "output-bound shared tensor + unshared host alias both registered");
+            }
+            assertEq(2, call_function("dbg_buffer_shared_owner_count", buf2),
+                "W5: held shared QoreTensor keeps weak owner registered while bound");
+            b_out.clearOutputs();
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf2),
+                "W5: clearOutputs releases QoreTensor and unregisters shared owner (only unshared alias remains)");
+
+            # Monotone shared latch persists on buf2 even after the shared owner is unregistered
+            Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            tenant.setSandboxManager(new SandboxManager());
+            tenant.parse('
+%modern
+%requires ml
+string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
+    ML::OnnxIoBinding bind = m.createBinding();
+    bind.bindInputs({"a_in": ((9.0,),), "b_in": ((2.0,),)});
+    try {
+        bind.bindOutputTensor("a_out", alias);
+        return "allowed";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+', "tenant-9574-latch");
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind", model, unshared_alias),
+                "monotone shared latch persists after W5 owner unregistration");
+            delete unshared_alias;
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf2),
+                "dropping unshared alias brings live owner count to 0");
+        }
+    }
+
+    #! Verifies DataFrame unregisters dropped dense columns and does not retain owners on non-dense copies (#9576 nit 3)
+    dataFrameDroppedColumnRetentionTest() {
+%ifdef NoDataFrame
+        testSkip("dataframe module not available");
+%else
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_buffer_shared_owner_count");
+        }
+        binary model_bytes = identityModel();
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+
+        # 1. Dense column dropped via dropColumn() immediately unregisters the DataFrame owner
+        {
+            DataFrame df({"x": new buffer<float32>((1.0, 2.0)), "y": new buffer<float32>((3.0, 4.0))});
+            auto buf_x = df.getColumnBuffer("x");
+            auto buf_y = df.getColumnBuffer("y");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf_x), "dense column x registered");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf_y), "dense column y registered");
+
+            df.dropColumn("x");
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf_x),
+                "dropped dense column x unregistered immediately");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf_y),
+                "remaining dense column y stays registered");
+
+            delete df;
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf_y),
+                "remaining dense column y unregistered on DataFrame destruction");
+        }
+
+        # 2. Non-dense (list-backed) column getColumnBuffer() returns a fresh copy with 0 registered owners
+        {
+            DataFrame df2({"z": (1.0, 2.0)});
+            auto buf_z = df2.getColumnBuffer("z");
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf_z),
+                "non-dense column copy buffer must not retain DataFrame owner");
+        }
+
+        # 3. Dropping a dense column of a shared DataFrame unregisters the owner while preserving the shared latch
+        {
+            DataFrame df3({"x": new buffer<float32>((1.0,))});
+            auto buf_x3 = df3.getColumnBuffer("x");
+            ML::Tensor unshared_alias(buf_x3, (1, 1), "float32", True);
+            assertEq(2, call_function("dbg_buffer_shared_owner_count", buf_x3),
+                "shared DataFrame column + unshared host alias both registered");
+            shareObj(df3);
+            df3.dropColumn("x");
+            assertEq(1, call_function("dbg_buffer_shared_owner_count", buf_x3),
+                "dropped dense column of shared DataFrame unregistered (only unshared alias remains)");
+
+            Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            tenant.setSandboxManager(new SandboxManager());
+            tenant.parse('
+%modern
+%requires ml
+string sub try_bind(ML::OnnxModel m, ML::Tensor alias) {
+    ML::OnnxIoBinding bind = m.createBinding();
+    bind.bindInputs({"a_in": ((9.0,),), "b_in": ((2.0,),)});
+    try {
+        bind.bindOutputTensor("a_out", alias);
+        return "allowed";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+', "tenant-9576-df-drop");
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind", model, unshared_alias),
+                "shared latch persists on dropped column buffer after DataFrame::dropColumn()");
+            delete unshared_alias;
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", buf_x3),
+                "dropping unshared alias brings live owner count to 0");
+        }
+%endif
+    }
+
+    #! 4 threads concurrently attach, detach, and share Tensor aliases over the same backing buffer
+    concurrentSharedOwnerAttachDetachTest() {
+        auto root_buf = new buffer<float32>((1.0, 2.0, 3.0, 4.0));
+        int nthreads = 4;
+        int iters = 40;
+        Counter ready(nthreads);
+        Counter done(nthreads);
+        Queue errors();
+
+        for (int tid = 0; tid < nthreads; ++tid) {
+            background sub (int id) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    for (int i = 0; i < iters; ++i) {
+                        ML::Tensor alias(root_buf, (2, 2), "float32", True);
+                        ML::Tensor view = alias.reshape((4, 1));
+                        auto b = view.getBuffer();
+                        if (id == 0 && i == iters / 2) {
+                            shareObj(alias);
+                        }
+                        assertEq(4, b.size());
+                        delete view;
+                        delete alias;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("thread %d: %s: %s", id, ex.err, ex.desc));
+                }
+            }(tid);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "no thread errors");
+
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, call_function("dbg_buffer_shared_owner_count", root_buf),
+                "all concurrent owners unregistered cleanly after threads complete");
+        }
+    }
+
 
     private binary identityModel(int et = 1) {
         hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_shared_obj_test",

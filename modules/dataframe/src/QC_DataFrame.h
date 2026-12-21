@@ -103,7 +103,8 @@ public:
     DLLLOCAL QoreListNode* getColumn(const std::string& name, ExceptionSink* xsink) const;
 
     //! Get a column's values as a dense Qore buffer
-    DLLLOCAL QoreBufferNode* getColumnBuffer(const std::string& name, ExceptionSink* xsink) const;
+    DLLLOCAL QoreBufferNode* getColumnBuffer(const std::string& name, ExceptionSink* xsink,
+        bool* is_shared_storage = nullptr) const;
 
     //! Get a row as a hash
     DLLLOCAL QoreHashNode* getRow(int64_t index, ExceptionSink* xsink) const;
