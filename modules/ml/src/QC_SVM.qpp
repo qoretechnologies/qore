@@ -115,6 +115,9 @@ SVM::copy() {
     labels are predicted as integers)
 */
 nothing SVM::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit SVM", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) { return QoreValue(); }
@@ -156,6 +159,9 @@ nothing SVM::fit(list<hash<auto>> data, string target_field) {
     labels are predicted as integers)
 */
 nothing SVM::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit SVM", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);

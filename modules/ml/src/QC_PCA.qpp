@@ -109,6 +109,9 @@ pca.fit(data_records);
     @throw ML-DATA-ERROR data format errors
 */
 nothing PCA::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit PCA", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -125,6 +128,9 @@ nothing PCA::fit(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing PCA::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit PCA", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -205,6 +211,9 @@ hash<auto> PCA::transformMatrixColumns(list<list<float>> matrix) {
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<PCAResult>> PCA::fitTransform(list<auto> data) {
+    if (qore_check_shared_object_change(self, "fit PCA", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -222,6 +231,9 @@ list<hash<PCAResult>> PCA::fitTransform(list<auto> data) {
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<PCAResult>> PCA::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit PCA", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -249,6 +261,9 @@ DataFrame::DataFrame reduced({
     @throw ML-DATA-ERROR data format errors
 */
 hash<auto> PCA::fitTransformMatrixColumns(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit PCA", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

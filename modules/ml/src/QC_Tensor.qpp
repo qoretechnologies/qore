@@ -160,7 +160,8 @@ static QoreTensor* qore_tensor_unary_float_op(const QoreTensor* tensor, F op, co
 }
 
 template <typename T>
-static QoreTensor* qore_tensor_softmax_typed(const QoreTensor* tensor, int64_t axis, ExceptionSink* xsink) {
+static QoreTensor* qore_tensor_softmax_typed(const QoreTensor* tensor, const QoreObject* self, int64_t axis,
+        ExceptionSink* xsink) {
     const std::vector<int64_t>& shape = tensor->getShape();
     int64_t outer_i64 = qore_tensor_shape_product(shape, 0, static_cast<size_t>(axis),
         "softmax() outer shape", xsink);
@@ -174,7 +175,7 @@ static QoreTensor* qore_tensor_softmax_typed(const QoreTensor* tensor, int64_t a
     }
     int64_t axis_dim_i64 = shape[static_cast<size_t>(axis)];
     if (!axis_dim_i64) {
-        return new QoreTensor(tensor->getBuffer(), shape);
+        return QoreTensor::createSharedView(tensor, self, shape);
     }
 
     size_t outer = static_cast<size_t>(outer_i64);
@@ -183,7 +184,7 @@ static QoreTensor* qore_tensor_softmax_typed(const QoreTensor* tensor, int64_t a
     size_t count = tensor->getBuffer()->size();
     // a tensor without elements has no slices to normalize, whatever its other dimensions
     if (!count) {
-        return new QoreTensor(tensor->getBuffer(), shape);
+        return QoreTensor::createSharedView(tensor, self, shape);
     }
     ReferenceHolder<QoreBufferNode> output(new QoreBufferNode(tensor->getElementType(), false, count), xsink);
     const T* src = static_cast<const T*>(tensor->getBuffer()->getRawData());
@@ -701,6 +702,7 @@ Tensor::constructor(auto data, *list<int> shape, *string dtype, bool zero_copy =
     if (*xsink) {
         return;
     }
+    holder->attachObject(self);
     self->setPrivate(CID_TENSOR, holder.release());
 }
 
@@ -780,7 +782,7 @@ static Tensor Tensor::concatRows(list<Tensor> tensors) [flags=RET_VALUE_ONLY,NAM
     @throw ML-TENSOR-SHAPE-ERROR if \a shape does not match the element count
 */
 Tensor Tensor::reshape(list<int> shape) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    ReferenceHolder<QoreTensor> holder(tensor->reshape(shape, xsink), xsink);
+    ReferenceHolder<QoreTensor> holder(tensor->reshape(shape, self, xsink), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -808,7 +810,7 @@ Tensor Tensor::flatten() [flags=RET_VALUE_ONLY] {
         xsink->raiseException("ML-TENSOR-SHAPE-ERROR", "flatten() tensor element count overflows int64");
         return QoreValue();
     }
-    ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(),
+    ReferenceHolder<QoreTensor> holder(QoreTensor::createSharedView(tensor, self,
         {static_cast<int64_t>(tensor->getElementCount())}), xsink);
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
@@ -921,7 +923,7 @@ ML::Tensor dev = staging.toDevice("cuda", 0);
     @since %ML 2.7
 */
 Tensor Tensor::pinnedHost() [flags=RET_VALUE_ONLY; dom=UNCONTROLLED_API] {
-    ReferenceHolder<QoreTensor> holder(qore_ml_make_pinned_tensor(tensor, xsink), xsink);
+    ReferenceHolder<QoreTensor> holder(qore_ml_make_pinned_tensor(tensor, self, xsink), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -955,7 +957,7 @@ Tensor Tensor::squeeze() [flags=RET_VALUE_ONLY] {
             n_shape.push_back(old_shape[i]);
         }
     }
-    ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), std::move(n_shape)), xsink);
+    ReferenceHolder<QoreTensor> holder(QoreTensor::createSharedView(tensor, self, std::move(n_shape)), xsink);
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -982,7 +984,7 @@ Tensor Tensor::unsqueeze(int axis) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     }
     std::vector<int64_t> n_shape = tensor->getShape();
     n_shape.insert(n_shape.begin() + static_cast<std::vector<int64_t>::difference_type>(resolved_axis), 1);
-    ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), std::move(n_shape)), xsink);
+    ReferenceHolder<QoreTensor> holder(QoreTensor::createSharedView(tensor, self, std::move(n_shape)), xsink);
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -999,7 +1001,7 @@ Tensor Tensor::unsqueeze(int axis) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
         is outside the tensor's first dimension
 */
 Tensor Tensor::sliceRows(int offset, int count, bool zero_copy = True) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    ReferenceHolder<QoreTensor> holder(tensor->sliceRows(offset, count, zero_copy, xsink), xsink);
+    ReferenceHolder<QoreTensor> holder(tensor->sliceRows(offset, count, zero_copy, self, xsink), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1061,10 +1063,10 @@ Tensor Tensor::softmax(int axis = -1) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     ReferenceHolder<QoreTensor> holder(xsink);
     switch (tensor->getElementType()) {
         case QoreBufferElementType::Float32:
-            holder = qore_tensor_softmax_typed<float>(tensor, resolved_axis, xsink);
+            holder = qore_tensor_softmax_typed<float>(tensor, self, resolved_axis, xsink);
             break;
         case QoreBufferElementType::Float64:
-            holder = qore_tensor_softmax_typed<double>(tensor, resolved_axis, xsink);
+            holder = qore_tensor_softmax_typed<double>(tensor, self, resolved_axis, xsink);
             break;
         default:
             assert(false);
@@ -1401,6 +1403,11 @@ int Tensor::size() [flags=CONSTANT] {
 /** @return a \c buffer<T> containing the flat tensor data
 */
 auto Tensor::getBuffer() [flags=RET_VALUE_ONLY] {
+    // Restricted callers receive a detached copy when the tensor is shared or shares backing storage with a shared
+    // tensor so zero-copy constructors or buffer writes cannot mutate the shared tensor (qore#9139)
+    if (tensor->isSharedOrBackedByShared(self) && !qore_caller_creates_shared_objects()) {
+        return tensor->getBuffer()->copy(xsink);
+    }
     return tensor->refBuffer();
 }
 
@@ -1475,7 +1482,7 @@ Tensor Tensor::materialize() {
     if (tensor->getMutableBuffer()->ensureHostStorage(xsink)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), tensor->getShape()), xsink);
+    ReferenceHolder<QoreTensor> holder(QoreTensor::createSharedView(tensor, self, tensor->getShape()), xsink);
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 

@@ -85,6 +85,9 @@ PolynomialFeatures::copy() {
     of the data exceed the limit of 16777216 terms with 67108864 feature indices in all
 */
 nothing PolynomialFeatures::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit PolynomialFeatures", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     pf->fit(X, xsink);
@@ -121,6 +124,9 @@ list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
     or not enough memory for the output
 */
 list<auto> PolynomialFeatures::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit PolynomialFeatures", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     MatrixXd result = pf->fitTransform(X, xsink);

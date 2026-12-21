@@ -154,6 +154,9 @@ DecisionTree::copy() {
     @throw ML-DATA-ERROR if data cannot be converted to a matrix
 */
 nothing DecisionTree::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit DecisionTree", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -200,6 +203,9 @@ nothing DecisionTree::fit(list<hash<auto>> data, string target_field) {
     @throw ML-DATA-ERROR if data cannot be converted
 */
 nothing DecisionTree::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit DecisionTree", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

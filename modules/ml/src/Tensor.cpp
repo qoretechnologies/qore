@@ -277,6 +277,24 @@ QoreTensor::QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_sh
 }
 
 QoreTensor::~QoreTensor() {
+    std::shared_ptr<BackingGroup> grp;
+    const QoreObject* obj = nullptr;
+    {
+        std::lock_guard<std::mutex> lg(backing_group_mtx);
+        grp = std::move(backing_group);
+        obj = owner_obj;
+        owner_obj = nullptr;
+    }
+    if (grp && obj) {
+        std::lock_guard<std::mutex> lg(grp->mtx);
+        if (qore_object_is_shared(obj)) {
+            grp->shared.store(true, std::memory_order_release);
+        }
+        auto it = std::find(grp->members.begin(), grp->members.end(), obj);
+        if (it != grp->members.end()) {
+            grp->members.erase(it);
+        }
+    }
     if (buffer) {
         ExceptionSink xsink;
         buffer->deref(&xsink);
@@ -861,7 +879,7 @@ QoreTensor* QoreTensor::concatRows(const QoreListNode* tensors_arg, ExceptionSin
     return new QoreTensor(buffer.release(), std::move(shape));
 }
 
-QoreTensor* QoreTensor::reshape(const QoreListNode* shape_arg, ExceptionSink* xsink) const {
+QoreTensor* QoreTensor::reshape(const QoreListNode* shape_arg, const QoreObject* self, ExceptionSink* xsink) const {
     std::vector<int64_t> n_shape;
     if (parseShape(shape_arg, n_shape, xsink)) {
         return nullptr;
@@ -876,10 +894,11 @@ QoreTensor* QoreTensor::reshape(const QoreListNode* shape_arg, ExceptionSink* xs
             (int64)new_count, buffer->size());
         return nullptr;
     }
-    return new QoreTensor(static_cast<const QoreBufferNode*>(buffer), std::move(n_shape));
+    return createSharedView(this, self, std::move(n_shape));
 }
 
-QoreTensor* QoreTensor::sliceRows(int64_t offset, int64_t count, bool zero_copy, ExceptionSink* xsink) const {
+QoreTensor* QoreTensor::sliceRows(int64_t offset, int64_t count, bool zero_copy, const QoreObject* self,
+        ExceptionSink* xsink) const {
     const std::vector<int64_t>& old_shape = getShape();
     int64_t row_width = tensorTrailingElementCount(old_shape, xsink);
     if (*xsink) {
@@ -908,7 +927,11 @@ QoreTensor* QoreTensor::sliceRows(int64_t offset, int64_t count, bool zero_copy,
 
     std::vector<int64_t> n_shape = old_shape;
     n_shape[0] = count;
-    return new QoreTensor(n_buffer.release(), std::move(n_shape));
+    QoreTensor* rv = new QoreTensor(n_buffer.release(), std::move(n_shape));
+    if (zero_copy) {
+        rv->propagateSharedBackingFrom(this, self);
+    }
+    return rv;
 }
 
 QoreBufferNode* QoreTensor::refBuffer() const {
@@ -965,6 +988,7 @@ QoreValue QoreTensor::toList(ExceptionSink* xsink) const {
 QoreObject* qore_ml_tensor_to_object(QoreTensor* tensor, QoreProgram* pgm, ExceptionSink* xsink) {
     ReferenceHolder<QoreTensor> tensor_holder(tensor, xsink);
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_TENSOR, pgm), xsink);
+    tensor_holder->attachObject(*obj);
     (*obj)->setPrivate(CID_TENSOR, tensor_holder.release());
     return obj.release();
 }
@@ -1113,7 +1137,7 @@ QoreTensor* qore_ml_make_device_tensor(const QoreTensor* host, const std::string
 #endif
 }
 
-QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, ExceptionSink* xsink) {
+QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, const QoreObject* host_obj, ExceptionSink* xsink) {
     const QoreBufferNode* host_buf = host->getBuffer();
     if (host_buf->getElementType() == QoreBufferElementType::Bool) {
         xsink->raiseException("ML-TENSOR-DEVICE-ERROR",
@@ -1121,6 +1145,7 @@ QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, ExceptionSink* xs
         return nullptr;
     }
 #ifdef HAVE_CUDART
+    (void)host_obj;
     // a device-resident source must be materialized to host before pinning
     if (host_buf->hasExternalDeviceStorage() && host_buf->ensureHostStorage(xsink)) {
         return nullptr;
@@ -1164,11 +1189,10 @@ QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, ExceptionSink* xs
     if (host_buf->hasExternalDeviceStorage() && host_buf->ensureHostStorage(xsink)) {
         return nullptr;
     }
-    ReferenceHolder<QoreBufferNode> buf(
-        static_cast<QoreBufferNode*>(host_buf->refSelf()), xsink);
-    return new QoreTensor(buf.release(), host->getShape());
+    return QoreTensor::createSharedView(host, host_obj, host->getShape());
 #else
     (void)host;
+    (void)host_obj;
     xsink->raiseException("ML-TENSOR-DEVICE-ERROR",
         "this ml build has no host-pinning backend; rebuild with CUDA on Linux "
         "(on Apple Silicon UMA, pinning is moot and pinnedHost() returns the "

@@ -164,6 +164,9 @@ gmm.fit(data_records);
     @throw ML-GMM-ERROR if fitting fails
 */
 nothing GMM::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit GMM", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -184,6 +187,9 @@ gmm.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)));
     @throw ML-DATA-ERROR if the matrix is empty or malformed
 */
 nothing GMM::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit GMM", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -204,6 +210,9 @@ gmm.update(new_observations);  # refine clusters with new data
     @throw ML-DATA-ERROR data format errors
 */
 nothing GMM::update(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "update GMM", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -224,6 +233,9 @@ gmm.updateMatrix(((1.5, 2.0), (3.0, 4.5)));
     @throw ML-DATA-ERROR data format errors
 */
 nothing GMM::updateMatrix(list<auto> matrix) {
+    if (qore_check_shared_object_change(self, "update GMM", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

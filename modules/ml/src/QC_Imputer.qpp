@@ -96,6 +96,9 @@ Imputer::copy() {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Imputer::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit Imputer", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -112,6 +115,9 @@ nothing Imputer::fit(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Imputer::fitMatrix(list<list<*float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit Imputer", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -185,6 +191,9 @@ list<list<float>> Imputer::transformMatrix(list<list<*float>> matrix) {
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<auto>> Imputer::fitTransform(list<auto> data) {
+    if (qore_check_shared_object_change(self, "fit Imputer", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -214,6 +223,9 @@ list<hash<auto>> Imputer::fitTransform(list<auto> data) {
     @throw ML-DATA-ERROR data format errors
 */
 list<list<float>> Imputer::fitTransformMatrix(list<list<*float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit Imputer", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

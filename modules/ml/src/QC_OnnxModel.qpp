@@ -82,6 +82,9 @@ OnnxRunOptions::copy() {
 /** The same object can be reused after calling unsetTerminate().
 */
 nothing OnnxRunOptions::setTerminate() {
+    if (qore_check_shared_object_change(self, "set terminate on OnnxRunOptions", xsink)) {
+        return QoreValue();
+    }
     options->setTerminate(xsink);
 }
 
@@ -90,6 +93,9 @@ nothing OnnxRunOptions::setTerminate() {
     inference again.
 */
 nothing OnnxRunOptions::unsetTerminate() {
+    if (qore_check_shared_object_change(self, "unset terminate on OnnxRunOptions", xsink)) {
+        return QoreValue();
+    }
     options->unsetTerminate(xsink);
 }
 
@@ -143,6 +149,9 @@ OnnxIoBinding::copy() {
     @throw ML-ONNX-BINDING-ERROR if the input name is unknown or has a NUL character, or the value is invalid
 */
 nothing OnnxIoBinding::bindInput(string name, auto value) [flags=NAMED_ARGS] {
+    if (qore_check_shared_object_change(self, "bind an input on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     // ONNX Runtime names a tensor by a NUL-terminated string
     if (q_check_no_nul(name->c_str(), name->size(), "ONNX input tensor name", "ONNX tensor names",
             "ML-ONNX-BINDING-ERROR", xsink)) {
@@ -161,6 +170,9 @@ nothing OnnxIoBinding::bindInput(string name, auto value) [flags=NAMED_ARGS] {
     @throw ML-ONNX-BINDING-ERROR if any required input is missing or invalid
 */
 nothing OnnxIoBinding::bindInputs(hash<auto> inputs) [flags=NAMED_ARGS] {
+    if (qore_check_shared_object_change(self, "bind inputs on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     binding->bindInputs(inputs, xsink);
 }
 
@@ -170,6 +182,9 @@ nothing OnnxIoBinding::bindInputs(hash<auto> inputs) [flags=NAMED_ARGS] {
     @throw ML-ONNX-BINDING-ERROR if the output name is unknown or has a NUL character
 */
 nothing OnnxIoBinding::bindOutput(string name) [flags=NAMED_ARGS] {
+    if (qore_check_shared_object_change(self, "bind an output on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     // ONNX Runtime names a tensor by a NUL-terminated string
     if (q_check_no_nul(name->c_str(), name->size(), "ONNX output tensor name", "ONNX tensor names",
             "ML-ONNX-BINDING-ERROR", xsink)) {
@@ -183,6 +198,9 @@ nothing OnnxIoBinding::bindOutput(string name) [flags=NAMED_ARGS] {
     allocate output tensors according to the actual runtime shapes.
 */
 nothing OnnxIoBinding::bindOutputs() {
+    if (qore_check_shared_object_change(self, "bind outputs on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     binding->bindOutputs(xsink);
 }
 
@@ -209,6 +227,9 @@ nothing OnnxIoBinding::bindOutputs() {
     @since %ML 2.6
 */
 nothing OnnxIoBinding::bindOutputDevice(string name, *hash<auto> device) [flags=NAMED_ARGS; dom=UNCONTROLLED_API] {
+    if (qore_check_shared_object_change(self, "bind a device output on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     // ONNX Runtime names a tensor by a NUL-terminated string
     if (q_check_no_nul(name->c_str(), name->size(), "ONNX output tensor name", "ONNX tensor names",
             "ML-ONNX-BINDING-ERROR", xsink)) {
@@ -234,6 +255,9 @@ nothing OnnxIoBinding::bindOutputDevice(string name, *hash<auto> device) [flags=
     @since %ML 2.6
 */
 nothing OnnxIoBinding::bindOutputsDevice(*hash<auto> device) [flags=NAMED_ARGS; dom=UNCONTROLLED_API] {
+    if (qore_check_shared_object_change(self, "bind device outputs on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     binding->bindOutputsDevice(device, xsink);
 }
 
@@ -245,10 +269,37 @@ nothing OnnxIoBinding::bindOutputsDevice(*hash<auto> device) [flags=NAMED_ARGS; 
     tensors whose buffer layout matches ONNX Runtime. Bool and string outputs
     should use bindOutput() so ONNX Runtime can allocate the output.
 
+    @note Calling @ref OnnxIoBinding::run() or @ref OnnxModel::runBound() on a
+    shared binding remains allowed for restricted callers and writes the
+    trusted model outputs into the output tensors bound by trusted code;
+    rebinding or passing a shared @ref ML::Tensor (or a zero-copy view of one)
+    from restricted code raises \c SHARED-OBJECT-ERROR.
+
     @throw ML-ONNX-BINDING-ERROR if the output name is unknown or has a NUL character, or the tensor does not match
     the output
+    @throw SHARED-OBJECT-ERROR if restricted code calls this method on a shared binding or passes a shared
+    @ref ML::Tensor or a zero-copy view of one
 */
 nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED_ARGS] {
+    if (qore_check_shared_object_change(self, "bind an output tensor on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
+    if (qore_check_shared_object_change(output, "write ONNX output into Tensor", xsink)) {
+        return QoreValue();
+    }
+    if (output && !qore_caller_creates_shared_objects()) {
+        ReferenceHolder<QoreTensor> out_tensor(
+            static_cast<QoreTensor*>(output->getReferencedPrivateData(CID_TENSOR, xsink)), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (out_tensor && out_tensor->isSharedOrBackedByShared(output)) {
+            xsink->raiseException("SHARED-OBJECT-ERROR",
+                "code that is sandboxed or acts for sandboxed code cannot write ONNX output into a view of a shared "
+                "Tensor");
+            return QoreValue();
+        }
+    }
     // ONNX Runtime names a tensor by a NUL-terminated string
     if (q_check_no_nul(name->c_str(), name->size(), "ONNX output tensor name", "ONNX tensor names",
             "ML-ONNX-BINDING-ERROR", xsink)) {
@@ -262,6 +313,9 @@ nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED
     run() call.
 */
 nothing OnnxIoBinding::clearInputs() {
+    if (qore_check_shared_object_change(self, "clear inputs on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     binding->clearInputs();
 }
 
@@ -270,6 +324,9 @@ nothing OnnxIoBinding::clearInputs() {
     run() call.
 */
 nothing OnnxIoBinding::clearOutputs() {
+    if (qore_check_shared_object_change(self, "clear outputs on OnnxIoBinding", xsink)) {
+        return QoreValue();
+    }
     binding->clearOutputs();
 }
 
@@ -628,6 +685,9 @@ hash<auto> out = model.run({"X": ((1.0,),)});
     @throw ML-ONNX-PROFILING-ERROR if ONNX Runtime cannot end profiling
 */
 *string OnnxModel::endProfiling() {
+    if (qore_check_shared_object_change(self, "end profiling on OnnxModel", xsink)) {
+        return QoreValue();
+    }
     return model->endProfiling(xsink);
 }
 
@@ -644,6 +704,9 @@ hash<auto> OnnxModel::getInferenceStats() [flags=RET_VALUE_ONLY] {
 /** The ONNX Runtime profile state is not changed by this method.
 */
 nothing OnnxModel::resetInferenceStats() {
+    if (qore_check_shared_object_change(self, "reset inference stats on OnnxModel", xsink)) {
+        return QoreValue();
+    }
     model->resetInferenceStats();
 }
 
@@ -931,6 +994,9 @@ on_exit lease.release();
     @endcode
 */
 nothing OnnxSessionLease::release() {
+    if (qore_check_shared_object_change(self, "release OnnxSessionLease", xsink)) {
+        return QoreValue();
+    }
     lease->release();
 }
 
@@ -1208,6 +1274,9 @@ hash<auto> OnnxSessionPool::getPoolStats() [flags=RET_VALUE_ONLY] {
     Inferences that finish after the reset contribute to the new counters.
 */
 nothing OnnxSessionPool::resetPoolStats() {
+    if (qore_check_shared_object_change(self, "reset pool stats on OnnxSessionPool", xsink)) {
+        return QoreValue();
+    }
     pool->resetPoolStats();
 }
 

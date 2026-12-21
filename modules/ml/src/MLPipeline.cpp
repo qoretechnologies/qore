@@ -429,6 +429,13 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         xsink->raiseException("ML-PIPELINE-ERROR", "pipeline has no steps");
         return;
     }
+    // Check shared-object permissions on every step object before fitting any step, so that a
+    // non-shared pipeline cannot be used by restricted code to mutate a shared step model (qore#9139)
+    for (const auto& step : steps) {
+        if (qore_check_shared_object_change(step.obj, "fit a step of MLPipeline", xsink)) {
+            return;
+        }
+    }
     // the target is checked before any step is fit, so that a refused fit leaves the steps as they are
     if (y && y->size() != X.rows()) {
         xsink->raiseException("ML-PIPELINE-ERROR", "the target has " QLLD " values but the data has " QLLD
