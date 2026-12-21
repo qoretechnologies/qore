@@ -233,9 +233,9 @@ sub add_through(code host_add, Queue ran) {
             }
         }
         foreach string kind in (TrustedInitKinds) {
-            addPartCase(1, kind + ": the host's initialization run by a sandboxed lookup cannot register a pending "
-                "initialization that reaches what restricted code created", bindCase(\trustedInitReachesRestrictedTest(),
-                kind));
+            addPartCase(1, kind + ": the host's initialization run by a sandboxed lookup registers a pending "
+                "initialization that reaches what code restricted only by parse options created",
+                bindCase(\trustedInitReachesRestrictedTest(), kind));
         }
         addPartCase(1, "a sandboxed getLoadAll() raises the first exception of its initializations",
             \sandboxedFirstExceptionTest());
@@ -499,9 +499,9 @@ sub add_through(code host_add, Queue ran) {
     }
 
     #! the sandboxed kinds of TrustedInitKinds: the host's initialization, which a sandboxed lookup runs as the trusted
-    #! initialization of the host, registers two pending schemes: one whose initialization reaches an object that
-    #! restricted code created is refused, as it would run later as trusted code for another caller; the other is
-    #! registered (qore#8245)
+    #! initialization of the host, registers two pending schemes: one whose initialization reaches an object that code
+    #! restricted only by parse options created, and one that reaches nothing of it; both are registered, as such
+    #! restrictions refuse nothing without a sandbox (qore#8245)
     trustedInitReachesRestrictedTest(string kind) {
         string label = kind + " trusted init";
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
@@ -540,12 +540,11 @@ sub add_through(code host_add, Queue ran) {
         hash<auto> res = invoke(kind, "getScheme", scheme);
         assertEq({"ok": True, "val": True}, res, label + ": the sandboxed lookup runs the host's initialization");
         assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
-        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", reaching_err,
-            label + ": the pending initialization that reaches the restricted object is refused");
-        assertFalse(inlist(reaching, ConnectionSchemeCache::listAllSchemeNames()),
-            label + ": the refused scheme is neither pending nor registered");
-        assertEq(NOTHING, init_errors{scheme}, label + ": the pending initialization that reaches nothing that "
-            "restricted code created is registered");
+        assertEq(NOTHING, reaching_err,
+            label + ": the pending initialization that reaches the restricted object is accepted");
+        assertEq(NOTHING, init_errors{scheme}, label + ": the host's initialization did not fail");
+        checkPending(label + " reaching", reaching);
+        checkRegistered(label + " reaching", reaching);
         checkPending(label + " clean", clean);
         checkRegistered(label + " clean", clean);
         checkRegistered(label, scheme);

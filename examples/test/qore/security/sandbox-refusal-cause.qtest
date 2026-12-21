@@ -12,12 +12,11 @@
 %exec-class SandboxRefusalCauseTest
 
 #! The refusal of a registration or publication names its cause and the remedy for it (qore#8245)
-/** A value is refused for its origin when it records the provenance of a sandbox, runs the code of a sandboxed
-    Program (or is of a class that sandboxed code declared), or records the restrictions of the code that created it or
-    declared its class; the message names the cause that applies, with the restrictions by the names of their parse
-    options, and the remedy for it, and gives no value of the object.  Code with a restricting parse option and no
-    sandbox may register values process-wide, but the values that it creates record its restrictions, so their
-    publication is refused for them, not for a sandbox.
+/** A value is refused for its origin only when a sandbox is its cause: it records the provenance of a sandbox, or runs
+    the code of a sandboxed Program (or is of a class that sandboxed code declared); the message names the cause that
+    applies and the remedy for it, and gives no value of the object.  The restrictions (parse options) of the code that
+    created a value or declared its class, with no sandbox, refuse nothing: code restricted only by parse options needs
+    no protection, so it publishes and registers the values that it creates, and so does the host with them.
 */
 
 #! the code of a Program with restricting parse options and no sandbox, and of a sandboxed tenant
@@ -99,12 +98,6 @@ object sub get_registered_restricted() {
 
 class SandboxRefusalCauseTest inherits QUnit::Test {
     public {
-        #! the cause of a value that records restrictions, up to the names of the restrictions
-        const RestrictedCause = "that records the restrictions of the code that created it or declared its class \\(";
-        #! the remedy for a value that records restrictions
-        const RestrictedRemedy = "; create the value, and declare its class, in code without these restrictions: a "
-            "module's classes are declared by the code that loads the module first, unless it is in a directory of "
-            "library code\\)";
         #! the cause and remedy of a value that records the provenance of a sandbox
         const ProvenanceCause = "that records the provenance of a sandbox \\(create the value in "
             "SandboxManager::callDetached\\(\\)\\)";
@@ -118,7 +111,6 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
 
     constructor() : Test("SandboxRefusalCauseTest", "1.0", \ARGV) {
         addTestCase("restricted code without a sandbox: publication", \restrictedPublicationTest());
-        addTestCase("restricted code without a sandbox: several restrictions", \severalRestrictionsTest());
         addTestCase("restricted code without a sandbox: registration", \restrictedRegistrationTest());
         addTestCase("restricted code without a sandbox: library classes and code", \restrictedLibraryTest());
         addTestCase("a value that restricted code created, published by host code", \hostPublicationTest());
@@ -130,71 +122,54 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
     }
 
     restrictedPublicationTest() {
-        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
-        hash<string, string> expected = {
-            "publish_object": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
-                + restricted + PublicationEnd,
-            "check_object": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
-                + restricted + PublicationEnd,
-            "publish_nested": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
-                + restricted + PublicationEnd,
-            "publish_closure": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with a closure " + restricted
-                + PublicationEnd,
-            "publish_call_ref": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with a call reference "
-                + restricted + PublicationEnd,
-        };
-        foreach hash<auto> i in (expected.pairIterator()) {
-            string msg = p.callFunction(i.key);
-            assertRegex(i.value, msg, i.key);
-            checkNoOtherCause(msg, i.key, "restrictions");
+        # the values that code restricted only by parse options creates record its restrictions, which refuse nothing:
+        # it publishes them, also with several restrictions
+        foreach int po in ((PO_NEW_STYLE | PO_NO_TERMINAL_IO), (PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK),
+                (PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS)) {
+            Program p = restricted(po);
+            foreach string f in (("publish_object", "check_object", "publish_nested", "publish_closure",
+                    "publish_call_ref")) {
+                assertEq("OK", p.callFunction(f), sprintf("%s: po %d", f, po));
+            }
         }
     }
 
-    severalRestrictionsTest() {
-        Program p = restricted(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK);
-        string msg = p.callFunction("publish_object");
-        # each restriction is named once, in the order of the bits of the options
-        assertRegex(RestrictedCause + "PO_NO_NETWORK\\|PO_NO_FILESYSTEM" + RestrictedRemedy, msg);
-        checkNoOtherCause(msg, "several", "restrictions");
-        # PO_NEW_STYLE restricts nothing, so it is not named
-        assertNRegex("PO_NEW_STYLE|PO_ALLOW_BARE_REFS|PO_ASSUME_LOCAL", msg);
-    }
-
     restrictedRegistrationTest() {
-        # code with a restricting parse option and no sandbox may register a value that it created: it is not refused
-        # for its restrictions, only its publication is
+        # code with a restricting parse option and no sandbox registers a value that it created
         Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         assertEq("OK", p.callFunction("register_object"));
     }
 
     restrictedLibraryTest() {
-        # the provenance that these values record names no sandbox: they are refused for the restrictions that it
-        # records
-        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
+        # the provenance that these values record names no sandbox, only the restrictions of the creating code: they
+        # are published
+        Program p = restricted(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        foreach string what in (("object", "subclass", "call reference")) {
+            assertEq("OK", p.callFunction("publish_library", what), what);
+        }
+        # the same values that a sandboxed tenant creates record its sandbox: refused for it
+        Program t = tenant();
         hash<string, string> kinds = {
             "object": "an object of class 'HashDataType' ",
             "subclass": "an object of class 'OwnType' ",
             "call reference": "a call reference ",
         };
         foreach hash<auto> i in (kinds.pairIterator()) {
-            string msg = p.callFunction("publish_library", i.key);
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with " + i.value + restricted
-                + PublicationEnd, msg, i.key);
-            checkNoOtherCause(msg, i.key, "restrictions");
+            string msg = t.callFunction("publish_library", i.key);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with " + i.value
+                + ProvenanceCause + PublicationEnd, msg, i.key);
         }
     }
 
     hostPublicationTest() {
-        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
-        foreach string f in ("make", "make_closure") {
-            auto v = p.callFunction(f);
-            string msg = getError(sub () { SandboxManager::freezePublishedObjects(v, ()); });
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with "
-                + (f == "make" ? "an object of class 'Own' " : "a closure ") + restricted + PublicationEnd, msg, f);
-            checkNoOtherCause(msg, f, "restrictions");
+        # the host publishes what code restricted only by parse options created
+        foreach int po in ((PO_NEW_STYLE | PO_NO_TERMINAL_IO), (PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS)) {
+            Program p = restricted(po);
+            foreach string f in ("make", "make_closure") {
+                auto v = p.callFunction(f);
+                assertEq("OK", getError(sub () { SandboxManager::freezePublishedObjects(v, ()); }),
+                    sprintf("%s: po %d", f, po));
+            }
         }
         # code without restrictions creates a value that records none: it is published
         object o = new Mutex();
@@ -237,8 +212,8 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
 
     registeredChangeTest() {
         # host code registers an object that restricted code created, which the registration accepts, and an object
-        # whose members a sandboxed tenant changes: the change is refused for the restrictions that the stored object
-        # records
+        # whose members a sandboxed tenant changes: storing the restricted code's object is accepted, as its
+        # restrictions refuse nothing; storing an object that the tenant created is refused for its sandbox
         registered_holder = new Holder();
         registered_restricted = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO).callFunction("make");
         SandboxManager::checkProcessWideRegistrationOf("register a test holder", registered_holder);
@@ -251,30 +226,32 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
         p.importFunction("get_registered_restricted");
         p.setSandboxManager(sm);
         p.parse("public auto sub store() { try { Holder h = get_holder(); h.v = get_registered_restricted(); "
+            "return 'OK'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; } }
+public auto sub store_own() { try { Holder h = get_holder(); h.v = new Holder(); "
             "return 'OK'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; } }", "store");
-        string msg = p.callFunction("store");
+        assertEq("OK", p.callFunction("store"));
+        assertEq(registered_restricted, registered_holder.v);
+        string msg = p.callFunction("store_own");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot change member 'v' of an object of "
-            "class 'Holder' with a registered object that the registration check refuses: an object of class 'Own' "
-            + RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy + ": ", msg);
-        checkNoOtherCause(msg, "registered change", "restrictions");
-        assertEq(NOTHING, registered_holder.v);
+            "class 'Holder' with an object of class 'Holder' that is not registered", msg);
+        assertEq(registered_restricted, registered_holder.v);
     }
 
     causeCodeTest() {
         # SandboxManager::checkPublication() gives the cause of a refusal for the origin of a value as arg.cause, which
         # library code tests instead of the description
+        # a value that code restricted only by parse options created is not refused
         Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         foreach string f in ("make", "make_closure") {
             auto v = p.callFunction(f);
-            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
-                getCause(sub () { SandboxManager::checkPublication(v); }), f);
+            assertEq({"err": NOTHING, "cause": NOTHING}, getCause(sub () { SandboxManager::checkPublication(v); }), f);
             # also nested in a container
-            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
+            assertEq({"err": NOTHING, "cause": NOTHING},
                 getCause(sub () { SandboxManager::checkPublication({"a": (1, v)}); }), f + ": nested");
         }
         # restricted code without a sandbox that checks its own value
-        assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
-            p.callFunction("check_cause", "object"), "restricted code's own check");
+        assertEq({"err": NOTHING, "cause": NOTHING}, p.callFunction("check_cause", "object"),
+            "restricted code's own check");
         # code that a sandbox that refuses uncontrolled APIs governs is refused as the calling code: no cause of the
         # value is given
         SandboxManager sm();
@@ -309,9 +286,7 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
 
     #! asserts that the message names no cause but \a cause, and no value of the object
     private checkNoOtherCause(string msg, string label, string cause) {
-        if (cause != "restrictions") {
-            assertNRegex("records the restrictions", msg, label + ": restrictions");
-        }
+        assertNRegex("records the restrictions", msg, label + ": restrictions");
         if (cause != "provenance") {
             assertNRegex("provenance", msg, label + ": provenance");
         }

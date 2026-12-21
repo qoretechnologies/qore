@@ -191,10 +191,10 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     restricted code cannot change, delete, copy or serialize it (see @ref sandbox_published_objects).  The publication
     is the trusted build's, whoever calls get() first: the admission of the calling code does not apply to it, but the
     value is checked as for a publication (an object or callback that records the provenance of a sandbox, of a class
-    that sandboxed code declared, or with origin restrictions is refused), and it waits for no lock.  If the
-    publication is refused, nothing is stored: the value stays unbuilt, the caller of get() that built it gets the
-    exception (\c SANDBOX-REGISTRATION-ERROR, or \c SANDBOX-REGISTRATION-BUSY for a lock that another thread held),
-    and the next caller builds it again.
+    that sandboxed code declared, or that runs the code of a sandboxed %Program is refused), and it waits for no
+    lock.  If the publication is refused, nothing is stored: the value stays unbuilt, the caller of get() that built it
+    gets the exception (\c SANDBOX-REGISTRATION-ERROR, or \c SANDBOX-REGISTRATION-BUSY for a lock that another thread
+    held), and the next caller builds it again.
 
     The value of a private object (see isProcessShared()) is built as before and never frozen.
 
