@@ -1696,7 +1696,12 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
       change what it captured, which its registration marks: the policies of the sandbox do not apply to its own
       code, and the code of a sandboxed %Program that it calls back, and code that sandboxed code created, is under
       the domain again; for a lookup on a thread that sandboxed code started, or one that an object or a closure
-      that sandboxed code created makes (its provenance), the sandbox still governs it
+      that sandboxed code created makes (its provenance), the sandbox still governs it.  Only an initialization that
+      code which no sandbox governs registered runs with the authority of the host: one that code a sandbox governs
+      registered (sandboxed code, such as a trusted sandbox that registers a closure of the host, the host's code
+      that it calls, and the host's initialization that runs for a sandboxed lookup), runs governed by the domain, so
+      that sandboxed code cannot choose which code of the host runs with the host's authority; neither does code
+      that the sandboxes of two tenants govern together
       (<a href="https://github.com/qoretechnologies/qore/issues/9620">issue 9620</a>).  The lookups made in that
       initialization still load nothing, as they are made for the sandbox, so an initialization that looks up a
       scheme whose module is not loaded gets it only when trusted code

@@ -77,6 +77,30 @@ public class ConnectionSchemePendingSandboxBase inherits QUnit::Test {
         #! which it runs detached
         const TrustedInitKinds = ("default", "isolation-domain", "uncontrolled");
 
+        #! the registrants of a pending initialization that a sandbox governs (see governedRegistrantInitTest()): a
+        #! trusted (governed) sandbox and a code-safety sandbox that register a closure of the host (qore#7838), and a
+        #! closure of the host that the code of a trusted sandbox calls to register the host's initialization
+        const GovernedRegistrants = ("uncontrolled", "code-safety", "uncontrolled-host-call");
+
+        #! the code of a sandbox that registers a pending initialization, and of a tenant that calls an object
+        const RegistrantSource = "
+nothing sub register_pending(string scheme, code init) {
+    ConnectionSchemeCache::registerPendingScheme(scheme, init);
+}
+nothing sub call_register(code reg, string scheme, code init) {
+    reg(scheme, init);
+}
+object sub make(code factory) {
+    return factory();
+}
+auto sub call_obj(object o, string scheme) {
+    return o.lookup(scheme);
+}
+auto sub call_domain(object o) {
+    return o.domain();
+}
+";
+
         #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
         const ChangesInInit = ("deregistered", "registered", "registered as pending again");
 
@@ -261,6 +285,14 @@ sub add_through(code host_add, Queue ran) {
             "isolation domain does not have the authority of the host", \nestedDomainInitTest());
         addPartCase(2, "the host's initialization run by a lookup that a closure of a sandbox with an isolation "
             "domain makes is governed by the domain", \provenanceDomainInitTest());
+        foreach string registrant in (GovernedRegistrants) {
+            addPartCase(2, registrant + ": an initialization that code a sandbox governs registered is governed by the "
+                "isolation domain of a lookup", bindCase(\governedRegistrantInitTest(), registrant));
+        }
+        addPartCase(2, "an initialization that the host's initialization registered while it ran for a sandboxed "
+            "lookup is governed by the isolation domain of a later lookup", \barrierRegistrantInitTest());
+        addPartCase(2, "the host's initialization run by a lookup of code that the sandboxes of two tenants govern "
+            "together is governed by them", \mixedTenantInitTest());
         addPartCase(1, "a sandboxed getLoadAll() raises the first exception of its initializations",
             \sandboxedFirstExceptionTest());
         addPartCase(1, "a failed initialization does not drop the others for trusted code", \trustedFailedInitTest());
@@ -570,6 +602,150 @@ sub add_through(code host_add, Queue ran) {
             "change the variable that it captured");
         checkRegistered(label + " outer", outer);
         checkRegistered(label + " inner", inner);
+    }
+
+    #! returns the initialization of a pending scheme of the host that reports what it can do in an exception
+    /** It reads this file and changes a variable that it captured, which its registration marks, and registers the
+        scheme; then it raises \c TEST-AUTHORITY-PROBE, whose description gives, separated by \c "|": \c read
+        (\c "read" or the error of the read), \c captured (\c "changed" or the error), \c governed
+        (SandboxManager::isGoverned()) and \c domain (the caller's isolation domain, \c "none", or the error of its
+        resolution); see probeReport().  It changes nothing
+        in the test object, as a registration by code that a sandbox governs marks every object that the closure
+        captures (qore#9620)
+    */
+    private code authorityProbeInit(string scheme) {
+        string path = get_script_path();
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        *bool captured;
+        return sub () {
+            hash<auto> h;
+            try {
+                ReadOnlyFile f(path);
+                h.read = "read";
+            } catch (hash<ExceptionInfo> ex) {
+                h.read = ex.err;
+            }
+            try {
+                captured = True;
+                h.captured = "changed";
+            } catch (hash<ExceptionInfo> ex) {
+                h.captured = ex.err;
+            }
+            h.governed = SandboxManager::isGoverned();
+            try {
+                h.domain = SandboxManager::getCallerIsolationDomain() ?? "none";
+            } catch (hash<ExceptionInfo> ex) {
+                h.domain = ex.err;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+            throw "TEST-AUTHORITY-PROBE", sprintf("%s|%s|%s|%s", h.read, h.captured, h.governed ? "governed" : "-",
+                h.domain);
+        };
+    }
+
+    #! returns a new scheme name of this test
+    private string newScheme(string label) {
+        return prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/g);
+    }
+
+    #! returns the report of authorityProbeInit() from the result of a lookup
+    private hash<auto> probeReport(string label, hash<auto> res) {
+        assertEq("TEST-AUTHORITY-PROBE", res.err, label + ": the lookup runs the initialization");
+        if (res.err != "TEST-AUTHORITY-PROBE") {
+            return {};
+        }
+        list<string> l = res.desc.split("|");
+        return {"read": l[0], "captured": l[1], "governed": l[2] == "governed", "domain": l[3]};
+    }
+
+    #! checks that the initialization of authorityProbeInit() ran governed by the sandbox of the lookup: the policy of
+    #! the sandbox refused its read of a file and it could not change the variable that it captured; the scheme that it
+    #! registered is the host's
+    private checkGovernedProbe(string label, string scheme, hash<auto> res) {
+        hash<auto> h = probeReport(label, res);
+        assertEq("FILESYSTEM-ACCESS-DENIED", h.read, label + ": the policy of the sandbox governs the initialization");
+        assertEq("SANDBOX-REGISTRATION-ERROR", h.captured, label + ": the initialization cannot change the variable "
+            "that it captured");
+        assertTrue(h.governed, label + ": a sandbox's policy applies to the initialization");
+        checkRegistered(label, scheme);
+    }
+
+    #! code that a sandbox governs registers the initialization of a pending scheme that is the host's closure, which
+    #! #7838 allows a trusted sandbox; a lookup under an isolation domain runs it governed by the domain, as before
+    #! qore#9620: sandboxed code cannot choose which code of the host runs with the authority of the host (qore#9620)
+    governedRegistrantInitTest(string registrant) {
+        string label = registrant + " governed registrant";
+        string scheme = newScheme(label);
+        code init = authorityProbeInit(scheme);
+        Program rp = makeProgram(registrant == "uncontrolled-host-call" ? "uncontrolled" : registrant, NOTHING,
+            RegistrantSource);
+        if (registrant == "uncontrolled-host-call") {
+            rp.callFunction("call_register", sub (string s, code i) {
+                ConnectionSchemeCache::registerPendingScheme(s, i);
+            }, scheme, init);
+        } else {
+            rp.callFunction("register_pending", scheme, init);
+        }
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()), label + ": pending");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": not registered yet");
+
+        checkGovernedProbe(label, scheme, invoke("isolation-domain", "getScheme", scheme));
+    }
+
+    #! the host's initialization, which a lookup under an isolation domain runs with the authority of the host,
+    #! registers the initialization of another pending scheme: a sandbox governs the code that registers it (through
+    #! the policy barrier), so a later lookup under the isolation domain runs that one governed by the domain
+    #! (qore#9620)
+    barrierRegistrantInitTest() {
+        string label = "barrier registrant";
+        string inner = newScheme(label + " inner");
+        code inner_init = authorityProbeInit(inner);
+        *hash<auto> reg_res;
+        string outer = registerPending(label + " outer", NOTHING, NOTHING, sub (string s) {
+            try {
+                ConnectionSchemeCache::registerPendingScheme(inner, inner_init);
+                reg_res = {"ok": True};
+            } catch (hash<ExceptionInfo> ex) {
+                reg_res = {"ok": False, "err": ex.err, "desc": ex.desc};
+            }
+        });
+        hash<auto> res = invoke("isolation-domain", "getScheme", outer);
+        assertEq({"ok": True, "val": True}, res, label + ": the lookup runs the host's initialization");
+        assertEq({"ok": True}, reg_res, label + ": the host's initialization registers the other pending scheme");
+        checkRegistered(label + " outer", outer);
+        assertTrue(inlist(inner, ConnectionSchemeCache::listAllSchemeNames()), label + ": the other scheme is pending");
+        assertFalse(inlist(inner, ConnectionSchemeCache::listSchemes()), label + ": not registered yet");
+
+        checkGovernedProbe(label + " inner", inner, invoke("isolation-domain", "getScheme", inner));
+    }
+
+    #! an object of the host that a call of one tenant created (its provenance), called by another tenant, looks up a
+    #! pending scheme of the host: the sandboxes of both tenants govern the lookup together, so it belongs to no
+    #! isolation domain (\c SANDBOX-ISOLATION-ERROR) and the host's initialization runs governed by them, as before
+    #! qore#9620 (fails closed)
+    mixedTenantInitTest() {
+        string label = "mixed tenants";
+        Program a = makeProgram("isolation-domain", NOTHING, RegistrantSource);
+        SandboxManager bsm();
+        bsm.setIsolationDomain("pend9620-other-tenant");
+        Program b = makeProgram("default", bsm, RegistrantSource);
+        object o = a.callFunction("make", object sub () { return new PendingSchemeLookup(); });
+
+        assertEq("pend9062-tenant", a.callFunction("call_domain", o), label + ": the object's tenant has its domain");
+        assertEq("SANDBOX-ISOLATION-ERROR", b.callFunction("call_domain", o), label + ": the object called by another "
+            "tenant belongs to no isolation domain");
+
+        string scheme = newScheme(label);
+        ConnectionSchemeCache::registerPendingScheme(scheme, authorityProbeInit(scheme));
+        *hash<auto> res;
+        try {
+            res = {"ok": True, "val": b.callFunction("call_obj", o, scheme)};
+        } catch (hash<ExceptionInfo> ex) {
+            res = {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
+        hash<auto> h = probeReport(label, res);
+        assertEq("SANDBOX-ISOLATION-ERROR", h.domain, label + ": the initialization runs for code of no tenant");
+        checkGovernedProbe(label, scheme, res);
     }
 
     #! the host calls a closure that the code of a sandbox with an isolation domain created (its provenance), which
@@ -2795,6 +2971,24 @@ class PendingSandboxTestFactory inherits DataProvider::NullDataProviderFactory {
         hash<DataProviderFactoryInfo> info = NullDataProviderFactory::getInfoImpl();
         info.name = name;
         return info;
+    }
+}
+
+#! an object of the host that looks up a pending scheme, which a tenant's call creates
+#! (see ConnectionSchemePendingSandboxBase::mixedTenantInitTest())
+class PendingSchemeLookup {
+    #! looks up the scheme
+    bool lookup(string scheme) {
+        return exists ConnectionSchemeCache::getScheme(scheme);
+    }
+
+    #! returns the isolation domain of the calling code, or the error of its resolution
+    string domain() {
+        try {
+            return SandboxManager::getCallerIsolationDomain() ?? "none";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
     }
 }
 

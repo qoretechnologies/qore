@@ -476,6 +476,14 @@ public class ConnectionSchemeCache {
         #! Pending connection provider init handler map: scheme -> init handler
         static hash<string, code> initmap = {};
 
+        #! The pending schemes in @ref initmap whose initialization code that a sandbox governs registered
+        /** Code that a sandbox governs when it registers (sandboxed code, the host's code that it calls, a
+            registration that runs detached from its sandbox, and the host's initialization that runs for a sandboxed
+            lookup; see SandboxManager::isSandboxed()) cannot choose which code runs with the authority of the host:
+            the initialization runs for every caller as it is called (see runPendingInit(); qore#9620)
+        */
+        static hash<string, bool> governed_init = {};
+
         #! Connection provider cache lock
         static Mutex lck();
 
@@ -575,6 +583,10 @@ public class ConnectionSchemeCache {
         # the initialization of code that no sandbox governs, also code that only parse options restrict, runs as
         # trusted code later (only a sandbox needs protection; qore#8245); the detached registration of code that a
         # trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
+        # whether a sandbox governs the code that registers, also through a policy barrier, or the registration runs
+        # detached from one (see runDetached()): its initialization never runs with the authority of the host
+        # (qore#9620)
+        bool governed_registrant = Priv::_detached_scheme_registration || SandboxManager::isSandboxed();
         if (ConnectionSchemeCache::trustedSchemeInit()) {
             ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
         } else if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
@@ -604,7 +616,7 @@ public class ConnectionSchemeCache {
                 throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
             }
 
-            ConnectionSchemeCache::storePendingScheme(scheme, init, run);
+            ConnectionSchemeCache::storePendingScheme(scheme, init, run, governed_registrant);
         }
     }
 
@@ -612,8 +624,10 @@ public class ConnectionSchemeCache {
     /** @param scheme the scheme
         @param init the initialization
         @param run the run of an initialization of the scheme that runs now (see liveRun()), if any
+        @param governed_registrant @ref True if a sandbox governed the code that registered it (see
+        @ref governed_init)
     */
-    private:internal static storePendingScheme(string scheme, code init, *hash<auto> run) {
+    private:internal static storePendingScheme(string scheme, code init, *hash<auto> run, bool governed_registrant) {
         # a closure that the initialization of its library module created runs as deferred module initialization when
         # a lookup runs it, also for code restricted from the domains of what it registers (qore#6337); the
         # qualification is tested now and again when it runs
@@ -622,6 +636,11 @@ public class ConnectionSchemeCache {
         initmap{scheme} = is_module_init_closure(init)
             ? auto sub () { return call_module_init_closure(init); }
             : init;
+        if (governed_registrant) {
+            governed_init{scheme} = True;
+        } else {
+            remove governed_init{scheme};
+        }
         # an initialization of the scheme that runs now changes nothing when it ends: this one replaces it; one that
         # this thread runs leaves it to the next lookup (see initPending())
         if (run.tid === gettid().toString()) {
@@ -666,6 +685,7 @@ public class ConnectionSchemeCache {
             return False;
         }
         remove initmap{scheme};
+        remove governed_init{scheme};
         ConnectionSchemeCache::changeEndsRun(scheme);
 
         # set sensitive option map
@@ -787,9 +807,17 @@ public class ConnectionSchemeCache {
         (qore#6948), while the initialization is the host's code; the code of a sandboxed %Program that it calls back,
         and code that sandboxed code created, is under the domain again, and a lookup made on a thread that sandboxed
         code started, or by an object or a closure that sandboxed code created, whose provenance the barrier does not
-        lift, runs it governed by the domain (qore#9620).
+        lift, runs it governed by the domain (qore#9620).  Only the initialization that code which no sandbox governed
+        registered (\a host_registrant) runs with the authority of the host: one that code a sandbox governs
+        registered, such as a closure of the host that a trusted (governed) sandbox registers (qore#7838), runs
+        governed by the domain, so that sandboxed code cannot choose which code of the host runs with its authority
+        (qore#9620).
+
+        @param init the initialization
+        @param host_registrant @ref True if code that no sandbox governed registered the initialization (see
+        @ref governed_init)
     */
-    private:internal static runPendingInit(code init) {
+    private:internal static runPendingInit(code init, bool host_registrant) {
         *bool save = Priv::_trusted_scheme_init;
         on_exit Priv::_trusted_scheme_init = save;
         Priv::_trusted_scheme_init = True;
@@ -803,7 +831,7 @@ public class ConnectionSchemeCache {
                 ConnectionSchemeCache::runDetached(sub () { init(); });
                 return;
             }
-            if (ConnectionSchemeCache::callerUnderIsolationDomain()) {
+            if (host_registrant && ConnectionSchemeCache::callerUnderIsolationDomain()) {
                 SandboxManager::callWithSystemPolicy(init);
                 return;
             }
@@ -951,6 +979,9 @@ public class ConnectionSchemeCache {
         bool ended = False;
         {
             code init = initmap{scheme};
+            # only the initialization that code which no sandbox governed registered can run with the authority of the
+            # host (qore#9620)
+            bool host_registrant = !governed_init{scheme};
             bool sandboxed = SandboxManager::isSandboxed();
             # the registrations of the initialization are kept from the caller's rollback closures for any caller that
             # cannot change the registry itself (qore#9062): a sandboxed caller, and code restricted from process
@@ -994,6 +1025,7 @@ public class ConnectionSchemeCache {
                         if (!sandboxed && exists initmap{scheme}) {
                             # the pending initialization is consumed
                             remove initmap{scheme};
+                            remove governed_init{scheme};
                             ++registry_revision;
                         }
                     } else {
@@ -1009,9 +1041,9 @@ public class ConnectionSchemeCache {
                 # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
                 # while the initialization runs: the cleanup above and the caller need it
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
-                ConnectionSchemeCache::runInitFor(init, keep);
+                ConnectionSchemeCache::runInitFor(init, keep, host_registrant);
             } else {
-                ConnectionSchemeCache::runInitFor(init, keep);
+                ConnectionSchemeCache::runInitFor(init, keep, host_registrant);
             }
         }
         return ended;
@@ -1051,17 +1083,19 @@ public class ConnectionSchemeCache {
         @param init the initialization
         @param keep @ref True if a sandbox governs the caller, the caller is restricted from process control, or no
         savepoint is open on the thread
+        @param host_registrant @ref True if code that no sandbox governed registered the initialization (see
+        @ref governed_init)
     */
-    private:internal static runInitFor(code init, bool keep) {
+    private:internal static runInitFor(code init, bool keep, bool host_registrant) {
         if (keep) {
             # the scope ends when the object is released, on every path: its destructor runs with cancellation and
             # interrupts deferred, so a cancellation or interrupt that the run leaves pending cannot keep it open
             # (qore#9062)
             object scope = ImplicitModuleTransaction::keepRegistrations(scope_token);
-            ConnectionSchemeCache::runPendingInit(init);
+            ConnectionSchemeCache::runPendingInit(init, host_registrant);
             delete scope;
         } else {
-            ConnectionSchemeCache::runPendingInit(init);
+            ConnectionSchemeCache::runPendingInit(init, host_registrant);
         }
     }
 
@@ -1207,6 +1241,7 @@ public class ConnectionSchemeCache {
         }
         bool had_pending = exists initmap{scheme};
         remove initmap{scheme};
+        remove governed_init{scheme};
         # an initialization of the scheme that runs now changes nothing when it ends: the scheme is removed
         ConnectionSchemeCache::changeEndsRun(scheme);
         *hash<ConnectionSchemeInfo> removed = remove cache{scheme};
@@ -1663,6 +1698,7 @@ public class ConnectionSchemeCache {
                         cache{scheme} = rv;
                         remove reg_serial{scheme};
                         remove initmap{scheme};
+                        remove governed_init{scheme};
                         ConnectionSchemeCache::changeEndsRun(scheme);
                         ++registry_revision;
                     }
