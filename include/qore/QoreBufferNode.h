@@ -729,6 +729,11 @@ public:
     /** The holder must already own the reference it declares.  Call before the holder releases the reference with
         removeModuleHolder().  hasForeignHolder() and beginStorageWrite() compare the reference count with these
         declarations to tell references of the module's own objects from references that reached other code.
+
+        The declaration is kept outside of the object (qore#9576), so the layout of the class does not change.  A
+        declaration that no reference of the node can back (more declarations than references that are not the
+        references of the node's own views) is refused, so that code that calls this for a reference it does not own
+        cannot hide a reference that other code holds.
     */
     DLLEXPORT void addModuleHolder() const;
 
@@ -794,17 +799,6 @@ private:
     QoreBufferNode* view_parent = nullptr;
     size_t view_offset = 0;
     mutable std::atomic_int view_ref_count{0};
-    //! Number of references of this node that module-internal holders declared (qore#9576)
-    mutable std::atomic_int module_holders{0};
-    //! Number of active in-place writes into this root's storage, guarded by storage_mutex (qore#9576)
-    mutable int storage_writes = 0;
-    //! Live views of this root (they do not own a reference), guarded by storage_mutex (qore#9576)
-    mutable std::vector<const QoreBufferNode*> live_views;
-    //! Monotone latch: true once any QoreObject registered on this root buffer has been observed shared (qore#9576)
-    mutable std::atomic<bool> shared_owner_latched{false};
-    //! Weak (tRef) QoreObject owners registered on this root buffer, guarded by storage_mutex (qore#9576)
-    mutable std::vector<const QoreObject*> shared_owners;
-
     DLLLOCAL QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t length);
     DLLLOCAL QoreBufferNode(QoreBufferElementType element_type, bool nullable_elements, size_t length,
         const void* data, const uint8_t* validity, std::shared_ptr<const void> owner, int64_t null_count,

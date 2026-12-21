@@ -37,6 +37,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -44,8 +45,10 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 
 #include <limits>
+#include <mutex>
 #include <new>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 static constexpr size_t QORE_BUFFER_ALIGNMENT = 64;
@@ -1358,6 +1361,73 @@ QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable
     }
 }
 
+namespace {
+
+// the storage-sharing state of the buffers that a module holds or that QoreObjects own (qore#9576)
+/** It lives here, outside of QoreBufferNode, so that the layout of the public class does not change (a binary module
+    allocates the class inline): a buffer pays for it only once a holder, an owner, a write or a view of it is
+    recorded, and the entry is removed when the buffer is destroyed.  All of it is guarded by buffer_track_mutex, which
+    is taken after nothing and calls nothing that takes another lock but the reference count of a QoreObject.
+*/
+struct BufferTrack {
+    //! the references of this node (a root or a view) that module holders declared
+    int holders = 0;
+    //! the active in-place writes into this root's storage
+    int writes = 0;
+    //! true once an owner registered on this root was seen shared (never reset)
+    bool latched = false;
+    //! the weak (tRef) QoreObject owners registered on this root
+    std::vector<const QoreObject*> owners;
+    //! the views of this root that were created while the root had an entry
+    std::vector<const QoreBufferNode*> views;
+
+    bool empty() const {
+        return !holders && !writes && !latched && owners.empty() && views.empty();
+    }
+};
+
+struct BufferTrackState {
+    std::mutex mutex;
+    std::unordered_map<const QoreBufferNode*, BufferTrack> map;
+};
+
+// the number of entries: a node with no recorded state is never looked up (read without the lock, a hint only)
+constinit std::atomic<size_t> buffer_track_count{0};
+
+// never destroyed, so that a buffer that a static object releases at exit finds it
+BufferTrackState& buffer_track_state() {
+    static BufferTrackState* st = new BufferTrackState;
+    return *st;
+}
+
+using BufferTrackMap = std::unordered_map<const QoreBufferNode*, BufferTrack>;
+
+// the caller holds the state's mutex
+void buffer_track_update_count(const BufferTrackMap& m) {
+    buffer_track_count.store(m.size(), std::memory_order_relaxed);
+}
+
+// the caller holds the state's mutex: removes an entry that records nothing
+void buffer_track_prune(BufferTrackMap& m, const QoreBufferNode* n) {
+    auto i = m.find(n);
+    if (i != m.end() && i->second.empty()) {
+        m.erase(i);
+        buffer_track_update_count(m);
+    }
+}
+
+// the caller holds the state's mutex: the entry of a node, created if there is none
+BufferTrack& buffer_track_entry(BufferTrackMap& m, const QoreBufferNode* n) {
+    auto i = m.find(n);
+    if (i == m.end()) {
+        i = m.emplace(n, BufferTrack()).first;
+        buffer_track_update_count(m);
+    }
+    return i->second;
+}
+
+}
+
 QoreBufferNode::QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t length)
         : AbstractQoreNode(NT_BUFFER, true, false), element_type(parent->element_type),
         nullable_elements(parent->nullable_elements), decimal_precision(parent->decimal_precision),
@@ -1366,13 +1436,26 @@ QoreBufferNode::QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t len
     assert(!parent->isView());
     assert(offset <= parent->length);
     assert(length <= parent->length - offset);
-    {
-        // registered first: if the registration throws, nothing else was done and no destructor runs
-        std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
-        view_parent->live_views.push_back(this);
-    }
     view_parent->ref();
-    ++view_parent->view_ref_count;
+    if (buffer_track_count.load(std::memory_order_relaxed)) {
+        // a root with a recorded state records its views too; the count changes under the same lock, so a reader
+        // never sees a view that is counted and not listed, or listed and not counted
+        try {
+            BufferTrackState& st = buffer_track_state();
+            std::lock_guard<std::mutex> lg(st.mutex);
+            auto i = st.map.find(view_parent);
+            if (i != st.map.end()) {
+                i->second.views.push_back(this);
+            }
+            ++view_parent->view_ref_count;
+        } catch (...) {
+            // nothing else was done and no destructor runs
+            view_parent->deref(nullptr);
+            throw;
+        }
+    } else {
+        ++view_parent->view_ref_count;
+    }
 }
 
 QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable_elements, size_t length,
@@ -1407,19 +1490,40 @@ QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable
 }
 
 QoreBufferNode::~QoreBufferNode() {
-    for (const QoreObject* owner : shared_owners) {
-        const_cast<QoreObject*>(owner)->tDeref();
-    }
-    shared_owners.clear();
-    if (view_parent) {
+    if (buffer_track_count.load(std::memory_order_relaxed)) {
+        std::vector<const QoreObject*> owners;
         {
-            std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
-            auto it = std::find(view_parent->live_views.begin(), view_parent->live_views.end(), this);
-            assert(it != view_parent->live_views.end());
-            if (it != view_parent->live_views.end()) {
-                view_parent->live_views.erase(it);
+            BufferTrackState& st = buffer_track_state();
+            std::lock_guard<std::mutex> lg(st.mutex);
+            auto i = st.map.find(this);
+            if (i != st.map.end()) {
+                assert(!i->second.writes);
+                assert(i->second.views.empty());
+                owners = std::move(i->second.owners);
+                st.map.erase(i);
             }
+            if (view_parent) {
+                auto p = st.map.find(view_parent);
+                if (p != st.map.end()) {
+                    auto it = std::find(p->second.views.begin(), p->second.views.end(), this);
+                    if (it != p->second.views.end()) {
+                        p->second.views.erase(it);
+                    }
+                    buffer_track_prune(st.map, view_parent);
+                }
+                --view_parent->view_ref_count;
+            }
+            buffer_track_update_count(st.map);
         }
+        for (const QoreObject* owner : owners) {
+            const_cast<QoreObject*>(owner)->tDeref();
+        }
+        if (view_parent) {
+            view_parent->deref(nullptr);
+        }
+        return;
+    }
+    if (view_parent) {
         --view_parent->view_ref_count;
         view_parent->deref(nullptr);
     }
@@ -1430,32 +1534,46 @@ void QoreBufferNode::registerSharedOwner(const QoreObject* obj) const {
         return;
     }
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    BufferTrack& t = buffer_track_entry(st.map, root);
     if (qore_object_is_shared(obj)) {
-        root->shared_owner_latched.store(true, std::memory_order_release);
+        t.latched = true;
     }
-    if (std::find(root->shared_owners.begin(), root->shared_owners.end(), obj) == root->shared_owners.end()) {
-        root->shared_owners.push_back(obj);
+    if (std::find(t.owners.begin(), t.owners.end(), obj) == t.owners.end()) {
+        try {
+            t.owners.push_back(obj);
+        } catch (...) {
+            buffer_track_prune(st.map, root);
+            throw;
+        }
         obj->tRef();
     }
 }
 
 void QoreBufferNode::unregisterSharedOwner(const QoreObject* obj) const {
-    if (!obj) {
+    if (!obj || !buffer_track_count.load(std::memory_order_relaxed)) {
         return;
     }
     const QoreBufferNode* root = view_parent ? view_parent : this;
     const QoreObject* removed = nullptr;
     {
-        std::lock_guard<std::mutex> lg(root->storage_mutex);
+        BufferTrackState& st = buffer_track_state();
+        std::lock_guard<std::mutex> lg(st.mutex);
+        auto i = st.map.find(root);
+        if (i == st.map.end()) {
+            return;
+        }
+        BufferTrack& t = i->second;
         if (qore_object_is_shared(obj)) {
-            root->shared_owner_latched.store(true, std::memory_order_release);
+            t.latched = true;
         }
-        auto it = std::find(root->shared_owners.begin(), root->shared_owners.end(), obj);
-        if (it != root->shared_owners.end()) {
+        auto it = std::find(t.owners.begin(), t.owners.end(), obj);
+        if (it != t.owners.end()) {
             removed = *it;
-            root->shared_owners.erase(it);
+            t.owners.erase(it);
         }
+        buffer_track_prune(st.map, root);
     }
     if (removed) {
         const_cast<QoreObject*>(removed)->tDeref();
@@ -1463,17 +1581,23 @@ void QoreBufferNode::unregisterSharedOwner(const QoreObject* obj) const {
 }
 
 bool QoreBufferNode::hasSharedOwner() const {
+    if (!buffer_track_count.load(std::memory_order_relaxed)) {
+        return false;
+    }
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    if (root->shared_owner_latched.load(std::memory_order_acquire)) {
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    auto i = st.map.find(root);
+    if (i == st.map.end()) {
+        return false;
+    }
+    BufferTrack& t = i->second;
+    if (t.latched) {
         return true;
     }
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
-    if (root->shared_owner_latched.load(std::memory_order_relaxed)) {
-        return true;
-    }
-    for (const QoreObject* owner : root->shared_owners) {
+    for (const QoreObject* owner : t.owners) {
         if (qore_object_is_shared(owner)) {
-            root->shared_owner_latched.store(true, std::memory_order_release);
+            t.latched = true;
             return true;
         }
     }
@@ -1481,23 +1605,55 @@ bool QoreBufferNode::hasSharedOwner() const {
 }
 
 void QoreBufferNode::addModuleHolder() const {
-    ++module_holders;
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    BufferTrack& t = buffer_track_entry(st.map, this);
+    // the references that can be a holder's own: all of a view's, and a root's but the ones its views hold
+    int available = reference_count() - (view_parent ? 0 : view_ref_count.load());
+    if (t.holders >= available) {
+        // the declaration has no reference to stand for: it would hide a reference that other code holds
+        assert(false);
+        buffer_track_prune(st.map, this);
+        return;
+    }
+    ++t.holders;
 }
 
 void QoreBufferNode::removeModuleHolder() const {
-    assert(module_holders.load() > 0);
-    --module_holders;
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    auto i = st.map.find(this);
+    assert(i != st.map.end() && i->second.holders > 0);
+    if (i == st.map.end() || i->second.holders <= 0) {
+        return;
+    }
+    --i->second.holders;
+    buffer_track_prune(st.map, this);
 }
 
-// the caller holds root->storage_mutex: true if a reference to the root or to one of its live views exists that no
-// module holder declared (a view's own reference to the root is counted by view_ref_count)
+// the caller holds the state's mutex: true if a reference to the root or to one of its views exists that no module
+// holder declared (a view's own reference to the root is counted by view_ref_count)
 bool qore_buffer_node_private::foreignHolderLocked(const QoreBufferNode* root) {
-    if (root->reference_count() > root->view_ref_count.load() + root->module_holders.load()) {
+    BufferTrackState& st = buffer_track_state();
+    auto ri = st.map.find(root);
+    int root_holders = ri == st.map.end() ? 0 : ri->second.holders;
+    int view_count = root->view_ref_count.load();
+    if (root->reference_count() > view_count + root_holders) {
         return true;
     }
-    for (const QoreBufferNode* v : root->live_views) {
-        if (v->reference_count() > v->module_holders.load()) {
-            return true;
+    size_t listed = ri == st.map.end() ? 0 : ri->second.views.size();
+    if (static_cast<size_t>(view_count) > listed) {
+        // a view that was made before the root had a state: no module declared it, and a view exists only while
+        // something holds it
+        return true;
+    }
+    if (ri != st.map.end()) {
+        for (const QoreBufferNode* v : ri->second.views) {
+            auto vi = st.map.find(v);
+            int v_holders = vi == st.map.end() ? 0 : vi->second.holders;
+            if (v->reference_count() > v_holders) {
+                return true;
+            }
         }
     }
     return false;
@@ -1505,31 +1661,41 @@ bool qore_buffer_node_private::foreignHolderLocked(const QoreBufferNode* root) {
 
 bool QoreBufferNode::hasForeignHolder() const {
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
     return qore_buffer_node_private::foreignHolderLocked(root);
 }
 
 int QoreBufferNode::beginStorageWrite() const {
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
     if (qore_buffer_node_private::foreignHolderLocked(root)) {
         return -1;
     }
-    ++root->storage_writes;
+    ++buffer_track_entry(st.map, root).writes;
     return 0;
 }
 
 void QoreBufferNode::endStorageWrite() const {
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
-    assert(root->storage_writes > 0);
-    --root->storage_writes;
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    auto i = st.map.find(root);
+    assert(i != st.map.end() && i->second.writes > 0);
+    if (i == st.map.end() || i->second.writes <= 0) {
+        return;
+    }
+    --i->second.writes;
+    buffer_track_prune(st.map, root);
 }
 
 QoreBufferNode* QoreBufferNode::refUnlessStorageWrite() const {
     const QoreBufferNode* root = view_parent ? view_parent : this;
-    std::lock_guard<std::mutex> lg(root->storage_mutex);
-    if (root->storage_writes) {
+    BufferTrackState& st = buffer_track_state();
+    std::lock_guard<std::mutex> lg(st.mutex);
+    auto i = st.map.find(root);
+    if (i != st.map.end() && i->second.writes) {
         return nullptr;
     }
     ref();
