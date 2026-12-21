@@ -479,6 +479,9 @@ hash<string, hash<auto>> all = refl.discoverAll();
       ConnectHandler::getSendMinRate() and ConnectServerStream::getSendMinRate();
       <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
     - added ConnectServerStream::sendFrame(), with which the handler sends the end of a response
+    - HTTP/2 server-streaming sends now wait for flow-control window credit when the stream's send buffer is full,
+      bounded by \c send_timeout and the connection's \c stream_send_min_rate (see
+      ConnectHelper::sendHttp2StreamData(); <a href="https://github.com/qoretechnologies/qore/issues/9504">issue 9504</a>)
     - the module declares the \c THREAD_CONTROL functional domain for the timers of the checks of the rate of its own
       streams, so a %Program restricted from thread control still loads it
 

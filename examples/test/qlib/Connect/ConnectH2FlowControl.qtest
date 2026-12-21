@@ -1,0 +1,277 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ConnectH2FlowControl.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - HTTP/2 flow control and window credit waits of the Connect server
+# On HTTP/2, Connect server-streaming sends wait for the peer's flow-control window when the stream's send buffer
+# fills up, bounded by the connection's minimum send rate (stream_send_min_rate) and the handler's send_timeout
+# (qoretechnologies/qore#9504):
+# - a client with a small SETTINGS_INITIAL_WINDOW_SIZE (1024) that sends no WINDOW_UPDATE causes a bounded wait
+#   followed by STREAM-SEND-TIMEOUT and RST_STREAM (not an immediate HTTP2-FLOW-CONTROL failure);
+# - a client with a small SETTINGS_INITIAL_WINDOW_SIZE (1024) that sends WINDOW_UPDATE as it reads receives all
+#   messages even when the total output exceeds the 1 MiB HTTP/2 stream send buffer;
+# - without a connection minimum send rate, the wait is bounded by the handler's send_timeout.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires yaml
+%requires Connect
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class ConnectH2FlowControlTest
+
+#! small initial stream window (1 KiB) as in qore#9504
+const SmallWindow = 1024;
+
+#! number of messages emitted by the server-streaming RPC (~1.28 MiB > 1 MiB HTTP/2 stream send buffer)
+const MessageCount = 160;
+
+#! payload size per message (8 KiB)
+const PayloadSize = 8192;
+
+#! minimum rate for the rate-bounded listener (high so credit is one window, not one TCP step)
+const ListenerRate = 1024000;
+
+#! window for the rate-bounded listener
+const RateWindow = 1s;
+
+#! window in milliseconds
+const RateWindowMs = 1000;
+
+#! send_timeout for the rate-disabled listener
+const StallTimeout = 1s;
+
+#! stall timeout in milliseconds
+const StallTimeoutMs = 1000;
+
+#! client frame read timeout (well above RateWindow / StallTimeout)
+const ClientTimeout = 20s;
+
+#! Connect streaming content type with the YAML codec
+const ContentType = "application/connect+yaml";
+
+#! a raw HTTP/2 client that sends Connect requests with configurable window size
+class ConnectRawClient inherits RawHttp2TestClient::RawHttp2Client {
+    #! Connects with TLS and a stream window of \a window
+    constructor(int port, int window) : RawHttp2TestClient::RawHttp2Client(port, True, window) {
+    }
+
+    #! Sends a POST request with the given body; returns its stream ID
+    int postConnect(string path, binary body) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = <8387> + <04> + RawHttp2Client::literalLength(path) + binary(path)
+            + <01> + RawHttp2Client::literalLength("localhost") + binary("localhost")
+            + RawHttp2Client::literalHeader("content-type", ContentType);
+        sock.send(RawHttp2Client::frame(RawHttp2TestClient::FrameHeaders, RawHttp2TestClient::FlagEndHeaders,
+                stream_id, block)
+            + RawHttp2Client::frame(RawHttp2TestClient::FrameData, RawHttp2TestClient::FlagEndStream, stream_id, body),
+            io_timeout);
+        return stream_id;
+    }
+}
+
+#! records the result of each request
+class RecordingConnectHandler inherits Connect::ConnectHandler {
+    public {
+        Queue results();
+    }
+
+    constructor(Connect::AbstractConnectCodec codec) : Connect::ConnectHandler(NOTHING, codec) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<HttpResponseInfo> rv = Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+        results.push(rv);
+        return rv;
+    }
+}
+
+class ConnectH2FlowControlTest inherits QUnit::Test {
+    private {
+        HttpServer rate_server;
+        RecordingConnectHandler rate_handler;
+        int rate_port;
+
+        HttpServer timeout_server;
+        RecordingConnectHandler timeout_handler;
+        int timeout_port;
+
+        Connect::YamlConnectCodec codec();
+        string payload;
+
+        Queue started();
+        Queue outcomes();
+    }
+
+    constructor() : QUnit::Test("ConnectH2FlowControl", "1.0") {
+        payload = strmul("x", PayloadSize);
+        addTestCase("small window without WINDOW_UPDATE waits then fails with connection minimum rate",
+            \stalledRateTest());
+        addTestCase("small window with WINDOW_UPDATE delivers all messages past the 1 MiB buffer",
+            \windowUpdatesDeliverAllTest());
+        addTestCase("small window without WINDOW_UPDATE and no min rate is bounded by send_timeout",
+            \stalledSendTimeoutTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # 1. Server with listener stream_send_min_rate enabled
+        rate_server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s1", LoggerLevel::getLevelInfo())});
+        rate_handler = new RecordingConnectHandler(codec);
+        rate_handler.registerServerStream("Test", "Bulk",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                runBulk(stream);
+            });
+        rate_server.setDefaultHandler("connect", rate_handler);
+        rate_server.waitForAsyncIo();
+        rate_port = rate_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": ListenerRate,
+            "stream_send_min_rate_window": RateWindow,
+        }).port;
+        rate_server.waitForAsyncIo();
+
+        # 2. Server with stream_send_min_rate disabled (0) and handler send_timeout = StallTimeout
+        timeout_server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s2", LoggerLevel::getLevelInfo())});
+        timeout_handler = new RecordingConnectHandler(codec);
+        timeout_handler.setSendTimeout(StallTimeout);
+        timeout_handler.registerServerStream("Test", "Bulk",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                runBulk(stream);
+            });
+        timeout_server.setDefaultHandler("connect", timeout_handler);
+        timeout_server.waitForAsyncIo();
+        timeout_port = timeout_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": 0,
+        }).port;
+        timeout_server.waitForAsyncIo();
+    }
+
+    setUp() {
+        started.clear();
+        outcomes.clear();
+        rate_handler.results.clear();
+        timeout_handler.results.clear();
+    }
+
+    globalTearDown() {
+        if (rate_server) {
+            rate_server.stop();
+            delete rate_server;
+        }
+        if (timeout_server) {
+            timeout_server.stop();
+            delete timeout_server;
+        }
+    }
+
+    #! Client sets SETTINGS_INITIAL_WINDOW_SIZE = 1024 and sends no WINDOW_UPDATE:
+    #! handler emits > 1 MiB, must wait for credit (not fail immediately with HTTP2-FLOW-CONTROL)
+    #! and then be dropped by the connection's minimum send rate with STREAM-SEND-TIMEOUT + RST_STREAM
+    stalledRateTest() {
+        ConnectRawClient c(rate_port, SmallWindow);
+        c.credit_data = False;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Bulk", request());
+        int start_us = started.get(30s);
+
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq(8, r.reset_code, "the stream is reset with CANCEL");
+        assertLe(SmallWindow, r.data_bytes, "at most the initial window was delivered without WINDOW_UPDATE");
+        assertGe(RateWindowMs, elapsed_ms, "waited at least the rate window before dropping");
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms, "dropped within the bound");
+
+        hash<auto> outcome = outcomes.get(30s);
+        assertEq("STREAM-SEND-TIMEOUT", outcome.err, "handler fails with STREAM-SEND-TIMEOUT, not HTTP2-FLOW-CONTROL: "
+            + outcome.desc);
+        assertRegex("^HTTP/2 stream " + stream_id + ": the peer took less than the minimum rate of " + ListenerRate
+            + " bytes/s on its connection", outcome.desc);
+
+        hash<auto> rv = rate_handler.results.get(30s);
+        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+    }
+
+    #! Client sets SETTINGS_INITIAL_WINDOW_SIZE = 1024 and sends WINDOW_UPDATE as it reads each frame:
+    #! handler emits > 1 MiB, waits for window credit whenever the 1 MiB buffer fills, and delivers all messages
+    windowUpdatesDeliverAllTest() {
+        # use the timeout_server (no rate limit so a slow debug/valgrind run cannot trip a high rate floor)
+        ConnectRawClient c(timeout_port, SmallWindow);
+        c.credit_data = True;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Bulk", request());
+        started.get(30s);
+
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        assertNothing(r.reset_code, "the stream is not reset");
+        assertTrue(r.ended, "the response ends cleanly");
+        assertGt(MessageCount * PayloadSize, r.data_bytes, "all messages plus framing were delivered");
+
+        hash<auto> outcome = outcomes.get(30s);
+        assertEq("COMPLETED", outcome.err, "all writes succeeded: " + outcome.desc);
+        assertEq(MessageCount, outcome.sent, "exact number of messages sent");
+
+        hash<auto> rv = timeout_handler.results.get(30s);
+        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+    }
+
+    #! Client sets SETTINGS_INITIAL_WINDOW_SIZE = 1024 and sends no WINDOW_UPDATE on a listener with no min rate:
+    #! handler waits up to send_timeout with no progress, then resets the stream and raises STREAM-SEND-TIMEOUT
+    stalledSendTimeoutTest() {
+        ConnectRawClient c(timeout_port, SmallWindow);
+        c.credit_data = False;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Bulk", request());
+        int start_us = started.get(30s);
+
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq(8, r.reset_code, "the stream is reset with CANCEL");
+        assertLe(SmallWindow, r.data_bytes, "at most the initial window was delivered without WINDOW_UPDATE");
+        assertGe(StallTimeoutMs, elapsed_ms, "waited at least send_timeout before dropping");
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms, "dropped within the bound");
+
+        hash<auto> outcome = outcomes.get(30s);
+        assertEq("STREAM-SEND-TIMEOUT", outcome.err, "handler fails with STREAM-SEND-TIMEOUT: " + outcome.desc);
+        assertRegex("^HTTP/2 stream " + stream_id + ": the send buffer did not drain within " + StallTimeoutMs
+            + " ms and the peer took no data meanwhile", outcome.desc);
+
+        hash<auto> rv = timeout_handler.results.get(30s);
+        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+    }
+
+    private runBulk(Connect::ConnectServerStream stream) {
+        started.push(clock_get_monotonic_us());
+        int sent = 0;
+        try {
+            for (int i = 0; i < MessageCount; ++i) {
+                stream.write({"seq": i, "data": payload});
+                ++sent;
+            }
+            outcomes.push({"err": "COMPLETED", "desc": "", "sent": sent});
+        } catch (hash<ExceptionInfo> ex) {
+            outcomes.push({"err": ex.err, "desc": ex.desc, "sent": sent});
+            rethrow;
+        }
+    }
+
+    private binary request() {
+        return Connect::ConnectHelper::frameMessage(codec.serialize({}));
+    }
+}
