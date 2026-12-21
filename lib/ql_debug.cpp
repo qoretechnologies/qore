@@ -33944,7 +33944,7 @@ static QoreValue f_dbg_close_socket_directly(const QoreListNode* params, Runtime
 //! The state of dbg_negotiate_handover_in_step_batch(), shared with its controller step hook (qore#9617)
 /** Lives for the process, as the hook can still be running on an I/O thread when the function returns
 */
-struct DbgNegotiateBatchHandover {
+struct DLLLOCAL DbgNegotiateBatchHandover {
     std::mutex m;
     //! signaled when the hook is done with the step that decided the negotiation
     std::condition_variable done_cond;
