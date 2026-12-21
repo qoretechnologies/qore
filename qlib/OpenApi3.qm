@@ -7551,7 +7551,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!branch) {
                 continue;
             }
-            string id = branch.uniqueHash();
+            string id = get_object_unique_hash(branch);
             if (seen{id}) {
                 continue;
             }

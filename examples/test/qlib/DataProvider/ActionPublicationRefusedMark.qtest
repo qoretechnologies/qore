@@ -239,14 +239,18 @@ class ActionPublicationRefusedMarkTest inherits QUnit::Test {
     #! created by host code is published
     sandboxCallReferenceTest() {
 %ifdef QoreDebug
-        RefusedMarkHostTarget target();
+        # the object of the sandbox's method reference, and another one for the host's: the walk of a refused
+        # publication marks nothing that only a refused reference holds (qore#9012); a function reference holds no
+        # object, and its refusal is checked by the publication's result only
+        RefusedMarkHostTarget sb_target();
+        RefusedMarkHostTarget host_target();
         hash<string, code> sandbox_refs = {
             "function": Slot::sb.callFunction("mk_fn_ref"),
-            "method": Slot::sb.callFunction("mk_method_ref", target),
+            "method": Slot::sb.callFunction("mk_method_ref", sb_target),
         };
         hash<string, code> host_refs = {
             "function": \refused_mark_host_fn(),
-            "method": \target.get(),
+            "method": \host_target.get(),
         };
         foreach string kind in (keys sandbox_refs) {
             # the premise: the reference runs the host's code
@@ -255,6 +259,12 @@ class ActionPublicationRefusedMarkTest inherits QUnit::Test {
             assertEq("DATA-PROVIDER-REGISTRATION-DENIED", publishWithAttached(app, "r1", sandbox_refs{kind}),
                 kind + ": a reference that sandboxed code created refuses the publication");
             assertEq((), registered(app), kind + ": nothing is registered");
+            if (kind == "method") {
+                assertFalse(SandboxManager::isRegisteredObject(sb_target),
+                    "method: the object of the refused reference is not registered");
+                assertFalse(SandboxManager::isSharedObject(sb_target),
+                    "method: the object of the refused reference is not shared");
+            }
             # the control: the same reference created by host code
             string ok_app = registerTempApp("RefusedMarkHostRef" + kind);
             assertNothing(publishWithAttached(ok_app, "r1", host_refs{kind}),
