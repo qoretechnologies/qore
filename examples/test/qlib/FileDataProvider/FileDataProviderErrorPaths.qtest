@@ -252,8 +252,9 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
                 "\"../outside/secret.txt\": attempt to access path outside of the sandbox"),
             ("get", {"path": "sub/../../outside/secret.txt"},
                 "\"sub/../../outside/secret.txt\": attempt to access path outside of the sandbox"),
-            # with an absolute path, named as the caller gave it
-            ("get", {"path": abs_out}, sprintf("%y: attempt to access path outside of the sandbox", abs_out)),
+            # with an absolute path outside of the caller's own files: by its file name, as the provider's
+            # exceptions give the host's paths to code restricted from external information (qore#9181)
+            ("get", {"path": abs_out}, "\"secret.txt\": attempt to access path outside of the sandbox"),
             ("copy", {"source": "in.txt", "target": "../copy.txt"},
                 "\"../copy.txt\": attempt to access path outside of the sandbox"),
             # through a symbolic link
@@ -276,12 +277,7 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
             string rv = call(c[0], c[1]);
             string what = sprintf("%s %s %y", label, c[0], c[1]);
             assertEq("SANDBOX-ERROR: " + c[2], rv, what);
-            # an absolute path that the caller gave names the directories that the caller named itself
-            if (c[1].path != abs_out) {
-                assertNoHostPath(rv, what);
-            } else {
-                assertEq(-1, rv.find(root), what);
-            }
+            assertNoHostPath(rv, what);
         }
         # nothing was removed
         assertTrue(is_dir(root + "/tree"), label);
