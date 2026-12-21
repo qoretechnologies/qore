@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LentBoundCallFetchTest
+
+#! A lent call reference that the host wrapped in a binding is fetched by its borrower like the unwrapped one (qore#8862)
+/** Code restricted from external information may not fetch code of a Program that may read external information by
+    name (Program::getGlobalVariable()), as the code would answer for that Program's host.  The call reference that a
+    Program object gives (Program::getCallReference()) is a lent call, which answers as the borrower, and is
+    exempt.  A binding that confers no privilege (HostAttestation::untrusted(), SandboxManager::bindCall(), also of
+    each other) runs its callback as it is called, so the exemption applies to it as well; a binding of a capability
+    (SandboxManager::createSystemPolicyCall()) runs its callback with the privilege of the Program that registered it,
+    and a closure of the host is not lent code, so those stay refused.  Checked for a function and a static method
+    reference in every execution mode of the Programs.
+*/
+class LentBoundCallFetchTest inherits QUnit::Test {
+    private {
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        const HostSrc = "%modern
+our code g_plain; our code g_untrusted; our code g_bound; our code g_both; our code g_nested; our code g_capability;
+our code g_closure; our code g_closure_untrusted; our hash<auto> g_hash; our list<auto> g_list;
+class C { static string info() { return 'static-info'; } }
+string sub info() { return 'host-info'; }
+sub setg(hash<auto> h) { foreach hash<auto> i in (h.pairIterator()) { switch (i.key) {
+    case 'g_plain': g_plain = i.value; break;
+    case 'g_untrusted': g_untrusted = i.value; break;
+    case 'g_bound': g_bound = i.value; break;
+    case 'g_both': g_both = i.value; break;
+    case 'g_nested': g_nested = i.value; break;
+    case 'g_capability': g_capability = i.value; break;
+    case 'g_closure': g_closure = i.value; break;
+    case 'g_closure_untrusted': g_closure_untrusted = i.value; break;
+    case 'g_hash': g_hash = i.value; break;
+    case 'g_list': g_list = i.value; break;
+} } }
+";
+
+        const BorrowerSrc = "%modern
+auto sub fetch(Program h, string n) {
+    try {
+        auto v = h.getGlobalVariable(n);
+        if (v instanceof code) {
+            code c = v;
+            return c();
+        }
+        return v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub fetch_in(Program h, string n, auto key) {
+    try {
+        auto v = h.getGlobalVariable(n);
+        code e = v.typeCode() == NT_HASH ? v{key} : v[key];
+        return e();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("LentBoundCallFetchTest", "1.0", \ARGV) {
+        addTestCase("function references in every mode", \testFunction());
+        addTestCase("static method references in every mode", \testStatic());
+        addTestCase("a wrapped reference inside a container", \testContainer());
+        set_return_value(main());
+    }
+
+    private Program makeHost(ExecMode mode, string target) {
+        Program host();
+        host.setExecMode(mode);
+        host.parse(HostSrc, "host");
+        code lent = host.getCallReference(target);
+        host.callFunctionArgs("setg", ({
+            "g_plain": lent,
+            "g_untrusted": HostAttestation::untrusted(lent),
+            "g_bound": SandboxManager::bindCall(lent),
+            "g_both": HostAttestation::untrusted(SandboxManager::bindCall(lent)),
+            "g_nested": SandboxManager::bindCall(SandboxManager::bindCall(HostAttestation::untrusted(lent))),
+            "g_capability": SandboxManager::createSystemPolicyCall(lent),
+            "g_closure": auto sub () { return "closure"; },
+            "g_closure_untrusted": HostAttestation::untrusted(auto sub () { return "closure"; }),
+        },));
+        return host;
+    }
+
+    private Program makeBorrower(ExecMode mode) {
+        Program r(PO_MODERN | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM);
+        r.setExecMode(mode);
+        r.parse(BorrowerSrc, "borrower");
+        return r;
+    }
+
+    private checkAll(string mode_name, ExecMode mode, string target, string expected) {
+        Program host = makeHost(mode, target);
+        Program r = makeBorrower(mode);
+        foreach string n in ("g_plain", "g_untrusted", "g_bound", "g_both", "g_nested") {
+            assertEq(expected, r.callFunctionArgs("fetch", (host, n)), mode_name + ": " + target + " " + n);
+        }
+        # not exempt: the privilege of a capability, and code that is not a lent call
+        foreach string n in ("g_capability", "g_closure", "g_closure_untrusted") {
+            assertEq("SANDBOX-ACCESS-ERROR", r.callFunctionArgs("fetch", (host, n)), mode_name + ": " + n + " stays refused");
+        }
+        # the unrestricted caller reads them all
+        foreach string n in ("g_plain", "g_untrusted", "g_bound", "g_both", "g_nested") {
+            assertEq(expected, call_function_args(host.getGlobalVariable(n)), mode_name + ": host " + n);
+        }
+    }
+
+    testFunction() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            checkAll(i.key, i.value, "info", "host-info");
+        }
+    }
+
+    testStatic() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            checkAll(i.key, i.value, "C::info", "static-info");
+        }
+    }
+
+    testContainer() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program host = makeHost(i.value, "info");
+            code lent = host.getCallReference("info");
+            Program r = makeBorrower(i.value);
+            code inner = HostAttestation::untrusted(lent);
+            host.callFunctionArgs("setg", ({"g_hash": {"c": inner}, "g_list": (inner,)},));
+            assertEq("host-info", r.callFunctionArgs("fetch_in", (host, "g_hash", "c")), i.key + ": hash");
+            assertEq("host-info", r.callFunctionArgs("fetch_in", (host, "g_list", 0)), i.key + ": list");
+            code closure_wrapped = HostAttestation::untrusted(auto sub () { return "closure"; });
+            host.callFunctionArgs("setg", ({"g_hash": {"c": closure_wrapped}},));
+            assertEq("SANDBOX-ACCESS-ERROR", r.callFunctionArgs("fetch_in", (host, "g_hash", "c")),
+                i.key + ": a wrapped closure in a hash stays refused");
+        }
+    }
+}

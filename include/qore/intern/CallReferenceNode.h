@@ -1379,6 +1379,14 @@ DLLLOCAL int qore_call_reference_run_code_parse_options(const ResolvedCallRefere
 // declared in QoreSandboxProvenance.h: the callback that a sandbox-bound call reference wraps, otherwise nullptr
 DLLLOCAL const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQoreNode* callback);
 
+//! Returns the callback that a binding of a call reference that confers no privilege wraps, otherwise nullptr (qore#8862)
+/** Such a binding (SandboxManager::bindCall(), HostAttestation::untrusted()) runs its callback as it is called; a
+    binding of a capability (SandboxManager::createSystemPolicyCall(), a trusted build) is not unwrapped, as it runs
+    its callback with the privilege of the Program that registered it.  A binding of a binding is unwrapped one
+    level; a caller loops
+*/
+DLLLOCAL const ResolvedCallReferenceNode* qore_get_unprivileged_bound_callback(const AbstractQoreNode* callback);
+
 //! The kinds of call reference that the check of a registration of code that a sandbox governs tells apart (qore#8245)
 /** See qore_call_reference_registration_kind()
 */

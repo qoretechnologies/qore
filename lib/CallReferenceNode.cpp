@@ -4426,6 +4426,19 @@ const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQ
     return static_cast<const AbstractCallReferenceNode*>(callback)->getSandboxBoundCallback();
 }
 
+const ResolvedCallReferenceNode* qore_get_unprivileged_bound_callback(const AbstractQoreNode* callback) {
+    if (!callback || callback->getType() != NT_FUNCREF) {
+        return nullptr;
+    }
+    const SandboxBoundCallReference* bound = dynamic_cast<const SandboxBoundCallReference*>(callback);
+    // a binding of a capability (SandboxManager::createSystemPolicyCall(), a trusted build) runs its callback with the
+    // privilege of the Program that registered it: it is not the callback
+    if (!bound || bound->isTrusted()) {
+        return nullptr;
+    }
+    return bound->getCallback();
+}
+
 //! returns true if the call reference carries the host attestation's tag (qore#8257)
 /** Also a reference or closure flagged with an unclean origin before a host attestation exists: a binding of it, which
     has no flag of its own, keeps the tag
