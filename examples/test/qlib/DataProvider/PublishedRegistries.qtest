@@ -226,12 +226,12 @@ string sub load_it(string path) {
             \deferredTest());
         addTestCase("a trusted deferred registration runs on the worker for a reader that a trusted sandbox governs",
             \governedReaderTest());
-        addTestCase("a trusted deferred registration runs on the worker for a reader with restricting parse options",
+        addTestCase("a trusted deferred registration runs on the reader's thread for a reader with restricting parse options only",
             \restrictedReaderTest());
         addTestCase("a failing trusted deferred registration fails for the reader only as it does for trusted code",
             \restrictedReaderFailureTest());
-        addTestCase("a reader with restricting parse options in a module load leaves a trusted deferred registration "
-            "pending", \restrictedReaderModuleLoadTest());
+        addTestCase("a reader with restricting parse options only in a module load runs a trusted deferred registration "
+            "as any reader does", \restrictedReaderModuleLoadTest());
         addTestCase("process-wide callbacks follow the value-aware registration rule", \callbackTest());
         addTestCase("sandboxed code cannot register the factories of a module outside of library code",
             \outOfLibraryTest());
@@ -467,9 +467,10 @@ string sub load_it(string path) {
         return p;
     }
 
-    #! a trusted deferred registration that a reader with restricting parse options needs runs on the catalog worker
-    /** On the reader's own thread, what the registration creates would record the reader's restrictions, so its
-        publication would be refused and the app would fail for every caller (qore#8245)
+    #! a trusted deferred registration that a reader with restricting parse options only (no sandbox) needs runs on
+    #! the reader's own thread, as for a reader without restrictions
+    /** Only a sandbox needs protection (qore#8245): what the registration creates records no restrictions of the
+        reader, so its publication is not refused and no catalog worker is needed
     */
     restrictedReaderTest() {
         string app = new_name("q8245-ppending");
@@ -491,7 +492,7 @@ string sub load_it(string path) {
         int reader_tid = p.callFunction("tid");
         assertEq("True", p.callFunction("read_app", app));
         assertEq(1, init_tids.size());
-        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        assertEq(reader_tid, init_tids[0], "on the reader's thread");
         # registered and published with the provenance of trusted code
         AbstractDataProviderFactory f = DataProvider::getFactoryEx(name);
         assertTrue(SandboxManager::isSharedObject(f), "factory");
@@ -518,16 +519,15 @@ string sub load_it(string path) {
         int reader_tid = p.callFunction("tid");
         assertEq("False", p.callFunction("read_app", app));
         assertEq(1, init_tids.size());
-        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        assertEq(reader_tid, init_tids[0], "on the reader's thread");
         list<hash<DataProviderInitializationFailureInfo>> failures =
             DataProviderActionCatalog::getInitializationFailures((app,));
         assertEq(1, failures.size());
         assertEq("Q8245-INIT-ERROR", failures[0].error, "the init's own error is retained, not a refusal");
     }
 
-    #! a reader with restricting parse options that loads a module cannot run a trusted deferred registration or wait
-    #! for the worker (the module that it loads cannot be loaded by another thread meanwhile): it is refused, and the
-    #! registration stays pending for the next reader
+    #! a reader with restricting parse options only that loads a module runs a trusted deferred registration as a
+    #! reader without restrictions does (only a sandbox needs protection, qore#8245)
     restrictedReaderModuleLoadTest() {
         string app = new_name("q8245-pmpending");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -551,11 +551,10 @@ module %s {
 ", mod, app));
         f.close();
         Program p = restrictedReader(LoadSource);
-        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: ", p.callFunction("load_it", path));
-        assertEq((), init_tids, "not run");
-        # nothing sticks: the next reader runs it
+        assertEq("loaded", p.callFunction("load_it", path));
+        assertEq(1, init_tids.size(), "run once, at the load");
         assertEq("True", restrictedReader().callFunction("read_app", app));
-        assertEq(1, init_tids.size());
+        assertEq(1, init_tids.size(), "not run again");
     }
 
     callbackTest() {

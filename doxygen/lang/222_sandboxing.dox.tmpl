@@ -2424,25 +2424,25 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
 
     @anchor sandbox_deferred_registrations
-    The deferred registrations of restricted code are not stored: for code with a restricting parse option and no
-    sandbox, also the initialization of a module that such code loads first by its path (which takes its
-    restrictions), @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+    The deferred registrations of code that only parse options restrict (a restricting parse option and no sandbox) are
+    stored and run as those of any code that no sandbox governs, also the initialization of a module that such code
+    loads first by its path:
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
     @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
     @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()",
     @ref DataProvider::DataProvider::registerStaticInitializer() "DataProvider::registerStaticInitializer()" and
-    @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" run the
-    initialization at once, on the calling thread and not as trusted code, and raise its error to the caller (to the
-    load, for a module's initialization).  Stored, it would run later for an unrelated reader, with the rights of
-    trusted code.  The initialization of a library module has no restrictions, whichever code loads it first, and keeps
-    its deferred registrations.  Code without restrictions that no sandbox governs cannot register an initialization
-    that cannot be checked (\c DATA-PROVIDER-REGISTRATION-DENIED; see
+    @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" defer the
+    initialization, which runs later as trusted code (qore#8245: only a sandbox needs protection).  The initialization
+    of a library module has no restrictions, whichever code loads it first, and keeps its deferred registrations.
+    Code that no sandbox governs cannot register an initialization that cannot be checked
+    (\c DATA-PROVIDER-REGISTRATION-DENIED; see
     @ref Qore::SandboxManager::checkUnrestrictedOrigin() "SandboxManager::checkUnrestrictedOrigin()", which fails
     closed); what restricted code without a sandbox created, which the initialization reaches, is accepted, as such
     code needs no protection (qore#8245).  An initialization that calls the code of a sandboxed %Program that code
     without restrictions created, such as a module's reader of its private value, is accepted as well, but the trust of
-    the initialization extends only to the registrant's own code: code of a sandboxed or restricted %Program that it
+    the initialization extends only to the registrant's own code: code of a sandboxed %Program that it
     calls is checked as itself, so that it registers nothing that it could not register itself.  Only
-    code without restrictions that no sandbox governs can attribute a pending app to a module other than the one that
+    code that no sandbox governs can attribute a pending app to a module other than the one that
     its registration belongs to (the \c module_context argument of
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()").
 

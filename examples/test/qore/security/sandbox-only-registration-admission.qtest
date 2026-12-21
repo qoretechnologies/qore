@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxOnlyRegistrationAdmissionTest
+
+#! The admission of the process-wide registration checks: only a sandbox needs protection (qore#8245)
+/** David's ruling of 2026-12-20: code that only parse options restrict (PO_NO_* and no sandbox) is admitted to
+    SandboxManager::checkProcessWideRegistration(), checkProcessWideRegistrationOf(), isProcessWideRegistrationAllowed()
+    and isProcessWideRegistrationAllowedFor() as code that no sandbox governs is; code that a sandbox governs is
+    refused when it is restricted (the registration is refused whatever it registers), and a trusted (governed) sandbox
+    admits only the values that carry no sandbox
+*/
+
+#! the host's code, whose closure a Program is given
+bool sub host_new_value() {
+    return True;
+}
+
+class SandboxOnlyRegistrationAdmissionTest inherits QUnit::Test {
+    constructor() : Test("SandboxOnlyRegistrationAdmissionTest", "1.0") {
+        addTestCase("the host's own code is admitted", \hostTest());
+        addTestCase("code restricted only by parse options is admitted", \parseOptionsOnlyTest());
+        addTestCase("the host's code for a Program restricted only by parse options is admitted",
+            \hostCodeForParseOptionsTest());
+        addTestCase("restricted code that a sandbox governs is refused", \sandboxedRestrictedTest());
+        addTestCase("a sandbox with parse options is refused", \sandboxedWithParseOptionsTest());
+        addTestCase("the host's code for sandboxed code is refused", \hostCodeForSandboxedTest());
+        addTestCase("code that a trusted sandbox governs is admitted only without a value", \trustedGovernedTest());
+        set_return_value(main());
+    }
+
+    hostTest() {
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowed());
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(\host_new_value()));
+        assertEq(NOTHING, SandboxManager::checkProcessWideRegistration("register a callback"));
+    }
+
+    parseOptionsOnlyTest() {
+        foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE, PO_NO_FILESYSTEM, PO_NO_NETWORK)) {
+            Program p = getProgram(po);
+            string desc = sprintf("parse options 0x%x", po);
+            assertTrue(p.callFunction("allowed"), desc);
+            assertTrue(p.callFunction("allowed_for_closure"), desc);
+            assertEq("OK", p.callFunction("check"), desc);
+            assertEq("OK", p.callFunction("check_of_closure"), desc);
+        }
+    }
+
+    hostCodeForParseOptionsTest() {
+        Program p = getProgram(PO_NO_UNCONTROLLED_APIS);
+        assertTrue(p.callFunction("call_bool", \SandboxManager::isProcessWideRegistrationAllowed()),
+            "a host call reference");
+        assertTrue(p.callFunction("call_bool", bool sub () {
+            return SandboxManager::isProcessWideRegistrationAllowedFor(\host_new_value());
+        }), "a host closure");
+    }
+
+    sandboxedRestrictedTest() {
+        # a sandbox that refuses uncontrolled APIs governs the code (negative: it is still refused at every entry)
+        SandboxManager sm();
+        Program p = getProgram(0, sm);
+        assertFalse(p.callFunction("allowed"));
+        assertFalse(p.callFunction("allowed_for_closure"));
+        assertRefused(p.callFunction("check"));
+        assertRefused(p.callFunction("check_of_closure"));
+    }
+
+    sandboxedWithParseOptionsTest() {
+        foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
+            SandboxManager sm();
+            Program p = getProgram(po, sm);
+            string desc = sprintf("parse options 0x%x", po);
+            assertFalse(p.callFunction("allowed"), desc);
+            assertFalse(p.callFunction("allowed_for_closure"), desc);
+            assertRefused(p.callFunction("check"), desc);
+            assertRefused(p.callFunction("check_of_closure"), desc);
+        }
+    }
+
+    hostCodeForSandboxedTest() {
+        SandboxManager sm();
+        Program p = getProgram(0, sm);
+        assertFalse(p.callFunction("call_bool", \SandboxManager::isProcessWideRegistrationAllowed()),
+            "a host call reference");
+        assertFalse(p.callFunction("call_bool", bool sub () {
+            return SandboxManager::isProcessWideRegistrationAllowedFor(\host_new_value());
+        }), "a host closure");
+    }
+
+    trustedGovernedTest() {
+        # a sandbox that allows uncontrolled APIs governs trusted code: the registration without a value is refused
+        # (a registry that stores nothing of the caller admits it by isProcessWideRegistrationAllowedFor(NOTHING))
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program trusted = getProgram(0, sm);
+        assertFalse(trusted.callFunction("allowed"));
+        assertRefused(trusted.callFunction("check"));
+        assertTrue(trusted.callFunction("allowed_for_nothing"));
+        # negative: the sandbox that refuses uncontrolled APIs refuses it too
+        SandboxManager strict();
+        assertFalse(getProgram(0, strict).callFunction("allowed_for_nothing"));
+    }
+
+    #! asserts that the result of a check is the refusal of a sandbox registration
+    private assertRefused(string result, *string desc) {
+        assertTrue(result =~ /^SANDBOX-REGISTRATION-ERROR: /, sprintf("%s: %y", desc ?? "refused", result));
+    }
+
+    #! Returns a Program with the given restrictions and sandbox that calls the API
+    private Program getProgram(int po, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
+        p.importFunction("host_new_value");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse("string sub run(code c) {\n"
+            "    try { c(); return 'OK'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }\n"
+            "}\n"
+            "bool sub allowed() { return SandboxManager::isProcessWideRegistrationAllowed(); }\n"
+            "bool sub allowed_for_closure() {\n"
+            "    return SandboxManager::isProcessWideRegistrationAllowedFor(sub () {});\n"
+            "}\n"
+            "string sub check() {\n"
+            "    return run(sub () { SandboxManager::checkProcessWideRegistration('register a callback'); });\n"
+            "}\n"
+            "string sub check_of_closure() {\n"
+            "    return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a callback', sub () {}); });\n"
+            "}\n"
+            "bool sub allowed_for_nothing() { return SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING); }\n"
+            "bool sub call_bool(code c) { return c(); }\n", "admission-checker");
+        return p;
+    }
+}

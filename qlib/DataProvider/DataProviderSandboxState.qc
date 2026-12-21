@@ -279,13 +279,23 @@ class DataProviderSandboxState {
         runs as the registrant's code: its registrations are admitted as trusted code, also on the thread of a reader
         that a sandbox governs.  The trust extends only to the registrant's own code: code of a sandboxed or restricted
         Program that the initialization calls (a closure that such code created, for example) is checked as itself
-        (Qore::SandboxManager::isCallingCodeSandboxed(), Qore::SandboxManager::isCallerRestricted()), so that it gets
+        (Qore::SandboxManager::isCallingCodeSandboxed(), isSandboxRestricted()), so that it gets
         no registration that it could not make itself.  Reading a value with the code of a sandboxed module (qore#6843)
         registers nothing and is not affected.
     */
     static bool inTrustedDeferredInit() {
         return Priv::_trusted_deferred_init && !SandboxManager::isCallingCodeSandboxed()
-            && !SandboxManager::isCallerRestricted(-1);
+            && !DataProviderSandboxState::isSandboxRestricted();
+    }
+
+    #! Returns True if a sandbox governs the calling code (or it acts for code that one governs) and it is restricted
+    /** Only a sandbox needs protection: code that only parse options restrict (@ref Qore::PO_NO_UNCONTROLLED_APIS
+        "PO_NO_UNCONTROLLED_APIS", for example), with no sandbox, is not restricted for the decisions of the process-wide
+        registries and caches, which it may change as trusted code does (qore#8245); the parse options themselves
+        still apply to what the code does.  Fails closed: true if the governing sandbox cannot be resolved
+    */
+    static bool isSandboxRestricted() {
+        return !SandboxManager::isProcessWideRegistrationAllowed() && SandboxManager::isCallerRestricted(-1);
     }
 
     #! Returns True while the current thread runs a registration that the value-aware checks allowed (see

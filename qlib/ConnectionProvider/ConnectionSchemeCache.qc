@@ -517,12 +517,11 @@ public class ConnectionSchemeCache {
         @param init the initialization code that will register the scheme
 
         The initialization runs later, when the scheme is first looked up, as the deferred initialization of trusted
-        code.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
-        code loads first by its path, it runs at once, on the calling thread and not as trusted code, and its error is
-        raised to the caller; other code that no sandbox governs cannot register an initialization that cannot be
-        checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
-        @ref sandbox_deferred_registrations; qore#8245); code of a sandboxed or restricted Program that a trusted
-        initialization calls is checked as itself when it runs
+        code.  For code that only parse options restrict (no sandbox), also the initialization of a module that such
+        code loads first by its path, it is deferred in the same way; code that no sandbox governs cannot register an
+        initialization that cannot be checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
+        @ref sandbox_deferred_registrations; qore#8245); code of a sandboxed Program that a trusted initialization
+        calls is checked as itself when it runs
 
         @note a registration of the scheme by the initialization of a pending scheme whose run a change of the scheme
         by another thread ended (a deregistration, a registration or a new pending initialization while it ran) does
@@ -542,18 +541,13 @@ public class ConnectionSchemeCache {
             ConnectionSchemeCache::runDetached(sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init); });
             return;
         }
-        # the initialization of code with restrictions and no sandbox runs now, not as trusted code, with its error
-        # raised to it: stored, it would run later as trusted code, for another caller (qore#8245); that of other code
-        # that no sandbox governs, which runs as trusted code, records no restrictions; the detached registration of
-        # code that a trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
-        bool restricted_registrant;
+        # the initialization of code that no sandbox governs, also code that only parse options restrict, runs as
+        # trusted code later (only a sandbox needs protection; qore#8245); the detached registration of code that a
+        # trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
         if (ConnectionSchemeCache::trustedSchemeInit()) {
             ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
         } else if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
-            restricted_registrant = SandboxManager::isCallerRestricted(-1);
-            if (!restricted_registrant) {
-                ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
-            }
+            ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
         }
         {
             bool needs_lock = !lck.lockOwner();
@@ -579,13 +573,8 @@ public class ConnectionSchemeCache {
                 throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
             }
 
-            if (!restricted_registrant) {
-                ConnectionSchemeCache::storePendingScheme(scheme, init, run);
-                return;
-            }
+            ConnectionSchemeCache::storePendingScheme(scheme, init, run);
         }
-        # it registers the scheme itself, through the registry, outside of its lock
-        init();
     }
 
     #! Stores the initialization of a pending scheme; the caller holds the cache lock
@@ -715,7 +704,16 @@ public class ConnectionSchemeCache {
     */
     private:internal static bool trustedSchemeInit() {
         return Priv::_trusted_scheme_init && !SandboxManager::isCallingCodeSandboxed()
-            && !SandboxManager::isCallerRestricted(-1);
+            && !ConnectionSchemeCache::isSandboxRestricted();
+    }
+
+    #! Returns True if a sandbox governs the calling code (or it acts for code that one governs) and it is restricted
+    /** Only a sandbox needs protection: code that only parse options restrict, with no sandbox, is not restricted for
+        the decisions of the registry, which it may change as trusted code does (qore#8245); the parse options
+        themselves still apply to what the code does.  Fails closed: true if the governing sandbox cannot be resolved
+    */
+    private:internal static bool isSandboxRestricted() {
+        return !SandboxManager::isProcessWideRegistrationAllowed() && SandboxManager::isCallerRestricted(-1);
     }
 
     #! Returns True if a registration that the value-aware check allowed runs detached (see runDetached())

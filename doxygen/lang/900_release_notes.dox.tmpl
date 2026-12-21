@@ -378,11 +378,11 @@
     \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
-    @par The Deferred Data Provider Registrations of Restricted Code Run at Once
+    @par The Deferred Data Provider Registrations Check the Code of a Sandbox
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
-    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
-    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
-    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+    registrations of code that only parse options restrict stay deferred, as those of any code that no sandbox governs,
+    and run as trusted code; the code of a sandboxed %Program that they call is checked as itself (see
+    @ref sandbox_deferred_registrations; <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type

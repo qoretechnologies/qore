@@ -2447,16 +2447,13 @@ if (action.data_provider_info) {
     }
 
     #! Registers a static initializer
-    /** Called by code that is restricted or acts for restricted code, or by code that a sandbox governs with an
+    /** Called by restricted code that a sandbox governs, or code that acts for it, or by code that a sandbox governs with an
         initializer that records the provenance of a sandbox or runs the code of a sandboxed Program, \a init runs at
         once, on the calling thread: no code registered under a sandbox runs later on another thread (qore#7745).
 
-        Called by code with a restricting parse option and no sandbox, also the initialization of a module that such
-        code loads first by its path, \a init runs at once, on the calling thread, and its error is raised to the
-        caller: the objects that it creates record the caller's restrictions, which a registry that publishes them
-        refuses (see @ref sandbox_published_objects), so that, run later, it would fail for the next caller of
-        checkStaticInit().  Other code that no sandbox governs cannot register an initializer that restricted code
-        created (qore#8245).
+        Called by code that only parse options restrict (no sandbox), also the initialization of a module that such
+        code loads first by its path, \a init is deferred as for any code that no sandbox governs: only a sandbox needs
+        protection (qore#8245).  Code that no sandbox governs cannot register an initializer that cannot be checked.
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED code that no sandbox governs and that has no restrictions registers
         an initializer that cannot be checked (see
@@ -2465,8 +2462,7 @@ if (action.data_provider_info) {
         @since DataProvider 3.0
     */
     static registerStaticInitializer(code init) [dom=PROCESS_CONTROL] {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(init)
-            || (!SandboxManager::isSandboxed() && SandboxManager::isCallerRestricted(-1))) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(init)) {
             init();
             return;
         }

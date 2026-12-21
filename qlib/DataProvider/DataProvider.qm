@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.27";
+    version = "3.28";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2307,6 +2307,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_28 DataProvider v3.28
+    - only code that a sandbox governs is refused or treated as restricted by the registries of the module: code that
+      only parse options restrict (no sandbox) is treated as unrestricted code, so its deferred registrations
+      (@ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
+      @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()" and
+      @ref DataProvider::DataProvider::registerStaticInitializer() "registerStaticInitializer()") stay deferred and run
+      as trusted code instead of running at once; the code of a sandboxed %Program that a trusted initialization calls
+      is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_27 DataProvider v3.27
     - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs
