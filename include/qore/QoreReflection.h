@@ -195,6 +195,16 @@ public:
     */
     DLLEXPORT QoreValue getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const;
 
+    //! As getDefaultValue(const QoreClass&, ExceptionSink*) const with the concrete type of the reflected object
+    /** @param cls the class used for member lookup
+        @param receiver the object's instantiated type, or nullptr for a lookup by class alone
+        @param name the member name for conversion errors
+        @param xsink receives evaluation and conversion exceptions
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreValue getDefaultValue(const QoreClass& cls, const QoreTypeInfo* receiver, const char* name,
+        ExceptionSink* xsink) const;
+
     //! evaluates the initialization expression for a member of the given hashdecl and returns the referenced value
     /** @param hd the hashdecl that declares the member
         @param xsink Qore-language exception info is stored here; \c PROGRAM-ERROR is raised if the Program that

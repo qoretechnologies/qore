@@ -433,8 +433,15 @@ QoreValue QoreExternalMemberBase::getDefaultValue(ExceptionSink* xsink) const {
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const {
+    return getDefaultValue(cls, nullptr, nullptr, xsink);
+}
+
+QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, const QoreTypeInfo* receiver, const char* name,
+        ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
-    if (!mi->initIsCode()) {
+    const qore_class_private* decl = mi->getDeclaringClass();
+    bool generic = decl && decl->hasTypeParams() && !mi->exp.isNothing();
+    if (!generic && !mi->initIsCode()) {
         return mi->exp.refSelf();
     }
     const qore_class_private* qc = qore_class_private::get(cls);
@@ -454,7 +461,30 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, Exceptio
     if (qore_enter_member_default_program(*eval_cls, src_pgm_helper, entry, xsink)) {
         return QoreValue();
     }
-    return qore_eval_member_default(mi, eval_cls, xsink);
+    if (!generic) {
+        return qore_eval_member_default(mi, eval_cls, xsink);
+    }
+    // The expression uses the declaring class for access and the reflected class for type arguments.
+    // As in initMember(), apply the specialized input filter even to a constant initializer (qore#9271).
+    if (!receiver) {
+        receiver = cls.getTypeInfo();
+    }
+    ObjectSubstitutionHelper osh(nullptr, eval_cls);
+    QoreRtReceiverTypeInfoGuard guard(receiver);
+    QoreScopedEvalHolder val(mi->exp, true, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const QoreTypeInfo* target = mi->getTypeInfo();
+    if (qore_type_contains_type_parameter(target)) {
+        const QoreTypeInfo* concrete = qore_substitute_type_params(target, receiver, nullptr);
+        if (!qore_type_contains_type_parameter(concrete)) {
+            val.ensureReferencedValue();
+            QoreTypeInfo::acceptInputMember(concrete, name ? name : "<member>", *val, xsink,
+                mi->getInitializerPolicy());
+        }
+    }
+    return *xsink ? QoreValue() : val.takeReferencedValue();
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const TypedHashDecl& hd, ExceptionSink* xsink) const {

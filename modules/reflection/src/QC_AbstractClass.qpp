@@ -76,11 +76,12 @@ QoreReflectionClass::QoreReflectionClass(ExceptionSink* xsink, const char* name,
     }
 }
 
-QoreReflectionClass::QoreReflectionClass(QoreProgram* pgm, const QoreClass* cls) : AbstractReflectionObject(pgm), cls(cls) {
+QoreReflectionClass::QoreReflectionClass(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver)
+        : AbstractReflectionObject(pgm), cls(cls), receiver(receiver), receiver_refs(receiver) {
 }
 
-QoreObject* get_class_object(QoreProgram* pgm, const QoreClass* cls) {
-    return new QoreObject(cls->isPseudoClass() ? QC_PSEUDOCLASS : QC_CLASS, pgm, new QoreReflectionClass(pgm, cls));
+QoreObject* get_class_object(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver) {
+    return new QoreObject(cls->isPseudoClass() ? QC_PSEUDOCLASS : QC_CLASS, pgm, new QoreReflectionClass(pgm, cls, receiver));
 }
 
 QoreObject* get_method_object(ReferenceHolder<QoreReflectionMethod>& m, ExceptionSink* xsink) {
