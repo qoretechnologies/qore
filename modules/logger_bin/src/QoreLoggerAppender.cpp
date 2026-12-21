@@ -455,6 +455,12 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
  bool QoreLoggerAppender::post(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e) {
     // this appender processes the event for itself, also when an appender's formatting logs to it: no appender's view
     // applies to its filters and its Qore code (qore#9613); an appender with a layout sets its own in its formatting
+    // (QoreLoggerAppenderFormatHelper: its decision, its view and its mark).  The decision on the host's values and the
+    // mark of a formatting that this call runs in are kept for the filters and a serializeImpl() without a layout
+    // (qore#9613): the code entered since the outer formatting began decides for the public format calls in them, as
+    // for the rest of that formatting, and an outer decision that leaves out the host's values stays (fails closed).
+    // Without the mark the calling code would decide, which differs from the outer formatting for code restricted
+    // only by its parse options below it, and lets the host's code that sandboxed code called answer for itself
     QoreLoggerAppenderLocationViewHelper location_view_helper(nullptr);
     // optimistically create method argument list
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);

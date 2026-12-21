@@ -1527,6 +1527,108 @@ DLLEXPORT bool qore_caller_may_receive_host_secrets();
 //! qore_caller_may_receive_host_secrets() are available
 #define QORE_HAVE_CALLER_AMBIENT_PREDICATES 1
 
+class QoreStackLocation;
+
+//! Marks the code that runs on the current thread from its creation on, for library code that runs the code of
+//! others for the host (qore#9613)
+/** Library code that has decided that the code that calls it may receive the host's external information (for
+    example an appender of the host that formats the host's name in a logging event that restricted code logs) and
+    then runs code of others in the same call (the appender's layout, a message parameter's callback) creates a mark
+    before it runs that code, and decides with mayReadExternalInfo() for the code that runs after the mark: the code
+    that called the library (below the mark) does not count, as the library has decided for it, only the code
+    entered after the mark does.  qore_caller_may_read_external_info() would answer for the code below the mark as
+    well: module code that runs after the mark, such as a layout that the host defined in a user module, acts for
+    the nearest Program on the stack that is not a module's, which can be the restricted code that called the
+    library.
+
+    Only sandboxed code is protected: mayReadExternalInfo() returns false if sandboxed code (the code of a sandboxed
+    %Program: one with a sandbox manager, one that sandboxed code created, a module that sandboxed code loaded by a
+    path) restricted from @ref QDOM_EXTERNAL_INFO (\c PO_NO_EXTERNAL_INFO) was entered after the mark: the code of a
+    call-stack frame (also a frame of a module that records the %Program it runs in, such as a frame of foreign-language
+    code), also one that has called module or library code since; code compiled in such a %Program that runs in
+    another %Program (an imported class); an object or a callback that such code created (its provenance: also a call
+    reference to the host's or a module's code, which runs no code of the sandboxed %Program); a context of a thread,
+    task or continued operation that records such code; or a lent %Program call for a borrower restricted from
+    external information (also a borrower restricted only by its parse options: the lent %Program answers as its
+    borrower would, qore#7678).  Otherwise, code restricted only by its parse options does not count.  An object
+    created while sandboxed code was on the stack has its provenance as well (such as an event that the host's code
+    logged when sandboxed code called it), so the methods of such an object that run after the mark count (fails
+    closed).  For mayReadExternalInfo(), a provenance counts with the restrictions that it records, as for
+    qore_caller_may_read_external_info(): an object of a class of the host's code records that code's.
+    sandboxedCodeEntered() answers for any sandboxed code, as tenant and sandbox views of call stacks protect it.
+
+    The mark keeps no state of the thread, so it needs no reset: it is a snapshot of the call stack, of the
+    provenance frames, of the entries of code compiled in another %Program, of the thread's sandbox contexts and of
+    the lent %Program calls of the thread when it was created, which stay in place while the code that created it
+    runs.  It must be used on the thread that created it, while the call that created it runs (as a local variable or
+    a member of one); on another thread its predicates fail closed.  The frames are told by their addresses, as the
+    call stack keeps no other identity for them: a mark kept after the call that created it returned fails closed
+    while its frame is off the stack, but could take a later frame at the same address for its own.  Its members are
+    private, but a module that holds one by value depends on its size: a change of its members requires a new module
+    API version.
+
+    @since %Qore 3.0
+*/
+class QoreCallerCodeMark {
+public:
+    //! Marks the code that runs on the current thread from now on
+    DLLEXPORT QoreCallerCodeMark() noexcept;
+
+    QoreCallerCodeMark(const QoreCallerCodeMark&) = delete;
+    QoreCallerCodeMark& operator=(const QoreCallerCodeMark&) = delete;
+
+    //! Returns true unless sandboxed code restricted from external information was entered after the mark
+    /** Fails closed: false if the mark's frame is no longer on the thread's call stack, if the Program of a frame's
+        code cannot be told, if the thread is not the one that created the mark, or if the state cannot be resolved
+    */
+    DLLEXPORT bool mayReadExternalInfo() const noexcept;
+
+    //! Returns true if sandboxed code was entered after the mark
+    /** As mayReadExternalInfo() for any sandboxed code, also code that may read external information; fails closed
+        in the same cases as mayReadExternalInfo(); a lent %Program call does not count (it is not sandboxed code)
+    */
+    DLLEXPORT bool sandboxedCodeEntered() const noexcept;
+
+    //! Returns true unless sandboxed code restricted from external information is anywhere on the thread's stack
+    /** As mayReadExternalInfo() for a mark made at the bottom of the thread's call stack: the code below any mark
+        counts as well, with the same rules (code restricted only by its parse options does not count, except as the
+        borrower of a lent %Program call).  In addition,
+        the code of a sandboxed %Program that ran when another %Program's code was entered counts (such as the
+        top-level code of a sandboxed %Program that called the library, which has no frame of its own).  Library code
+        that renders a value that it keeps and gives to every later reader (such as the message of a logging event,
+        which the first code that reads it renders) decides with it for the code that it runs to render it, so that
+        what the host's code renders while sandboxed code is on the stack below never carries the host's information
+        to that code (qore#9613).  Unlike qore_caller_may_read_external_info(), the host's code that sandboxed code
+        called does not answer for itself here.  Fails closed: false if the state cannot be resolved
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT static bool stackMayReadExternalInfo() noexcept;
+
+private:
+    //! the thread's data, or nullptr if no Qore thread created the mark
+    const void* td = nullptr;
+    //! the innermost frame of the thread's call stack, or nullptr
+    const QoreStackLocation* stack_loc = nullptr;
+    //! the innermost provenance frame of the thread, or nullptr
+    const void* provenance = nullptr;
+    //! the number of the thread's lent Program calls
+    size_t lent = 0;
+    //! the number of the thread's lent Program calls that could not be recorded
+    unsigned lent_failed = 0;
+    //! the number of the thread's entries of code compiled in another Program than the one it runs in
+    size_t foreign_entries = 0;
+    //! the Program that compiled the code that ran in another Program, or nullptr
+    const QoreProgram* code_pgm = nullptr;
+    //! the context of the thread's continued operation, or nullptr
+    const void* sandbox_context = nullptr;
+    //! the context that the thread or task inherited, or nullptr
+    const void* inherited_sandbox_context = nullptr;
+};
+
+//! defined if QoreCallerCodeMark is available
+#define QORE_HAVE_CALLER_CODE_MARK 1
+
 //! Refuses a change to a process-wide registry of callbacks, hooks, handlers or listeners by sandboxed code
 /** A registry that a module or the library keeps for the whole process is shared by the code of every Program, and
     what it holds is run or used later for every caller, also for the code of other sandboxes and for trusted code.

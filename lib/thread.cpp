@@ -14969,6 +14969,9 @@ int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsi
 }
 
 bool qore_caller_may_read_external_info() {
+    // QoreCallerCodeMark (qore_mark_code_entered()) counts the same sandboxed code for the code entered after a mark,
+    // and for the whole stack: a source of restricted code added here must be counted there as well (qore#9613; see
+    // examples/test/qore/security/caller-code-mark.qtest)
     // the code of a host Program called for a borrower restricted from external information answers as the borrower
     // would (qore#7678)
     if (qore_lent_program_refuses_external_info()) {
@@ -14977,6 +14980,261 @@ bool qore_caller_may_read_external_info() {
     // a lent object's capability frame lends nothing: the code that it was lent to counts (fails closed)
     return !qore_caller_lent_to_restricts_domain(QDOM_EXTERNAL_INFO);
 }
+
+static const QoreProgram* qore_stack_loc_code_program(const QoreStackLocation* w);
+
+QoreCallerCodeMark::QoreCallerCodeMark() noexcept {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    td = t;
+    stack_loc = t->current_stack_location.load(std::memory_order_relaxed);
+    provenance = t->sandbox_provenance;
+    lent = t->lent_program_info.size();
+    lent_failed = t->lent_program_info_failed;
+    foreign_entries = t->foreign_code_entries.size();
+    code_pgm = t->runtime_po_state.code_pgm;
+    sandbox_context = t->sandbox_context;
+    inherited_sandbox_context = t->inherited_sandbox_context;
+}
+
+//! returns true if the code of \a pgm is sandboxed code, restricted from external information if \a external_info
+//! (qore#9613)
+static bool qore_mark_program_counts(const QoreProgram* pgm, bool external_info) {
+    if (!qore_program_is_sandboxed(pgm)) {
+        return false;
+    }
+    if (!external_info) {
+        return true;
+    }
+    // the options of the code that the Program authors, and its own (a module's Program)
+    const QoreParseOptions nei(PO_NO_EXTERNAL_INFO);
+    return !!(qore_program_private::getParseOptions(*pgm) & nei)
+        || (!qore_program_is_module_inline(pgm) && !!(qore_program_authored_restrictions_po(pgm) & nei));
+}
+
+//! returns true if \a ctx records sandboxed code, restricted from external information if \a external_info
+//! (qore#9613)
+static bool qore_mark_context_counts(const QoreSandboxContext* ctx, bool external_info) {
+    if (!ctx || ctx->inherited_only) {
+        return false;
+    }
+    if (!(ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
+            || ctx->origin_sandboxed || ctx->restricted)) {
+        return false;
+    }
+    return !external_info || !!(ctx->origin_restrictions & PO_NO_EXTERNAL_INFO);
+}
+
+#ifdef DEBUG
+//! the number of the next evaluations of a QoreCallerCodeMark that fail as if the state could not be resolved
+static thread_local int qore_dbg_mark_fail_next = 0;
+#endif
+
+//! returns true if sandboxed code (restricted from external information if \a external_info) was entered after the
+//! mark whose state is given; fails closed (qore#9613)
+/** The sources of sandboxed code are those of qore_caller_may_read_external_info() and qore_caller_is_sandboxed()
+    that apply to code entered after a point of the thread: keep them in step (qore#9613).  With \a whole_stack (and
+    the state of a mark made at the bottom of the stack: no frame, no provenance frame, no entry, no context and no
+    lent call), the whole stack counts, and also the sandboxed Programs whose code called into another Program (the
+    top-level code of a Program has no frame) and a sandboxed caller that a parse or a module load hid
+*/
+static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stack_loc, const void* provenance,
+        size_t lent, unsigned lent_failed, size_t foreign_entries, const QoreProgram* code_pgm,
+        const void* sandbox_context, const void* inherited_sandbox_context, bool external_info,
+        bool whole_stack = false) noexcept {
+    ThreadData* t = thread_data.get();
+    // no Qore thread: no Qore code ran after the mark
+    if (!t && !td) {
+        return false;
+    }
+    // another thread than the one that created the mark (fails closed)
+    if (t != td) {
+        return true;
+    }
+    try {
+#ifdef DEBUG
+        if (qore_dbg_mark_fail_next > 0) {
+            --qore_dbg_mark_fail_next;
+            throw std::bad_alloc();
+        }
+#endif
+        // the code of the frames entered after the mark: builtin code acts for the code that calls it, which has a
+        // frame of its own after the mark if it was entered after it; module code that sandboxed code called after
+        // the mark has the frame of that code below its own
+        for (const QoreStackLocation* w = t->current_stack_location.load(std::memory_order_relaxed); w != stack_loc;
+                w = w->getNext()) {
+            // the mark's frame is no longer on the stack (fails closed)
+            if (!w) {
+                return true;
+            }
+            if (w->getCallType() == CT_BUILTIN) {
+                continue;
+            }
+            // the Program that compiled the frame's code, or, for a frame of a module (ex: foreign-language code),
+            // the Program that it runs in
+            const QoreProgram* pgm = qore_stack_loc_code_program(w);
+            if (!pgm) {
+                pgm = w->getProgram();
+            }
+            // a frame whose code's Program cannot be told (fails closed)
+            if (!pgm) {
+                return true;
+            }
+            if (qore_mark_program_counts(pgm, external_info)) {
+                return true;
+            }
+        }
+        // code compiled in another Program than the one it runs in (an imported class, qore#7202), entered after the
+        // mark: the frames of the interpreter name the Program that the code runs in
+        const std::vector<const QoreProgram*>& entries = t->foreign_code_entries;
+        if (entries.size() < foreign_entries) {
+            return true;
+        }
+        for (size_t i = foreign_entries, e = entries.size(); i < e; ++i) {
+            if (!entries[i] || qore_mark_program_counts(entries[i], external_info)) {
+                return true;
+            }
+        }
+        if (t->runtime_po_state.code_pgm != code_pgm && t->runtime_po_state.code_pgm
+                && qore_mark_program_counts(t->runtime_po_state.code_pgm, external_info)) {
+            return true;
+        }
+        // the provenance frames applied after the mark: the code of an object or a callback that sandboxed code
+        // created
+        for (const QoreSandboxProvenanceHelper* f = t->sandbox_provenance;
+                f != static_cast<const QoreSandboxProvenanceHelper*>(provenance); f = f->getPrevious()) {
+            // the mark's frame is no longer applied (fails closed)
+            if (!f) {
+                return true;
+            }
+            if (qore_mark_context_counts(f->getContext(), external_info)) {
+                return true;
+            }
+        }
+        // a context of a thread, task or continued operation that records sandboxed code, applied after the mark
+        if ((t->sandbox_context != sandbox_context && qore_mark_context_counts(t->sandbox_context, external_info))
+                || (t->inherited_sandbox_context != inherited_sandbox_context
+                    && qore_mark_context_counts(t->inherited_sandbox_context, external_info))) {
+            return true;
+        }
+        // a lent Program call made after the mark for a borrower restricted from external information (qore#7678)
+        if (external_info && (t->lent_program_info.size() > lent || t->lent_program_info_failed > lent_failed)
+                && qore_lent_program_refuses_external_info()) {
+            return true;
+        }
+        if (whole_stack) {
+            // the Programs whose code called into another Program: also code with no frame of its own, such as the
+            // top-level code of a sandboxed Program that called the library
+            for (const ProgramThreadCountContextHelper* ch = t->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+                const QoreProgram* old_pgm = ch->getOldProgram();
+                if (old_pgm && qore_mark_program_counts(old_pgm, external_info)) {
+                    return true;
+                }
+            }
+            // a sandboxed caller that a parse or a module load hid
+            for (const QoreCallerSandboxHelper* h = t->sandboxed_caller; h; h = h->getPrevious()) {
+                if (!external_info || !!(h->getCallerRestrictions() & QoreParseOptions(PO_NO_EXTERNAL_INFO))) {
+                    return true;
+                }
+            }
+        }
+    } catch (...) {
+        // the state cannot be resolved (fails closed)
+        return true;
+    }
+    return false;
+}
+
+bool QoreCallerCodeMark::mayReadExternalInfo() const noexcept {
+    return !qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, foreign_entries, code_pgm,
+        sandbox_context, inherited_sandbox_context, true);
+}
+
+bool QoreCallerCodeMark::sandboxedCodeEntered() const noexcept {
+    return qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, foreign_entries, code_pgm,
+        sandbox_context, inherited_sandbox_context, false);
+}
+
+bool QoreCallerCodeMark::stackMayReadExternalInfo() noexcept {
+    // the state of a mark made at the bottom of the thread's stack
+    return !qore_mark_code_entered(thread_data.get(), nullptr, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, true,
+        true);
+}
+
+#ifdef DEBUG
+namespace {
+//! a frame of a module's code (ex: foreign-language code) that records no Program
+class QoreDbgNoProgramFrame : public QoreExternalRuntimeStackLocationHelper {
+public:
+    const std::string& getCallName() const override {
+        return name;
+    }
+    qore_call_t getCallType() const override {
+        return CT_USER;
+    }
+    const QoreProgramLocation& getLocation() const override {
+        return loc_builtin;
+    }
+    //! the frame records no Program (the helper records the Program that was current when it was pushed)
+    QoreProgram* getProgram() const override {
+        return nullptr;
+    }
+
+private:
+    std::string name = "dbg-no-program-frame";
+};
+}
+
+void qore_dbg_caller_code_mark_fail_next(int count) {
+    qore_dbg_mark_fail_next = count;
+}
+
+QoreHashNode* qore_dbg_caller_code_mark_fail_closed(ExceptionSink* xsink) {
+    ThreadData* t = thread_data.get();
+    assert(t);
+    // the state of a mark made now, in this builtin call: its frame is the innermost
+    const QoreStackLocation* loc = t->current_stack_location.load(std::memory_order_relaxed);
+    const void* prov = t->sandbox_provenance;
+    size_t lent = t->lent_program_info.size();
+    unsigned lent_failed = t->lent_program_info_failed;
+    size_t foreign = t->foreign_code_entries.size();
+    const QoreProgram* code_pgm = t->runtime_po_state.code_pgm;
+    const void* ctx = t->sandbox_context;
+    const void* ictx = t->inherited_sandbox_context;
+    // a frame and a provenance frame that are not on the thread's stack
+    static const int not_on_stack = 0;
+    auto entered = [&] (const void* td, const QoreStackLocation* l, const void* p, size_t fe) -> bool {
+        return qore_mark_code_entered(td, l, p, lent, lent_failed, fe, code_pgm, ctx, ictx, true);
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(boolTypeInfo), xsink);
+    rv->setKeyValue("premise", entered(t, loc, prov, foreign), xsink);
+    rv->setKeyValue("other-thread", entered(&not_on_stack, loc, prov, foreign), xsink);
+    rv->setKeyValue("frame-off-stack",
+        entered(t, reinterpret_cast<const QoreStackLocation*>(&not_on_stack), prov, foreign), xsink);
+    rv->setKeyValue("provenance-off-stack", entered(t, loc, &not_on_stack, foreign), xsink);
+    rv->setKeyValue("foreign-entries-shrank", entered(t, loc, prov, foreign + 1), xsink);
+    qore_dbg_mark_fail_next = 1;
+    rv->setKeyValue("unresolved", entered(t, loc, prov, foreign), xsink);
+    qore_dbg_mark_fail_next = 0;
+    // a frame of a module's code that records no Program, entered after the mark (the helper pushes the frame and
+    // pops it on every exit)
+    {
+        QoreDbgNoProgramFrame frame;
+        rv->setKeyValue("frame-without-program", entered(t, loc, prov, foreign), xsink);
+    }
+    return rv.release();
+}
+
+QoreHashNode* qore_dbg_caller_code_mark_state(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(boolTypeInfo), xsink);
+    rv->setKeyValue("stack-may-read", QoreCallerCodeMark::stackMayReadExternalInfo(), xsink);
+    rv->setKeyValue("caller-may-read", qore_caller_may_read_external_info(), xsink);
+    rv->setKeyValue("caller-sandboxed", qore_caller_is_sandboxed(), xsink);
+    return rv.release();
+}
+#endif
 
 #ifdef DEBUG
 //! the number of the next resolutions of qore_caller_program_creation_restrictions() that fail as if no memory could
@@ -26170,10 +26428,11 @@ int qore_thread_creator(QoreThreadCreator& rv, ExceptionSink* xsink) {
     return 0;
 }
 
-//! Sets the restriction, the tenant and the scope Program of what the calling code may see (qore#6750), without the
-//! threads of the scope Program; throws std::bad_alloc
-static void qore_get_thread_visibility_intern(QoreThreadVisibility& rv, ThreadData* td) {
-    assert(td);
+//! Sets the restriction, the tenant and the scope Program of what sandboxed and tenant code may see (qore#6750),
+//! without the restriction of code restricted only by its parse options; throws std::bad_alloc
+/** @return true if the calling code is restricted by a sandbox, a tenant or a scope
+*/
+static bool qore_get_sandbox_visibility_intern(QoreThreadVisibility& rv) {
     // sandboxed code, also code that a trusted build does for a tenant (its tenant), and restricted code; sandboxed
     // code that no tenant or scope resolves for gets the restricted view as well (fails closed)
     std::string tenant = qore_caller_tenant_id();
@@ -26184,7 +26443,19 @@ static void qore_get_thread_visibility_intern(QoreThreadVisibility& rv, ThreadDa
         rv.restricted = true;
         rv.tenant = std::move(tenant);
         rv.scope_pgm_id = scope ? scope : restricted_pgm;
-    } else if (qore_caller_restricts_domain(QDOM_THREAD_INFO)) {
+        return true;
+    }
+    return false;
+}
+
+//! Sets the restriction, the tenant and the scope Program of what the calling code may see (qore#6750), without the
+//! threads of the scope Program; throws std::bad_alloc
+static void qore_get_thread_visibility_intern(QoreThreadVisibility& rv, ThreadData* td) {
+    assert(td);
+    if (qore_get_sandbox_visibility_intern(rv)) {
+        return;
+    }
+    if (qore_caller_restricts_domain(QDOM_THREAD_INFO)) {
         // library code that acts for code restricted from thread information (the domain that the APIs require);
         // keep exact base scope resolution (no lent-record prefix)
         rv.restricted = true;
@@ -26568,17 +26839,33 @@ QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const Qore
 }
 
 QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
-        const QoreLocationReceiverView& rv, ExceptionSink* xsink) {
+        const QoreLocationReceiverView& rv, ExceptionSink* xsink, const QoreCallerCodeMark* mark) {
     if (!loc) {
         return nullptr;
     }
     try {
-        // the view of the code running on the thread, which reads the location, and the view of the receiver that
-        // it reads it for: the location is given as both see it, so that neither view can widen the other (qore#9613)
-        QoreCallStackLocationView view;
+        // the view of the code running on the thread as sandboxes and tenants restrict it: code restricted only by
+        // its parse options (PO_NO_EXTERNAL_INFO, PO_NO_THREAD_INFO; also the host's code that runs for it, which
+        // would see its own Program's locations only) has the receiver's view here, as before qore#9613, as only
+        // sandboxed code is protected from the receiver's view; with the mark of the code that runs for the receiver,
+        // only sandboxed code entered since the mark is: the sandboxed code below it (ex: code that logged the event,
+        // or that called the host's code that logged it) does not make the host's code that runs for the receiver
+        // sandboxed code
+        QoreThreadVisibility vis;
         QoreCallStackLocationView receiver(rv.view);
-        return qore_get_location_for_view(*loc, pids, view, runtime_no_external_info(), &receiver,
-            rv.view.no_external_info);
+        if (!thread_data.get() || (mark && !mark->sandboxedCodeEntered()) || !qore_get_sandbox_visibility_intern(vis)) {
+            // without a mark, the whole stack counts for the file names (qore#9613)
+            return qore_get_location_for_view(*loc, pids, receiver, rv.view.no_external_info
+                || (!mark && !QoreCallerCodeMark::stackMayReadExternalInfo()));
+        }
+        // the view of restricted code, which reads the location, and the view of the receiver that it reads it for:
+        // the location is given as both see it, so that neither view can widen the other (qore#9613)
+        QoreCallStackLocationView view(vis);
+        // without a mark, the whole stack counts for the file names as well: sandboxed code restricted from external
+        // information below the host's code that runs (qore#9613)
+        bool no_external_info = runtime_no_external_info()
+            || (!mark && !QoreCallerCodeMark::stackMayReadExternalInfo());
+        return qore_get_location_for_view(*loc, pids, view, no_external_info, &receiver, rv.view.no_external_info);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "qore_get_location_for_caller_and_receiver()");
         return nullptr;

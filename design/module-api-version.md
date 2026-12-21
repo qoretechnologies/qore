@@ -196,6 +196,19 @@ pointer): it holds a Program against its deletion without entering it, so that t
 values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
 the previous headers does not use it.
 
+`QoreCallerCodeMark` (with the feature macro `QORE_HAVE_CALLER_CODE_MARK`, qore/QoreSandboxManager.h) and
+`qore_get_location_for_caller_and_receiver()` (with the feature macro `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,
+qore/qore_thread.h) add an exported class and an exported function under API 2.4 (#9613): library code marks the code
+that it runs for the host (an appender's formatting) and decides the host's external information and the locations
+of call sites for the code entered since the mark only.  The class has an exported constructor and exported
+predicates and private data that a module holds by value (logger_bin keeps it in a helper on the stack), so a change
+of its members is a change of a type layout that requires a new module API version.  No existing declaration or
+layout changes, and a module built with the previous headers does not use them.  The mark's parameter of
+`qore_get_location_for_caller_and_receiver()` (`const QoreCallerCodeMark* mark = nullptr`) was added after the
+function was first exported for #9613, which changed its mangled name; no release shipped the earlier signature.
+`QoreCallerCodeMark::stackMayReadExternalInfo()`, an exported static predicate, decides for the whole stack as for a
+mark made at its bottom: the message of a logging event, which is kept for every reader, renders with it.
+
 The three overloads of `qore_program_find_decl_namespace()` (for a `QoreClass`, a `TypedHashDecl` and a `QoreEnumDecl`,
 qore/QoreReflection.h) and `TypedHashDecl::getProgramDepRef()` (with the feature macro
 `_QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF`, qore/TypedHashDecl.h) add exported functions and a nonvirtual exported
