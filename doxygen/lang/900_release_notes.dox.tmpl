@@ -3629,7 +3629,7 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
-      - see @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+      - see @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
         @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
@@ -4974,6 +4974,11 @@
       failed left the entries of their paths and the types' IDs in the type cache (see
       @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
+
+    - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs
+      every rollback closure even if one throws and raises the first exception afterwards, and
+      @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" runs type code outside the write lock during
+      registration (<a href="https://github.com/qoretechnologies/qore/issues/9071">issue 9071</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a

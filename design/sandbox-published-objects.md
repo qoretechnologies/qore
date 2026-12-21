@@ -217,11 +217,13 @@ for a deferred initialization of trusted code: the publication decides with the 
   information and the entries of its fields, after the entry's checks) or attach the new entry with the entries that
   its path needs (`attachPathEntry()`).  An entry computes everything that can fail before it changes: the entries of
   the type's fields first, then the publication, so that a type whose fields fail is not published.  So a refusal
-  leaves no intermediate entry that would hide the path from its type loader.  The code of the type (`getFields()`,
-  `freeze()`) runs once, on the new entry, and can register, remove or roll back types in the same cache on the same
-  thread (the cache's write lock is reentrant), so nothing of the cache is resolved before it and used after it: the
-  path is resolved after it, and the type stored with no code running in between, also when the entry refuses it (the
-  refusal names the type's name read before its code ran and the class of the entry's type).  An entry that has
+  leaves no intermediate entry that would hide the path from its type loader.  The code of the type (`getName()`,
+  `getFields()`, `freeze()`) runs once, on the new detached entry, outside the cache's lock unless the calling thread
+  already holds the write lock (qore#9071), so concurrent cache operations are not stalled and type code can call back
+  into the cache on the same thread or on another thread without deadlocking; nothing of the cache is resolved before
+  it and used after it: the path is resolved and committed atomically under the write lock afterwards, with no code
+  running in between, also when the entry refuses it (the refusal names the type's name read before its code ran and
+  the class of the entry's type).  An entry that has
   another type, or a locked one, refuses a type before any code of the type runs, and a refusal calls no method of
   either type: the name of the type that is set (`getName()`) is read once, first, and the refusal names it and the
   class of the entry's type (`DataProviderTypeEntryPrivate::canSetType()`); a type that its own code made the
@@ -230,8 +232,9 @@ for a deferred initialization of trusted code: the publication decides with the 
   the types of its tree: a replacement removes the replaced type's ID, and the removal of a typed entry removes the
   types of the entries below it.  The rollback of a registration of a module whose initialization fails
   (`rollbackRegistration()`, qore#8961) removes the type and, from its entry up, the entries that the registration
-  created while they hold nothing; `ImplicitModuleTransaction` undoes the registrations in reverse
-  order.  An entry that still holds something is marked (`DataProviderTypeEntry::orphan`) and removed once its last
+  created while they hold nothing; `ImplicitModuleTransaction` undoes the registrations in reverse order in both
+  `rollback()` and `destructor()`, running every rollback closure even if one throws and raising the first exception
+  afterwards (qore#9071).  An entry that still holds something is marked (`DataProviderTypeEntry::orphan`) and removed once its last
   child goes (by a rollback, also one on another thread, or a removal of a type), unless a registration accepted
   since uses it, which takes it over; the marked entries that a registration takes over are, like its path, resolved
   only after the code of its type ran (`getPathOrphans()`), as that code can roll back or make registrations.
@@ -267,7 +270,7 @@ for a deferred initialization of trusted code: the publication decides with the 
   sandbox, qore#7737, and the first fails closed when a sandbox cannot be resolved), and code that a trusted
   (governed) sandbox governs gets a copy, which is not shared.  A removal through the cache of an attribute of a type
   (the entry of a field) is refused before the cache changes.  As a change through an entry takes the write lock, it
-  waits while another thread holds the lock (a registration running the code of its type, or a type loader that
+  waits while another thread holds the lock (such as a concurrent registration commit or a type loader that
   `getTypeImpl()` runs with the lock held), and a thread that holds the read lock gets `LOCK-ERROR`, as
   `registerType()` does: code that holds the lock must not wait for a thread that makes such a change.
 - **Deferred registrations.** No registration of trusted code runs on the thread of a reader that a sandbox governs

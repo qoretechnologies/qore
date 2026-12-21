@@ -97,6 +97,10 @@ class TypeCacheRollbackTest inherits QUnit::Test {
         addTestCase("rollbacks run in the reverse order of their addition", \orderTest());
         addTestCase("the destructor runs the rollbacks in the reverse order of their addition",
             \destructorOrderTest());
+        addTestCase("throwing rollback closures still run all remaining closures and raise the first exception",
+            \throwingClosuresTest());
+        addTestCase("the destructor clamps rollback closures at an open keepRegistrations() scope",
+            \destructorScopeClampTest());
         addTestCase("a rollback leaves the empty entries that the cache had before", \preExistingEmptyTest());
         addTestCase("rollbacks on two threads in the order of the registrations leave no entries",
             \interleavedRollbackTest());
@@ -343,6 +347,142 @@ module %s {
             t.addImpl(sub () { calls += 1; });
         }
         assertEq((), calls);
+    }
+
+    #! two throwing rollback closures: every closure runs in reverse order and the first exception is raised (qore#9071)
+    throwingClosuresTest() {
+        # destructor() path (active exception during unwinding)
+        list<int> calls = ();
+        bool cleanup_ran = False;
+        *hash<ExceptionInfo> caught;
+        try {
+            ImplicitModuleTransaction t();
+            t.addImpl(sub () {
+                calls += 1;
+                cleanup_ran = True;
+            });
+            t.addImpl(sub () {
+                calls += 2;
+                throw "Q9071-RB-SECOND", "second rollback error", {"n": 2};
+            });
+            t.addImpl(sub () {
+                calls += 3;
+                throw "Q9071-RB-FIRST", "first rollback error", {"n": 3};
+            });
+            t.addImpl(sub () {
+                calls += 4;
+            });
+            throw "Q9071-OUTER-ERROR", "outer error";
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq((4, 3, 2, 1), calls, "destructor: all rollback closures ran in reverse order");
+        assertTrue(cleanup_ran, "destructor: earlier cleanup closure ran after two throwing closures");
+        assertEq("Q9071-OUTER-ERROR", caught.err, "destructor: outer exception preserved");
+        assertTrue(exists caught.next, "destructor: first rollback exception chained");
+        assertEq("Q9071-RB-FIRST", caught.next.err, "destructor: first throwing closure's error code");
+        assertEq("first rollback error", caught.next.desc, "destructor: first throwing closure's desc");
+        assertEq({"n": 3}, caught.next.arg, "destructor: first throwing closure's arg");
+        assertNothing(caught.next.next, "destructor: only the first rollback exception is raised");
+
+        # rollback(sp) path with two throwing closures and an earlier real type registration rollback
+        DataProviderTypeCache cache();
+        calls = ();
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/q9071/rolled/back", new HashDataType("q9071-rb"), False, True);
+        ImplicitModuleTransaction::add(sub () {
+            calls += 1;
+        });
+        ImplicitModuleTransaction::add(sub () {
+            calls += 2;
+            throw "Q9071-RB-SECOND", "second rollback error", {"n": 2};
+        });
+        ImplicitModuleTransaction::add(sub () {
+            calls += 3;
+            throw "Q9071-RB-FIRST", "first rollback error", {"n": 3};
+        });
+        ImplicitModuleTransaction::add(sub () {
+            calls += 4;
+        });
+        *hash<ExceptionInfo> rb_ex;
+        try {
+            ImplicitModuleTransaction::rollback(sp);
+        } catch (hash<ExceptionInfo> ex) {
+            rb_ex = ex;
+        }
+        assertEq((4, 3, 2, 1), calls, "rollback(sp): all rollback closures ran in reverse order");
+        assertEq("Q9071-RB-FIRST", rb_ex.err, "rollback(sp): first throwing closure's error code");
+        assertEq("first rollback error", rb_ex.desc, "rollback(sp): first throwing closure's desc");
+        assertEq({"n": 3}, rb_ex.arg, "rollback(sp): first throwing closure's arg");
+        assertEq(0, cache.size(), "rollback(sp): earlier type registration was rolled back despite throwing closures");
+        assertNothing(cache.getRoot().getChild("q9071"), "rollback(sp): created path entries removed");
+        # savepoint is drained: a second rollback runs nothing
+        calls = ();
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq((), calls, "rollback(sp): drained after rollback");
+    }
+
+    #! destructor() defence-in-depth clamp (qore#9062 + qore#9071): closures added inside an open
+    #! keepRegistrations() scope are NOT executed during exception unwinding, while earlier closures still
+    #! run in reverse order even if one throws and raise the first exception afterwards
+    destructorScopeClampTest() {
+        # 1. open scope after pre-scope closures (including throwing closures before and inside the scope)
+        list<int> calls = ();
+        *hash<ExceptionInfo> caught;
+        try {
+            ImplicitModuleTransaction t();
+            t.addImpl(sub () {
+                calls += 1;
+            });
+            t.addImpl(sub () {
+                calls += 2;
+                throw "Q9071-CLAMP-SECOND", "second pre-scope rollback error", {"n": 2};
+            });
+            t.addImpl(sub () {
+                calls += 3;
+                throw "Q9071-CLAMP-FIRST", "first pre-scope rollback error", {"n": 3};
+            });
+            # simulate an open keepRegistrations() scope at base index 3
+            t.openScopeImpl();
+            t.addImpl(sub () {
+                calls += 4;
+            });
+            t.addImpl(sub () {
+                calls += 5;
+                throw "Q9071-IN-SCOPE", "in-scope closure must not run";
+            });
+            throw "Q9071-OUTER-CLAMP", "outer clamp error";
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq((3, 2, 1), calls, "destructor clamp: only pre-scope closures ran in reverse order");
+        assertEq("Q9071-OUTER-CLAMP", caught.err, "destructor clamp: outer exception preserved");
+        assertTrue(exists caught.next, "destructor clamp: first pre-scope rollback exception chained");
+        assertEq("Q9071-CLAMP-FIRST", caught.next.err, "destructor clamp: first pre-scope error code");
+        assertEq("first pre-scope rollback error", caught.next.desc, "destructor clamp: first pre-scope desc");
+        assertEq({"n": 3}, caught.next.arg, "destructor clamp: first pre-scope arg");
+        assertNothing(caught.next.next, "destructor clamp: only first rollback exception chained");
+
+        # 2. open scope at index 0: no rollback closures run at all
+        calls = ();
+        remove caught;
+        try {
+            ImplicitModuleTransaction t();
+            t.openScopeImpl();
+            t.addImpl(sub () {
+                calls += 1;
+            });
+            t.addImpl(sub () {
+                calls += 2;
+                throw "Q9071-ZERO-IN-SCOPE", "must not run";
+            });
+            throw "Q9071-OUTER-ZERO", "outer zero-clamp error";
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq((), calls, "destructor clamp at 0: no closures ran");
+        assertEq("Q9071-OUTER-ZERO", caught.err, "destructor clamp at 0: outer exception preserved");
+        assertNothing(caught.next, "destructor clamp at 0: no rollback exception chained");
     }
 
     #! an entry that the cache had before the registration stays, also if it holds nothing

@@ -90,7 +90,8 @@ public class ImplicitModuleTransaction {
     #! Executes the rollback code if there is an active exception in module initialization
     /** The rollback code runs in the reverse order of its addition, as a later registration can depend on what an
         earlier one created (qore#8961).  The closures added in a scope of keepRegistrations() that is still open are
-        kept, as when the scope ends: they belong to a run whose registrations are kept (qore#9062)
+        kept, as when the scope ends: they belong to a run whose registrations are kept (qore#9062).  Every closure
+        that runs is executed even if one raises an exception; the first exception is raised afterwards (qore#9071)
     */
     destructor() {
         if (active_exception()) {
@@ -100,9 +101,10 @@ public class ImplicitModuleTransaction {
             # reflection), and a scope is stored only once it is opened in full (see openScopeImpl()); the clamp is
             # defence in depth for that invariant (qore#9062)
             int end = bases ? bases[0] : rollback_list.size();
-            if (end) {
-                map $1(), reverse(rollback_list[0..end - 1]);
+            if (end < rollback_list.size()) {
+                rollback_list = end ? rollback_list[0..end - 1] : new list<code>();
             }
+            rollbackImpl(0);
         }
     }
 

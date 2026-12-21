@@ -632,34 +632,25 @@ printf(\"types=%%d\\n\", CountedType::destroyed);
     createWhileRemovedTest() {
         DataProviderTypeCache cache();
         DataProviderTypeEntry p = cache.getRoot().getCreateChild("p");
-        # a registration on another thread holds the cache's write lock while the code of its type runs; the code
-        # removes p when the test lets it go on
-        Queue in_code();
-        Queue go();
+        RWLock lock = cache.getLock();
+        # hold the cache's write lock while another thread attempts getCreateChild() on p, then remove p before
+        # releasing the lock so the other thread's child creation runs only after p is detached
+        Queue started();
         *list<string> names_at_removal;
-        HookType t("q");
-        t.on_fields = sub () {
-            in_code.push(True);
-            go.get();
-            names_at_removal = p.getChildNames() ?? ();
-            cache.getRoot().removeChild("p");
-        };
-        Counter registered(1);
-        background sub () {
-            on_exit registered.dec();
-            cache.registerType("/q", t);
-        }();
-        in_code.get();
-
-        # a child of p is created while the registration holds the lock: it waits for it
         *DataProviderTypeEntry c;
         Counter created(1);
-        background sub () {
-            on_exit created.dec();
-            c = p.getCreateChild("c");
-        }();
-        go.push(True);
-        registered.waitForZero();
+        {
+            lock.writeLock();
+            on_exit lock.writeUnlock();
+            background sub () {
+                on_exit created.dec();
+                started.push(True);
+                c = p.getCreateChild("c");
+            }();
+            started.get();
+            names_at_removal = p.getChildNames() ?? ();
+            cache.getRoot().removeChild("p");
+        }
         created.waitForZero();
 
         assertEq((), names_at_removal, "no child is created while the lock is held");
@@ -667,7 +658,7 @@ printf(\"types=%%d\\n\", CountedType::destroyed);
         assertEq(c, p.getChild("c"), "the child of the detached entry");
         # the child is in no cache: a type set on it is not indexed
         c.setType(new HashDataType("c"));
-        checkIndexed(cache, ("/q",), "a type set on the child of a removed entry");
+        checkIndexed(cache, (), "a type set on the child of a removed entry");
         assertNothing(cache.getRoot().getChild("p"));
     }
 
