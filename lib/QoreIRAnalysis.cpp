@@ -1195,7 +1195,14 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                 case QoreIROpcode::GuardType:
                 case QoreIROpcode::GuardNotNothing:
                 case QoreIROpcode::Phi:
+                case QoreIROpcode::PinMemberCallTarget:
                     forwarders.push_back(inst);
+                    break;
+                case QoreIROpcode::Invoke:
+                    if (static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                            == QoreIROpcode::PinMemberCallTarget) {
+                        forwarders.push_back(inst);
+                    }
                     break;
                 default:
                     break;
@@ -22857,12 +22864,10 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         }
     };
     // the pin of the target of a method call whose arguments can have side effects (PinMemberCallTarget, made
-    // directly or as an Invoke; qore#8419), of which the value is the receiver and nothing else: the pin's result,
-    // which holds a reference of its own, is the base of the call in place of the read, and the read is taken as used
-    // until the call returns, as the AST interpreter holds a receiver borrowed from a variable while the call runs
-    // (QoreDotEvalOperatorNode::evalCommon()); qore#8730.  As the pin holds the object (qore_pin_member_call_target()
-    // takes a reference to it), a release of the read before the call returns would be memory-safe as well: the
-    // release point matters only for the order of destruction, which must be that of the AST interpreter
+    // directly or as an Invoke; qore#8419), of which the value is the receiver and nothing else: the pin returns
+    // NOTHING when no member is pinned (borrowed no-pin protocol, qore#8536), so the call falls back to the read as
+    // its receiver, and the read must stay alive until the call returns, as the AST interpreter holds a receiver
+    // borrowed from a variable while the call runs (QoreDotEvalOperatorNode::evalCommon()); qore#8730.
     auto pins = [](const QoreIRInstruction* use, QoreIRValue value, size_t occurrences) -> bool {
         bool pin = use->opcode == QoreIROpcode::PinMemberCallTarget
             || (use->opcode == QoreIROpcode::Invoke && static_cast<const QoreIRInvokeInstruction*>(use)->invoke_opcode

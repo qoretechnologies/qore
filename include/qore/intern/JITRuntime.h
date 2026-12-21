@@ -859,9 +859,11 @@ uint64_t qore_rt_unary_op(int opcode, uint64_t operand, ExceptionSink* xsink);
 //! Pins the member that a direct call of a method the parser did not resolve calls (PinMemberCallTarget, qore#8419)
 /** @param receiver the receiver of the call
     @param name the name of the method, a constant that the call site holds
-    @return an owned value: the receiver itself, or a pinned call of the member holding code
+    @param len the length of \a name in bytes
+    @return an owned pinned call of the member holding code, or NOTHING when no member is pinned (borrowed no-pin
+    protocol, qore#8536)
 */
-uint64_t qore_rt_pin_member_call_target(uint64_t receiver, const char* name, ExceptionSink* xsink);
+uint64_t qore_rt_pin_member_call_target_len(uint64_t receiver, const char* name, size_t len, ExceptionSink* xsink);
 
 //! Generic expression op: delegates to QoreIRInterpreter::evalExpr()
 uint64_t qore_rt_expr_op(int opcode, uint64_t expr_bits, ExceptionSink* xsink);
