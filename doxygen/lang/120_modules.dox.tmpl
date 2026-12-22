@@ -1495,8 +1495,9 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     initialized reports that error instead, and is not compared).  A class of another module declared again is a
     parse error that names both modules, also when the declaration is the same, as in Qore 2.2.1: a class cannot be
     compared with another one (the same API can have other code), so a module uses the other module's class instead
-    of declaring it again.  Redeclaring another module's typedef is a parse error.  Code outside a module that
-    declares a hashdecl or function of the same name uses its own declaration.
+    of declaring it again.  Redeclaring another module's typedef is a parse error.  A hashdecl or
+    function of the same name is a parse error in code that requires the other module; code of a child
+    @ref Qore::Program "Program" that only inherited the declaration from its parent uses its own declaration.
 
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's
