@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
+%requires reflection
 
 %exec-class SandboxHostRegistrationCausesTest
 
@@ -74,6 +75,9 @@ string sub write_kept() {
         addTestCase("an action of the host that holds a tenant-made object is accepted and marked", \actionTest());
         addTestCase("an action of the host that holds a tenant's code is refused before it runs",
             \actionTenantCodeTest());
+        addTestCase("without a catalog worker, an action that holds a tenant's code is refused before it runs",
+            \actionTenantCodeNoWorkerTest());
+        addTestCase("the host stores no tenant's code in a registered object", \hostStoreTest());
         set_return_value(main());
     }
 
@@ -206,5 +210,56 @@ string sub write_kept() {
             assertEq((), registered(app), how);
             assertEq(0, calls.getCount(), how + ": no callback ran");
         }
+    }
+
+    #! without a catalog worker, the callbacks of an action run when the host registers it, before it is published: the
+    #! check of the registration comes first
+    actionTenantCodeNoWorkerTest() {
+        # the process has no worker, as when the module was loaded first by code that may not create its capability
+        StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+        auto start = starter.getValue();
+        starter.setValue();
+        on_exit starter.setValue(start);
+        foreach string how in (("single", "list")) {
+            string app = registerTempApp("CauseNoWorker");
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            # the premise: the callback of an action that is accepted runs now
+            Counter ran();
+            assertNothing(registerAs(how, app, action(app, new CauseHolder6948(), ran)), how);
+            assertEq(1, ran.getCount(), how + ": the premise: the callback runs when the action is registered");
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            app = registerTempApp("CauseNoWorkerRef");
+            CauseHolder6948 h = pgm.callFunction("make_detached");
+            assertEq("written", pgm.callFunction("write_kept"));
+            Counter calls();
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", registerAs(how, app, action(app, h, calls)), how);
+            assertEq((), registered(app), how);
+            assertEq(0, calls.getCount(), how + ": no callback ran");
+        }
+    }
+
+    #! a store of the host in a registered object is refused if the value holds code of the tenant, as its registration
+    #! would be: only the marking walk of the store sees the value
+    hostStoreTest() {
+        CauseHolder6948 registered();
+        SandboxManager::checkProcessWideRegistrationOf("register a test value", registered);
+        assertTrue(SandboxManager::isRegisteredObject(registered), "the premise: the object is registered");
+        code c = pgm.callFunction("tenant_code");
+        CauseHolder6948 other();
+        other.v = c;
+        hash<string, auto> values = {
+            "direct": c,
+            "list": (1, c),
+            "hash": {"a": c},
+            "object": other,
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { registered.v = i.value; });
+            assertNothing(registered.v, i.key + ": nothing was stored");
+        }
+        # the host's own code is stored
+        code own = int sub () { return 1; };
+        registered.v = own;
+        assertEq(1, registered.v());
     }
 }
