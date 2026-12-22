@@ -1230,6 +1230,38 @@ DLLLOCAL extern std::atomic<size_t> qore_dgc_retry_count;
 //! Drains objects queued after a persistent DGC allocation failure and rechecks their cycles (qore#9057)
 DLLLOCAL void qore_dgc_drain_retry_list(ExceptionSink* xsink);
 
+//! Keeps an RObject allocated for the duration of a slow dereference and drains the DGC OOM retry list
+//! afterwards if an earlier dereference had queued entries on it (qore#9057, qore#9629)
+/** Combines the weak tRef()/tDeref() guard and the relaxed retry-list check into a single lightweight RAII guard
+    with no ScopeGuard/lambda overhead, preserving the exact tDeref()-before-drain ordering and exception safety.
+*/
+class RObjectDerefGuard {
+public:
+    DLLLOCAL RObjectDerefGuard(RObject* obj, ExceptionSink* xsink) noexcept
+            : obj(obj), xsink(xsink),
+              drain_retry(qore_dgc_retry_count.load(std::memory_order_relaxed) != 0) {
+        obj->tRef();
+    }
+
+    DLLLOCAL ~RObjectDerefGuard() noexcept {
+        obj->tDeref();
+        if (__builtin_expect(drain_retry, 0)) {
+            try {
+                qore_dgc_drain_retry_list(xsink);
+            } catch (...) {
+            }
+        }
+    }
+
+    RObjectDerefGuard(const RObjectDerefGuard&) = delete;
+    RObjectDerefGuard& operator=(const RObjectDerefGuard&) = delete;
+
+private:
+    RObject* obj;
+    ExceptionSink* xsink;
+    bool drain_retry;
+};
+
 //! Finds the strongly connected components of the graph reachable from an object and assigns its recursive sets
 /** The scan is a depth-first search with an explicit stack. Each object and closure-bound variable reached is locked
     in its rsection until the scan is committed; a lock that another thread holds ends the attempt, which is retried

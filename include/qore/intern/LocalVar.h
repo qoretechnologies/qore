@@ -429,8 +429,16 @@ public:
 
         The dereference that releases the frame's real reference makes the recursive-reference scan deferred while
         the frame held the variable, if other references remain.
+
+        Kept noinline so LocalVar::uninstantiate() tail-calls it on the closure_use branch without spilling
+        callee-saved registers on the hot non-closure path; its slow path is split out of line into derefSlow()
+        (qore#9629).
     */
-    DLLLOCAL void deref(ExceptionSink* xsink, bool real = false);
+    DLLLOCAL QORE_INTERN_NOINLINE void deref(ExceptionSink* xsink, bool real = false);
+
+    //! Slow path of deref() once tryFastDeref() declines (qore#9629); split out of line so the lock-free fast path
+    //! has no stack frame, canary, callee-saved spills, or retry-list guard overhead
+    DLLLOCAL QORE_INTERN_NOINLINE void derefSlow(ExceptionSink* xsink, bool real, int fast);
 
     //! Returns true if only the frame that created the variable can use it
     /** Code other than that frame reaches a closure-bound variable only through something that holds a reference
