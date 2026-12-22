@@ -35,6 +35,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 // we use a vector map as the number of hashdecls is generally relatively small
 #include <qore/vector_map>
@@ -52,9 +53,32 @@ typedef std::map<const char*, TypedHashDecl*, ltstr> hm_qth_t;
 */
 
 class QoreNamespaceList;
+class typed_hash_decl_private;
 
 class HashDeclListIterator;
 class ConstHashDeclListIterator;
+
+//! The parent that a hashdecl gets once the hashdecls that a merge adds are in its list (qore#9292)
+/** Holds a reference to the parent, and to the parent that the hashdecl had after apply(), which is released when the
+    object is destroyed
+*/
+class HashDeclParentUpdate {
+public:
+    //! references \a parent, whose path is the one that \a hd has for its parent
+    DLLLOCAL HashDeclParentUpdate(TypedHashDecl* hd, const TypedHashDecl* parent);
+    DLLLOCAL HashDeclParentUpdate(HashDeclParentUpdate&& old) noexcept;
+    DLLLOCAL ~HashDeclParentUpdate();
+    HashDeclParentUpdate(const HashDeclParentUpdate&) = delete;
+    HashDeclParentUpdate& operator=(const HashDeclParentUpdate&) = delete;
+    HashDeclParentUpdate& operator=(HashDeclParentUpdate&&) = delete;
+
+    //! gives the hashdecl its parent
+    DLLLOCAL void apply() noexcept;
+
+private:
+    TypedHashDecl* hd;
+    const TypedHashDecl* parent;
+};
 
 class HashDeclList {
     friend class HashDeclListIterator;
@@ -69,12 +93,33 @@ private:
 
     DLLLOCAL void addInternal(TypedHashDecl* ot);
 
+    //! Adds a new copy of a hashdecl, which the list owns; the copy is released if it cannot be added
+    DLLLOCAL void addCopy(TypedHashDecl* hd);
+
 public:
     DLLLOCAL HashDeclList() {}
     DLLLOCAL ~HashDeclList();
     DLLLOCAL HashDeclList(const HashDeclList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    DLLLOCAL void mergeUserPublic(const HashDeclList& old, qore_ns_private* ns);
+    //! Adds copies of the exported hashdecls of \a old for the namespace \a ns that neither this list nor \a target
+    //! has (qore#9292)
+    /** see ConstantList::mergeUserPublic()
+
+        @param old the hashdecls of the module's namespace
+        @param ns the namespace of \a target
+        @param target the list that the copies are moved to by takeMerged()
+        @param parents the parents that hashdecls of \a target get when the copies are moved, for
+        HashDeclParentUpdate::apply()
+    */
+    DLLLOCAL void mergeUserPublic(const HashDeclList& old, qore_ns_private* ns, const HashDeclList& target,
+            std::vector<HashDeclParentUpdate>& parents);
+
+    //! Makes room for the hashdecls of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const HashDeclList& merged);
+
+    //! Moves the hashdecls of \a merged, none of which the list has, to the list; reserveMerged() must have been
+    //! called
+    DLLLOCAL void takeMerged(HashDeclList& merged) noexcept;
 
     // returns the number of hashdecls imported
     DLLLOCAL int importSystemHashDecls(const HashDeclList& source, qore_ns_private* ns, ExceptionSink* xsink);
@@ -126,6 +171,9 @@ public:
         (system/module classes) live in persistent namespaces.
     */
     DLLLOCAL void updateLocalParentPointers();
+
+    //! Returns the hashdecl of this list that is the parent of the given hashdecl by its path, or nullptr
+    DLLLOCAL const TypedHashDecl* findLocalParent(const typed_hash_decl_private* hdp) const;
 
     //! Resolves cross-namespace parent hashdecl pointers using the root namespace
     /** Phase 2 of parent pointer resolution - handles cross-namespace parents.

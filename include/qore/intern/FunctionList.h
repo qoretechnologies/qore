@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -37,6 +37,7 @@
 
 #include "qore/intern/Function.h"
 #include "qore/intern/DeclSeq.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 #include <map>
 #include <string>
@@ -202,14 +203,16 @@ public:
         return fn()->hasBuiltin();
     }
 
+    //! Returns a new entry for \a ns with a copy of the function that has only the public user variants of \a old, for
+    //! the merge of a module's namespace
+    DLLLOCAL static FunctionEntry* newModuleImport(const FunctionEntry& old, qore_ns_private* ns);
+
     DLLLOCAL void updateNs(qore_ns_private* ns) {
         this->ns = ns;
     }
-};
 
-class ModuleImportedFunctionEntry : public FunctionEntry {
-public:
-    DLLLOCAL ModuleImportedFunctionEntry(const FunctionEntry& old, qore_ns_private* ns, bool builtin = false);
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_FUNCTION_ENTRY);
 };
 
 #ifdef HAVE_QORE_HASH_MAP
@@ -242,26 +245,16 @@ public:
     DLLLOCAL QoreFunction* find(const char* name, bool runtime) const;
     DLLLOCAL FunctionEntry* findNode(const char* name, bool runtime = false) const;
 
-    DLLLOCAL void mergeUserPublic(const FunctionList& src, qore_ns_private* ns) {
-        for (fl_map_t::const_iterator i = src.begin(), e = src.end(); i != e; ++i) {
-            if (!i->second->isUserPublic()) {
-                //printd(5, "FunctionList::mergePublic() this: %p SKIPPING %s!\n", this, i->first);
-                continue;
-            }
+    //! Adds copies of the exported functions of \a src for the namespace \a ns that neither this list nor \a target has
+    /** see ConstantList::mergeUserPublic() (qore#9292)
+    */
+    DLLLOCAL void mergeUserPublic(const FunctionList& src, qore_ns_private* ns, const FunctionList& target);
 
-            // If an entry with this name already exists in the target, it's a benign
-            // same-origin duplicate — scanMergeCommittedNamespace already accepted it
-            // (same QoreFunction pointer or same from_module). Skip the copy to avoid
-            // re-inserting the entry and to preserve the original's ownership/refcount.
-            if (findNode(i->first)) {
-                continue;
-            }
-            FunctionEntry* fe = new ModuleImportedFunctionEntry(*i->second, ns);
-            //printd(5, "FunctionList::mergePublic() this: %p merging in %s (%p)\n", this, i->first, fe);
-            assert(!fe->isUserPublic());
-            insert(fl_map_t::value_type(fe->getName(), fe));
-        }
-    }
+    //! Makes room for the functions of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const FunctionList& merged);
+
+    //! Moves the functions of \a merged, none of which the list has, to the list; reserveMerged() must have been called
+    DLLLOCAL void takeMerged(FunctionList& merged) noexcept;
 
     // returns the number of functions imported
     DLLLOCAL int importSystemFunctions(const FunctionList& src, qore_ns_private* ns, ExceptionSink* xsink);

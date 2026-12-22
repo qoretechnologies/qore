@@ -5619,6 +5619,9 @@
     - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
       %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
+    - if @ref exception_memory "allocation fails" while the declarations of a user module are merged into a %Program,
+      the %Program gets none of them and can load that module again; it got a part of them and took the module for loaded
+      (<a href="https://github.com/qoretechnologies/qore/issues/9292">issue 9292</a>)
     - a concurrent class import copies a consistent value and initialization state for each
       @ref static_class_variables "static class variable", including one whose initializer is running
       (issues #7843 and #7876)

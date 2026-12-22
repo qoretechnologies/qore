@@ -6,7 +6,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -79,6 +79,13 @@ public:
     */
     DLLLOCAL void mergePublic(const GlobalVariableList& old, QoreProgram* module_var_importer,
             const char* module_name, const std::string& ns_path);
+
+    //! Makes room for the variables of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const GlobalVariableList& merged);
+
+    //! Moves the variables of \a merged, none of which the list has, to the list; reserveMerged() must have been
+    //! called
+    DLLLOCAL void takeMerged(GlobalVariableList& merged) noexcept;
 
     DLLLOCAL ~GlobalVariableList() {
         reset();

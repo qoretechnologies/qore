@@ -287,10 +287,22 @@ public:
         return name;
     }
 
+    //! Records that the module's namespace has been merged into the Program's (qore#9292)
+    DLLLOCAL void setNamespaceMerged() {
+        ns_merged = true;
+    }
+
+    //! Returns true if the module's namespace has been merged into the Program's
+    DLLLOCAL bool isNamespaceMerged() const {
+        return ns_merged;
+    }
+
 protected:
     const char* name;
     qore_root_ns_private* rns;
     QoreStringNode* err = nullptr;
+    //! set by the namespace initialization of an AOT module
+    bool ns_merged = false;
     QoreModuleContext* parent;
     ExceptionSink& xsink;
 };

@@ -48,6 +48,7 @@ enum qore_var_t {
 #include "qore/intern/QoreLValue.h"
 #include "qore/intern/qore_var_rwlock_priv.h"
 #include "qore/intern/QoreReferenceBind.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/vector_set"
 
 #include <algorithm>
@@ -842,6 +843,9 @@ public:
 
     //! Assigns the current module context to this variable
     DLLLOCAL void assignModule();
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_VAR);
 };
 
 DLLLOCAL void delete_global_variables();

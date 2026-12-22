@@ -63,6 +63,16 @@ void HashDeclList::addInternal(TypedHashDecl* hd) {
     hm[hd->getName()] = hd;
 }
 
+void HashDeclList::addCopy(TypedHashDecl* hd) {
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        addInternal(hd);
+    } catch (...) {
+        typed_hash_decl_private::get(*hd)->deref();
+        throw;
+    }
+}
+
 int HashDeclList::add(TypedHashDecl* hd) {
     //printd(5, "hdL::add() this: %p '%s' (%p)\n", this, hd->getName(), hd);
     // issue #3518: ensure that hashdecls always have a namespace set before adding to the namespace hashdecl list
@@ -109,13 +119,7 @@ HashDeclList::HashDeclList(const HashDeclList& old, const QoreParseOptions& po, 
             if (p->isUserPublic()) {
                 p->setInherited();
             }
-            // the copy is released if it cannot be added
-            try {
-                addInternal(hd);
-            } catch (...) {
-                p->deref();
-                throw;
-            }
+            addCopy(hd);
         }
         // Update local parent pointers to point to hashdecls in this list (not the source list)
         // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
@@ -126,13 +130,53 @@ HashDeclList::HashDeclList(const HashDeclList& old, const QoreParseOptions& po, 
     }
 }
 
-void HashDeclList::mergeUserPublic(const HashDeclList& old, qore_ns_private* ns) {
+HashDeclParentUpdate::HashDeclParentUpdate(TypedHashDecl* hd, const TypedHashDecl* parent) : hd(hd), parent(parent) {
+    typed_hash_decl_private::get(*parent)->ref();
+}
+
+HashDeclParentUpdate::HashDeclParentUpdate(HashDeclParentUpdate&& old) noexcept : hd(old.hd), parent(old.parent) {
+    old.parent = nullptr;
+}
+
+HashDeclParentUpdate::~HashDeclParentUpdate() {
+    if (parent) {
+        qore_release_parent_hashdecl(const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*parent)));
+    }
+}
+
+void HashDeclParentUpdate::apply() noexcept {
+    typed_hash_decl_private::get(*hd)->swapParentHashDecl(parent);
+}
+
+void HashDeclList::reserveMerged(const HashDeclList& merged) {
+    // an empty list takes the whole container
+    if (!hm.empty() && !merged.hm.empty()) {
+        QORE_CLASS_COPY_FAULT_POINT();
+        hm.reserveMore(merged.hm.size());
+    }
+}
+
+void HashDeclList::takeMerged(HashDeclList& merged) noexcept {
+    if (hm.empty()) {
+        hm.swap(merged.hm);
+        return;
+    }
+    assert(hm.size() + merged.hm.size() <= hm.capacity());
+    for (auto& i : merged.hm) {
+        assert(!find(i.first));
+        hm.append(i);
+    }
+    merged.hm.clear();
+}
+
+void HashDeclList::mergeUserPublic(const HashDeclList& old, qore_ns_private* ns, const HashDeclList& target,
+        std::vector<HashDeclParentUpdate>& parents) {
     for (auto& i : old.hm) {
         if (!typed_hash_decl_private::get(*i.second)->isUserPublic()) {
             continue;
         }
 
-        if (find(i.first)) {
+        if (target.find(i.first) || find(i.first)) {
             continue;
         }
         TypedHashDecl* hd = new TypedHashDecl(*i.second);
@@ -151,11 +195,30 @@ void HashDeclList::mergeUserPublic(const HashDeclList& old, qore_ns_private* ns)
         if (typed_hash_decl_private::get(*hd)->isPublic()) {
             typed_hash_decl_private::get(*hd)->setPrivate();
         }
-        addInternal(hd);
+        addCopy(hd);
     }
-    // Update local parent pointers to point to hashdecls in this list (not the source list)
+    // Update local parent pointers to point to hashdecls in the target list and in this list (not the source list)
     // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
-    updateLocalParentPointers();
+    auto find_parent = [this, &target](const typed_hash_decl_private* hdp) -> const TypedHashDecl* {
+        const TypedHashDecl* rv = target.findLocalParent(hdp);
+        return rv ? rv : findLocalParent(hdp);
+    };
+    for (auto& i : hm) {
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*i.second);
+        if (const TypedHashDecl* parent = find_parent(hdp)) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            hdp->setParentHashDecl(parent);
+        }
+    }
+    // the hashdecls of the target list are not changed until the merge is made
+    for (auto& i : target.hm) {
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*i.second);
+        const TypedHashDecl* parent = find_parent(hdp);
+        if (parent && parent != hdp->getParentHashDecl()) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            parents.emplace_back(i.second, parent);
+        }
+    }
 }
 
 int HashDeclList::importSystemHashDecls(const HashDeclList& source, qore_ns_private* ns, ExceptionSink* xsink) {
@@ -286,30 +349,33 @@ void HashDeclList::parseRemove(const char* name) {
     }
 }
 
+const TypedHashDecl* HashDeclList::findLocalParent(const typed_hash_decl_private* hdp) const {
+    // parent_path contains the full namespace path (e.g., "DataProvider::DisplayDescInfo")
+    const char* parent_path = hdp->getParentHashDeclName();
+    if (!parent_path) {
+        return nullptr;
+    }
+    // Extract the simple name from the full path for local lookup
+    // The hashDeclList uses simple names as keys
+    const char* simple_name = strrchr(parent_path, ':');
+    simple_name = simple_name ? simple_name + 1 : parent_path;
+
+    // Look up the parent by simple name in this list
+    const TypedHashDecl* parent = find(simple_name);
+    // Verify the full path matches to avoid name collisions
+    // Only use it if this is actually the same hashdecl (same namespace path)
+    return parent && !strcmp(parent_path, typed_hash_decl_private::get(*parent)->getPath()) ? parent : nullptr;
+}
+
 void HashDeclList::updateLocalParentPointers() {
     for (auto& i : hm) {
         typed_hash_decl_private* hdp = typed_hash_decl_private::get(*i.second);
-        // parent_path contains the full namespace path (e.g., "DataProvider::DisplayDescInfo")
-        const char* parent_path = hdp->getParentHashDeclName();
-        if (parent_path) {
-            // Extract the simple name from the full path for local lookup
-            // The hashDeclList uses simple names as keys
-            const char* simple_name = strrchr(parent_path, ':');
-            simple_name = simple_name ? simple_name + 1 : parent_path;
-
-            // Look up the parent by simple name in this list
-            TypedHashDecl* new_parent = find(simple_name);
-            if (new_parent) {
-                // Verify the full path matches to avoid name collisions
-                // Only update if this is actually the same hashdecl (same namespace path)
-                if (!strcmp(parent_path, typed_hash_decl_private::get(*new_parent)->getPath())) {
-                    hdp->setParentHashDecl(new_parent);
-                }
-            }
-            // If parent not found locally or path doesn't match, keep the original pointer.
-            // Cross-namespace parents will be resolved by resolveExternalParentHashDecls()
-            // after the entire namespace tree is constructed.
+        if (const TypedHashDecl* new_parent = findLocalParent(hdp)) {
+            hdp->setParentHashDecl(new_parent);
         }
+        // If parent not found locally or path doesn't match, keep the original pointer.
+        // Cross-namespace parents will be resolved by resolveExternalParentHashDecls()
+        // after the entire namespace tree is constructed.
     }
 }
 

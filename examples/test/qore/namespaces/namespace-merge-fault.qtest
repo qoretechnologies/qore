@@ -1,0 +1,473 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# namespace-merge-fault.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The merge of a module's namespace into the Program that imports the module is all or nothing (qore#9292): it fails at
+# each allocation of the copy and merge chains in turn, through the debug hooks dbg_namespace_merge_fault() and
+# dbg_load_module_fault().  After each failure the declarations of the two Programs, their reference counts, the indexes
+# of the root namespaces and the numbers of live objects of each kind of declaration in the process are as before.  The
+# numbers of live objects show a leak that valgrind reports as still reachable
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class NamespaceMergeFaultTest
+
+class NamespaceMergeFaultTest inherits QUnit::Test {
+    private {
+        #! the exported declarations of a module, with ones that are not exported
+        const SourceCode = "
+public namespace Mf {
+    public const Text = \"text\";
+    public const Hash = {\"a\": 1, \"l\": (1, 2)};
+    const Hidden = \"hidden\";
+    public enum Color { RED = 1, GREEN = 2, BLUE = 3 }
+    public enum Level : string { LOW = \"low\", HIGH = \"high\" }
+    public hashdecl Base { int id = 1; }
+    public hashdecl Child inherits Base { string name = \"child\"; list<string> l; }
+    public typedef Names = list<string>;
+    public typedef Rows = list<hash<Mf::Base>>;
+    public our int counter;
+    public our *string label;
+    public class Animal {
+        public { const Legs = 4; static int count = 3; int age = 2; hash<Base> info(); }
+        string speak() { return \"none\"; }
+        static int total() { return count; }
+    }
+    public class Dog inherits Animal { string speak() { return \"woof\"; } }
+    class HiddenClass { }
+    public string sub greet(string name) { return \"hello \" + name; }
+    public int sub greet(int i) { return i + 1; }
+    int sub greet(bool b) { return 0; }
+    public Dog sub get_dog() { return new Dog(); }
+    public namespace Inner {
+        public const Text = \"inner\";
+        public string sub inner_greet() { return Text; }
+        public enum Side { LEFT = 1, RIGHT = 2 }
+        public namespace Deep {
+            public class Leaf { public { int v = 9; } }
+            public our int deep_count;
+            public const Depth = 3;
+        }
+    }
+    public namespace Second {
+        public typedef Cells = list<int>;
+        public hashdecl Cell { int v = 4; }
+    }
+    namespace NotExported { const X = 1; }
+}
+public const TopConst = 42;
+public string sub top_func() { return \"top\"; }
+";
+
+        #! code that uses each kind of the declarations merged
+        const UseCode = "
+hash<auto> sub use_all() {
+    Mf::counter = 5;
+    Mf::Inner::Deep::deep_count = 11;
+    Mf::Dog dog();
+    hash<Mf::Child> child();
+    Mf::Names names = (\"x\",);
+    Mf::Rows rows = (<Mf::Base>{\"id\": 8},);
+    Mf::Inner::Deep::Leaf leaf();
+    hash<Mf::Second::Cell> cell();
+    return {
+        \"text\": Mf::Text, \"hash\": Mf::Hash, \"inner_text\": Mf::Inner::Text, \"depth\": Depth,
+        \"color\": int(Mf::Color::GREEN), \"level\": string(Mf::Level::HIGH), \"side\": int(Side::RIGHT),
+        \"child\": child.id + child.name, \"names\": names, \"rows\": rows[0].id,
+        \"counter\": Mf::counter, \"deep_count\": Mf::Inner::Deep::deep_count,
+        \"speak\": dog.speak(), \"age\": dog.age, \"legs\": Mf::Dog::Legs, \"total\": Mf::Animal::total(),
+        \"greet\": greet(\"you\"), \"greet_int\": greet(1), \"inner_greet\": inner_greet(),
+        \"get_dog\": get_dog().speak(), \"leaf\": leaf.v, \"cell\": cell.v,
+        \"top\": top_func() + TopConst,
+    };
+}
+";
+
+        #! the result of the code that uses the declarations
+        const UseResult = {
+            "text": "text", "hash": {"a": 1, "l": (1, 2)}, "inner_text": "inner", "depth": 3,
+            "color": 2, "level": "high", "side": 2,
+            "child": "1child", "names": ("x",), "rows": 8,
+            "counter": 5, "deep_count": 11,
+            "speak": "woof", "age": 2, "legs": 4, "total": 3,
+            "greet": "hello you", "greet_int": 2, "inner_greet": "inner",
+            "get_dog": "woof", "leaf": 9, "cell": 4,
+            "top": "top42",
+        };
+
+        #! the path of the test module
+        const ModulePath = get_script_dir() + "/namespace-merge-fault/NsMergeFaultMod.qm";
+    }
+
+    constructor() : QUnit::Test("NamespaceMergeFault", "1.0") {
+        addTestCase("a merge into a Program without the namespaces", \newNamespacesTest());
+        addTestCase("what a module does not export", \hiddenTest());
+        addTestCase("a merge into a Program that runs", \parsedProgramTest());
+        addTestCase("a merge into namespaces that the Program has", \existingNamespacesTest());
+        addTestCase("a merge of what the Program has", \repeatedTest());
+        addTestCase("a merge that adds to a merged module", \incrementalTest());
+        addTestCase("the parent of a hashdecl that the Program has", \hashdeclParentTest());
+        addTestCase("a merge of many declarations", \manyTest());
+        addTestCase("a refused merge", \refusedTest());
+        addTestCase("the import of a module", \moduleTest());
+        addTestCase("the import of a library module", \libraryModuleTest());
+        set_return_value(main());
+    }
+
+    #! skips the test case without the debug hooks
+    private checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only in a debug build of the library");
+        }
+    }
+
+    #! returns a Program with the given code
+    private Program getProgram(string code) {
+        Program p = getTarget();
+        p.parse(code, "code");
+        return p;
+    }
+
+    #! returns a Program that has no code yet, as a Program has when it imports modules at the start of its parse
+    private Program getTarget() {
+        return new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+    }
+
+    #! calls a debug hook that compares the reference counts of declarations
+    /** The background JIT compiler holds references to the functions that it compiles, such as one that the test called
+        after the last failure: it is idle when the hook is called
+    */
+    private hash<auto> callHook(string name, *softlist<auto> args) {
+        call_function("dbg_wait_bg_compile_idle");
+        return call_function_args(name, args);
+    }
+
+    #! merges \a source into \a target
+    private merge(Program source, Program target) {
+        hash<auto> h = callHook("dbg_namespace_merge_fault", (source, target, 0));
+        assertFalse(h.fault);
+        assertEq((), h.index_errors);
+    }
+
+    #! merges \a source into \a target, with the merge failing at each of its fault points before it is made
+    /** @param source the Program with the declarations
+        @param target the Program that they are added to
+        @param check called after each failure, to use the target
+        @param sparse True if the steps between the failures grow, for a merge with many fault points of the same kind
+
+        @return the result of the merge that was made; its number of fault points is the number of failures
+    */
+    private hash<auto> stepMerge(Program source, Program target, *code check, bool sparse = False) {
+        for (int step = 1;; step += sparse ? 1 + step / 20 : 1) {
+            hash<auto> h = callHook("dbg_namespace_merge_fault", (source, target, step));
+            string label = sprintf("fault point %d", step);
+            assertEq((), h.index_errors, label);
+            if (!h.fault) {
+                if (sparse) {
+                    assertGt(h.points, step, label);
+                } else {
+                    # every fault point was stepped
+                    assertEq(step - 1, h.points, label);
+                }
+                return h;
+            }
+            assertEq(step, h.points, label);
+            assertEq((), h.changes, label);
+            if (check) {
+                check();
+            }
+        }
+    }
+
+    #! asserts that a Program does not have a declaration merged, by its name and by its path
+    private assertNotMerged(Program p) {
+        assertFalse(p.existsFunction("greet"));
+        assertFalse(p.existsFunction("inner_greet"));
+        assertFalse(p.existsFunction("top_func"));
+        assertNothing(p.getGlobalVariable("Mf::counter"));
+    }
+
+    newNamespacesTest() {
+        checkHooks();
+        Program source = getProgram(SourceCode);
+        Program target = getTarget();
+        hash<auto> h = stepMerge(source, target, sub () { assertNotMerged(target); });
+        # there is at least one fault point for each declaration
+        assertGt(100, h.points);
+        assertGt(0, h.changes.size());
+        target.parse(UseCode, "use");
+        assertEq(UseResult, target.callFunction("use_all"));
+    }
+
+    hiddenTest() {
+        checkHooks();
+        # negative tests: what the module does not export is not merged
+        Program source = getProgram(SourceCode);
+        foreach string code in ("Mf::Hidden.typeCode()", "new Mf::HiddenClass()", "Mf::NotExported::X.typeCode()") {
+            Program target = getTarget();
+            merge(source, target);
+            assertThrows("PARSE-EXCEPTION", \target.parse(), ("sub t() { " + code + "; }", "t"), code);
+        }
+    }
+
+    parsedProgramTest() {
+        checkHooks();
+        # the Program imports the module at run time
+        Program source = getProgram(SourceCode);
+        Program target = getProgram("auto sub call(string f, *softlist<auto> args) {
+    return call_function_args(f, args);
+}
+auto sub get(string cls) { return create_object(cls); }");
+        stepMerge(source, target, sub () {
+            assertThrows("CREATE-OBJECT-ERROR", \target.callFunction(), ("get", "Mf::Dog"));
+            assertThrows("NO-FUNCTION", \target.callFunction(), ("call", "greet", "you"));
+        });
+        assertEq("hello you", target.callFunction("call", "greet", "you"));
+        assertEq("inner", target.callFunction("call", "Mf::Inner::inner_greet"));
+        assertEq("woof", target.callFunction("get", "Mf::Dog").speak());
+        assertEq(9, target.callFunction("get", "Leaf").v);
+    }
+
+    existingNamespacesTest() {
+        checkHooks();
+        Program source = getProgram(SourceCode);
+        # the Program has the namespaces from another module, a type with the name of a typedef of the module, and
+        # declarations that the module declares nearer to the root namespace, which are then found first by their names
+        Program other = getProgram("
+public namespace Mf {
+    public const Own = \"own\";
+    public class Names { public { int own_names = 3; } }
+    public hashdecl OwnInfo { int i = 6; }
+    public enum OwnEnum { ONE = 1 }
+    public int sub own_func() { return 12; }
+    public our int own_var;
+    public namespace Inner { public const OwnInner = \"own inner\"; }
+}
+public namespace A { public namespace B { public namespace C { public namespace D {
+    public const Depth = \"own depth\";
+    public const TopConst = \"own top\";
+    public string sub greet(string s) { return \"own greet\"; }
+    public class Leaf { public { string v = \"own leaf\"; } }
+    public hashdecl Cell { string v = \"own cell\"; }
+    public enum Side { RIGHT = 99 }
+    public our string deep_count;
+    public typedef Cells = list<string>;
+} } } }");
+        Program target = getTarget();
+        merge(other, target);
+        stepMerge(source, target, sub () {
+            assertEq(12, target.callFunction("own_func"));
+            # the declaration of the Program is still the one found
+            assertEq("own greet", target.callFunction("greet", "you"));
+            assertFalse(target.existsFunction("inner_greet"));
+        });
+        # the declarations nearer to the root namespace are found, and the ones that the Program had are kept
+        assertEq("hello you", target.callFunction("greet", "you"));
+        target.parse("list<auto> sub use() {
+    Leaf leaf();
+    hash<Cell> cell();
+    Mf::Names own_names();
+    return (Depth, TopConst, leaf.v, cell.v, int(Side::RIGHT), Mf::Text, own_names.own_names, Mf::Dog::Legs);
+}
+list<auto> sub own() {
+    hash<Mf::OwnInfo> i();
+    hash<A::B::C::D::Cell> cell();
+    A::B::C::D::Leaf leaf();
+    A::B::C::D::Cells cells = (\"c\",);
+    return (Mf::Own, i.i, int(Mf::OwnEnum::ONE), Mf::own_func(), Mf::Inner::OwnInner, A::B::C::D::greet(\"\"),
+        A::B::C::D::Depth, int(A::B::C::D::Side::RIGHT), cell.v, leaf.v, cells);
+}", "use");
+        assertEq((3, 42, 9, 4, 2, "text", 3, 4), target.callFunction("use"));
+        assertEq(("own", 6, 1, 12, "own inner", "own greet", "own depth", 99, "own cell", "own leaf", ("c",)),
+            target.callFunction("own"));
+    }
+
+    repeatedTest() {
+        checkHooks();
+        # a function or a global variable that no module declares would be refused as a duplicate
+        Program source = getProgram(foldl $1 + "\n" + $2,
+            (select SourceCode.split("\n"), $1 !~ /public (our|\w+ sub) /));
+        Program target = getTarget();
+        merge(source, target);
+        # as a module that is imported again through another dependency: nothing is added
+        hash<auto> h = stepMerge(source, target);
+        assertGt(0, h.points);
+        assertEq((), h.changes);
+        target.parse("list<auto> sub use() {
+    Mf::Dog dog();
+    hash<Mf::Child> child();
+    return (Mf::Text, dog.speak(), child.id, int(Mf::Color::BLUE), Mf::Inner::Deep::Depth, TopConst);
+}", "use");
+        assertEq(("text", "woof", 1, 3, 3, 42), target.callFunction("use"));
+    }
+
+    incrementalTest() {
+        checkHooks();
+        Program source = getProgram(SourceCode);
+        # a module that uses the first one and adds to its namespaces
+        Program more = getTarget();
+        merge(source, more);
+        more.parse("
+public namespace Mf {
+    public const Text2 = \"text2\";
+    public enum Color2 { BLACK = 4 }
+    public hashdecl GrandChild inherits Mf::Child { int gc = 5; }
+    public class Puppy inherits Mf::Dog { string speak() { return \"yip\"; } }
+    public int sub greet2() { return 22; }
+    public our int counter2;
+    public typedef Names2 = list<int>;
+    public namespace Inner { public const Text2 = \"inner2\"; public namespace Deep2 { public const D2 = 24; } }
+}", "more");
+        Program target = getTarget();
+        merge(source, target);
+        stepMerge(more, target, sub () {
+            assertEq("hello you", target.callFunction("greet", "you"));
+            assertFalse(target.existsFunction("greet2"));
+        });
+        target.parse(UseCode + "list<auto> sub use2() {
+    Mf::Puppy p();
+    Mf::Animal a = p;
+    hash<Mf::GrandChild> gc();
+    hash<Mf::Child> c = gc;
+    Mf::Names2 n = (1,);
+    Mf::counter2 = 23;
+    return (Mf::Text2, int(Mf::Color2::BLACK), gc.gc, c.name, a.speak(), greet2(), Mf::counter2, n,
+        Mf::Inner::Text2, D2);
+}", "use2");
+        assertEq(UseResult, target.callFunction("use_all"));
+        assertEq(("text2", 4, 5, "child", "yip", 22, 23, (1,), "inner2", 24), target.callFunction("use2"));
+    }
+
+    hashdeclParentTest() {
+        checkHooks();
+        # a module that adds a hashdecl to the namespace of another module, whose hashdecl it inherits
+        Program parent = getProgram("public namespace Hp { public hashdecl Base { int id = 1; } }");
+        Program child = getTarget();
+        merge(parent, child);
+        child.parse("public namespace Hp { public hashdecl Child inherits Hp::Base { int c = 2; } }", "child");
+        # the Program imports the module without the one that it uses, then this one: the hashdecl that it has gets the
+        # parent merged
+        Program target = getTarget();
+        stepMerge(child, target);
+        hash<auto> h = stepMerge(parent, target);
+        # the hashdecl is another one than before: its parent and the counts of the references
+        assertEq(2, (select h.changes, $1 =~ /target.*hashdecl 'Child'/).size(), sprintf("%y", h.changes));
+        target.parse("list<auto> sub get() { hash<Hp::Child> h(); hash<Hp::Base> b = h; return (h.id, h.c, b.id); }",
+            "use");
+        assertEq((1, 2, 1), target.callFunction("get"));
+    }
+
+    manyTest() {
+        checkHooks();
+        # enough declarations that the containers of the Program grow and that names are looked up in an index
+        string code = "public namespace Many {\n";
+        for (int i = 0; i < 40; ++i) {
+            code += sprintf("public const C%d = %d; public int sub f%d() { return %d; } public our int v%d; "
+                "public enum E%d { M%d = %d } public hashdecl H%d { int i = %d; } "
+                "public namespace N%d { public const X%d = %d; }\n",
+                i, i, i, i, i, i, i, i, i, i, i, i, i);
+        }
+        code += "}";
+        Program source = getProgram(code);
+        Program other = getProgram("public namespace Many { public const O1 = 1; public const O2 = 2; "
+            "public const O3 = 3; public const O4 = 4; public const O5 = 5; public const O6 = 6; "
+            "public const O7 = 7; public int sub of() { return 8; } public our int ov; "
+            "public enum OE { OM = 10 } public hashdecl OH { int i = 11; } public class OC { public { int i = 12; } } "
+            "public typedef OT = list<int>; public namespace ON { public const OX = 13; } }");
+        # the containers of the namespace are not empty, so that they grow and do not take the merged ones as a whole
+        Program target = getTarget();
+        merge(other, target);
+        stepMerge(source, target, NOTHING, True);
+        target.parse("int sub sum() { hash<Many::H39> h(); Many::v37 = 37; return Many::C39 + Many::f38() + Many::v37 "
+            "+ int(Many::E36::M36) + h.i + X35 + Many::O7; } "
+            "int sub own() { hash<Many::OH> h(); Many::OC c(); "
+            "return Many::of() + int(Many::OE::OM) + h.i + c.i + OX; }",
+            "use");
+        assertEq(39 + 38 + 37 + 36 + 39 + 35 + 7, target.callFunction("sum"));
+        assertEq(8 + 10 + 11 + 12 + 13, target.callFunction("own"));
+    }
+
+    refusedTest() {
+        checkHooks();
+        # negative test: a module with a declaration that conflicts with one of the Program is refused before the merge
+        Program source = getProgram("public namespace Rf { public int sub f() { return 1; } "
+            "public int sub g() { return 2; } }");
+        Program target = getProgram("namespace Rf { int sub g() { return 3; } } int sub own() { return Rf::g(); }");
+        assertThrows("MODULE-LOAD-ERROR", \call_function(), ("dbg_namespace_merge_fault", source, target, 0));
+        assertFalse(target.existsFunction("f"));
+        assertEq(3, target.callFunction("own"));
+        # negative tests of the hooks
+        assertThrows("NAMESPACE-MERGE-FAULT-ERROR", \call_function(), ("dbg_namespace_merge_fault", source, source, 0));
+        assertThrows("LOAD-MODULE-FAULT-ERROR", \call_function(), ("dbg_load_module_fault", target, "NoSuchModule", 0));
+    }
+
+    moduleTest() {
+        checkHooks();
+        string use = "list<auto> sub use() {
+    Dog dog();
+    hash<NsMergeFaultMod::Child> child();
+    Leaf leaf();
+    NsMergeFaultMod::Names names = (\"n\",);
+    return (NsMergeFaultMod::Name, Info.b, int(Color::GREEN), child.id, child.name, names,
+        NsMergeFaultMod::counter == count() - 1, dog.speak(), dog.age, Animal::count, greet(\"you\"), greet(1),
+        inner_greet(), leaf.v);
+}";
+        list<auto> expected = ("module", (1, 2), 2, 1, "child", ("n",), True, "woof", 2, 3, "hello you", 8, "inner", 9);
+
+        # the process loads the module
+        Program first = getTarget();
+        first.loadModule(ModulePath);
+        first.parse(use, "use");
+        assertEq(expected, first.callFunction("use"));
+
+        for (int step = 1;; ++step) {
+            Program target = getTarget();
+            hash<auto> h = callHook("dbg_load_module_fault", (target, "NsMergeFaultMod", step));
+            string label = sprintf("fault point %d", step);
+            assertEq((), h.index_errors, label);
+            assertEq(!h.fault, h.feature, label);
+            if (h.fault) {
+                assertEq((), h.changes, label);
+                assertFalse(target.existsFunction("greet"), label);
+                # the Program does not take the module for loaded: the module is imported again
+                target.loadModule("NsMergeFaultMod");
+            }
+            target.parse(use, "use");
+            assertEq(expected, target.callFunction("use"), label);
+            if (!h.fault) {
+                assertEq(step - 1, h.points);
+                assertGt(100, h.points);
+                break;
+            }
+        }
+        # the module's own Program is as it was
+        assertEq(expected, first.callFunction("use"));
+    }
+
+    libraryModuleTest() {
+        checkHooks();
+        # Util, which QUnit imports, is an AOT module if its .qmod file is found, and a source module otherwise; it has
+        # many fault points: the steps between the failures grow
+        Program target = getTarget();
+        int step = 1;
+        while (True) {
+            hash<auto> h = callHook("dbg_load_module_fault", (target, "Util", step));
+            string label = sprintf("fault point %d", step);
+            assertEq((), h.index_errors, label);
+            assertEq(!h.fault, h.feature, label);
+            if (!h.fault) {
+                assertGt(100, h.points);
+                break;
+            }
+            assertEq((), h.changes, label);
+            assertFalse(target.existsFunction("zip"), label);
+            step += 1 + step / 10;
+        }
+        target.parse("list<auto> sub use() { return zip((\"a\", \"b\"), (1, 2)); }", "use");
+        assertEq((("a", 1), ("b", 2)), target.callFunction("use"));
+    }
+}

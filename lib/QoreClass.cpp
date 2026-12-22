@@ -9413,8 +9413,17 @@ struct ClassCopyFaultArm {
     ClassCopyFaultArm& operator=(const ClassCopyFaultArm&) = delete;
 };
 
-//! returns the reference counts of a class and its copies (QoreClass::copy()) as a string, to compare (qore#7841)
-std::string class_list_copy_state(const qore_class_private& qc) {
+//! returns a list of the reference counts of the classes of a list of ancestors
+QoreListNode* class_copy_base_refs(const std::vector<int>& refs) {
+    ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
+    for (int r : refs) {
+        l->push(r, nullptr);
+    }
+    return l.release();
+}
+}
+
+std::string qore_dbg_class_ref_state(const qore_class_private& qc) {
     size_t wrappers, var_wrappers;
     {
         std::lock_guard<std::mutex> al(qc.dataLock());
@@ -9426,16 +9435,6 @@ std::string class_list_copy_state(const qore_class_private& qc) {
         qc.refs.reference_count(), qc.const_refs.reference_count(), qc.data_refs.reference_count(),
         qc.var_refs.reference_count(), wrappers, var_wrappers);
     return str.c_str();
-}
-
-//! returns a list of the reference counts of the classes of a list of ancestors
-QoreListNode* class_copy_base_refs(const std::vector<int>& refs) {
-    ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
-    for (int r : refs) {
-        l->push(r, nullptr);
-    }
-    return l.release();
-}
 }
 
 void qore_class_copy_fault_point() {
@@ -9719,7 +9718,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_list_copy_fault(QoreProgram* s
     auto state = [&list] () -> std::string {
         std::string rv;
         for (ConstClassListIterator i(list); i.next();) {
-            rv += class_list_copy_state(*qore_class_private::get(*i.get()));
+            rv += qore_dbg_class_ref_state(*qore_class_private::get(*i.get()));
         }
         return rv;
     };
@@ -9756,10 +9755,16 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_list_copy_fault(QoreProgram* s
                     classes = count(copy);
                     break;
                 }
-                case 1:
-                    target.mergeUserPublic(list, nullptr);
+                case 1: {
+                    // as QoreNamespaceMerge does (qore#9292)
+                    QORE_CLASS_COPY_FAULT_POINT();
+                    ExceptionSink msink;
+                    QoreClassList merged;
+                    merged.mergeUserPublic(list, nullptr, target, msink);
+                    target.takeMerged(merged);
                     classes = count(target);
                     break;
+                }
                 case 2:
                     target.importSystemClasses(list, nullptr, xsink);
                     classes = count(target);

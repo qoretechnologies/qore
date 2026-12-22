@@ -100,6 +100,7 @@ const QoreEnumDecl* EnumList::find(const char* name) const {
 //! Adds a new copy of an enum to the list, which owns it; the copy is released if it cannot be added (qore#8772)
 void EnumList::addCopy(QoreEnumDecl* ed) {
     try {
+        QORE_CLASS_COPY_FAULT_POINT();
         addInternal(ed);
     } catch (...) {
         auto* priv = qore_enum_decl_private::get(*ed);
@@ -142,13 +143,13 @@ EnumList::EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_priv
     }
 }
 
-void EnumList::mergeUserPublic(const EnumList& old, qore_ns_private* ns) {
+void EnumList::mergeUserPublic(const EnumList& old, qore_ns_private* ns, const EnumList& target) {
     for (auto& i : old.hm) {
         if (!qore_enum_decl_private::get(*i.second)->isUserPublic()) {
             continue;
         }
 
-        if (find(i.first)) {
+        if (target.find(i.first) || find(i.first)) {
             continue;
         }
         QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
@@ -158,6 +159,17 @@ void EnumList::mergeUserPublic(const EnumList& old, qore_ns_private* ns) {
         p->setModuleImported();
         addCopy(ed);
     }
+}
+
+void EnumList::reserveMerged(const EnumList& merged) {
+    // an empty list takes the whole map (q_take_nodes())
+    if (!hm.empty()) {
+        q_reserve_nodes(hm, merged.hm.size());
+    }
+}
+
+void EnumList::takeMerged(EnumList& merged) noexcept {
+    q_take_nodes(hm, merged.hm);
 }
 
 int EnumList::importSystemEnums(const EnumList& source, qore_ns_private* ns, ExceptionSink* xsink) {

@@ -42,6 +42,7 @@
 #include "qore/intern/ParseNode.h"
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 #include <atomic>
 #include <memory>
@@ -676,6 +677,9 @@ protected:
         twice in an entry's life: once when it is stored and once when its references are resolved.
     */
     DLLLOCAL void retireValue(QoreValue& v);
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_CONSTANT);
 };
 
 class ConstantEntryInitHelper {
@@ -826,6 +830,13 @@ public:
     DLLLOCAL void erase(iterator i) {
         dropIndex();
         base_t::erase(i);
+    }
+
+    //! Swaps the values and their indexes; the positions in the indexes stay valid
+    DLLLOCAL void swap(cnemap_t& other) noexcept {
+        base_t::swap(other);
+        index.swap(other.index);
+        std::swap(index_valid, other.index_valid);
     }
 
     //! Appends a value whose key is known not to exist in the map
@@ -1036,8 +1047,19 @@ public:
         return !exported_inherited.empty() && ce.isPublic() && !ce.isSystem() && isInheritedExported(ce.getName());
     }
 
-    // copy all user/public elements of the source list to the target, assuming no duplicates
-    DLLLOCAL void mergeUserPublic(const ConstantList& src);
+    //! Adds copies of the exported constants of \a src that neither this list nor \a target has (qore#9292)
+    /** Used by the merge of a module's namespace, which makes the copies in a list of its own and moves them to
+        \a target, the list of the importing Program's namespace, once everything that it adds is made (see
+        QoreNamespaceMerge).  There is no cancellation check, as a merge that stopped here would add only a part of the
+        module's constants
+    */
+    DLLLOCAL void mergeUserPublic(const ConstantList& src, const ConstantList& target);
+
+    //! Makes room for the constants of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const ConstantList& merged);
+
+    //! Moves the constants of \a merged, none of which the list has, to the list; reserveMerged() must have been called
+    DLLLOCAL void takeMerged(ConstantList& merged) noexcept;
 
     DLLLOCAL int importSystemConstants(const ConstantList& src, ExceptionSink* xsink);
 
@@ -1080,6 +1102,9 @@ public:
     }
 
 private:
+    //! Appends a new entry, whose name the list does not have, and which is released if it cannot be added
+    DLLLOCAL cnemap_t::iterator addNew(ConstantEntry* ce);
+
     //! Returns true if the inherited constant with the given name is exported as the Program's own declaration
     DLLLOCAL bool isInheritedExported(const char* name) const;
 

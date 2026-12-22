@@ -42,10 +42,51 @@ ResolvedCallReferenceNode* FunctionEntry::makeCallReference(const QoreProgramLoc
     return ref;
 }
 
-ModuleImportedFunctionEntry::ModuleImportedFunctionEntry(const FunctionEntry& old, qore_ns_private* ns, bool builtin)
-        : FunctionEntry(old.getName(), new QoreFunction(*(old.getFunction()),
-            builtin ? PO_NO_INHERIT_USER_FUNC_VARIANTS : PO_NO_SYSTEM_FUNC_VARIANTS), ns) {
-    decl_seq = old.getDeclSeq();
+FunctionEntry* FunctionEntry::newModuleImport(const FunctionEntry& old, qore_ns_private* ns) {
+    // the entry owns the function only once it has been made (qore#9292)
+    SimpleRefHolder<QoreFunction> f(new QoreFunction(*old.getFunction(), PO_NO_SYSTEM_FUNC_VARIANTS));
+    QORE_CLASS_COPY_FAULT_POINT();
+    FunctionEntry* fe = new FunctionEntry(old.getName(), *f, ns);
+    f.release();
+    fe->setDeclSeq(old.getDeclSeq());
+    return fe;
+}
+
+void FunctionList::mergeUserPublic(const FunctionList& src, qore_ns_private* ns, const FunctionList& target) {
+    for (const auto& i : src) {
+        if (!i.second->isUserPublic()) {
+            continue;
+        }
+
+        // If an entry with this name already exists in the target, it's a benign
+        // same-origin duplicate — scanMergeCommittedNamespace already accepted it
+        // (same QoreFunction pointer or same from_module). Skip the copy to avoid
+        // re-inserting the entry and to preserve the original's ownership/refcount.
+        if (target.findNode(i.first) || findNode(i.first)) {
+            continue;
+        }
+        FunctionEntry* fe = FunctionEntry::newModuleImport(*i.second, ns);
+        assert(!fe->isUserPublic());
+        // the entry is released if it cannot be added
+        try {
+            QORE_CLASS_COPY_FAULT_POINT();
+            insert(fl_map_t::value_type(fe->getName(), fe));
+        } catch (...) {
+            fe->deref();
+            throw;
+        }
+    }
+}
+
+void FunctionList::reserveMerged(const FunctionList& merged) {
+    // an empty list takes the whole map (q_take_nodes())
+    if (!empty()) {
+        q_reserve_nodes(*static_cast<fl_map_t*>(this), merged.size());
+    }
+}
+
+void FunctionList::takeMerged(FunctionList& merged) noexcept {
+    q_take_nodes(*static_cast<fl_map_t*>(this), static_cast<fl_map_t&>(merged));
 }
 
 std::vector<FunctionEntry*> FunctionList::getEntriesInDeclarationOrder() const {
@@ -63,6 +104,7 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
     auto add_inherited = [this](FunctionEntry* fe, const QoreFunction* f) {
         fe->inherited = f->hasUserPublic();
         try {
+            QORE_CLASS_COPY_FAULT_POINT();
             insert(std::make_pair(fe->getName(), fe));
         } catch (...) {
             fe->deref();
@@ -72,6 +114,7 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
     // makes an entry that shares the given function with the entry that it is a copy of; the function is referenced
     // once the entry holds it, so that nothing is left referenced if the entry cannot be made
     auto new_shared_entry = [ns](const char* name, QoreFunction* f) -> FunctionEntry* {
+        QORE_CLASS_COPY_FAULT_POINT();
         FunctionEntry* fe = new FunctionEntry(name, f, ns);
         f->ref();
         return fe;
@@ -121,6 +164,7 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
                 // pass po.getLo() until QoreFunction is migrated to QoreParseOptions
                 QoreFunction* nf = new QoreFunction(*f, po.getLo());
                 try {
+                    QORE_CLASS_COPY_FAULT_POINT();
                     fe = new FunctionEntry(i->first, nf, ns);
                 } catch (...) {
                     nf->deref();

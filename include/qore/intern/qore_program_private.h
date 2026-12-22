@@ -8096,6 +8096,13 @@ public:
         committedFeatureList.insert(f);
     }
 
+    //! as commitFeature(const char*), with the entry of the list, which the caller has made; allocates nothing
+    DLLLOCAL void commitFeature(strset_t::node_type&& f) {
+        QoreSafeRWWriteLocker wl(featureLock);
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        committedFeatureList.insert(std::move(f));
+    }
+
     //! checks if a feature has been fully committed; safe to call WITHOUT plock
     DLLLOCAL bool hasCommittedFeature(const char* f) const {
         QoreSafeRWReadLocker rl(featureLock);
