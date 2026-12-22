@@ -249,7 +249,6 @@ getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc C
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getScheme
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeEx
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeImpl
-gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::isRestrictedDeferredRegistrant  # the registration of code with restrictions and no sandbox runs its initialization at once, as restricted code, and does not keep it (qore#6948)
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::isSandboxRestricted
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runUnlocked
@@ -483,7 +482,6 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inTrustedDeferredInit
-gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::isRestrictedDeferredRegistrant  # the registration of code with restrictions and no sandbox runs its initialization at once, as restricted code, and does not keep it (qore#6948)
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::isSandboxRestricted
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markModuleTypeConstants
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markNamespaceTypeConstants
