@@ -137,8 +137,12 @@ public class PineconeRestClientTest inherits QUnit::Test {
 
         assertEq("idx-1.svc.aped-1234-a56b.pinecone.io",
             QoreRagUtils::PineconeVectorStore::checkIndexHost("idx-1.svc.aped-1234-a56b.pinecone.io"));
+        assertEq("pinecone.io",
+            QoreRagUtils::PineconeVectorStore::checkIndexHost("pinecone.io"));
         assertEq("idx.svc.pinecone.io",
             QoreRagUtils::PineconeVectorStore::checkIndexHost("https://idx.svc.pinecone.io"));
+        assertEq("idx.svc.pinecone.io",
+            QoreRagUtils::PineconeVectorStore::checkIndexHost("HTTPS://IDX.SVC.PINECONE.IO"));
         assertEq("idx.svc.pinecone.io",
             QoreRagUtils::PineconeVectorStore::checkIndexHost("idx.svc.pinecone.io:443/x"));
 
@@ -150,9 +154,79 @@ public class PineconeRestClientTest inherits QUnit::Test {
         # the scheme comes from the module and never from the response
         assertThrows("VECTOR-STORE-ERROR", "scheme other than",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "http://idx.svc.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "scheme other than",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "ftp://idx.svc.pinecone.io");
         assertThrows("VECTOR-STORE-ERROR", "carries credentials",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "user:pw@idx.svc.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "carries credentials",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "@idx.svc.pinecone.io");
         assertThrows("VECTOR-STORE-ERROR", "names no host",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "");
+        assertThrows("VECTOR-STORE-ERROR", "names no host",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https:///a.pinecone.io");
+
+        # qore#9643: URL delimiters (?, #, \) must not bypass host validation against parse_url()
+        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example?a.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https://evil.example?a.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example#a.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https://evil.example#a.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "not a usable host or URL",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example\\a.pinecone.io");
+        assertThrows("VECTOR-STORE-ERROR", "not a usable host or URL",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https://evil.example\\a.pinecone.io");
+
+        # qore#9643: percent-encoded delimiters in the host must be rejected
+        foreach string bad in ((
+            "evil.example%3Fa.pinecone.io",
+            "evil.example%23a.pinecone.io",
+            "evil.example%2Fa.pinecone.io",
+            "evil.example%40a.pinecone.io",
+            "evil.example%5Ca.pinecone.io",
+            "evil.example%3Aa.pinecone.io",
+        )) {
+            assertThrows("VECTOR-STORE-ERROR", "not a valid DNS host name",
+                \QoreRagUtils::PineconeVectorStore::checkIndexHost(), bad);
+        }
+
+        # qore#9643: trailing, leading, and consecutive dots and whitespace must be rejected
+        foreach string bad in ((
+            "idx.svc.pinecone.io.",
+            "pinecone.io.",
+            ".pinecone.io",
+            "idx..pinecone.io",
+            " idx.svc.pinecone.io ",
+        )) {
+            assertThrows("VECTOR-STORE-ERROR", "not a valid DNS host name",
+                \QoreRagUtils::PineconeVectorStore::checkIndexHost(), bad);
+        }
+
+        # qore#9643: non-443 or invalid ports must be rejected
+        assertThrows("VECTOR-STORE-ERROR", "non-HTTPS port",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "idx.svc.pinecone.io:8443");
+        assertThrows("VECTOR-STORE-ERROR", "non-HTTPS port",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "idx.svc.pinecone.io:80");
+        assertThrows("VECTOR-STORE-ERROR", "non-HTTPS port",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "idx.svc.pinecone.io:0");
+        assertThrows("VECTOR-STORE-ERROR", "not a usable host or URL",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "idx.svc.pinecone.io:99999");
+        assertThrows("VECTOR-STORE-ERROR", "not a usable host or URL",
+            \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "idx.svc.pinecone.io:abc");
+
+        # qore#9643: ensureDataClient() refuses a delimiter-injected index_host before making any network call
+        QoreRagUtils::PineconeVectorStore bad_store(<QoreRagUtils::VectorStoreConfig>{
+            "backend": "pinecone",
+            "collection": "my-index",
+            "options": {
+                "api_key": "dummy-key-9643",
+                "index_host": "evil.example?a.pinecone.io",
+            },
+        });
+        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain", sub () {
+            bad_store.countByFilter();
+        });
     }
 }
