@@ -5482,6 +5482,196 @@ printf("%d connection(s) migrated\n", migrated);
         return live_conn;
     }
 
+    #! Checks the pool out for a request that creates a connection, under the pool's lock
+    /** Split from createOrWaitForConnection(), whose AOT code was too large (qore#9336); the references are the
+        variables of the request (see there)
+
+        @return a connection that the request takes from the pool (\a from_pool is set), or @ref nothing if it
+        creates one (with \a protocol), goes back for the claim (\a need_claim) or waits for a place of the limit
+        (\a slot_waiter)
+    */
+    private:internal *HttpClientConnection checkoutForCreationIntern(hash<auto> url_info, string key, *int claim,
+            bool slot_wait_expired, reference<bool> slot, reference<string> protocol,
+            reference<list<HttpClientConnection>> checkout_evictions, reference<bool> need_claim,
+            reference<*HttpClientSlotWaiter> slot_waiter, reference<bool> from_pool) {
+        # the connections that the checkout scan takes out of the pool belong to nobody from then on: they are
+        # recorded and closed when this method is left, on every path (also when the scan returns a reusable
+        # connection or the connection reserved at the limit, or with an error), after the pool's lock is
+        # released, as these statements run in reverse order: the unlock (which raises no exception of the
+        # logger) first (qore#9128).  With an error of the block, the error comes first.  A connection that
+        # the scan returns is handed out unless the cleanup raises a cancellation, an interrupt or a sandbox
+        # limit (see finishCheckoutEvictions()), which releases its stream reservation first
+        *HttpClientConnection handed_out;
+        on_error closeEvictedConnections((remove checkout_evictions) ?? (), CheckoutEvictionReason);
+        on_success finishCheckoutEvictions(\checkout_evictions, handed_out);
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
+        if (shutdown) {
+            throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+        }
+
+        # Resolve protocol under WriteLock to ensure thread-safe access to
+        # protocol_cache
+        protocol = resolveProtocol(url_info, key);
+
+        # Evict dead connections
+        if (pool.hasKey(key)) {
+            list<HttpClientConnection> live = ();
+            *HttpClientConnection reusable;
+            foreach HttpClientConnection conn in (pool{key}) {
+                if (isConnectionEvictableAtCheckout(conn)) {
+                    push checkout_evictions, conn;
+                    log(LoggerLevel::DEBUG, "evicting unavailable connection %d to %s at checkout",
+                        conn.getConnectionId(), key);
+                } else {
+                    push live, conn;
+                    # as in the scan above: a leased connection belongs to its session, and a connection
+                    # is handed only to code whose network sandbox allows it
+                    if (!reusable && !conn.isDraining() && !conn.isLeased() && conn.sandboxAllowsUse()
+                        && conn.tryReserveStream()) {
+                        reusable = conn;
+                    }
+                }
+            }
+            if (live.size() != pool{key}.size()) {
+                if (live) {
+                    pool{key} = live;
+                } else {
+                    remove pool{key};
+                }
+            }
+            if (reusable) {
+                from_pool = True;
+                handed_out = reusable;
+                return reusable;
+            }
+        }
+
+        # a request that took no claim for an HTTP/1.1 connection goes back for the claim when the protocol
+        # of the origin changed since its scan (qore#8933)
+        if (!claim && protocol != "h1") {
+            if (slot) {
+                slot = False;
+                releaseSingleSlotLocked(key);
+            }
+            need_claim = True;
+        } else if (protocol == "h1" && opts.max_connections_per_host) {
+            # Check capacity (but don't create connection under lock): the request takes a place of the limit
+            # for its HTTP/1.1 connection, unless it holds one, which a creation that ended gave it while it
+            # waited (qore#8933)
+            if (!slot) {
+                # the places that a pooled connection that closed freed go to the requests that wait first:
+                # requests are left waiting only at the limit, so a request that finds requests waiting queues
+                # behind them
+                grantSingleSlotsLocked(key);
+                if (!atSingleCreationLimitLocked(key)) {
+                    single_creations{key} = (single_creations{key} ?? 0) + 1;
+                    slot = True;
+                } else if (single_creations{key} && !slot_wait_expired && opts.connect_timeout) {
+                    # the places are held by creations in progress, one of which can end without a connection:
+                    # the request waits for a place, behind the requests that wait already (a request waits
+                    # only while a creation is in progress: the last one to end wakes the requests that wait)
+                    slot_waiter = new HttpClientSlotWaiter();
+                    if (single_waiters{key}) {
+                        push single_waiters{key}, slot_waiter;
+                    } else {
+                        single_waiters{key} = (slot_waiter,);
+                    }
+                } else {
+                    HttpClientConnection best = reserveAtLimitLocked(key);
+                    from_pool = True;
+                    handed_out = best;
+                    return best;
+                }
+            }
+        } else if (atConnectionLimitLocked(key)) {
+            # Check capacity (but don't create connection under lock)
+            # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
+            # that can take requests, as every check of it does (see atConnectionLimitLocked(); qore#8960)
+            HttpClientConnection best = reserveAtLimitLocked(key);
+            from_pool = True;
+            handed_out = best;
+            return best;
+        }
+    }
+
+    #! Pools the connection that a request created, under the pool's lock, and reserves its first stream
+    /** Split from createOrWaitForConnection(), whose AOT code was too large (qore#9336); \a slot, \a pooled,
+        \a session_ended and \a unreserved are the variables of the request (see there)
+
+        @return @ref True if the connection was pooled and its first stream reserved for the request
+    */
+    private:internal bool poolNewConnectionIntern(HttpClientConnection conn, string key, reference<bool> slot,
+            reference<bool> pooled, reference<bool> session_ended, *reference<bool> unreserved) {
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
+        if (shutdown) {
+            recordClose(conn, "the manager is shutting down");
+            try { conn.close(); } catch () {}
+            throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+        }
+
+        # The capacity was checked before the connection was created, without the lock held while it was
+        # created: other connections can have been pooled since, for example the winner of a happy-eyeballs
+        # race that went on in the background, whose claim this request took over when its wait timed out
+        # (qore#8956), the winner of an async race, or the connection of an async caller, which does not wait
+        # for the claim (qore#8964), so the limit is checked again here (qore#8960).  When the pool is full,
+        # the new connection, which carries no request yet, is closed, and the request starts again from the
+        # pool: it takes a pooled connection that can take it, or gets the error of a full pool, as a request
+        # that finds the pool full before it creates a connection does.  The new connection is not handed to
+        # the request outside the pool: such a connection would be closed by neither closeAll() nor the pool's
+        # eviction and idle cleanup, would not be counted in getStats(), and could not be released to the pool
+        # after a lease.
+        # The place of the limit that the request held for its HTTP/1.1 connection ends here: the connection
+        # is counted as a pooled one if it is pooled, and the place is free if not; the places that are free
+        # then are given to the requests that wait for one (qore#8933).
+        bool had_slot = slot;
+        if (slot) {
+            slot = False;
+            dropSingleSlotLocked(key);
+        }
+        # runs before the unlock (on_exit statements run in reverse order), whichever way the block is left
+        on_exit if (had_slot) {
+            grantSingleSlotsLocked(key);
+        }
+        if (!atConnectionLimitLocked(key)) {
+            if (!pool.hasKey(key)) {
+                pool{key} = ();
+            }
+            push pool{key}, conn;
+            pooled = True;
+
+            conn.setControllerRef(controller);
+            submitConnectionToController(key, conn);
+
+            # Reserve a stream slot for the creator thread under the same lock
+            # so the pool-scan path (holding only the read lock) cannot grab the
+            # sole available slot between pool insertion and reservation
+            if (!conn.tryReserveStream()) {
+                # see the invariant of a failed reservation above (#6193): the connection accepts no
+                # reservation, so no other request has or can get one
+                @assert(conn.isClosing());
+                unreserved = True;
+                # a connection that is closing but neither closed nor draining is an HTTP/3 connection whose
+                # QUIC session has ended, which its I/O thread finds before it records the session's error and
+                # marks the connection closed: a server that closes the session right after the handshake (an
+                # mTLS server that refuses a client without a certificate) leaves the connection ready and
+                # open for that time; it is closed below, outside the pool's lock (qore#9137); an HTTP/1 or
+                # HTTP/2 connection is closing only when closed or draining, which it can become between
+                # two reads of its state, so the state is read once, and only for an HTTP/3 connection
+                if (conn instanceof Http3ClientConnection) {
+                    int cs = conn.getConnectionState();
+                    session_ended = cs != HttpClientConnectionState::Closed
+                        && cs != HttpClientConnectionState::Draining;
+                }
+            }
+            if (!session_ended) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Creates the connection of a request that found no pooled connection that can take it, or waits for one
     /** Called by getConnection() after its first scan of the pool; the loop scans the pool again after each wait and
         each claim that ends (see getConnection() for the claim, the limit of connections per host and the places of
@@ -5657,104 +5847,11 @@ printf("%d connection(s) migrated\n", migrated);
                 leaveSlotQueue(key, slot_waiter);
             }
             {
-                # the connections that the checkout scan takes out of the pool belong to nobody from then on: they are
-                # recorded and closed when this block is left, on every path (also when the scan returns a reusable
-                # connection or the connection reserved at the limit, or with an error), after the pool's lock is
-                # released, as these statements run in reverse order: the unlock (which raises no exception of the
-                # logger) first (qore#9128).  With an error of the block, the error comes first.  A connection that
-                # the scan returns is handed out unless the cleanup raises a cancellation, an interrupt or a sandbox
-                # limit (see finishCheckoutEvictions()), which releases its stream reservation first
-                *HttpClientConnection handed_out;
-                on_error closeEvictedConnections((remove checkout_evictions) ?? (), CheckoutEvictionReason);
-                on_success finishCheckoutEvictions(\checkout_evictions, handed_out);
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                if (shutdown) {
-                    throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
-                }
-
-                # Resolve protocol under WriteLock to ensure thread-safe access to
-                # protocol_cache
-                protocol = resolveProtocol(url_info, key);
-
-                # Evict dead connections
-                if (pool.hasKey(key)) {
-                    list<HttpClientConnection> live = ();
-                    *HttpClientConnection reusable;
-                    foreach HttpClientConnection conn in (pool{key}) {
-                        if (isConnectionEvictableAtCheckout(conn)) {
-                            push checkout_evictions, conn;
-                            log(LoggerLevel::DEBUG, "evicting unavailable connection %d to %s at checkout",
-                                conn.getConnectionId(), key);
-                        } else {
-                            push live, conn;
-                            # as in the scan above: a leased connection belongs to its session, and a connection
-                            # is handed only to code whose network sandbox allows it
-                            if (!reusable && !conn.isDraining() && !conn.isLeased() && conn.sandboxAllowsUse()
-                                && conn.tryReserveStream()) {
-                                reusable = conn;
-                            }
-                        }
-                    }
-                    if (live.size() != pool{key}.size()) {
-                        if (live) {
-                            pool{key} = live;
-                        } else {
-                            remove pool{key};
-                        }
-                    }
-                    if (reusable) {
-                        from_pool = True;
-                        handed_out = reusable;
-                        return reusable;
-                    }
-                }
-
-                # a request that took no claim for an HTTP/1.1 connection goes back for the claim when the protocol
-                # of the origin changed since its scan (qore#8933)
-                if (!claim && protocol != "h1") {
-                    if (slot) {
-                        slot = False;
-                        releaseSingleSlotLocked(key);
-                    }
-                    need_claim = True;
-                } else if (protocol == "h1" && opts.max_connections_per_host) {
-                    # Check capacity (but don't create connection under lock): the request takes a place of the limit
-                    # for its HTTP/1.1 connection, unless it holds one, which a creation that ended gave it while it
-                    # waited (qore#8933)
-                    if (!slot) {
-                        # the places that a pooled connection that closed freed go to the requests that wait first:
-                        # requests are left waiting only at the limit, so a request that finds requests waiting queues
-                        # behind them
-                        grantSingleSlotsLocked(key);
-                        if (!atSingleCreationLimitLocked(key)) {
-                            single_creations{key} = (single_creations{key} ?? 0) + 1;
-                            slot = True;
-                        } else if (single_creations{key} && !slot_wait_expired && opts.connect_timeout) {
-                            # the places are held by creations in progress, one of which can end without a connection:
-                            # the request waits for a place, behind the requests that wait already (a request waits
-                            # only while a creation is in progress: the last one to end wakes the requests that wait)
-                            slot_waiter = new HttpClientSlotWaiter();
-                            if (single_waiters{key}) {
-                                push single_waiters{key}, slot_waiter;
-                            } else {
-                                single_waiters{key} = (slot_waiter,);
-                            }
-                        } else {
-                            HttpClientConnection best = reserveAtLimitLocked(key);
-                            from_pool = True;
-                            handed_out = best;
-                            return best;
-                        }
-                    }
-                } else if (atConnectionLimitLocked(key)) {
-                    # Check capacity (but don't create connection under lock)
-                    # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
-                    # that can take requests, as every check of it does (see atConnectionLimitLocked(); qore#8960)
-                    HttpClientConnection best = reserveAtLimitLocked(key);
-                    from_pool = True;
-                    handed_out = best;
-                    return best;
+                *HttpClientConnection checked_out = checkoutForCreationIntern(url_info, key, claim,
+                    slot_wait_expired, \slot, \protocol, \checkout_evictions, \need_claim, \slot_waiter,
+                    \from_pool);
+                if (checked_out) {
+                    return checked_out;
                 }
             }
             if (need_claim) {
@@ -5803,73 +5900,8 @@ printf("%d connection(s) migrated\n", migrated);
             # set if the new connection refused its first reservation while it was neither closed nor draining: an
             # HTTP/3 connection whose QUIC session ended (see below; qore#9137)
             bool session_ended;
-            {
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                if (shutdown) {
-                    recordClose(conn, "the manager is shutting down");
-                    try { conn.close(); } catch () {}
-                    throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
-                }
-
-                # The capacity was checked before the connection was created, without the lock held while it was
-                # created: other connections can have been pooled since, for example the winner of a happy-eyeballs
-                # race that went on in the background, whose claim this request took over when its wait timed out
-                # (qore#8956), the winner of an async race, or the connection of an async caller, which does not wait
-                # for the claim (qore#8964), so the limit is checked again here (qore#8960).  When the pool is full,
-                # the new connection, which carries no request yet, is closed, and the request starts again from the
-                # pool: it takes a pooled connection that can take it, or gets the error of a full pool, as a request
-                # that finds the pool full before it creates a connection does.  The new connection is not handed to
-                # the request outside the pool: such a connection would be closed by neither closeAll() nor the pool's
-                # eviction and idle cleanup, would not be counted in getStats(), and could not be released to the pool
-                # after a lease.
-                # The place of the limit that the request held for its HTTP/1.1 connection ends here: the connection
-                # is counted as a pooled one if it is pooled, and the place is free if not; the places that are free
-                # then are given to the requests that wait for one (qore#8933).
-                bool had_slot = slot;
-                if (slot) {
-                    slot = False;
-                    dropSingleSlotLocked(key);
-                }
-                # runs before the unlock (on_exit statements run in reverse order), whichever way the block is left
-                on_exit if (had_slot) {
-                    grantSingleSlotsLocked(key);
-                }
-                if (!atConnectionLimitLocked(key)) {
-                    if (!pool.hasKey(key)) {
-                        pool{key} = ();
-                    }
-                    push pool{key}, conn;
-                    pooled = True;
-
-                    conn.setControllerRef(controller);
-                    submitConnectionToController(key, conn);
-
-                    # Reserve a stream slot for the creator thread under the same lock
-                    # so the pool-scan path (holding only the read lock) cannot grab the
-                    # sole available slot between pool insertion and reservation
-                    if (!conn.tryReserveStream()) {
-                        # see the invariant of a failed reservation above (#6193): the connection accepts no
-                        # reservation, so no other request has or can get one
-                        @assert(conn.isClosing());
-                        unreserved = True;
-                        # a connection that is closing but neither closed nor draining is an HTTP/3 connection whose
-                        # QUIC session has ended, which its I/O thread finds before it records the session's error and
-                        # marks the connection closed: a server that closes the session right after the handshake (an
-                        # mTLS server that refuses a client without a certificate) leaves the connection ready and
-                        # open for that time; it is closed below, outside the pool's lock (qore#9137); an HTTP/1 or
-                        # HTTP/2 connection is closing only when closed or draining, which it can become between
-                        # two reads of its state, so the state is read once, and only for an HTTP/3 connection
-                        if (conn instanceof Http3ClientConnection) {
-                            int cs = conn.getConnectionState();
-                            session_ended = cs != HttpClientConnectionState::Closed
-                                && cs != HttpClientConnectionState::Draining;
-                        }
-                    }
-                    if (!session_ended) {
-                        return conn;
-                    }
-                }
+            if (poolNewConnectionIntern(conn, key, \slot, \pooled, \session_ended, \unreserved)) {
+                return conn;
             }
             if (session_ended) {
                 # the close waits for the connection's I/O thread, which records the session's error first, so the
