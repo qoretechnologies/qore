@@ -108,6 +108,11 @@ Http1ClientConnection::Http1ClientConnection(const char* target_host, int target
         ssl_trust_store->ref();
     }
     negotiate_alpn = ssl_config.negotiate_alpn;
+    // Mark pending before buildAndSubmit() so the pool reuse scan skips this tunnel until ALPN is finalized
+    // (either kept as H1 or escalated to H2; qore#9703)
+    if (negotiate_alpn && ssl_required && !this->proxy_host.empty()) {
+        alpn_pending.store(true, std::memory_order_release);
+    }
     if (mgr) {
         setManager(mgr);
     }
@@ -973,6 +978,13 @@ void Http1ClientConnection::closeConnection(ExceptionSink* xsink) {
         return;
     }
 
+    if (taken_over) {
+        // The socket was transferred to an adopted Http2ClientConnection via takeSocketForAlpnEscalation():
+        // do not cancel/close it or abort the completed poll op.
+        setClosed();
+        return;
+    }
+
     // Cut the poll op's link to this connection BEFORE cancel — same
     // pattern as Http2ClientConnection::closeConnection.
     poll_op_priv->disarmConnectionPriv();
@@ -1012,6 +1024,78 @@ void Http1ClientConnection::closeConnection(ExceptionSink* xsink) {
     // Drive the connection base state machine to CLOSED so any
     // waitForReadyOrError sleeper wakes up.
     setClosed();
+}
+
+int Http1ClientConnection::finalizeAlpnAsH1(ExceptionSink* xsink) {
+    MethodGuard g(this);
+    if (!g.acquired() || isClosed() || isInvalidated()) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR",
+            "cannot finalize the proxy ALPN connection: it has been closed");
+        return -1;
+    }
+    if (taken_over) {
+        xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+            "proxy ALPN connection has already been taken over");
+        return -1;
+    }
+    if (!isReady()) {
+        xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+            "proxy ALPN connection is not ready");
+        return -1;
+    }
+    alpn_pending.store(false, std::memory_order_release);
+    return 0;
+}
+
+int Http1ClientConnection::takeSocketForAlpnEscalation(QoreObject*& sock_obj_out,
+        QoreSocketObject*& sock_priv_out, ExceptionSink* xsink) {
+    // Serialize with closeConnection() so a racing close cannot cancel or close the socket mid-handover (qore#9703)
+    MethodGuard g(this);
+    if (!g.acquired() || isClosed() || isInvalidated()) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR",
+            "cannot hand over the proxy ALPN connection: it has been closed");
+        return -1;
+    }
+    if (taken_over) {
+        xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+            "proxy ALPN connection has already been taken over");
+        return -1;
+    }
+    if (!isReady()) {
+        xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+            "proxy ALPN connection is not ready");
+        return -1;
+    }
+    if (!sock_obj || !sock_priv) {
+        xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+            "proxy ALPN connection has no socket to hand off");
+        return -1;
+    }
+    // the connection is ready once the controller has completed and removed its operation (handleCompletion()), so the
+    // socket can be submitted again; an operation that was closed first reports the connection ready without it
+    if (!poll_op_priv || !poll_op_priv->isAlpnHandoffComplete()) {
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR",
+            "cannot hand over the proxy ALPN connection: its operation was closed");
+        return -1;
+    }
+#ifdef DEBUG
+    // tests hold the hand-over here, with the method guard held, to order it with a close of the connection
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Takeover);
+#endif
+
+    // Cut the poll op's link to this connection.
+    poll_op_priv->disarmConnectionPriv();
+    submitted_to_controller = false;
+
+    // Transfer socket ownership atomically without calling setClosed(): swapNegotiatedConnection() swaps this
+    // transitional entry out of pool_ and detaches manager_ before releasing it, preventing a stale close
+    // notification from being queued for a pooled pointer.
+    sock_obj_out = sock_obj;
+    sock_priv_out = sock_priv;
+    sock_obj = nullptr;
+    sock_priv = nullptr;
+    taken_over = true;
+    return 0;
 }
 
 int Http1ClientConnection::takeSocket(QoreObject*& sock_obj_out,

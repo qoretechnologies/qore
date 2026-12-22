@@ -1,0 +1,608 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - non-blocking HTTP/1.1 and HTTP/2 proxy CONNECT tunnels and AsyncIoController polling
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientPollOpProxyBlockTest
+
+#! Bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Answers requests with the protocol used and a fixed body
+class OriginHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int requests = 0;
+    }
+
+    int getRequestCount() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    reset() {
+        AutoLock al(m);
+        requests = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++requests;
+        }
+        bool is_h2 = cx."header-info".http2 ?? False;
+        return makeResponse(200, is_h2 ? "origin-h2" : "origin-h1", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Test CONNECT proxy with deterministic control over when and how it answers CONNECT
+/** Modes:
+    - "silent": accepts CONNECT, reads headers, never answers until shutdown()
+    - "gate-tunnel": accepts CONNECT, reads headers, signals connect_seen, waits on release_gate, then answers
+      200 Connection established and relays traffic to the target
+    - "gate-refuse": accepts CONNECT, reads headers, signals connect_seen, waits on release_gate, then answers
+      with \a status_code (e.g. 403 or 502) and closes
+*/
+class GatedConnectProxy {
+    public {
+        int port;
+        Counter connect_seen;
+        Counter release_gate;
+        Mutex count_m();
+        int connect_count = 0;
+    }
+
+    private {
+        Socket listener();
+        string mode;
+        int status_code;
+        string status_text;
+        Counter threads();
+        Mutex m();
+        list<Socket> active = ();
+        bool quit = False;
+    }
+
+    constructor(string mode, int expected_connects = 1, int status_code = 403, string status_text = "Forbidden") {
+        self.mode = mode;
+        self.status_code = status_code;
+        self.status_text = status_text;
+        connect_seen = new Counter(expected_connects);
+        release_gate = new Counter(1);
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        threads.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    int getConnectCount() {
+        AutoLock al(count_m);
+        return connect_count;
+    }
+
+    release() {
+        if (release_gate.getCount()) {
+            release_gate.dec();
+        }
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            quit = True;
+            listener.close();
+            map $1.close(), active;
+        }
+        release();
+        threads.waitForZero(HangGuard);
+    }
+
+    private register(Socket s) {
+        AutoLock al(m);
+        if (quit) {
+            s.close();
+            return;
+        }
+        push active, s;
+    }
+
+    private unregister(Socket s) {
+        AutoLock al(m);
+        active = (select active, $1 != s);
+    }
+
+    private acceptLoop() {
+        on_exit threads.dec();
+        while (True) {
+            *Socket client;
+            try {
+                client = TestConnectionCount::acceptOwn(listener, HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            if (!client) {
+                break;
+            }
+            threads.inc();
+            background serve(client);
+        }
+    }
+
+    private serve(Socket client) {
+        on_exit {
+            unregister(client);
+            client.close();
+            threads.dec();
+        }
+        register(client);
+        *hash<auto> hdr;
+        try {
+            hdr = client.readHTTPHeader(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        if (!hdr || hdr.method != "CONNECT") {
+            return;
+        }
+        {
+            AutoLock al(count_m);
+            ++connect_count;
+        }
+        if (connect_seen.getCount()) {
+            connect_seen.dec();
+        }
+        if (mode == "silent") {
+            # Hold the socket open with no reply until shutdown() closes it
+            release_gate.waitForZero(HangGuard);
+            return;
+        }
+        if (mode == "gate-refuse") {
+            release_gate.waitForZero(HangGuard);
+            try {
+                client.send(sprintf("HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    status_code, status_text));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            return;
+        }
+        # mode == "gate-tunnel"
+        release_gate.waitForZero(HangGuard);
+        *list<*string> hp = (hdr.path =~ x/^(.+):(\d+)$/);
+        if (!hp) {
+            return;
+        }
+        Socket upstream();
+        try {
+            upstream.connectINET(hp[0], hp[1].toInt(), HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                client.send("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            } catch (hash<ExceptionInfo> ex2) {
+            }
+            return;
+        }
+        on_exit {
+            unregister(upstream);
+            upstream.close();
+        }
+        register(upstream);
+        try {
+            client.send("HTTP/1.1 200 Connection established\r\n\r\n");
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        # Bidirectional relay using a second thread for upstream -> client
+        Counter relay_done(1);
+        threads.inc();
+        background sub () {
+            on_exit {
+                relay_done.dec();
+                threads.dec();
+            }
+            relay(upstream, client);
+        }();
+        relay(client, upstream);
+        upstream.close();
+        client.close();
+        relay_done.waitForZero(HangGuard);
+    }
+
+    private static relay(Socket from, Socket to) {
+        while (True) {
+            *binary buf;
+            try {
+                buf = from.recvBinary(-1, HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            if (!buf || !buf.size()) {
+                break;
+            }
+            try {
+                to.send(buf);
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+    }
+}
+
+public class HttpClientPollOpProxyBlockTest inherits QUnit::Test {
+    private {
+        OriginHandler h2_handler();
+        HttpServer h2_server;
+        int h2_port;
+
+        OriginHandler h1_handler();
+        HttpServer h1_server;
+        int h1_port;
+    }
+
+    constructor() : Test("HttpClientPollOpProxyBlockTest", "1.0", \ARGV) {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        h2_server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        h2_server.setDefaultHandler("origin", h2_handler);
+        h2_port = h2_server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        h1_server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        h1_server.setDefaultHandler("origin", h1_handler);
+        h1_port = h1_server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "1.1",
+        }).port;
+
+        addTestCase("silent proxy does not block start and times out in poll op", \testSilentProxy());
+        addTestCase("late-answering proxy does not block start and succeeds", \testLateProxy());
+        addTestCase("startPollConnect does not block behind silent or late proxy", \testStartPollConnectProxy());
+        addTestCase("refusing proxy does not block start and reports error", \testRefusingProxy());
+        addTestCase("disconnect during held CONNECT closes tunnel with no request sent", \testDisconnectDuringConnect());
+        addTestCase("concurrent poll starts during held CONNECT do not block or steal tunnel",
+            \testConcurrentStartsDuringConnect());
+        addTestCase("a request does not use a tunnel whose protocol is not negotiated yet",
+            \testRequestDuringHeldPollConnect());
+        addTestCase("connect_timeout also limits the start of HTTP/2 in the tunnel", \testSilentOriginInTunnel());
+        addTestCase("the options of the client apply to the connection in the tunnel", \testOptionsInTunnel());
+
+        on_exit {
+            h2_server.stop();
+            h1_server.stop();
+        }
+        set_return_value(main());
+    }
+
+    private HTTPClient makeClient(int origin_port, int proxy_port, string http_version, timeout connect_to = 5s) {
+        return new HTTPClient({
+            "url": sprintf("https://127.0.0.1:%d", origin_port),
+            "proxy": sprintf("http://127.0.0.1:%d", proxy_port),
+            "http_version": http_version,
+            "ssl_verify_cert": False,
+            "connect_timeout": connect_to,
+            "timeout": 30s,
+        });
+    }
+
+    private AbstractPollOperation startOp(HTTPClient hc, bool stream) {
+        return stream
+            ? hc.startPollSendAndStream("GET", "/test")
+            : hc.startPollSendRecv("GET", "/test");
+    }
+
+    private hash<SocketPollResultInfo> execOp(HTTPClient hc, AbstractPollOperation spop) {
+        return AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": hc,
+            "spop": spop,
+            "owner": sprintf("httpclient-proxy-block-%d", getpid()),
+            "to": HangGuard,
+        });
+    }
+
+    private testSilentProxy() {
+        foreach string ver in (("auto", "2.0", "1.1")) {
+            foreach bool stream in ((False, True)) {
+                string label = sprintf("silent ver=%s stream=%y", ver, stream);
+                GatedConnectProxy proxy("silent");
+                on_exit proxy.shutdown();
+                HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
+                on_exit hc.disconnect();
+
+                # Must return an AbstractPollOperation without blocking or throwing connect_timeout synchronously:
+                # before qore#9703, startPollSendRecv()/startPollSendAndStream() blocked inside createConnection()
+                # until connect_timeout expired and threw synchronously before returning any poll operation.
+                AbstractPollOperation spop = startOp(hc, stream);
+                assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+
+                hash<SocketPollResultInfo> res = execOp(hc, spop);
+                assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
+                    sprintf("%s: poll op failed with connect timeout (got %y: %y)", label, res.ex.err, res.ex.desc));
+                assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+            }
+        }
+    }
+
+    private testStartPollConnectProxy() {
+        # Silent proxy: startPollConnect() must return without blocking or throwing synchronously
+        foreach string ver in (("auto", "2.0", "1.1")) {
+            string label = sprintf("connect silent ver=%s", ver);
+            GatedConnectProxy proxy("silent");
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 500ms);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation spop = hc.startPollConnect();
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+            hash<SocketPollResultInfo> res = execOp(hc, spop);
+            assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "",
+                sprintf("%s: poll connect failed with connect timeout (got %y: %y)", label, res.ex.err, res.ex.desc));
+            assertFalse(spop.goalReached(), label + ": goal not reached on timeout");
+        }
+        # Late-answering proxy: startPollConnect() warms the finalized H2/H1 tunnel and a follow-up request reuses it
+        foreach hash<auto> c in (({"ver": "auto", "origin": h2_port, "expected": "origin-h2"},
+                {"ver": "2.0", "origin": h2_port, "expected": "origin-h2"},
+                {"ver": "auto", "origin": h1_port, "expected": "origin-h1"})) {
+            string label = sprintf("connect late ver=%s origin=%s", c.ver, c.expected);
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(c.origin, proxy.getPort(), c.ver, 10s);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation spop = hc.startPollConnect();
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+            proxy.release();
+
+            hash<SocketPollResultInfo> res = execOp(hc, spop);
+            assertNothing(res.ex, sprintf("%s: poll connect succeeded (%y: %y)", label, res.ex.err, res.ex.desc));
+            assertTrue(spop.goalReached(), label + ": goal reached");
+
+            AbstractPollOperation req = hc.startPollSendRecv("GET", "/after-connect");
+            hash<SocketPollResultInfo> rres = execOp(hc, req);
+            assertNothing(rres.ex, sprintf("%s: follow-up request succeeded (%y: %y)", label, rres.ex.err,
+                rres.ex.desc));
+            assertEq(c.expected, req.getOutput()."response-body", label + ": follow-up body");
+            assertEq(1, proxy.getConnectCount(), label + ": follow-up request reused tunnel");
+        }
+    }
+
+    private testLateProxy() {
+        list<hash<auto>> cases = (
+            {"ver": "auto", "origin": h2_port, "expected": "origin-h2"},
+            {"ver": "2.0", "origin": h2_port, "expected": "origin-h2"},
+            {"ver": "auto", "origin": h1_port, "expected": "origin-h1"},
+            {"ver": "1.1", "origin": h1_port, "expected": "origin-h1"},
+        );
+        foreach hash<auto> c in (cases) {
+            foreach bool stream in ((False, True)) {
+                string label = sprintf("late ver=%s origin=%s stream=%y", c.ver, c.expected, stream);
+                GatedConnectProxy proxy("gate-tunnel");
+                on_exit proxy.shutdown();
+                HTTPClient hc = makeClient(c.origin, proxy.getPort(), c.ver, 10s);
+                on_exit hc.disconnect();
+
+                # The proxy holds its 200 response until after startOp() returns: if startOp() blocks waiting for
+                # CONNECT, this call hangs until connect_timeout (10s) and fails.
+                AbstractPollOperation spop = startOp(hc, stream);
+                assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+                # Release after startOp() has already returned
+                proxy.release();
+
+                hash<SocketPollResultInfo> res = execOp(hc, spop);
+                assertNothing(res.ex, sprintf("%s: poll op succeeded (got %y: %y)", label, res.ex.err, res.ex.desc));
+                assertTrue(spop.goalReached(), label + ": goal reached");
+                hash<auto> out = spop.getOutput();
+                assertEq(200, out.code, label + ": HTTP 200");
+                string expected_ver = c.expected == "origin-h2" ? "HTTP/2" : "HTTP/1.1";
+                assertRegex("^" + expected_ver + " 200 ", out.info."response-uri" ?? "",
+                    sprintf("%s: response protocol (got %y)", label, out.info."response-uri"));
+                if (!stream) {
+                    assertEq(c.expected, out."response-body", label + ": response body");
+                }
+                # A second request must reuse the finalized H1/H2 tunnel (proves alpn_pending was cleared for H1 and
+                # H2 was swapped into the pool under the same key; qore#9703).
+                if (!stream) {
+                    AbstractPollOperation spop2 = startOp(hc, False);
+                    hash<SocketPollResultInfo> res2 = execOp(hc, spop2);
+                    assertNothing(res2.ex, sprintf("%s: second poll op succeeded (%y: %y)", label, res2.ex.err,
+                        res2.ex.desc));
+                    assertEq(c.expected, spop2.getOutput()."response-body", label + ": second response body");
+                    assertEq(1, proxy.getConnectCount(), label + ": second request reused tunnel");
+                }
+            }
+        }
+    }
+
+    private testRefusingProxy() {
+        foreach hash<auto> spec in (({"code": 403, "text": "Forbidden"}, {"code": 502, "text": "Bad Gateway"})) {
+            foreach string ver in (("auto", "2.0", "1.1")) {
+                foreach bool stream in ((False, True)) {
+                    string label = sprintf("refuse %d ver=%s stream=%y", spec.code, ver, stream);
+                    GatedConnectProxy proxy("gate-refuse", 1, spec.code, spec.text);
+                    on_exit proxy.shutdown();
+                    HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 10s);
+                    on_exit hc.disconnect();
+
+                    AbstractPollOperation spop = startOp(hc, stream);
+                    assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+                    proxy.release();
+
+                    hash<SocketPollResultInfo> res = execOp(hc, spop);
+                    assertEq("HTTP1-CONNECT-ERROR", res.ex.err,
+                        sprintf("%s: poll op reported connect error (got %y: %y)", label, res.ex.err, res.ex.desc));
+                    assertRegex(string(spec.code), res.ex.desc ?? "", label + ": error mentions HTTP status code");
+                    assertFalse(spop.goalReached(), label + ": goal not reached on refusal");
+                }
+            }
+        }
+    }
+
+    private testDisconnectDuringConnect() {
+        foreach string ver in (("auto", "2.0", "1.1")) {
+            string label = sprintf("disconnect ver=%s", ver);
+            h2_handler.reset();
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 10s);
+
+            AbstractPollOperation spop = startOp(hc, False);
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+            hc.disconnect();
+            proxy.release();
+
+            hash<SocketPollResultInfo> res = execOp(hc, spop);
+            assertEq("SOCKET-NOT-OPEN", res.ex.err,
+                sprintf("%s: disconnect reported SOCKET-NOT-OPEN (got %y: %y)", label, res.ex.err, res.ex.desc));
+            assertEq(0, h2_handler.getRequestCount(), label + ": no request reached origin after disconnect");
+        }
+    }
+
+    private testConcurrentStartsDuringConnect() {
+        foreach string ver in (("auto", "2.0")) {
+            string label = sprintf("concurrent ver=%s", ver);
+            GatedConnectProxy proxy("gate-tunnel", 2);
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 10s);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation op1 = hc.startPollSendRecv("GET", "/one");
+            AbstractPollOperation op2 = hc.startPollSendRecv("GET", "/two");
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received both CONNECTs");
+            proxy.release();
+
+            hash<SocketPollResultInfo> r1 = execOp(hc, op1);
+            hash<SocketPollResultInfo> r2 = execOp(hc, op2);
+            assertNothing(r1.ex, sprintf("%s op1 succeeded (%y: %y)", label, r1.ex.err, r1.ex.desc));
+            assertNothing(r2.ex, sprintf("%s op2 succeeded (%y: %y)", label, r2.ex.err, r2.ex.desc));
+            assertEq("origin-h2", op1.getOutput()."response-body", label + ": op1 body");
+            assertEq("origin-h2", op2.getOutput()."response-body", label + ": op2 body");
+        }
+    }
+
+    #! the tunnel of startPollConnect() has no request of its own, but another request cannot use it before it is ready
+    private testRequestDuringHeldPollConnect() {
+        foreach string ver in (("auto", "2.0")) {
+            string label = sprintf("request during connect ver=%s", ver);
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 10s);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation connect_op = hc.startPollConnect();
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+            AbstractPollOperation req = hc.startPollSendRecv("GET", "/during-connect");
+            proxy.release();
+
+            hash<SocketPollResultInfo> res = execOp(hc, req);
+            assertNothing(res.ex, sprintf("%s: request succeeded (%y: %y)", label, res.ex.err, res.ex.desc));
+            assertEq("origin-h2", req.getOutput()."response-body", label + ": body");
+            res = execOp(hc, connect_op);
+            assertNothing(res.ex, sprintf("%s: connect succeeded (%y: %y)", label, res.ex.err, res.ex.desc));
+            assertEq(2, proxy.getConnectCount(), label + ": the request had a tunnel of its own");
+        }
+
+        # nobody completes the tunnel of a connect that is given up, and its stream is free
+        foreach string ver in (("auto", "2.0")) {
+            string label = sprintf("request after an abandoned connect ver=%s", ver);
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            HTTPClient hc = makeClient(h2_port, proxy.getPort(), ver, 10s);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation connect_op = hc.startPollConnect();
+            assertEq(0, proxy.connect_seen.waitForZero(HangGuard), label + ": proxy received CONNECT");
+            delete connect_op;
+            proxy.release();
+
+            assertEq("origin-h2", hc.get("/after-connect"), label + ": body");
+            assertEq(2, proxy.getConnectCount(), label + ": the request had a tunnel of its own");
+        }
+    }
+
+    #! the origin chooses HTTP/2 and then sends nothing
+    private testSilentOriginInTunnel() {
+        foreach string ver in (("auto", "2.0")) {
+            string label = sprintf("silent origin ver=%s", ver);
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
+            *string alpn;
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                try {
+                    Socket conn = TestConnectionCount::acceptOwn(listener, HangGuard);
+                    conn.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                    conn.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                    conn.setAlpnProtocols(("h2",));
+                    conn.upgradeServerToSSL(HangGuard);
+                    alpn = conn.getAlpnProtocol();
+                    # no SETTINGS frame is sent; the read ends when the client closes the connection
+                    while (conn.recvBinary(1, HangGuard).size()) {
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }();
+            on_exit {
+                listener.close();
+                assertEq(0, ended.waitForZero(HangGuard), label + ": the client closed the connection");
+            }
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            proxy.release();
+            HTTPClient hc = makeClient(listener.getSocketInfo().port, proxy.getPort(), ver, 1s);
+            on_exit hc.disconnect();
+
+            AbstractPollOperation spop = startOp(hc, False);
+            hash<SocketPollResultInfo> res = execOp(hc, spop);
+            assertRegex("CONNECT-TIMEOUT", res.ex.err ?? "", sprintf("%s: connect timeout (got %y: %y)", label,
+                res.ex.err, res.ex.desc));
+            assertEq("h2", alpn, label + ": the origin chose HTTP/2");
+        }
+    }
+
+    #! the limit of the response size is set in the connection, which is another one after the protocol is negotiated
+    private testOptionsInTunnel() {
+        foreach hash<auto> c in (({"ver": "auto", "origin": h2_port}, {"ver": "2.0", "origin": h2_port},
+                {"ver": "auto", "origin": h1_port})) {
+            string label = sprintf("limit ver=%s h2=%y", c.ver, c.origin == h2_port);
+            GatedConnectProxy proxy("gate-tunnel");
+            on_exit proxy.shutdown();
+            proxy.release();
+            HTTPClient hc = makeClient(c.origin, proxy.getPort(), c.ver, 10s);
+            on_exit hc.disconnect();
+            # the body has 9 bytes
+            hc.setMaxResponseBodySize(8);
+            hash<SocketPollResultInfo> res = execOp(hc, startOp(hc, False));
+            assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", res.ex.err, label);
+            hc.setMaxResponseBodySize(9);
+            res = execOp(hc, startOp(hc, False));
+            assertNothing(res.ex, sprintf("%s: a body of the maximum size (%y: %y)", label, res.ex.err, res.ex.desc));
+        }
+    }
+}

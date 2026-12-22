@@ -234,14 +234,20 @@ public:
 
     DLLLOCAL bool goalReached() const override {
         // Long-running serial connection — never "done" during normal HTTP.
-        // After 101 Switching Protocols, the HTTP layer IS done — the socket
-        // transfers to a WebSocket poll operation.
+        // After 101 Switching Protocols, or after proxy ALPN negotiates HTTP/2,
+        // the HTTP/1.1 layer IS done — the socket transfers to WebSocket or HTTP/2.
         return protocol_switched;
     }
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
+
+    //! Returns true once proxy ALPN "h2" completion has been finalized in handleCompletion() (qore#9703)
+    DLLLOCAL bool isAlpnHandoffComplete() const {
+        return alpn_handoff_complete.load(std::memory_order_acquire);
+    }
 
     // --- Stream management (called from Qore app thread) ---
 
@@ -687,8 +693,14 @@ private:
     //! Whether the current request uses streaming send (I/O thread copy)
     bool streaming_send_io = false;
 
-    //! True after a 101 Switching Protocols response has been received
+    //! True after a 101 Switching Protocols response has been received or proxy ALPN negotiated HTTP/2
     bool protocol_switched = false;
+
+    //! True on the I/O thread between startReady(true) for proxy ALPN "h2" and handleCompletion() (qore#9703)
+    bool alpn_handoff_pending = false;
+
+    //! True once handleCompletion() finished the proxy ALPN "h2" handoff and removed this op from the controller
+    std::atomic<bool> alpn_handoff_complete{false};
 
     //! True while the I/O thread sends the request body data queued when a 101 response arrived (qore#7503)
     /** @ref protocol_switched, which completes the operation, is set when it is done (see handleSwitchedSend()).  I/O
