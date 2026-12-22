@@ -792,6 +792,16 @@ affected.  `AsyncIoClosedPollableTest` in the C++ unit tests closes a module-sty
 registration, before a registration made again, and before a registration that another operation shares, and runs
 operations on the I/O thread and on a worker that see the close or wait for the closed object again.
 
+The controller uses its `QoreEventLoop` on one thread, without a lock.  The Qore class `EventLoop` can be used by several
+threads: `EventLoopPriv` holds its lock for each call and polls the native loop only without a wait.  A thread that has to
+wait does so without the lock, for the descriptors of `QoreEventLoop::getWaitDescriptors()` and a notifier of its own,
+which other threads notify when they add something or delete the loop, and then looks again.  The events are therefore
+always those of the current registrations, also when a descriptor was closed and its number reused during the wait.  The
+poll takes references to the objects before it releases the lock, and no reference is released with the lock held, as the
+destructor of an object runs any code (qore#9678).  A poll that waits therefore makes at least three system calls (a
+native poll without a wait, the wait, and a native poll for the events) instead of one; a poll that finds events, or
+that does not wait, still makes one.
+
 The HTTP/2 and HTTP/3 server operations release no reference to a Queue or a notifier registered with them while they
 hold a lock (qore#9678): the references that leave the operation's maps are collected
 (`Http2PollOperationPriv::ReleasedRegistrations`, `Http3QueueRefList`) and released after its locks, as a destructor

@@ -229,6 +229,29 @@ loop.removeRegistration(fd, op_key, xsink);
     */
     DLLLOCAL int poll(std::vector<QoreEventInfo>& events, int timeout_ms, ExceptionSink* xsink);
 
+    //! Adds the system descriptors that become ready when poll() has events to report, except timers, to @p pfds
+    /** For a loop that several threads use under a lock (see EventLoopPriv in QC_EventLoop.qpp): a thread waits for
+        these descriptors with waitForDescriptors() without the lock, and then calls poll() without a wait and with the
+        lock, so that the events are always those of the current registrations.  The descriptors are those at the
+        time of the call: a regular file is not waited for, and a registration made later is only sure to be seen by a
+        new call
+    */
+    DLLLOCAL void getWaitDescriptors(std::vector<struct pollfd>& pfds) const;
+
+    //! Returns the time to the next timer in microseconds, 0 if it is due, or -1 if there is no timer
+    DLLLOCAL int64_t getTimerWaitUs() const {
+        return nextTimerWaitUs();
+    }
+
+    //! Waits until a descriptor is ready; uses no loop, so it needs no lock
+    /** @param pfds the descriptors, whose \c revents are set
+        @param wait_us the longest wait in microseconds, -1 for no limit
+
+        @return the number of ready descriptors, 0 if the wait ended without one (also when a signal ended it early),
+        or -1 for an error, with \c errno set
+    */
+    DLLLOCAL static int waitForDescriptors(std::vector<struct pollfd>& pfds, int64_t wait_us);
+
     //! Reports a registered regular file ready again at the next poll (see always_ready_count)
     /** The owner of a registration calls this when it waits for the file again after it has consumed its readiness,
         for example after it has read from it; does nothing for any other descriptor or one that is not registered
