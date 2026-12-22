@@ -740,14 +740,19 @@ code<nothing(string, bool)> sub make_sb() {
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dsp_sbx_obs),
             "DatasourcePool with sandboxed mutation observer refused");
 
-        # Fail-closed: builtin containers without a value visitor (Channel)
-        # are refused for BOTH ungoverned and governed callers.
-        foreach auto opaque_val in ((new Channel(),)) {
-            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(opaque_val),
-                sprintf("ungoverned caller: opaque builtin %s refused (fail-closed)", opaque_val.className()));
+        # the values in a Channel are read (qore#9732)
+        {
+            Channel clean(1);
+            clean.send("value");
+            assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(clean),
+                "ungoverned caller: a Channel without sandboxed code is accepted");
+            Channel dirty(1);
+            dirty.send(sbx_closure);
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dirty),
+                "ungoverned caller: a Channel that holds sandboxed code is refused");
             assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
-                set_module_option("probe-6948-fu1", "opaque", opaque_val);
-            }, NOTHING, sprintf("set_module_option refuses opaque builtin %s", opaque_val.className()));
+                set_module_option("probe-6948-fu1", "channel", dirty);
+            }, NOTHING, "set_module_option refuses a Channel that holds sandboxed code");
         }
 
         # Parity check: governed (trusted SandboxManager) caller agrees with ungoverned caller
@@ -768,7 +773,7 @@ bool sub check_val(auto v) {
                 sprintf("governed parity: %s holding sandboxed closure refused", item.name));
         }
         assertFalse(tpgm.callFunction("check_val", new Channel()),
-            "governed parity: opaque Channel refused");
+            "governed caller: a Channel is refused");
         assertFalse(tpgm.callFunction("check_val", sbx_pgm), "governed: a sandboxed Program refused");
     }
 
@@ -1572,7 +1577,7 @@ class ExecRv6948 {
 
     newBuiltinValueRulesTest() {
         # Blocker 3 (qore#6948 fu3): trusted WaitGroup, string/regex iterators, Promise/Future, FtpClient, Expression
-        # pass when clean and fail closed when holding sandboxed values; Channel remains refused fail-closed.
+        # pass when clean and fail closed when holding sandboxed values; so does Channel (qore#9732).
         assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new WaitGroup()),
             "clean WaitGroup accepted");
         assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new StringIterator("abc")),
@@ -1634,8 +1639,12 @@ class ExecRv6948 {
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(exp_sbx),
             "Expression on Program holding sandboxed global refused");
 
-        # Channel: no value rule -> refused fail-closed even for ungoverned caller
-        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(new Channel()),
-            "Channel (no value rule) refused fail-closed");
+        Channel channel(1);
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(channel), "clean Channel accepted");
+        channel.send(sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(channel),
+            "Channel holding a sandboxed closure refused");
+        assertEq(sbx_closure, channel.recv());
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(channel), "emptied Channel accepted");
     }
 }

@@ -223,7 +223,7 @@ string sub register(string key) {
         addTestCase("DelegatingPollOperation: on_complete", \delegatingOnCompleteTest());
         addTestCase("DelegatingPollOperation: inner operation", \delegatingInnerTest());
         addTestCase("HttpAcceptPollOperationBase: accept operation", \acceptInnerTest());
-        addTestCase("HttpAcceptPollOperationBase: listening socket after the accept", \acceptListenerTest());
+        addTestCase("HttpAcceptPollOperationBase: listening socket during the TLS handshake", \acceptListenerTest());
         addTestCase("Http2PollOperationBase: read operation", \h2ServerInnerTest());
         addTestCase("Http2PollOperationBase: pending stream queue", \h2ServerPendingQueueTest());
         addTestCase("Http2PollOperationBase: persistent session queue", \h2ServerSessionQueueTest());
@@ -429,27 +429,34 @@ string sub register(string key) {
         assertRefused(make(new DelegatingPollOperation(p.listener.startPollAccept(), closure())), "accept operation");
     }
 
-    #! the accept operation, which has the listening socket as a member, is gone once the connection is accepted
+    #! during the TLS handshake the accept operation, which has the listening socket as a member, is gone
     acceptListenerTest() {
         # a listening socket for each value: a registered one refuses the value itself
         foreach hash<auto> i in ({"arg": 1}, {"arg": closure()}) {
             SocketPair p();
             on_exit p.close();
+            # sends nothing, so that the handshake waits
             Socket client();
             on_exit client.close();
-            # the connection waits in the backlog, so the first step accepts it
             client.connect("127.0.0.1:" + p.port, HangGuard);
-            HttpAcceptPollOperationBase op(p.listener, p.listener.startPollAccept(), False, NOTHING, NOTHING, 0, False,
-                "1.1", False);
-            op.continuePoll();
-            assertTrue(op.goalReached(), "accepted");
+            HttpAcceptPollOperationBase op(p.listener, p.listener.startPollAccept(), True,
+                new SSLCertificate(TestCertificates::CertPem), new SSLPrivateKey(TestCertificates::KeyPem), 0, False,
+                "1.1", True);
+            on_exit op.abort();
+            date limit = now_us() + HangGuard;
+            *hash<SocketPollInfo> info = op.continuePoll();
+            while (op.getAcceptState() == "accepting" && info && now_us() < limit) {
+                Socket::poll((info,), HangGuard);
+                info = op.continuePoll();
+            }
+            assertEq("ssl_handshake", op.getAcceptState());
+            # the accepted socket exists already, so only the listening socket has the argument
             p.listener.setEventQueue(new Queue(), i.arg);
             if (i.arg.typeCode() == NT_INT) {
                 assertAccepted(op, "control");
             } else {
                 assertRefused(op, "event argument of the listening socket");
             }
-            op.abort();
         }
     }
 
@@ -514,7 +521,7 @@ string sub register(string key) {
         assertAccepted(new DelegatingPollOperation(inner), "control: created by the host");
         assertRefused(tenant.callFunction("tenant_delegating", inner), "DelegatingPollOperation",
             "created by sandboxed");
-        assertRefused(tenant.callFunction("tenant_operation"), "HttpIdlePollOperationBase");
+        assertRefused(tenant.callFunction("tenant_operation"), "HttpIdlePollOperationBase", "created by sandboxed");
     }
 
     governedCallerTest() {
@@ -595,20 +602,15 @@ string sub register(string key) {
         HoldHandler handler();
         server.setDefaultHandler("hold", handler);
         server.setHandler("ws", "/ws", MimeTypeHtml, new QuietWsHandler(), NOTHING, False);
-        hash<auto> rv = {"server": server, "handler": handler, "h3": True};
+        hash<auto> rv = {"server": server, "handler": handler, "h3": Option::HAVE_HTTP3};
         hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
         };
-        try {
-            rv.port = server.addListener(cast<hash<HttpListenerOptionInfo>>(info + {"enable_h3": True})).port;
-        } catch (hash<ExceptionInfo> ex) {
-            rv.h3 = False;
-            rv.h3_error = ex.err + ": " + ex.desc;
-            rv.port = server.addListener(info).port;
-        }
+        rv.port = server.addListener(info).port;
         server.waitForAsyncIo();
         rv.url = sprintf("https://127.0.0.1:%d", rv.port);
         return rv;
@@ -669,14 +671,13 @@ string sub register(string key) {
 
     #! returns an operation on a new QUIC socket, or skips the test case where QUIC is not available
     private hash<auto> h3ServerOperation() {
-        Socket udp();
-        try {
-            udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
-            udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
-            udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
-        } catch (hash<ExceptionInfo> ex) {
-            testSkip(sprintf("QUIC socket not available: %s: %s", ex.err, ex.desc));
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
         }
+        Socket udp();
+        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         return {"udp": udp, "op": new Http3ServerPollOperation(udp)};
     }
 }

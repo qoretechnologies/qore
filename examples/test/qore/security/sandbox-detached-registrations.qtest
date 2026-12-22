@@ -1509,7 +1509,7 @@ string sub check_no_value() {
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",
             p.callFunction("socket_member"));
         assertNothing(get_app_registry("q7848-socket-member"));
-        # an object with a Channel, whose private data has no visitor: refused, naming the class
+        # an object with a Channel, whose visitor is not registrable: refused, naming the class (qore#9732)
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Channel'.*its private data cannot be walked",
             p.callFunction("channel_member"));
         remove current_sm;
