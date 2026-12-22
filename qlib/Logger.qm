@@ -356,6 +356,8 @@ if (laq.isFull()) {
       @ref Logger::log_mask_url_query_values() "log_mask_url_query_values()" use the rule of the safe connection URLs:
       they also find sensitive names with brackets, dots, \c "+" characters or spaces, names without a value and names
       in nested and encoded values (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+    - security fix: the query parameters whose name ends in the word \c headers, such as \c oauth2_headers, are masked by
+      default (<a href="https://github.com/qoretechnologies/qore/issues/9690">issue 9690</a>)
     - added @ref Logger::LogUrlNameChecker "LogUrlNameChecker", which has that rule
 
     @section logger_v1_7 v1.7
@@ -6038,6 +6040,8 @@ const LogSensitiveQueryParamSet = {
       \c X-Goog-Credential
     - @ref log_is_sensitive_key() returns @ref True "True" for it, as for the keys of logged hashes, such as
       \c x-api-key or \c private_key
+    - its last word is \c headers, as such a parameter can hold an \c Authorization value, such as \c headers,
+      \c oauth2_headers or \c requestHeaders; not the lists of names \c signed_headers and \c X-Amz-SignedHeaders
     - it has brackets, dots, \c "+" characters, spaces or NUL characters, and one of its parts between them, or two
       adjacent parts joined with \c "_", is sensitive by these rules, such as \c "pwd[a]", \c "db.key" or
       \c "sess[id]", or it has more than @ref LogUrlNameChecker::MaximumNameParts parts
@@ -6133,7 +6137,15 @@ bool sub log_is_sensitive_name_intern(string name, *hash<string, bool> names) {
     # character (decoded from "%00") cannot be a hash key, so it is not looked up: none of the names has one
     return (!cmp_name.contains(chr(0)) && (LogSensitiveQueryParamSet{cmp_name} || names{cmp_name}))
         || cmp_name =~ /token|secret|password|signature|credential/
-        || log_is_sensitive_key(name);
+        || log_is_sensitive_key(name)
+        || log_is_header_param_name(name, cmp_name);
+}
+
+# returns True if the last word of a query parameter name is "headers" (qore#9690): the value can be request headers;
+# "signed headers" are the names of the headers that a signature covers
+bool sub log_is_header_param_name(string name, string cmp_name) {
+    return cmp_name =~ /headers$/ && cmp_name !~ /signed_?headers$/
+        && (cmp_name =~ /(?:^|_)headers$/ || name =~ /[a-z0-9]Headers$/);
 }
 
 #! How a parameter without a value whose text has percent-encoding is masked

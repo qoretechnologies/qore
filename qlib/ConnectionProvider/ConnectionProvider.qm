@@ -431,8 +431,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 
     @section connectionprovider_3_20 ConnectionProvider 3.20
     - the rule for the sensitive parameters of safe URLs is implemented by the @ref loggerintro "Logger" module
-      (@ref Logger::LogUrlNameChecker "LogUrlNameChecker"), which masks logged request targets with it too; the safe URLs
-      do not change (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+      (@ref Logger::LogUrlNameChecker "LogUrlNameChecker"), which masks logged request targets with it too
+      (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
+    - the parameters whose name ends in the word \c headers are masked in safe URLs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9690">issue 9690</a>)
 
     @section connectionprovider_3_19 ConnectionProvider 3.19
     - the code that a connection's client is created for, such as sandboxed code or a tenant that was lent the

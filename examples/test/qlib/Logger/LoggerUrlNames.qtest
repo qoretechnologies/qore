@@ -105,6 +105,7 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
     }
 
     constructor() : Test("LoggerUrlNamesTest", "1.0") {
+        addTestCase("parameters that hold request headers", \headerNamesTest());
         addTestCase("names of parameters", \nameTest());
         addTestCase("masked targets", \rowTest());
         addTestCase("shown targets", \shownTest());
@@ -338,5 +339,26 @@ bool sub check(string n) { LogUrlNameChecker c(); return c.isSensitiveName(n) &&
             assertEq(i.value, p.callFunction("mask", i.key), i.key);
         }
         assertTrue(p.callFunction("check", "a[pwd]"));
+    }
+
+    #! The parameters whose last word is "headers" can hold an Authorization value (qore#9690)
+    headerNamesTest() {
+        LogUrlNameChecker c();
+        foreach string name in (("headers", "Headers", "HEADERS", "oauth2_headers", "oauth2-headers", "oauth2Headers",
+                "request_headers", "X-Request-Headers", "requestHeaders", "headers[x]", "opts[headers]", "opts.headers",
+                "a+headers")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            assertTrue(c.isSensitiveName(name), name + ": checker");
+            assertEq("/x?" + name + "=<masked>&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
+        }
+        foreach string name in (("header", "csv_header", "headers_only", "header_names", "headersize", "myheaders",
+                "signed_headers", "signed-headers", "SignedHeaders", "X-Amz-SignedHeaders", "x-amz-signedheaders",
+                "subheaders", "page")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            assertFalse(c.isSensitiveName(name), name + ": checker");
+            assertEq("/x?" + name + "=v1&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
+        }
+        # encoded in the value of another parameter
+        assertEq("/x?u=<masked>", log_mask_url_query_values("/x?u=http%3A%2F%2Fh%2F%3Foauth2_headers%3Dv1"));
     }
 }
