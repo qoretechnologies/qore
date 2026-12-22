@@ -566,6 +566,56 @@ public class DebuggerStepFlowBase inherits QUnit::Test {
                 "steps": (672, "b665", 665, "b669", 669, 672, "b665", 665, 666, "b669", 669, 672, "b665", 665, 666,
                     674, "b663", 663),
             },
+            # a closure without captured variables whose float argument native code has in a register: the native
+            # code of the frame calls the closure's fast entry until the debugger attaches, and the call path after
+            # it (qore#9522)
+            {"function": "callpath_closure_float_caller", "flow": "return", "tag": "callpath_closure_float", "hit": 1,
+                "block": False, "call_path": True, "calls": True,
+                "result": "5",
+                "log": ("1.0", "11.0", "null", "31.0", "41.0"),
+                "steps": (728, "b720", 720, 729, "b725", 725, 728, "b720", 720, 721, 729, "b725", 725, 728, "b720",
+                    720, 721, 729, 731, "b718", 718),
+            },
+            # closures without captured variables with declared int, float and bool return types: once the debugger
+            # attaches, native code takes the result of the call path and converts it to the type of the fast entry;
+            # a return request without a value raises a type error in the call path, before that conversion, which
+            # ends the native caller; and a closure with a captured variable, which native code does not call through
+            # that fast entry (qore#9522)
+            {"function": "callpath_closure_int_caller", "flow": "none", "tag": "callpath_closure_int", "hit": 1,
+                "block": False, "call_path": True, "calls": True,
+                "result": "5",
+                "log": ("1", "11", "21", "31", "41"),
+                "steps": (747, "b740", 740, 741, "b744", 744, 747, "b740", 740, 741, "b744", 744, 747, "b740", 740,
+                    741, 749, "b738", 738),
+            },
+            {"function": "callpath_closure_int_caller", "flow": "return", "tag": "callpath_closure_int", "hit": 1,
+                "block": False, "call_path": True, "calls": True,
+                "result": "RUNTIME-TYPE-ERROR: <block return> expects type 'int', but got no value instead: block "
+                    "missing return statement",
+                "log": ("1", "11"),
+                "steps": (747, "b740", 740, "b738", 738),
+            },
+            {"function": "callpath_closure_typed_float_caller", "flow": "none", "tag": "callpath_closure_typed_float",
+                "hit": 1, "block": False, "call_path": True, "calls": True,
+                "result": "5",
+                "log": ("1.0", "11.0", "21.0", "31.0", "41.0"),
+                "steps": (763, "b755", 755, 756, 764, "b760", 760, 763, "b755", 755, 756, 764, "b760", 760, 763,
+                    "b755", 755, 756, 764, 766, "b753", 753),
+            },
+            {"function": "callpath_closure_bool_caller", "flow": "none", "tag": "callpath_closure_bool", "hit": 1,
+                "block": False, "call_path": True, "calls": True,
+                "result": "5",
+                "log": ("True", "False", "True", "False", "True"),
+                "steps": (779, "b772", 772, 773, "b776", 776, 779, "b772", 772, 773, "b776", 776, 779, "b772", 772,
+                    773, 781, "b770", 770),
+            },
+            {"function": "callpath_closure_capture_caller", "flow": "none", "tag": "callpath_closure_capture",
+                "hit": 1, "block": False, "call_path": True, "calls": True,
+                "result": "5",
+                "log": ("1", "5", "11", "19", "29"),
+                "steps": (795, "b788", 788, 789, 796, "b792", 792, 795, "b788", 788, 789, 796, "b792", 792, 795,
+                    "b788", 788, 789, 796, 798, "b785", 785),
+            },
             {"function": "callpath_ref_caller", "flow": "return", "tag": "callpath_ref", "hit": 1, "block": False,
                 "call_path": True, "calls": True,
                 "result": "5",
@@ -840,7 +890,8 @@ public class DebuggerStepFlowBase inherits QUnit::Test {
 
     testNoRequest() {
         foreach hash<auto> c in (Cases) {
-            if (c.flow == "none") {
+            # testCallPaths() runs the cases of the calls that a frame makes
+            if (c.flow == "none" && !c.call_path) {
                 checkCase(c);
             }
         }
