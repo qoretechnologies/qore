@@ -31,12 +31,13 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.13
+%requires Logger >= 1.5
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4.0";
+    version = "2.5.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -391,6 +392,12 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_5 CdsRestDataProvider v2.5
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection cdsrestdataprovider_v2_4 CdsRestDataProvider v2.4
     - \c getAsyncClient() now gives an asynchronous client built for a borrower (sandboxed, restricted from external

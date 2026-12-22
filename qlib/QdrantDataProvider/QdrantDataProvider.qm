@@ -29,6 +29,7 @@
 
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) DataProvider >= 3.11
+%requires Logger >= 1.5
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes
@@ -36,7 +37,7 @@
 module QdrantDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Qdrant vector database instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -458,6 +459,12 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @endverbatim
 
     @section qdrantdataprovider_relnotes Release Notes
+
+    @subsection qdrantdataprovider_v1_1 QdrantDataProvider v1.1
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection qdrantdataprovider_v1_0 QdrantDataProvider v1.0
     - initial release

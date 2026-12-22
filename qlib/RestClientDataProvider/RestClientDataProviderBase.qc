@@ -43,7 +43,7 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! This app opts out of the framework-injected generic API call child

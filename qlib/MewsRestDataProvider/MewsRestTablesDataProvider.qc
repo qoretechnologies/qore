@@ -132,7 +132,7 @@ public class MewsRestTablesDataProvider inherits MewsRestDataProviderBase {
         }
         AbstractDataProvider rv = cls.newObject(rest);
         if (logger) {
-            rv.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(rv, logger);
         }
         return rv;
     }

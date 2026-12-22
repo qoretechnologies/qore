@@ -220,7 +220,7 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (rest) {
-            rest.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger);
         }
     }
 

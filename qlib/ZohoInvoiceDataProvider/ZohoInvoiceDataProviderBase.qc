@@ -168,7 +168,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Makes a GET request to the Zoho Invoice API

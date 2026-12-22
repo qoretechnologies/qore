@@ -123,7 +123,7 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Makes a GET request to the Cin7Core API

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore WebSocketTransport class definition
 
-/** WebSocketTransport.qc Copyright 2025 Qore Technologies, s.r.o.
+/** WebSocketTransport.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -109,7 +109,7 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
 
     #! Sets a logger for the transport
     setLogger(*LoggerInterface logger) {
-        wsc.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(wsc, logger);
     }
 
     #! Returns the underlying WebSocket client

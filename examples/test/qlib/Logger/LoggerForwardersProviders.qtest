@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The data providers give their logger on with LoggerWrapper::setLoggerOf() (qore#9606): a REST client, a child
+# provider or an AsyncAPI transport that sandboxed code or a tenant created or declared gets the logger of the host only
+# in a RestrictedLogger: the REST client of a RestClientDataProviderBase and of a SwaggerDataProvider (also one given
+# with setRestClient()), the client that a GenericApiCallProvider copies from a client and the validator of the copy,
+# the child providers that AbstractDataProvider::getChildProvider(), getChildProviderEx(), getChildProviderPath() and
+# createChildProvider() return, and the transport of an AsyncApiDataProviderCommon.  The objects of the host and of
+# the code that a sandbox does not govern get the logger itself.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires Swagger
+%requires RestClientDataProvider
+%requires SwaggerDataProvider
+%requires AsyncApiDataProvider
+%requires reflection
+
+# the host's own classes
+%include ./LoggerForwarders/ProviderClasses.qc
+
+%exec-class LoggerForwardersProvidersTest
+
+#! a REST schema with no paths
+const Spec = "{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"basePath\": \"/\", "
+    "\"paths\": {}}";
+
+#! the header of the code of every borrower, which parses the classes of the host as classes of its own
+const BorrowerHeader = "%modern
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires RestClientDataProvider
+%requires AsyncApiDataProvider
+";
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerForwardersProvidersTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+    }
+
+    constructor() : QUnit::Test("LoggerForwardersProviders", "1.0", \ARGV) {
+        pgms = programs();
+        addTestCase("REST clients of data providers", \restTest());
+        addTestCase("GenericApiCallProvider", \genericTest());
+        addTestCase("child providers", \childTest());
+        addTestCase("AsyncAPI transports", \transportTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs() {
+        string code = BorrowerHeader + ReadOnlyFile::readTextFile(get_script_dir()
+            + "LoggerForwarders/ProviderClasses.qc");
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-forwarders-providers-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-forwarders-providers-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the objects that each kind of code creates; the host's own are those of the kind "host"
+    private hash<string, hash<auto>> objects() {
+        hash<string, hash<auto>> rv = map {$1.key: $1.value.callFunction("make_objects")}, pgms.pairIterator();
+        rv.host = make_objects();
+        return rv;
+    }
+
+    #! a member of an object, read with the reflection API
+    private auto held(object o, string cls, string member = "logger") {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! checks that an object of the given kind of code got the host's logger as it must
+    private checkGot(string kind, string path, auto got) {
+        string label = sprintf("%s: %s", kind, path);
+        if (Governed.contains(kind)) {
+            assertTrue(got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+            if (got instanceof RestrictedLogger) {
+                assertTrue(held(got, "Logger::RestrictedLogger") === logger,
+                    label + ": the RestrictedLogger holds the host's logger");
+            }
+        } else {
+            assertTrue(got === logger, label + ": the logger itself");
+        }
+    }
+
+    #! the REST clients of RestClientDataProviderBase, RestClientDataProvider and SwaggerDataProvider
+    restTest() {
+        foreach hash<auto> i in (objects().pairIterator()) {
+            string kind = i.key;
+            # a provider of the code's class with a client of its class
+            {
+                hash<auto> o = pgms{kind} ? pgms{kind}.callFunction("make_objects") : make_objects();
+                o.rest_provider.setLogger(logger);
+                checkGot(kind, "its RestClientDataProviderBase, its client", o.rest_io.got);
+            }
+            # a provider of the host with a client of the code's class
+            {
+                ThiefRestProvider prov(i.value.rest_io);
+                prov.setLogger(logger);
+                checkGot(kind, "a RestClientDataProviderBase of the host, its client", i.value.rest_io.got);
+            }
+            # the concrete RestClientDataProvider of the host with a client of the code's class
+            {
+                object rest_io = pgms{kind} ? pgms{kind}.callFunction("make_objects").rest_io : make_objects().rest_io;
+                RestClientDataProvider prov(rest_io);
+                prov.setLogger(logger);
+                checkGot(kind, "a RestClientDataProvider of the host, its client", rest_io.got);
+            }
+            # a SwaggerDataProvider of the host given a client of the code's class
+            {
+                SwaggerDataProvider prov(SwaggerLoader::fromString(Spec, True),
+                    new RestClient({"url": "http://127.0.0.1:1"}, True));
+                prov.setRestClient(i.value.rest);
+                prov.setLogger(logger);
+                checkGot(kind, "SwaggerDataProvider::setRestClient()", i.value.rest.got);
+            }
+        }
+    }
+
+    #! the client that a GenericApiCallProvider of the host copies from a client of the code's class, and the validator
+    #! of the copy
+    genericTest() {
+        foreach hash<auto> i in (objects().pairIterator()) {
+            string kind = i.key;
+            object rest = i.value.rest;
+            rest.setValidator(i.value.validator);
+            rest.setLogger(logger);
+            i.value.validator.got = NOTHING;
+            GenericApiCallProvider prov(rest);
+            assertTrue(rest.copy instanceof RestClient, kind + ": the client was copied");
+            # the provider copies the logger that the client's getLogger() gives it (library code: the logger
+            # itself), which getLoggerForObject() gives a client of a governed kind only in a RestrictedLogger; code
+            # restricted only by parse options, such as PO_NO_FILESYSTEM, and the kinds that a sandbox does not govern
+            # get the logger itself (LoggerWrapper::callerMayReceiveLogger())
+            checkGot(kind, "GenericApiCallProvider, the copy of the client", rest.copy.got);
+            checkGot(kind, "GenericApiCallProvider, the validator of the copy", i.value.validator.got);
+        }
+    }
+
+    #! the child providers of a provider of the code's class whose logger the host sets
+    childTest() {
+        foreach string kind in (keys pgms + ("host",)) {
+            hash<string, code> getters = {
+                "getChildProvider()": auto sub (object p) { return p.getChildProvider("child"); },
+                "getChildProviderEx()": auto sub (object p) { return p.getChildProviderEx("child"); },
+                "getChildProviderPath()": auto sub (object p) { return p.getChildProviderPath("/child"); },
+                "createChildProvider()": auto sub (object p) {
+                    return p.createChildProvider("child", {"id": new QoreDataField("id", NOTHING, IntType)});
+                },
+            };
+            foreach hash<auto> g in (getters.pairIterator()) {
+                hash<auto> o = pgms{kind} ? pgms{kind}.callFunction("make_objects") : make_objects();
+                object parent = o.parent;
+                parent.setLogger(logger);
+                object child = g.value(parent);
+                assertTrue(child === parent.child, kind + ": " + g.key + ": the child");
+                checkGot(kind, g.key, parent.child.got);
+            }
+        }
+    }
+
+    #! the transport of an AsyncAPI provider of the host given a transport of the code's class
+    transportTest() {
+        foreach hash<auto> i in (objects().pairIterator()) {
+            string kind = i.key;
+            ThiefAsync prov();
+            prov.setTransport(i.value.transport);
+            prov.setLogger(logger);
+            checkGot(kind, "AsyncApiDataProviderCommon::setTransport()", i.value.transport.got);
+        }
+    }
+}

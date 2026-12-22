@@ -95,7 +95,7 @@ public class CdsRestTablesDataProvider inherits CdsRestDataProviderBase {
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Returns a list of child data provider names, if any

@@ -85,7 +85,7 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
             }
             if (opts.logger) {
                 logger = opts.logger;
-                messages.setLogger(logger);
+                Logger::LoggerWrapper::setLoggerOf(messages, logger);
             }
             if (opts.emitter) {
                 emit_cb = opts.emitter;
@@ -138,7 +138,7 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
         }
         # the logger is passed on only to an object that the caller may change (issue 6842)
         if (logger && SandboxManager::isObjectOwnedByCaller(create)) {
-            create.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(create, logger);
         }
         hash<auto> req = sanitizeRequest(args);
         hash<auto> resp = create.doRequest(req);
@@ -154,7 +154,7 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
             }
             # the logger is passed on only to an object that the caller may change (issue 6842)
             if (logger && SandboxManager::isObjectOwnedByCaller(stream)) {
-                stream.setLogger(logger);
+                Logger::LoggerWrapper::setLoggerOf(stream, logger);
             }
             stream.registerObserver(self);
             stream.observersReady();

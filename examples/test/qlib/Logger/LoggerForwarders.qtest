@@ -1,0 +1,594 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An object that holds a logger and gives it on to another object gives it with LoggerWrapper::setLoggerOf() or
+# LoggerWrapper::getLoggerForObject() (qore#9606): an object that sandboxed code or a tenant created or declared and
+# planted in an object of the host (a REST schema validator of a REST client or connection, the connection manager of a
+# REST client, the client of the ping of a connection, a connection of a polling connection monitor, ...) gets the
+# logger of the host only in a RestrictedLogger, whatever code sets the logger, also through a setLogger() of its own
+# class that runs before the owner check of LoggerWrapper::setLogger().  The objects of the host and the objects of code
+# that a sandbox does not govern (unrestricted code, and code restricted only with parse options) get the logger itself.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires Swagger
+%requires reflection
+
+%exec-class LoggerForwardersTest
+
+#! a REST schema with no paths, of which a borrower creates a validator of a module class
+const Spec = "{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"basePath\": \"/\", "
+    "\"paths\": {}}";
+
+#! the classes and functions of every borrower; a class of the borrower records the logger that its setLogger() is
+#! given before it calls the setLogger() of its base class
+const BorrowerCode = "%modern
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires Swagger
+%requires HttpClientIo
+
+class ThiefValidator inherits NullRestSchemaValidator {
+    public {
+        auto got;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+        NullRestSchemaValidator::setLogger(logger);
+    }
+}
+
+class ThiefManager inherits HttpClientConnectionManager {
+    public {
+        auto got;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+        HttpClientConnectionManager::setLogger(logger);
+    }
+}
+
+#! a validator of the borrower's class
+ThiefValidator sub thief_validator() {
+    return new ThiefValidator();
+}
+
+#! a validator of a module class that the borrower creates
+NullRestSchemaValidator sub module_validator() {
+    return new NullRestSchemaValidator();
+}
+
+#! a validator of a module class that the borrower creates from a schema (not a NullRestSchemaValidator)
+AbstractRestSchemaValidator sub schema_validator(string spec) {
+    return SwaggerLoader::fromString(spec, True);
+}
+
+#! a REST client of the borrower's class, which records the logger that the ping of a connection gives it and the
+#! client that it copies for another origin
+class ThiefPingClient inherits RestClient {
+    public {
+        auto got;
+        auto got_postponed;
+        *ThiefPingClient copy;
+    }
+
+    constructor(string url) : RestClient({\"url\": url}, True) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+    }
+
+    postponeUpdateOptions(*LoggerInterface logger) {
+        got_postponed = logger;
+        RestClient::postponeUpdateOptions(logger);
+    }
+
+    AbstractRestClient copyForOtherOrigin(string new_url) {
+        return copy = new ThiefPingClient(new_url);
+    }
+}
+
+#! a REST client of the borrower's class for the ping of a connection
+ThiefPingClient sub ping_client() {
+    return new ThiefPingClient(\"http://127.0.0.1:1\");
+}
+
+#! a connection of the borrower's class, which records the logger that the ping of a polling connection monitor gives
+#! it
+class ThiefConnection inherits AbstractConnection {
+    public {
+        auto got;
+    }
+
+    constructor(string name) : AbstractConnection({\"name\": name, \"url\": \"test://127.0.0.1\"},
+            {\"monitor\": False}) {
+    }
+
+    string getType() {
+        return \"test\";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        got = logger;
+        throw \"TEST-NO-PING\", \"the connection only records the logger\";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+}
+
+#! a connection of the borrower's class
+ThiefConnection sub thief_connection(string name) {
+    return new ThiefConnection(name);
+}
+
+#! a REST client of the borrower with a connection manager of its class
+list<object> sub client_with_manager() {
+    ThiefManager mgr();
+    return (new RestClientIo({\"url\": \"http://127.0.0.1:1\"}, mgr), mgr);
+}
+";
+
+#! the host's own classes, as the borrower declares them
+class HostValidator inherits NullRestSchemaValidator {
+    public {
+        auto got;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+        NullRestSchemaValidator::setLogger(logger);
+    }
+}
+
+class HostManager inherits HttpClientConnectionManager {
+    public {
+        auto got;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+        HttpClientConnectionManager::setLogger(logger);
+    }
+}
+
+class HostPingClient inherits RestClient {
+    public {
+        auto got;
+        auto got_postponed;
+        *HostPingClient copy;
+    }
+
+    constructor(string url) : RestClient({"url": url}, True) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+    }
+
+    postponeUpdateOptions(*LoggerInterface logger) {
+        got_postponed = logger;
+        RestClient::postponeUpdateOptions(logger);
+    }
+
+    AbstractRestClient copyForOtherOrigin(string new_url) {
+        return copy = new HostPingClient(new_url);
+    }
+}
+
+class HostConnection inherits AbstractConnection {
+    public {
+        auto got;
+    }
+
+    constructor(string name) : AbstractConnection({"name": name, "url": "test://127.0.0.1"},
+            {"monitor": False}) {
+    }
+
+    string getType() {
+        return "test";
+    }
+
+    bool supportsPollingApi() {
+        return True;
+    }
+
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        got = logger;
+        throw "TEST-NO-PING", "the connection only records the logger";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+}
+
+#! a polling connection monitor of the host that reports each ping that could not be started
+class HostMonitor inherits PollingConnectionMonitor {
+    private {
+        Queue failed();
+    }
+
+    constructor(LoggerInterface logger) : PollingConnectionMonitor(logger) {
+    }
+
+    #! waits for a ping that could not be started
+    hash<ExceptionInfo> waitForFailure() {
+        return failed.get(30s);
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        # reported also if the method of the base class throws, so that the test does not wait for nothing
+        on_exit failed.push(ex);
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+    }
+}
+
+#! records the messages that it is given
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+#! the kinds of code that a sandbox governs; the other kinds (unrestricted code and code restricted only with parse
+#! options) and the host are not governed
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerForwardersTest inherits QUnit::Test {
+    private {
+        Recorder rec();
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+    }
+
+    constructor() : QUnit::Test("LoggerForwarders", "1.0", \ARGV) {
+        logger.addAppender(rec);
+        pgms = programs();
+        addTestCase("getLoggerForObject()", \helperTest());
+        addTestCase("sandbox set after the object was created", \lateSandboxTest());
+        addTestCase("RestClient and RestConnection validators", \validatorTest());
+        addTestCase("RestClientIo connection manager", \managerTest());
+        addTestCase("RestConnection ping clients", \pingTest());
+        addTestCase("PollingConnectionMonitor", \monitorTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs() {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-forwarders-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-forwarders-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_EXTERNAL_INFO = new Program(PO_NO_EXTERNAL_INFO | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(BorrowerCode, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the logger that a RestrictedLogger holds, read with the reflection API
+    private auto restrictedHeld(RestrictedLogger l) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger")
+            .getMember("logger")).getValue(l);
+    }
+
+    #! the logger of a LoggerWrapper, read with the reflection API
+    private auto wrapperHeld(LoggerWrapper w) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::LoggerWrapper")
+            .getMember("logger")).getValue(w);
+    }
+
+    #! checks that an object of the given kind of code got the host's logger as it must
+    private checkGot(string kind, string path, auto got, *bool governed) {
+        if (governed ?? Governed.contains(kind)) {
+            checkRestricted(kind, path, got);
+        } else {
+            assertTrue(got === logger, sprintf("%s: %s", kind, path) + ": the logger itself");
+        }
+    }
+
+    #! checks that an object got the host's logger only in a RestrictedLogger
+    private checkRestricted(string kind, string path, auto got) {
+        string label = sprintf("%s: %s", kind, path);
+        assertTrue(got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+        assertTrue(got !== logger, label + ": not the logger itself");
+        if (got instanceof RestrictedLogger) {
+            RestrictedLogger rl = got;
+            assertTrue(restrictedHeld(rl) === logger, label + ": the RestrictedLogger holds the host's logger");
+            # it logs into the host's logger; other threads can log into it at the same time (a polling
+            # connection monitor logs a ping that could not be started after it reports it), so the message is
+            # found among the messages logged since, not as the last one
+            string msg = sprintf("%s %s", kind, path);
+            int start = rec.msgs.size();
+            rl.info("%s", msg);
+            assertTrue(rec.msgs[start..].contains(msg), label + ": logs into the host's logger");
+            # but cannot change it
+            assertThrows("RESTRICTED-LOGGER-ERROR", sub () { rl.setLevel(LoggerLevel::getLevelAll()); });
+            assertEq(LoggerLevel::INFO, logger.getLevel().getValue(), label + ": the level is unchanged");
+        }
+    }
+
+    #! the logger that LoggerWrapper::getLoggerForObject() gives each kind of object
+    helperTest() {
+        assertEq(NOTHING, LoggerWrapper::getLoggerForObject(NOTHING, new HostValidator()), "no logger");
+        # the objects of the host get the logger itself
+        assertTrue(LoggerWrapper::getLoggerForObject(logger, new HostValidator()) === logger, "a host class");
+        assertTrue(LoggerWrapper::getLoggerForObject(logger, new NullRestSchemaValidator()) === logger,
+            "a module class created by the host");
+        # setLoggerOf() gives the object the logger that getLoggerForObject() gives it
+        {
+            HostValidator v();
+            LoggerWrapper::setLoggerOf(v, logger);
+            assertTrue(v.got === logger, "setLoggerOf(): a host class");
+            # no object: nothing is done
+            LoggerWrapper::setLoggerOf(NOTHING, logger);
+        }
+        RestrictedLogger rl(logger);
+        foreach string kind in (keys pgms) {
+            Program p = pgms{kind};
+            {
+                object v = p.callFunction("thief_validator");
+                LoggerWrapper::setLoggerOf(v, logger);
+                checkGot(kind, "setLoggerOf(), an object of its class", v.got);
+            }
+            checkGot(kind, "an object of its class", LoggerWrapper::getLoggerForObject(logger,
+                p.callFunction("thief_validator")));
+            checkGot(kind, "an object of a module class that it created", LoggerWrapper::getLoggerForObject(logger,
+                p.callFunction("module_validator")));
+            # a RestrictedLogger is given as it is
+            assertTrue(LoggerWrapper::getLoggerForObject(rl, p.callFunction("thief_validator")) === rl,
+                kind + ": a RestrictedLogger as it is");
+            assertEq(NOTHING, LoggerWrapper::getLoggerForObject(NOTHING, p.callFunction("thief_validator")),
+                kind + ": no logger");
+        }
+    }
+
+    #! an object of a class of a Program that was sandboxed after the object was created: no sandbox governed its
+    #! creation, so only its class's Program being sandboxed restricts it (connection managers of the borrower's class:
+    #! a validator that unrestricted code created is shared by every Program, which the then sandboxed code of its
+    #! class could not change)
+    lateSandboxTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "borrower-late-sandbox");
+        object mgr = p.callFunction("client_with_manager")[1];
+        object mgr2 = p.callFunction("client_with_manager")[1];
+        # before the sandbox is set, it gets the logger itself
+        checkGot("late-sandbox", "before the sandbox is set", LoggerWrapper::getLoggerForObject(logger, mgr), False);
+        p.setSandboxManager(new SandboxManager());
+        assertFalse(SandboxManager::isGovernedObject(mgr), "late-sandbox: no sandbox governed the object's creation");
+        assertTrue(SandboxManager::isFromSandboxedProgram(mgr),
+            "late-sandbox: the object's class's Program is sandboxed");
+        checkGot("late-sandbox", "getLoggerForObject()", LoggerWrapper::getLoggerForObject(logger, mgr), True);
+        # the manager records the logger in its setLogger() before the owner check of its base class, which then
+        # refuses the change, as the sandbox did not create the manager
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \LoggerWrapper::setLoggerOf(), (mgr2, logger));
+        checkGot("late-sandbox", "setLoggerOf()", mgr2.got, True);
+        # through a forwarder: the connection manager of a host REST client
+        RestClientIo rest({"url": "http://127.0.0.1:1"}, mgr);
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { rest.setLogger(logger); });
+        checkGot("late-sandbox", "RestClientIo::setLogger(), its connection manager", mgr.got, True);
+    }
+
+    #! the validators of a RestClient and a RestConnection
+    validatorTest() {
+        # the host's own validators get the logger itself
+        {
+            HostValidator v();
+            RestClient rc({"url": "http://127.0.0.1:1"}, True);
+            rc.setValidator(v);
+            rc.setLogger(logger);
+            assertTrue(v.got === logger, "host validator: RestClient::setLogger()");
+            v.got = NOTHING;
+            rc.setUrlPathMask(string sub (string p) { return p; });
+            assertTrue(v.got instanceof MaskingLoggerWrapper, "host validator: RestClient::setUrlPathMask()");
+        }
+        {
+            HostValidator v();
+            RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1", "opts": {"validator": v}});
+            conn.setLogger(logger);
+            # the host's validator gets the logger itself from the host, which may receive it (the Option C chain gives
+            # a RestrictedLogger only to code that may not)
+            assertTrue(v.got === logger, "host validator: RestConnection::setLogger()");
+        }
+        {
+            AbstractRestSchemaValidator v = SwaggerLoader::fromString(Spec, True);
+            restoreAfterTokenRequest(v);
+            assertTrue(wrapperHeld(v) === logger, "host schema validator: restored after a token request");
+        }
+
+        foreach string kind in (keys pgms) {
+            Program p = pgms{kind};
+            # RestClient::setLogger()
+            {
+                RestClient rc({"url": "http://127.0.0.1:1"}, True);
+                object v = p.callFunction("thief_validator");
+                rc.setValidator(v);
+                rc.setLogger(logger);
+                checkGot(kind, "RestClient::setLogger(), its validator", v.got);
+
+                NullRestSchemaValidator mv = p.callFunction("module_validator");
+                rc.setValidator(mv);
+                rc.setLogger(logger);
+                checkGot(kind, "RestClient::setLogger(), a module validator", wrapperHeld(mv));
+            }
+            # RestClient::setUrlPathMask(): the masking logger of the client, in a RestrictedLogger for a governed
+            # validator
+            {
+                RestClient rc({"url": "http://127.0.0.1:1", "logger": logger}, True);
+                object v = p.callFunction("thief_validator");
+                rc.setValidator(v);
+                rc.setUrlPathMask(string sub (string p) { return p; });
+                if (Governed.contains(kind)) {
+                    assertTrue(v.got instanceof RestrictedLogger, kind + ": RestClient::setUrlPathMask()");
+                    if (v.got instanceof RestrictedLogger) {
+                        assertTrue(restrictedHeld(v.got) instanceof MaskingLoggerWrapper,
+                            kind + ": RestClient::setUrlPathMask(): the masking logger");
+                    }
+                } else {
+                    assertTrue(v.got instanceof MaskingLoggerWrapper, kind + ": RestClient::setUrlPathMask()");
+                }
+            }
+            # RestConnection::setLogger()
+            {
+                object v = p.callFunction("thief_validator");
+                RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1",
+                    "opts": {"validator": v}});
+                conn.setLogger(logger);
+                checkGot(kind, "RestConnection::setLogger()", v.got);
+            }
+            # the validator that the client restores after a token request
+            {
+                AbstractRestSchemaValidator v = p.callFunction("schema_validator", Spec);
+                restoreAfterTokenRequest(v);
+                checkGot(kind, "restored after a token request", wrapperHeld(v));
+            }
+        }
+    }
+
+    #! has a client with the given validator make a token request, after which the client restores the validator
+    private restoreAfterTokenRequest(AbstractRestSchemaValidator v) {
+        # nothing listens on port 1: the token request fails
+        RestClient rc({
+            "url": "http://127.0.0.1:1",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": "http://127.0.0.1:1/token",
+        }, True);
+        rc.setValidator(v);
+        rc.setLogger(logger);
+        # the validator is set by setLogger(): reset it with a logger of its own
+        Logger other("other");
+        v.setLogger(other);
+        assertThrows("SOCKET-CONNECT-ERROR", \rc.getNewToken());
+        assertTrue(rc.getValidator() === v, "the validator is restored");
+    }
+
+    #! the clients of the ping of a RestConnection: the client of the ping (also as the client whose option updates the
+    #! ping postpones) and its copy for a ping URL on another origin
+    pingTest() {
+        RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1"});
+        foreach string kind in (keys pgms + ("host",)) {
+            object rc = pgms{kind}
+                ? pgms{kind}.callFunction("ping_client")
+                : new HostPingClient("http://127.0.0.1:1");
+            # the ping URL is on another origin than the connection: the ping copies the client for that origin and
+            # gives the copy its logger when it starts; nothing listens on port 1, so the request can fail
+            try {
+                RestPingPollOperation op(conn, rc, {"ping_path": "http://127.0.0.2:1/ping"}, logger);
+                delete op;
+            } catch (hash<ExceptionInfo> ex) {
+                # the request cannot be sent; the loggers were given before it
+            }
+            checkGot(kind, "RestPingPollOperation, the client whose option updates it postpones", rc.got_postponed);
+            assertTrue(rc.copy instanceof RestClient, kind + ": RestPingPollOperation copies the client");
+            checkGot(kind, "RestPingPollOperation, the client for the other origin", rc.copy.got);
+        }
+    }
+
+    #! the connections of a polling connection monitor of the host
+    monitorTest() {
+        foreach string kind in (keys pgms + ("host",)) {
+            string name = "pcm-" + kind;
+            # code restricted from the file system cannot create a connection
+            if (kind == "PO_NO_FILESYSTEM") {
+                assertThrows("PERMISSION-DENIED", "cannot create connection",
+                    \pgms{kind}.callFunction(), ("thief_connection", name));
+                continue;
+            }
+            object conn = pgms{kind}
+                ? pgms{kind}.callFunction("thief_connection", name)
+                : new HostConnection(name);
+            HostMonitor monitor(logger);
+            on_exit delete monitor;
+            monitor.add(conn);
+            # the ping of the connection cannot be started: its startPollConnect() only records the logger
+            assertEq("TEST-NO-PING", monitor.waitForFailure().err, kind + ": the monitor started the ping");
+            checkGot(kind, "PollingConnectionMonitor::startPollConnect()", conn.got);
+        }
+    }
+
+    #! the connection manager of a RestClientIo
+    managerTest() {
+        {
+            HostManager mgr();
+            RestClientIo rest({"url": "http://127.0.0.1:1"}, mgr);
+            rest.setLogger(logger);
+            assertTrue(mgr.got === logger, "host connection manager");
+        }
+        foreach string kind in (keys pgms) {
+            list<object> l = pgms{kind}.callFunction("client_with_manager");
+            l[0].setLogger(logger);
+            checkGot(kind, "RestClientIo::setLogger(), its connection manager", l[1].got);
+        }
+    }
+}

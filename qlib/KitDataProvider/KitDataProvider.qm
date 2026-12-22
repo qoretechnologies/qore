@@ -29,12 +29,12 @@
 
 %requires(reexport) DataProvider >= 3.13
 %requires(reexport) KitRestClient
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -917,6 +917,12 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_2 KitDataProvider v1.2
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection kitdataproviderv1_1 KitDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

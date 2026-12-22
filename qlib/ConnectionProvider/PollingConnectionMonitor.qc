@@ -1347,7 +1347,9 @@ if (!info.complete) {
         @since ConnectionProvider 3.1
     */
     private AbstractPollOperation startPollConnect(string name, AbstractConnection conn) {
-        return conn.startPollConnect(getLogger());
+        # the connection can be of a class of a sandboxed Program, or one that a sandbox governed the creation of: it
+        # gets the logger of the monitor only in a RestrictedLogger (qore#9606)
+        return conn.startPollConnect(Logger::LoggerWrapper::getLoggerForObject(getLogger(), conn));
     }
 
     #! Could not start ping; called with the connection's \c last_check set to the time of the failure

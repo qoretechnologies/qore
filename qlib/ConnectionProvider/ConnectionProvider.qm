@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Util >= 3.1
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.12";
+    version = "3.13";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -366,6 +366,13 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_13 ConnectionProvider 3.13
+    - a connection of a class of a sandboxed %Program or one that sandboxed code or a tenant created gets the logger of
+      a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" for its ping only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @section connectionprovider_3_12 ConnectionProvider 3.12
     - only code that a sandbox governs is treated as restricted by the connection scheme cache:

@@ -36,7 +36,7 @@
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) DataProvider >= 3.3
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger >= 1.5
 %requires AsyncSocketIo
 %requires ProducerClose
 %requires HttpClientIo >= 1.2
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -429,6 +429,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_11 v2.11
+    - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
+      provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
     @section wsc_v2_10 v2.10
     - a @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" whose \c ssl_ca_file option names
       a file that holds a private key, no PEM certificate or a malformed one, or more than 8 MiB, is refused with
@@ -9004,13 +9009,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             client = copts.wsclient;
             if (copts.logger) {
                 setLogger(copts.logger);
-                client.setLogger(copts.logger);
+                Logger::LoggerWrapper::setLoggerOf(client, copts.logger);
             }
         } else {
             client = new WebSocketClientWithSerialization(copts);
             if (copts.logger) {
                 LoggerWrapper::setLogger(copts.logger);
-                client.setLogger(copts.logger);
+                Logger::LoggerWrapper::setLoggerOf(client, copts.logger);
             }
         }
     }
@@ -9035,7 +9040,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        client.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(client, logger);
     }
 
     #! Regstiger a child data provider
@@ -9109,7 +9114,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
         if (logger) {
-            new_client.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(new_client, logger);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
             client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
