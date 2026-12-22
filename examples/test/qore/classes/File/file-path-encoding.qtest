@@ -62,6 +62,8 @@ public class FilePathEncodingTest inherits QUnit::Test {
         addTestCase("SSLTrustStore::fromFile and fromDirectory convert non-UTF-8 paths", \sslTrustStorePathEncodingTest());
         addTestCase("FsUtil::create_file_no_replace and SandboxManager convert UTF-16LE and Latin-1 paths", \createFileNoReplaceAndSandboxEncodingTest());
         addTestCase("sandbox path checks run on converted bytes", \sandboxConvertedPathTest());
+        addTestCase("Program::setTempDir converts non-UTF-8 paths before checks and storage",
+            \programSetTempDirEncodingTest());
         addTestCase("invalid encoding and post-conversion NUL checks", \negativeEncodingAndNulTest());
         set_return_value(main());
     }
@@ -502,6 +504,93 @@ bool sub isFilePath(string path) { return is_file(path); }
         assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("readAllowed", l1_denied));
         assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("statPath", l1_denied));
         assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("isFilePath", l1_denied));
+    }
+
+    programSetTempDirEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9661-");
+        string allowed_dir = td.path + "/tmp-café";
+        string denied_dir = td.path + "/deny-café";
+        mkdir_ex(allowed_dir, 0755);
+        mkdir_ex(denied_dir, 0755);
+
+        string l1_allowed = toLatin1(allowed_dir);
+        assertEq("ISO-8859-1", l1_allowed.encoding());
+
+        string code = "
+%modern
+%requires Util
+%requires FsUtil
+string sub getLoc() {
+    return tmp_location();
+}
+string sub makeSubdir() {
+    TmpDir t(\"qore-9661-sub-\");
+    return dirname(t.path);
+}
+";
+
+        # Unrestricted Program: setTempDir(ISO-8859-1) stores and uses the converted UTF-8 directory
+        {
+            Program p(PO_NEW_STYLE);
+            p.setTempDir(l1_allowed);
+            *string stored = p.getTempDir();
+            assertEq(allowed_dir, stored);
+            assertEq("UTF-8", stored.encoding());
+            p.parse(code, "unrestricted-temp-dir-enc");
+            assertEq(allowed_dir, p.callFunction("getLoc"));
+            assertEq(allowed_dir, p.callFunction("makeSubdir"));
+
+            # UTF-16LE path also converts to the default encoding
+            p.setTempDir(convert_encoding(allowed_dir, "UTF-16LE"));
+            assertEq(allowed_dir, p.getTempDir());
+        }
+
+        # Sandboxed Program: allowed-path check matches the converted UTF-8 temp dir
+        {
+            SandboxManager sm_allow();
+            sm_allow.setFilesystemDefaultPolicy(False);
+            sm_allow.addFilesystemAllowedPath(allowed_dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm_allow);
+            p.setTempDir(l1_allowed);
+            assertEq(allowed_dir, p.getTempDir());
+            p.parse(code, "sandbox-allow-temp-dir-enc");
+            assertEq(allowed_dir, p.callFunction("getLoc"));
+            assertEq(allowed_dir, p.callFunction("makeSubdir"));
+        }
+
+        # Sandboxed Program: policy allows only denied_dir; setTempDir(ISO-8859-1 allowed_dir) is denied on use
+        {
+            SandboxManager sm_deny();
+            sm_deny.setFilesystemDefaultPolicy(False);
+            sm_deny.addFilesystemAllowedPath(denied_dir, QSEC_ALL);
+
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm_deny);
+            p.setTempDir(l1_allowed);
+            assertEq(allowed_dir, p.getTempDir());
+            p.parse(code, "sandbox-deny-temp-dir-enc");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), "getLoc");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), "makeSubdir");
+        }
+
+        # Negative cases: invalid encoding, post-conversion NUL, relative and missing ISO-8859-1 paths
+        {
+            Program p(PO_NEW_STYLE);
+            string bad_enc = binary_to_string(<610000d8>, "UTF-16LE");
+            assertThrows("ENCODING-CONVERSION-ERROR", \p.setTempDir(), bad_enc);
+
+            string nul_u16 = convert_encoding(allowed_dir + "\0x", "UTF-16LE");
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", \p.setTempDir(), nul_u16);
+
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", "rel-café", \p.setTempDir(), toLatin1("rel-café"));
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", "missing-café", \p.setTempDir(),
+                toLatin1(td.path + "/missing-café"));
+        }
     }
 
     negativeEncodingAndNulTest() {
