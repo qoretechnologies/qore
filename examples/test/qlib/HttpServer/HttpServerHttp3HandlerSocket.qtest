@@ -430,6 +430,29 @@ list<string> sub run_race() {
 }
 ";
 
+        #! waits for the send buffer of a stream of a socket without the stream's connection, and of one that raises
+        #! another error with the same code
+        const WaitSource = "
+class FailingSocket inherits Socket {
+    int waitForQuicStreamDrain(int session_id, int stream_id, timeout timeout_ms = 5s) {
+        throw \"QUIC-ERROR\", \"another error\";
+    }
+}
+
+list<auto> sub run_wait() {
+    Http3HandlerSocket sock(new Socket(), 1, 0);
+    int rv = sock.waitForQuicStreamDrain(1, 0, 10ms);
+    Http3HandlerSocket failing(new FailingSocket(), 1, 0);
+    *string err;
+    try {
+        failing.waitForQuicStreamDrain(1, 0, 10ms);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err + \": \" + ex.desc;
+    }
+    return (rv, err);
+}
+";
+
         #! the results of the SSE handler's attempts: its connection's setup and stream get the socket of its own
         #! request, and the setup gets the request's own session and stream
         const SseResults = ("setup: own=ok cipher=QUIC-SESSION-ERROR ids=own",
@@ -474,6 +497,7 @@ list<string> sub run_race() {
             \sseContextTest());
         addTestCase("a handler cannot send its SSE stream on another request's stream", \sseForgeTest());
         addTestCase("a close() while a shutdown() fails to end the stream cancels it", \raceTest());
+        addTestCase("a wait on a stream whose connection has ended returns -1", \waitTest());
         addTestCase("a listener class cannot drop the mark of a QUIC listener", \listenerMarkTest());
         addTestCase("a look-alike of the handler socket class cannot read the listener's socket", \lookAlikeTest());
         set_return_value(main());
@@ -756,6 +780,17 @@ list<string> sub run_race() {
         p.parse("%modern\n" + cls + StateStub + RaceSource, "race");
         # the graceful end is tried once, and the stream is cancelled
         assertEq(("shutdown: QUIC-HTTP3-ERROR", "end", "cancel", "closed"), p.callFunction("run_race"));
+    }
+
+    #! A wait for the send buffer of a stream whose connection has ended returns -1, as for a closed stream; other
+    #! errors are passed on (qore#9740)
+    waitTest() {
+        string src = ReadOnlyFile::readTextFile(get_script_dir() + "/../../../../qlib/HttpServer.qm");
+        *string cls = (src =~ x/(\nclass Http3HandlerSocket inherits Qore::Socket \{.*?\n\}\n)/s)[0];
+        assertTrue(exists cls, "the class is found in the module");
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern\n" + cls + StateStub + WaitSource, "wait");
+        assertEq((-1, "QUIC-ERROR: another error"), p.callFunction("run_wait"));
     }
 
     #! A subclass of HttpListener cannot override the method that marks a QUIC listener, whose handlers would then

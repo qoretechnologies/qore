@@ -155,6 +155,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
     #! Send data on the QUIC stream with backpressure handling
     /** @param data the binary payload to send
         @param end_stream if True, signals end of stream after this data
+
+        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
+        send buffer is full, or the peer stopped the stream; the data was not sent
     */
     sendData(binary data, bool end_stream = False) {
         checkWebSocketDataFrame(data);
@@ -165,7 +168,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
             }
         }
         int retries = 0;
-        while (sock.submitQuicStreamData(session_id, stream_id, data, end_stream) == 1) {
+        while (submitData(data, end_stream) == 1) {
             if (++retries > MaxDrainRetries) {
                 throw "QUIC-HTTP3-ERROR", sprintf("stream %d: backpressure timeout after %d retries "
                     "(%d bytes)", stream_id, MaxDrainRetries, data.size());
@@ -175,7 +178,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
             if (wake_callback) {
                 wake_callback();
             }
-            sock.waitForQuicStreamDrain(session_id, stream_id, 5s);
+            waitForDrain(5000);
         }
         if (end_stream) {
             ended = True;
@@ -196,8 +199,8 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @throw STREAM-SEND-TIMEOUT the peer acknowledged no data for this time, or the stream ended with its send
         buffer full; the data was not sent
-        @throw QUIC-STREAM-CLOSED the QUIC connection is closed and the stream's send buffer is full, or the peer
-        stopped the stream; the data was not sent
+        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
+        send buffer is full, or the peer stopped the stream; the data was not sent
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the stream send buffer is full and this method was called on the async
         I/O controller's I/O path, where it cannot wait
 
@@ -230,7 +233,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
         on_error if (rate_wait) {
             abandonRateWait();
         }
-        while (sock.submitQuicStreamData(session_id, stream_id, data, end_stream) == 1) {
+        while (submitData(data, end_stream) == 1) {
             # the data already queued must be sent before the stream can drain
             if (wake_callback) {
                 wake_callback();
@@ -275,7 +278,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
             }
             # 0: drained, 1: timed out, -1: the stream has no data staged any more (sent or closed); the send is made
             # again in each case; a stream that has ended and still refuses it will never take it
-            if (sock.waitForQuicStreamDrain(session_id, stream_id, wait_ms) >= 0) {
+            if (waitForDrain(wait_ms) >= 0) {
                 ended_waits = 0;
             } else if (++ended_waits > 1) {
                 throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/3 stream %d: the stream ended with its send buffer full; "
@@ -316,6 +319,46 @@ public class Http3StreamContext inherits AbstractStreamContext {
     */
     private int getConnectionSendRateCheckInterval() {
         return sock.getQuicSendRateCheckInterval(session_id);
+    }
+
+    #! Submits data for the stream; returns 1 if the stream's send buffer is full
+    /** @param data the data to send
+        @param end_stream if @ref True, signals end of stream after this data
+
+        @throw QUIC-STREAM-CLOSED the stream's connection has ended
+    */
+    private int submitData(binary data, bool end_stream) {
+        try {
+            return sock.submitQuicStreamData(session_id, stream_id, data, end_stream);
+        } catch (hash<ExceptionInfo> ex) {
+            checkConnectionEnded(ex);
+            rethrow;
+        }
+    }
+
+    #! Waits until the stream's send buffer has room; see @ref Qore::Socket::waitForQuicStreamDrain()
+    /** @param wait_ms the time to wait in milliseconds; a negative value waits until it has room
+
+        @throw QUIC-STREAM-CLOSED the stream's connection has ended
+    */
+    private int waitForDrain(int wait_ms) {
+        try {
+            return sock.waitForQuicStreamDrain(session_id, stream_id, wait_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            checkConnectionEnded(ex);
+            rethrow;
+        }
+    }
+
+    #! Raises \c QUIC-STREAM-CLOSED if the error means that the stream's connection has ended
+    /** The stream has ended with it, so its sender is told the same as for a stream that is closed.  Other errors with
+        the same code are not about the end of the stream and are left to the caller.
+    */
+    private checkConnectionEnded(hash<ExceptionInfo> ex) {
+        if (ex.err == "QUIC-ERROR" && ex.desc == sprintf("no QUIC session with id %d on this socket", session_id)) {
+            throw "QUIC-STREAM-CLOSED", sprintf("cannot send data on HTTP/3 stream %d: the QUIC connection is closed",
+                stream_id);
+        }
     }
 
     #! Sends the close frame of a WebSocket connection on the stream, unless one was sent on it before
@@ -366,14 +409,14 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @return @ref True if the data was accepted; @ref False if the stream send buffer is full (backpressure)
 
-        @throw QUIC-STREAM-CLOSED the QUIC connection is closed and the stream's send buffer is full, or the peer
-        stopped the stream; the data was not sent
+        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
+        send buffer is full, or the peer stopped the stream; the data was not sent
 
         @since AsyncSocketIo 1.0
     */
     bool trySendData(binary data, bool end_stream = False) {
         checkWebSocketDataFrame(data);
-        int rc = sock.submitQuicStreamData(session_id, stream_id, data, end_stream);
+        int rc = submitData(data, end_stream);
         # wake the I/O controller so queued packets are flushed on its next tick
         if (wake_callback) {
             wake_callback();
