@@ -5996,8 +5996,8 @@ public:
     //! Makes the check the check of a registration of code that no sandbox governs (qore#6948)
     /** It then checks what the marking walk of a host registration marks, as the check of a publication of host code
         does (see setPublication()): a reference is followed to the storage that it designates, a weak reference to a
-        list or a hash is not followed, the contents of a queue (channel data) are not read, and the host's own object
-        that a call reference is bound to is skipped; the private data of a builtin class with no rule is still refused
+        list or a hash is not followed, the contents of a queue are read, and the host's own object that a call
+        reference is bound to is skipped; the private data of a builtin class with no rule is still refused
     */
     void setHostRegistration() {
         host_walk = true;
@@ -6609,9 +6609,10 @@ private:
             || ctx->pgm_id || ctx->app_id;
     }
 
-    //! true if sandboxed code created the object: it records the provenance of a sandbox or was created in a
-    //! sandboxed Program; with \a detached also if it was created in SandboxManager::callDetached() or has a sandbox
-    //! owner (qore#6948)
+    //! true if sandboxed code created the object: it records the provenance of a sandbox, was created in a sandboxed
+    //! Program, or was created by the code of a sandboxed Program that no manager governed, which records no provenance
+    //! (or is a copy of such an object); with \a detached also if it was created in SandboxManager::callDetached() or
+    //! has a sandbox owner (qore#6948)
     bool tenantMade(const QoreObject* obj, bool detached) const {
         const qore_object_private* opriv = qore_object_private::get(*obj);
         const QoreSandboxContext* ctx = opriv->sandbox_provenance;
@@ -6619,7 +6620,7 @@ private:
         if (ctx && qore_provenance_is_sandbox_made(*ctx)) {
             return true;
         }
-        return qore_object_program_is_sandboxed(obj)
+        return opriv->created_unmanaged_sandboxed || qore_object_program_is_sandboxed(obj)
             || (detached && (opriv->createdDetached() || opriv->getSandboxOwner()));
     }
 
@@ -6918,8 +6919,12 @@ private:
                 // for the outermost of nested checks of such values; restored at the end of the scope, also when an
                 // exception ends it
                 // the contents of a queue are channel data for the check of a published value (setCheckedLeaves()):
-                // checked for their origin, but not collected, as they need not be frozen (qore#8992)
-                DeclValuesScope ds(*this, decl_values || (checked_leaves && i.first == CID_QUEUE));
+                // checked for their origin, but not collected, as they need not be frozen (qore#8992); nor are the
+                // values of a visitor that is not registrable, which only makes them readable for the check of the
+                // origin (the event queue and the observer of a Datasource, the global variables of a Program, ...):
+                // that a builtin object of the host holds an object that is not frozen refuses no publication
+                // (qore#6948)
+                DeclValuesScope ds(*this, decl_values || (checked_leaves && (i.first == CID_QUEUE || rule == 3)));
                 ConstListIterator li(values);
                 while (li.next()) {
                     if (!check(li.getValue(), depth + 1)) {

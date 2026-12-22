@@ -4018,8 +4018,9 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
       shared, and the objects that the walk reached stay registered.  The code of a %Program that a tenant's code
       creates with no sandbox manager of its own publishes as that tenant.
       The contents of a
-      @ref Qore::Thread::Queue "Queue" are channel data, not part of the published graph: they are neither registered
-      nor frozen (code that a sandbox governs has them checked as checkProcessWideRegistrationOf() checks them)
+      @ref Qore::Thread::Queue "Queue" are channel data: they are checked and registered with the rest of the value, and
+      an object of a selected class among them is frozen, but one of another class need not be frozen for a strict
+      publication
 
     An object is of a selected class if its class or one of its base classes (at any access level) is a class that
     \a class_paths names: the
@@ -4211,9 +4212,12 @@ static nothing SandboxManager::checkPublication(auto value) {
     The value is walked as a publication of the calling code walks it before its first mark (see
     freezePublishedObjects()), with the same refusals and limits: the objects that it holds, through lists, hashes,
     the members of objects at every access level, what closures captured and the private data that the visitors of
-    builtin classes read; the contents of a @ref Qore::Thread::Queue "Queue" (channel data) and, for code that no
-    sandbox governs, the object that a callback of the host is bound to are not part of the published graph, as in a
-    publication.
+    builtin classes read.  The contents of a @ref Qore::Thread::Queue "Queue" (channel data) are checked for their
+    origin, but need not be frozen; for code that no sandbox governs, the same applies to what a builtin object holds
+    whose class registers no values of its private data for governed code (the event queue and the mutation observer of
+    a @ref Qore::SQL::Datasource "Datasource", the global variables of a %Program, the values of a
+    @ref Qore::TreeMap "TreeMap", and so on), and the object that a callback of the host is bound to is not part of the
+    published graph.
 
     An object below the root of the value that passed such a check before (one that this method, or a strict
     freezePublishedObjects(), accepted with the whole value that held it) is a leaf of the walk: it was frozen then,
@@ -4233,7 +4237,7 @@ static nothing SandboxManager::checkPublication(auto value) {
     a retry of the registration) walks the value again; a check of restricted code (code that a sandbox restricts, or
     that acts for such code) records nothing.  A check of code that a sandbox governs records a check that
     the check of code that none governs accepts too, but not the reverse, as the check of governed code reads more
-    (the contents of a @ref Qore::Thread::Queue "Queue", the private data of a builtin class without a rule).
+    (the private data of a builtin class without a rule).
     Nothing is marked as shared, and no lock is waited for: a lock that another thread holds refuses the value with
     \c SANDBOX-REGISTRATION-BUSY, and the check can be made again; no method, gate (\c memberGate()) or iterator of
     the value is called.
