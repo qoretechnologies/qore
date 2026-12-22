@@ -117,8 +117,8 @@ int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, Excep
     bool governed = qore_caller_is_sandboxed();
     // the publication makes the admission of the caller (qore#7745), checks the logger's graph before it marks
     // anything, and marks nothing as shared if it is refused
-    if (qore_freeze_published_objects_intern(registered, cids.data(), cids.size(), false, false, nullptr, xsink,
-            what)) {
+    if (qore_freeze_published_objects_intern(registered, cids.data(), cids.size(), false, false, nullptr, false,
+            xsink, what)) {
         return -1;
     }
     if (!governed) {

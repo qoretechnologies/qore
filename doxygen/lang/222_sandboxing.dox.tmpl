@@ -2485,6 +2485,37 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       code, or references (or drop objects, code, or strong references), while plain-data writes remain allowed, and
       code under an isolation domain cannot change them at all (see @ref sandbox_registered_objects; implemented in
       <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    - A registry refuses a value that reaches an object that it does not freeze and that is neither frozen already nor
+      a constant of the process (fail closed): every caller would share such an object.  A registry that publishes
+      with @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" does so strictly (its
+      \c strict argument), and one that freezes its values itself checks them with
+      @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()": the \c DataProvider
+      type cache (a type and the free-form information of its entry), the HL7 v2 schema registry and cache, and the
+      EDIFACT schema registry; the remedy is to share the object first, or not to hold it.  An object below the root
+      of the value is a leaf of the check only if it passed such a check before (with the whole value that held it),
+      and no member of a shared object was changed and no weak reference to a list or hash was taken since:
+      an object that is only frozen is walked, its members at every access level, as freezing it checks nothing that
+      it holds, and a refused check records nothing, so a retry is checked again.  An object that trusted code shared
+      with @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" from the code of a class of the
+      object is read by the check of code that no sandbox governs without the members that this class declares, as
+      that code vouches for them, and with every member that a subclass or a base class declares (a logger that a
+      constructor was given, for example), while the check of code that a sandbox governs reads all of them; a
+      registry that freezes a value only to check it passes \c checked @ref False.  A check that restricted
+      code makes records nothing
+      (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
+      @code{.py}
+class Holder { public { auto v; } }
+
+Holder h();
+h.v = new Holder();          # not frozen
+# frozen only to be checked: not vouched for
+SandboxManager::shareObject(h, False);
+# refused: h is frozen, but never passed a check, so it is walked, and h.v is not frozen
+SandboxManager::checkPublishedObjects({"entry": h});
+SandboxManager::shareObject(h.v);
+# accepted; h passed: the check of a value that holds h stops at h until a member of a shared object is changed
+SandboxManager::checkPublishedObjects({"entry": h});
+      @endcode
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
       deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
@@ -2495,7 +2526,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
 
     Open gaps at the time of writing (the linked issue records the current state of each):
-    - Objects of unselected classes reachable from a published value are registered, not frozen
+    - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
+      registry publishes without the strict check or the check of its values (a non-strict
+      @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily
+      shared value): the data provider factory registry, the factory registries of the LLM providers
+      (\c QoreLlmTypes), of the RAG chunkers, embedders, rerankers and vector stores (\c QoreRagTypes), of the image
+      and video generators (\c QoreMediaUtils) and of the speech synthesizers and transcribers (\c QoreSpeechUtils),
+      and the setters of the process-wide async I/O loggers publish without it; the other registries of this
+      repository publish strictly or check their values with
+      @ref Qore::SandboxManager::checkPublishedObjects() "checkPublishedObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
     - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
       values (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>).

@@ -4555,7 +4555,21 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
     // that ran before this one: a parent class's declaration that the class declares again, or another parent
     // class's declaration (qore#6411); the declarations are initialized in the order of the list, so the last one with
     // an initializer gives the value, and its initializer can read the value of the earlier one
-    QoreValue& v = qore_object_private::get(o)->getMemberValueRefForInitialization(member_name, member_class_ctx);
+    qore_object_private* opriv = qore_object_private::get(o);
+    QoreValue* vp;
+    {
+        // the slot is created in the object's storage (its hash, or the private:internal hash of its class): an
+        // earlier initializer that shared the object (a call that shares self) lets other threads read the storage,
+        // so it is changed with the object's write lock held then (qore#8992); the lock is not held while the
+        // initializer runs, as its code may lock the object.  The reference to the slot is kept while the
+        // initializer runs, as before
+        std::optional<QoreAutoVarRWWriteLocker> al;
+        if (opriv->isShared()) {
+            al.emplace(opriv->rml);
+        }
+        vp = &opriv->getMemberValueRefForInitialization(member_name, member_class_ctx);
+    }
+    QoreValue& v = *vp;
     if (!info.exp.isNothing()) {
         // set runtime location
         QoreProgramLocationHelper l(info.loc);
@@ -4623,7 +4637,6 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         // the type arguments of the object: those of its instantiation, or else its class, whose parent classes give the
         // type arguments of the generic classes that it inherits (class IntBox inherits Box<int>, qore#6027); as the
         // members are accessed (see qore_object_private::getMemberValueRefForAssignment())
-        qore_object_private* opriv = qore_object_private::get(o);
         const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(info.getInitializerTypeInfo(),
             opriv->instantiated_type ? opriv->instantiated_type.get() : opriv->theclass->getTypeInfo());
         printd(5, "qore_class_private::initMember() this: %p '%s::%s' type %s val: %s filter: %d\n", this, name.c_str(),
@@ -4642,24 +4655,39 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         // the value of an earlier declaration, if any, is replaced; it is released after the new value is stored.  No
         // recursive-reference repair is needed before the release, as an assignment that replaces a value makes:
         // the object is being constructed, and its constructor holds it
-        QoreValue old = v;
-        v = val.takeReferencedValue();
-        //printd(5, " + val: %d (%s)\n", v.getType() == NT_INT ? (int)v.getAsBigInt() : 0, v.getTypeName());
-        if (needs_scan(v)) {
-            qore_object_private::incScanCount(o, 1);
-            if (!need_scan) {
-                need_scan = true;
+        QoreValue old;
+        {
+            // an initializer that shared the object (a call that shares self) makes the later initializers changes of
+            // a shared object, which another thread can read then: the member is stored with the object's write lock
+            // held, as the other writes of a shared object are, so that a check of a published value that read it
+            // before is made invalid (qore#8992)
+            std::optional<QoreAutoVarRWWriteLocker> al;
+            if (opriv->isShared()) {
+                al.emplace(opriv->rml);
             }
-        }
-        // the object is a new owner of a list or hash that the member's initializer gives it, which this store does
-        // not test (qore#7342); it is recorded (qore#9615)
-        qore_weak_source_share(v);
-        // NOTHING is only ever stored as VAL_NOTHING, so the inline bool conversion is the check, without the call of
-        // the exported QoreValue::isNothing()
-        if (old) {
-            if (needs_scan(old)) {
+            old = v;
+            v = val.takeReferencedValue();
+            // the object is a new owner of a list or hash that the member's initializer gives it, which this store does
+            // not test (qore#7342); it is recorded (qore#9615)
+            qore_weak_source_share(v);
+            opriv->noteSharedChange(member_name, [decl_cls]() { return decl_cls; });
+            // the scan count follows the stored value with the lock held, as another thread may write the member of a
+            // shared object once the lock is released
+            //printd(5, " + val: %d (%s)\n", v.getType() == NT_INT ? (int)v.getAsBigInt() : 0, v.getTypeName());
+            if (needs_scan(v)) {
+                qore_object_private::incScanCount(o, 1);
+                if (!need_scan) {
+                    need_scan = true;
+                }
+            }
+            // NOTHING is only ever stored as VAL_NOTHING, so the inline bool conversion is the check, without the call
+            // of the exported QoreValue::isNothing()
+            if (old && needs_scan(old)) {
                 qore_object_private::incScanCount(o, -1);
             }
+        }
+        // the old value is released with no lock held: its destructor may run code
+        if (old) {
             old.discard(xsink);
             if (*xsink) {
                 return -1;

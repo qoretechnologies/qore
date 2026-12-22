@@ -93,7 +93,7 @@ public hashdecl QoreTypeInfo {
 */
 public class QoreDataType inherits AbstractDataProviderType {
     private {
-        #! the Qore type
+        #! the Qore type; shared with the type when it is frozen (see shareHeldValues())
         Type type;
 
         #! The name of the type; if not set then the name of "type" is used instead
@@ -580,6 +580,14 @@ public class QoreDataType inherits AbstractDataProviderType {
         if (!return_type_hash_simple) {
             return_type_hash_simple = type.getReturnTypeHash(True);
         }
+    }
+
+    #! Marks the Qore type that the type holds as shared; see AbstractDataProviderType::shareHeldValues()
+    /** @since DataProvider 3.28
+    */
+    private shareHeldValues() {
+        # an immutable value, which every caller of a registry of the type gets with it (qore#8992)
+        SandboxManager::shareObject(type, False);
     }
 }
 }

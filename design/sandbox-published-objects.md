@@ -13,11 +13,13 @@ documentation of `SandboxManager::freezePublishedObjects()` (`lib/QC_SandboxMana
 
 ## API
 
-- `static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths)`
+- `static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths, bool strict = False)`
+- `static nothing SandboxManager::checkPublishedObjects(auto value)` (qore#8992; see "Strict publications" below)
 - `LazySharedValue::setPublicationClasses(list<string> class_paths)`: an opt-in, set once before the first build; the
   process-shared commit of the value is then a publication
 - C++: `int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
-  ExceptionSink* xsink)` (`QORE_HAVE_FREEZE_PUBLISHED_OBJECTS`)
+  ExceptionSink* xsink)` (`QORE_HAVE_FREEZE_PUBLISHED_OBJECTS`); the overload with `bool strict` and
+  `int qore_check_published_objects(const QoreValue value, ExceptionSink* xsink)` (`QORE_HAVE_STRICT_PUBLISHED_OBJECTS`)
 
 The class paths are resolved once, in the calling code's Program (`qore_resolve_publication_classes()`,
 `QoreProgram::findClass()`; an unknown path raises `UNKNOWN-CLASS`), to class IDs. An object is selected if its class
@@ -131,11 +133,144 @@ code, method, gate or iterator of the value, and holds no lock while Qore code r
 variables are only try-locked; the private-data visitors of some builtin classes (`Queue`, `LazySharedValue`,
 `LazySharedMap`) take their own internal mutex, which is held only briefly and never while Qore code runs.
 
+## Strict publications (qore#8992)
+
+A value that a registry publishes is handed to every caller of the registry, so an object that it reaches and that
+the publication does not freeze is shared by all of them: registered, but changeable by restricted code under the
+rules of a registered object. The rule for every publishing registry is to refuse such a value (fail closed): every
+object that a published value reaches must be frozen (shared) or a constant of the process (`process_constant`).
+
+- A strict publication (`QorePublication::strict`) refuses, in `select()`, an object that it does not freeze and that
+  is neither shared nor process-constant (decision code 14 of `qore_registration_raise()`): an object of an unselected
+  class, and, in a governed publication, an object of a selected class that it leaves unfrozen (the host's, or another
+  tenant's, #8574). `select()` runs before `share()`, so a refusal marks nothing as shared (the registered marks stay,
+  as for every refusal after the marking walk started); a non-strict governed publication still registers such objects
+  without freezing them. Queue contents and, in host mode, the object that a host callback is bound to are
+  not collected by the walk, so they are not part of the published graph here either.
+- `qore_check_published_objects_intern()` is for a registry that freezes its values itself (`shareObject()`, or the
+  `freeze()` of `DataProvider` types): it makes the check walk of a publication of the calling code
+  (`qore_publication_check()`, governed or host mode by `qore_caller_is_sandboxed()`), collecting the objects that it
+  visits, and refuses the value with code 14 if one is neither shared nor process-constant. It makes no admission of
+  the calling code (the registry decides who may register) and marks nothing as shared; once the whole check passed,
+  it records every object that it visited as checked (a refused check records nothing).  The registries that share a
+  value only to check it next pass `checked` False to `shareObject()` (`qore_share_object()` with `checked` false in
+  C++), so that a refused value leaves no object that later host checks stop at.  A registration of trusted code that a
+  sandbox governs checks in governed mode, which records only the governed bit there: later host checks walk such a
+  value too, where the vouching share stopped them before.
+- After the shared marks of a strict publication are set, a refusal of the walk of its reach other than an object
+  that is not frozen (a busy lock, a limit) is raised as code 16 (`SANDBOX-REGISTRATION-ERROR`, the marks stay), not
+  with the message of a refusal before the marks.
+- The registries call it after they froze the value and before they store it:
+  `Hl7v2SchemaRegistry::registerSchema()` and the `loadFile()` cache, and `EdifactSchemaRegistry::share()`; the type
+  cache publishes the type and the `info` hash of `setOrReplaceType()` strictly instead (see the type cache below).  A
+  refused value was frozen (the registry froze it first), but it is not stored; the remedy is to share the held object
+  first, or not to hold it.
+- The library's own types hold immutable values that a type cache entry reaches: the `Type` of a `QoreDataType`, the
+  `TypedHash` of a `HashDeclDataType` and the `TimeZone` options of the date
+  types.  `AbstractDataProviderType::freeze()` shares them with the type, when it marks the type as shared, through
+  `shareHeldValues()` (a private method that a subclass holding another object overrides, calling its base class's
+  method); sharing them also keeps restricted code from deleting them for the other callers.  A core class flag for
+  immutable builtin classes (objects that count as frozen without being shared) was considered and left to a later
+  version.
+- An object below the root of the value is a leaf of the check walk (`QoreDetachedValueCheck::setCheckedLeaves()`) and
+  of the strict refusals (`QorePublication::strict_reach`, collected by `qore_publication_strict_reach()`) only if it
+  passed such a check before, and nothing that the check could miss changed since:
+  `qore_object_private::setPublicationChecked()` sets the object's mark (`pub_checked`: the publication generation at
+  which the check started, shifted left by one, with bit 0 for the stricter check of governed code) on every shared
+  object that a whole `checkPublishedObjects()` visited, or that a strict `freezePublishedObjects()` reached, once the
+  check passed; a refused check sets it on nothing, and neither does a check or strict publication of restricted code
+  (`qore_caller_is_restricted()`, in `qore_publication_mark_checked()`): a tenant could otherwise make a shared object
+  a leaf of the later checks of other code, also of the host's, and then call the class code of that object, which may
+  add to it in an update scope what such a check would refuse (review of WIP33).
+- A mark is valid only while the global publication generation (`qore_publication_generation`) is the one that it
+  records (`qore_publication_mark_valid()`), so that one change makes every mark invalid: a leaf stands for the whole
+  graph below it, and an object has no link to the objects that hold it.  A check that may mark
+  (`QorePublicationCheckScope`; not one of restricted code, which marks nothing) reads the generation before it reads
+  anything, raises `qore_publication_open_gen` to it, and marks with that value.  `qore_publication_note_change()`
+  raises the generation by one (compare-and-swap) when `qore_publication_open_gen` equals it, read in that order,
+  after:
+  - an accepted write, merge or initializer store of a member of a shared object, with the object's write lock held
+    (`qore_object_private::noteSharedChange()`, in the shared lvalue binds, `setValueStoreIntern()`, both
+    `mergeImpl()`s and `initMember()`, which takes the lock only for an object that an earlier initializer
+    shared; any code may write a shared object that is not registered: a governed tenant
+    could otherwise add an object that is not frozen to a checked one, seat 2's B1);
+  - a weak reference taken to a list or a hash (`qore_weak_holder()`, `qore_publication_note_weak_holder()`, after a
+    fence): the container can then be changed in place, without a write of the members of its owner.
+  A check that starts at the current generation after the writer read `qore_publication_open_gen` reads the object
+  after the change (it takes the lock that the writer holds, or reads after its own fence); a check that started at a
+  lower generation sets no valid mark.  The writer reads `qore_publication_open_gen` first: reading a check's mark
+  or a count of running checks after the change instead left a window where a check marked the object and ended
+  between the two reads (review of the delivery, H1).  The generation is raised at most once for each generation at
+  which a check started, so that a loop of writes or weak references cannot use up the 31 bits of a mark (M1); a
+  loop of checks of restricted code raises nothing.  A walk marks nothing (`markable()`) if it read
+  something that can change without such a write: an object that was not shared when its members were read (with its
+  lock held: a process constant, or an object that was written unshared and shared after the read), a list or a hash
+  that a weak reference designates, a variable that a reference or a closure designates, or the values of the private
+  data of a builtin class.  The generation is 64 bits, a mark keeps 31 of them, and marking stops for good above
+  `QORE_PUB_GEN_MAX` (checks then walk everything: fails closed, never wraps).  A frozen object without a valid mark is
+  walked, its members at
+  every access level: `freeze()` and `shareObject()` check nothing that the object holds, so the rule "frozen before the
+  publication" let a type frozen before its registration, a retry of a refused registration, or the public members of
+  a frozen leaf (`getOptionValue("holder").v.inner.v = 1`, a lock that every caller could take) through unchecked
+  (qore#8992, review of WIP23).  The internals of a frozen object (a `Mutex`, a cache) must therefore be frozen when
+  it is first published: a shared REST schema object shares the `Regex` that it compiles in its update scope.
+- Trusted code that shares an object (`SandboxManager::shareObject()`, `qore_share_object()`, `shareChecked()`) vouches
+  for what it knows of it: the members that its own class declares (the class context of the caller of `shareObject()`,
+  which must be a class of the object's hierarchy; for the C++ API, the builtin class whose method calls
+  `qore_share_object()`, never the object's class, which can be a subclass that Qore code declares, and no class when
+  no builtin method calls it); code that a sandbox governs vouches for nothing (`qore_caller_is_sandboxed()`), as the
+  vouch makes the host's check skip the members (seat 2's S1).  It sets `WG_VOUCHED` and records the class in a table
+  that only vouched objects enter (`setVouchedBy()`, removed when the object is destroyed; every class that vouches is
+  added: `OpenApi3Schema` inherits both `AbstractObjectBase` and `AbstractRestSchemaValidator`, whose constructors both
+  share it), never a publication-checked mark.  A write of a member that a vouching class declares by code of another
+  class (or a merge or a write of an unknown member by code of another class) drops that class's vouch
+  (`dropVouchesForWrite()`, from `noteSharedChange()`); the vouching class's own code keeps it, and the vouch then
+  covers what it stores (the residual of the decision: the vouch covers the member for the object's life).  A check of
+  code that no sandbox governs reads such an object below the root without the members that the vouching class declares
+  (its normal and `private:internal` members, also transient ones, each decided by its declaring class in the member
+  map, as the storage of a class also holds the members of the classes that it inherits with `private:internal` access;
+  `getMemberValuesForCheck()` with `skip_cids`) and with every other member: a member that a subclass declares (set
+  after the base class's constructor shared the object) and one that a base class declares (`LoggerWrapper`'s logger,
+  which a constructor sets from its argument) are checked (review of the delivery: a vouch of the whole object hid
+  both).  Private data of builtin classes is read by its rule.  Code that runs in no class of the object vouches for
+  nothing.  A check of code that a sandbox governs reads every member until such a check accepted it.  The vouch covers
+  the member slots for the object's life, also values that the vouching class's own code writes into them later or that
+  a copy or deserialization sets (the `deserializeMembers()` of the REST schema classes); a write by code of another
+  class (a public member of a shared object, such as `AbstractObjectBase.vendorExtensions`, written by any code) drops
+  the vouch.  Documented at `shareObject()` as a rule for the classes that vouch.  Only code that may share objects
+  (`qore_caller_may_share_objects()`) can share one, and only code that no sandbox governs and that is not restricted
+  vouches (restricted code may share an object in an update scope, but records no vouch), so this vouches as the host
+  vouches for the value that it publishes.  The values that a shared type shares as immutable
+  (`Priv::share_immutable_values()`, `shareHeldValues()`: a `TimeZone`, `Regex`, `Type` or `TypedHash`) are shared
+  without the vouch, as an object of a subclass of these classes can hold members of its own.  Without it, under the
+  rule above, every host check that reached a shared REST document (`AbstractRestSchemaValidator` shares itself on
+  construction from its own constructors, keeping its `type_build_lock` `Mutex` and type-build lists as
+  `private:internal` members that only its update scopes change; its logger is a member of `LoggerWrapper` and is
+  checked) was refused: the AWS Textract provider decorates the cached types of its live document, whose
+  `SchemaObject`s refer to it weakly, and the walk follows weak references to objects (qore#9043).  A registry that
+  freezes a value only to check it passes `checked` `False`: `AbstractDataProviderType::freeze()` and
+  `AbstractDataField::freeze()` do, so the types and fields that a registration freezes are walked below the root, and
+  the immutable builtin objects that they share (`shareHeldValues()`) are shared without the vouch too, as an object of
+  a subclass of their classes can hold members of its own.  A publication's own marks (`QorePublication::share()`) set
+  no bit.
+- What a checked object's class adds later in an update scope, or any code adds to a shared object, makes the marks
+  invalid (above), so the next check walks the object again.  The root of a checked value is always walked.
+- A strict publication walks its reach before anything is marked (refusals there mark nothing) and again once the
+  shared marks are set: the selected objects cannot be changed by governed code then, so a value changed between the
+  walks that reaches an object that is not frozen is refused (code 15 of `qore_registration_raise()`), and the objects
+  that were marked stay shared (fails closed).  The objects of the second walk are then recorded as checked, with the
+  generation that the second walk started at.
+- `AbstractDataProviderType::changeOptions()` checks the values given before the change (after sharing the immutable
+  builtin objects among them), so that no caller of a registry gets an object that is not frozen from a shared type
+  meanwhile, and checks the options again after the change (converted values), restoring them on a refusal.
+- `LazySharedValue` commits do not publish strictly (no registry of the library sets publication classes).
+
 ## Errors
 
 - `SANDBOX-REGISTRATION-ERROR`: admission, provenance (an object with sandbox provenance, of a class that sandboxed code
   declared, or code with origin restrictions), a value that cannot be checked, a lock that the thread holds itself,
-  a stop by a limit or a cancellation
+  a stop by a limit or a cancellation, an object that is not frozen in a strict publication or the check of a
+  published value (code 14, qore#8992)
 - `SANDBOX-REGISTRATION-BUSY`: a lock that another thread holds (decision code 7; marking failures `QRMR_BUSY`,
   `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
 
@@ -201,15 +336,19 @@ for a deferred initialization of trusted code: the publication decides with the 
   that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
   the registration with `DATA-PROVIDER-REGISTRATION-DENIED` (whose message gives the cause), and nothing is stored.
 - **The type cache.** The process-wide `DataProviderTypeCache` and its `DataProviderTypeEntry` objects are not frozen:
-  trusted code keeps changing them. Trusted code marks them as shared objects (`SandboxManager::shareObject()`) when
-  it creates them (the cache's constructor, `markShared()`, `newChild()`, and the constructor of the entry of a field),
-  so that restricted code cannot change, delete, copy or serialize them, also through their own methods; the type and
-  the free-form information that an entry stores are published at the store, with the type classes
-  (`DataProviderSandboxState::TypeClasses`).  Residual: an object of another class in the free-form information is
-  registered (restricted code cannot store it elsewhere process-wide or delete it), not shared: restricted code that
-  gets it through `getFreeFormInfo()` can change its members; the information is meant to be plain data, and an object
-  in it would need a publication of every class (the all-class selection of the C++ publication that step 3c adds). The inventory class of these registries is
-  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+  trusted code keeps changing them. Trusted code marks them as shared objects (`SandboxManager::shareObject()`) when it
+  creates them (the cache's constructor, `markShared()`, `newChild()`, and the constructor of the entry of a field), so
+  that restricted code cannot change, delete, copy or serialize them, also through their own methods; the type and the
+  free-form information that an entry stores are published at the store, with the type classes
+  (`DataProviderSandboxState::TypeClasses`), strictly (qore#8992): an object of another class in the type or the
+  free-form information must be frozen already, or the registration is refused (`DATA-PROVIDER-REGISTRATION-DENIED`,
+  whose message gives the `SANDBOX-REGISTRATION-ERROR` of the publication), and nothing is stored.  The types and fields
+  that the information holds are frozen first (`DataProviderTypeEntry::freezeInfoTypes()`, with
+  `Priv::freeze_for_shared()`, as the type itself), so that they share the immutable values that they hold
+  (`shareHeldValues()`), which the publication does not freeze, as they are not types or fields.  The factory registry
+  and the setters of the async I/O loggers still publish without the strict check: an object of another class that a
+  factory or a logger reaches is registered, not frozen (an open gap of qore#8992). The inventory class of these
+  registries is `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
 - **Atomic registration.** A refused publication, like any other failure in `setType()` or `setOrReplaceType()`,
   leaves the cache as it was (qore#8950): the cache sets the type on a new entry for the path that is not attached
   (`DataProviderTypeCache::newPathEntry()`), and only once the type is accepted does it store it on the entry that the

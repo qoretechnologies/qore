@@ -216,12 +216,15 @@ class DataProviderSandboxState {
         @param name the name registered
         @param value the value to publish
         @param classes the classes whose objects are frozen
+        @param strict if @ref True, every other object that the value reaches must be frozen already (a strict
+        publication, see Qore::SandboxManager::freezePublishedObjects()), as every caller of the registry would share
+        it; the value is then refused, and nothing is marked (qore#8992)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the publication was refused; the message gives its cause
     */
-    static publish(string what, string name, auto value, list<string> classes) {
+    static publish(string what, string name, auto value, list<string> classes, bool strict = False) {
         try {
-            SandboxManager::freezePublishedObjects(value, classes);
+            SandboxManager::freezePublishedObjects(value, classes, strict);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
                 throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "

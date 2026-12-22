@@ -287,10 +287,30 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& des
     that its build is detached from), or of its builder, which decide which detached creations are its sandbox's;
     nullptr: a selected detached object refuses the commit (fails closed; see QoreSandboxCreatorMatcher)
     @param what what the caller does, for the error messages ("cannot <what>: ...")
+    @param strict true for a strict publication (qore#8992): an object that the value reaches and that the publication
+    does not freeze (of an unselected class, or, governed, of a selected class that the publisher did not create
+    detached) must be frozen (marked as shared) or a constant of the process, else the publication is refused before
+    any shared mark
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink,
-        const char* what = "publish a value");
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, bool strict,
+        ExceptionSink* xsink, const char* what = "publish a value");
+
+//! The check of a published value (SandboxManager::checkPublishedObjects(); qore#8992)
+/** Walks \a value as a publication of the calling code walks it before its first mark, with the same refusals, and
+    refuses it if an object that the walk reaches is neither frozen (marked as shared) nor a constant of the process.
+    Waits for no lock.  An object below the root that passed such a check before (of the same kind: of code that a
+    sandbox governs, or of code that none governs) is a leaf of the walk while nothing that such a check could miss
+    changed since (see qore_publication_generation); one that is frozen but has no valid mark is walked, its members
+    at every access level.  Once the whole check has passed, every object that it visited is
+    recorded as checked (qore_object_private::setPublicationChecked()); a refused check records nothing.  Trusted code
+    that shares an object vouches for the members that its class declares, which the check of code that no sandbox
+    governs then does not read below the root (shareChecked(), WG_VOUCHED) (qore#8992).
+
+    @return 0 if every object of the value is frozen, -1 if an exception was raised in \a xsink
+    (\c SANDBOX-REGISTRATION-ERROR or \c SANDBOX-REGISTRATION-BUSY)
+*/
+DLLLOCAL int qore_check_published_objects_intern(const QoreValue value, ExceptionSink* xsink);
 
 //! The check of a publication that marks nothing (SandboxManager::checkPublication(); qore#6945, qore#6947)
 /** Makes the admission of the calling code and the walk of \a value that a publication of it

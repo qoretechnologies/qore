@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Hl7v2Util
+
+%exec-class Hl7v2SchemaHeldObjectsTest
+
+#! The HL7 v2 schema registry refuses a schema that holds an object that is not frozen (qore#8992)
+/** Every caller of the registry gets the registered schema: an object that a schema subclass holds in a member of its
+    own would be shared by all of them, and restricted code could change it for the others.  The registry freezes the
+    schema, and refuses it, storing nothing, if it reaches another object that is not frozen.
+*/
+
+#! a mutable object that a schema holds
+class Holder {
+    public {
+        auto v;
+    }
+}
+
+#! a schema subclass with a member of its own
+class HolderSchema inherits Hl7v2Schema {
+    private {
+        auto held;
+    }
+
+    constructor(string version, auto held) : Hl7v2Schema(version) {
+        self.held = held;
+    }
+}
+
+our int seq;
+
+class Hl7v2SchemaHeldObjectsTest inherits QUnit::Test {
+    constructor() : Test("Hl7v2SchemaHeldObjectsTest", "1.0") {
+        addTestCase("a schema that holds an object", \heldObjectTest());
+        addTestCase("a schema that holds only data", \dataTest());
+        set_return_value(main());
+    }
+
+    heldObjectTest() {
+        {
+            string version = newVersion();
+            Holder h();
+            HolderSchema s(version, h);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+                \Hl7v2SchemaRegistry::registerSchema(), s);
+            # nothing was stored, and the held object was not frozen
+            assertNothing(Hl7v2SchemaRegistry::getRegisteredSchema(version));
+            assertFalse(SandboxManager::isSharedObject(h));
+            # the refused schema stays marked as shared, but it passed no check: a later check of a value that holds
+            # it walks it, and refuses the held object, as does another registration (qore#8992)
+            assertTrue(SandboxManager::isSharedObject(s));
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+                \SandboxManager::checkPublishedObjects(), {"schema": s});
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+                \Hl7v2SchemaRegistry::registerSchema(), s);
+        }
+        {
+            # nested in a hash and a list
+            string version = newVersion();
+            HolderSchema s(version, {"a": (1, new Holder())});
+            assertThrows("SANDBOX-REGISTRATION-ERROR", \Hl7v2SchemaRegistry::registerSchema(), s);
+            assertNothing(Hl7v2SchemaRegistry::getRegisteredSchema(version));
+        }
+        {
+            # admitted once the held object is frozen
+            string version = newVersion();
+            Holder h();
+            SandboxManager::shareObject(h);
+            HolderSchema s(version, h);
+            Hl7v2SchemaRegistry::registerSchema(s);
+            assertEq(s, Hl7v2SchemaRegistry::getRegisteredSchema(version));
+            assertTrue(SandboxManager::isSharedObject(s));
+        }
+    }
+
+    dataTest() {
+        string version = newVersion();
+        HolderSchema s(version, {"a": (1, "two", 3.0)});
+        Hl7v2SchemaRegistry::registerSchema(s);
+        assertEq(s, Hl7v2SchemaRegistry::getRegisteredSchema(version));
+        assertTrue(SandboxManager::isSharedObject(s));
+
+        version = newVersion();
+        Hl7v2Schema plain(version);
+        Hl7v2SchemaRegistry::registerSchema(plain);
+        assertEq(plain, Hl7v2SchemaRegistry::getRegisteredSchema(version));
+    }
+
+    private static string newVersion() {
+        return sprintf("q8992-%d-%d", getpid(), ++seq);
+    }
+}

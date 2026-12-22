@@ -525,7 +525,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // lock: they are set only while no build runs (see setPublicationClasses())
         if (!*xsink && !publication_cids.empty()) {
             qore_freeze_published_objects_intern(*value, publication_cids.data(), publication_cids.size(), true,
-                deep_publish, publisher_ctx, xsink);
+                deep_publish, publisher_ctx, false, xsink);
         }
     }
     // a value that is not published is released before the lock is taken again: no value is released, and so no

@@ -161,18 +161,24 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     private:internal shareEntry() {
         shared = True;
         # shareObject() only sets the mark, so marking an entry again changes nothing; a copy of an entry (see copy())
-        # is not marked (qore#8245, qore#8950)
+        # is not marked (qore#8245, qore#8950).  The mark of the cache's own entry vouches for nothing that it holds:
+        # what it stores is published strictly when it is stored (freezeShared()), so it is not recorded as checked
+        # (qore#8992)
         if (SandboxManager::createsSharedObjects()) {
-            SandboxManager::shareObject(self);
+            SandboxManager::shareObject(self, False);
         }
     }
 
-    #! Publishes a type that trusted code places in the process-wide cache (qore#7728, qore#8245)
+    #! Publishes a type that trusted code places in the process-wide cache (qore#7728, qore#8245, qore#8992)
     /** Every caller of the cache gets the type: it is frozen (see AbstractDataProviderType::freeze()) and published
         (DataProviderSandboxState::publish()), which marks it, and every type and field that it reaches, as shared
         objects, so that restricted code that gets it from the cache cannot change, delete, copy or serialize it; the
-        code that registered it still can.  It is published before the entry stores it, so that a publication that
-        fails stores nothing
+        code that registered it still can.  It is published strictly: every other object that the type reaches must be
+        frozen already, as every caller of the cache would share it (qore#8992).  It is published before the entry
+        stores it, so that a publication that fails stores nothing
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the type reaches an object that is not frozen, or its publication was
+        refused otherwise
     */
     private:internal freezeShared(AbstractDataProviderType type) {
         if (shared) {
@@ -186,8 +192,42 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
             # every caller of the cache gets the type: it is registered and frozen with every type and field that it
-            # reaches (qore#7882, qore#8245)
-            DataProviderSandboxState::publish("data provider type", path, type, DataProviderSandboxState::TypeClasses);
+            # reaches (qore#7882, qore#8245), strictly: an object that it reaches and that the publication does not
+            # freeze (one that a subclass holds in a member of its own) would be changeable by restricted code for
+            # every other caller, so it refuses the type, before anything is marked or stored.  A type or field that
+            # never passed such a check is walked, also one frozen before the registration, and a refused registration
+            # records no check, so a retry is walked again.  The type is the root of the publication, which is always
+            # walked, also if trusted code shared it before (qore#8992)
+            DataProviderSandboxState::publish("data provider type", path, type, DataProviderSandboxState::TypeClasses,
+                True);
+        }
+    }
+
+    #! Freezes the types and fields that the free-form information of the entry holds (qore#8992)
+    /** As a type that the cache stores (see freezeShared(), with Priv::freeze_for_shared()): a frozen type or field
+        shares the immutable values that it holds (a \c Type, a \c TypedHash, a \c TimeZone), which its publication
+        does not freeze, as they are not types or fields; the hashes and lists of the information are walked, other
+        values are left as they are
+    */
+    private:internal static freezeInfoTypes(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach auto e in (v.values()) {
+                    DataProviderTypeEntry::freezeInfoTypes(e);
+                }
+                break;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    DataProviderTypeEntry::freezeInfoTypes(e);
+                }
+                break;
+            case NT_OBJECT:
+                # as the type of the entry (freezeShared()): also a type or field that was shared before shares what
+                # it holds, and every type and field that it holds must be a shared object (qore#7740)
+                if (v instanceof AbstractDataProviderType || v instanceof AbstractDataField) {
+                    Priv::freeze_for_shared(v);
+                }
+                break;
         }
     }
 
@@ -442,9 +482,13 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         hash<Priv::DataProviderTypeEntryChildren> tc = getTypeChildren(type);
         freezeShared(type);
         if (info && shared) {
-            # every caller of the cache gets the information too: published before it is stored (qore#8245)
+            # every caller of the cache gets the information too: published before it is stored (qore#8245), strictly,
+            # as the type: an object that it reaches must be a type or field, which the publication freezes, or frozen
+            # already (qore#8992).  The types and fields that it holds are frozen first, as the type is, so that they
+            # share the immutable values that they hold (shareHeldValues()), which the publication does not freeze
+            freezeInfoTypes(info);
             DataProviderSandboxState::publish("data provider type information", path, info,
-                DataProviderSandboxState::TypeClasses);
+                DataProviderSandboxState::TypeClasses, True);
         }
         # the code of the type that ran can have set or locked a type on this entry, as in setType(): checked again,
         # and the type replaced read only now (qore#8950)

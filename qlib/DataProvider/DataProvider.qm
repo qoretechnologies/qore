@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.28";
+    version = "3.29";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2346,6 +2346,30 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_29 DataProvider v3.29
+    - the process-wide type cache refuses a type, or free-form information of its entry, that reaches an object that
+      the cache does not freeze and that is not frozen already (an object that a type subclass holds in a member of
+      its own), with \c DATA-PROVIDER-REGISTRATION-DENIED (whose message gives the \c SANDBOX-REGISTRATION-ERROR of
+      the publication), and stores nothing: every caller of the cache would share such an object; the cache publishes
+      them strictly (see @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
+    - a type that is frozen as a shared object shares the immutable values that it holds with it (the \c Type of a
+      @ref DataProvider::QoreDataType "QoreDataType", the \c TypedHash of a
+      @ref DataProvider::HashDeclDataType "HashDeclDataType" and the \c TimeZone options of a date type), so that
+      restricted code cannot delete them for the other callers of the type cache; a type subclass that holds another
+      object shares it by overriding the new
+      @ref DataProvider::AbstractDataProviderType::shareHeldValues() "AbstractDataProviderType::shareHeldValues()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
+    - a change of a type that is a shared object follows the same rule: the options set with
+      @ref DataProvider::AbstractDataProviderType::setOption() "setOption()" or
+      @ref DataProvider::AbstractDataProviderType::setOptions() "setOptions()" share their immutable values, and an
+      option, or a type or field added, that reaches an object that is not frozen raises
+      \c SANDBOX-REGISTRATION-ERROR and leaves the type as it was, as does a value that a field of such a type would
+      hold (its allowed values, default value, documented remote default, attributes or type: see
+      @ref DataProvider::AbstractDataField::setDefaultValue() "AbstractDataField::setDefaultValue()" and the other
+      setters of a field); a remote default that the field's type does not accept still clears it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
 
     @section dataprovider_v3_28 DataProvider v3.28
     - security fix: @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()

@@ -21,6 +21,7 @@ self-derived qlib/OpenApi3.qm PathComponent::getTemplateRegex  # the Regex of a 
 self-derived qlib/OpenApi3.qm OperationObject::getPathTemplateRegex  # the Regex of the operation's own path template
 helper qlib/RestSchemaValidator.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::getPatternRegex
+self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::getPatternRegex#2
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::undoCacheEntry
 self-derived qlib/RestSchemaValidator.qm AbstractRestSchemaObject::setCachedDataType
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::holdCacheEntryOpaquely
