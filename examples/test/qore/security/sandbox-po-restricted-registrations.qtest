@@ -28,8 +28,7 @@ our *HostHolder6948po lent;
 
 #! Code that may not read external information is governed in the process-wide registration checks (qore#6948)
 /** A Program restricted with \c PO_NO_EXTERNAL_INFO and no sandbox manager is governed for the process-wide
-    registries, as a sandboxed Program is: a registration that names no value is refused, a static initializer that it
-    gives runs at once, and it cannot write its code into a registered object of the host that it is lent; the values
+    registries, as a sandboxed Program is: a registration that names no value is refused, and it cannot write its code into a registered object of the host that it is lent; the values
     that it registers are refused only as those of any caller are, for the provenance of a sandbox, as the restrictions
     refuse nothing without a sandbox (qore#8245).  The other parse-option restrictions make no code governed.
 */
@@ -104,8 +103,9 @@ auto sub write_code() {
         # the boolean decides as the check does (qore#6948)
         assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_registration"));
         assertFalse(p.callFunction("allowed_registration"));
-        # the registry keeps no code of the restricted Program: the initializer runs at once
-        assertEq("ran at once", p.callFunction("static_init"));
+        # the registry keeps the initializer, as that of any code that no sandbox governs, and marks what it holds
+        # (qore#8245, qore#6948)
+        assertEq("kept", p.callFunction("static_init"));
     }
 
     lentRegisteredObjectTest() {
@@ -125,8 +125,7 @@ auto sub write_code() {
         assertEq("accepted", p.callFunction("check_closure"));
         assertEq("accepted", p.callFunction("check_registration"));
         assertTrue(p.callFunction("allowed_registration"));
-        # an initializer that runs later, for another caller, records no restrictions: the static initializer of
-        # restricted code runs at once (qore#8245)
-        assertEq("ran at once", p.callFunction("static_init"));
+        # and so is its static initializer, which is kept (qore#8245)
+        assertEq("kept", p.callFunction("static_init"));
     }
 }

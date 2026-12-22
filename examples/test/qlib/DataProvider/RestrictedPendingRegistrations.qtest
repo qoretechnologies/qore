@@ -935,12 +935,14 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
     notTrustedTest() {
         # the initialization of code that only parse options restrict is deferred as trusted code is, and runs as
         # trusted code: code of a sandboxed Program that it calls cannot register what it could in a deferred
-        # initialization of trusted code (qore#8245)
+        # initialization of trusted code (qore#8245); the initialization reaches that code through the Program, as one
+        # that holds a reference to that code is refused when it is registered, for any registrant (qore#6948)
         SandboxManager sm();
         Program s(PO_NEW_STYLE);
         s.setSandboxManager(sm);
         s.parse(SandboxedRegistrantSource, "sandboxed");
-        code reg = s.getCallReference("reg");
+        code direct = s.getCallReference("reg");
+        code reg = sub (hash<auto> arg) { s.callFunction("reg", arg); };
         foreach string kind in ("app", "action", "lazy") {
             Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
             hash<auto> app = newApp("not-trusted-" + kind);
@@ -952,6 +954,9 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                 sandboxed = newApp("not-trusted-" + kind + "-sandboxed");
             }
             on_exit DataProviderActionCatalog::deregisterDynamicApp(sandboxed.name);
+            assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*provenance of a sandbox",
+                p.callFunction("pending_call", kind, app, direct, sandboxed), kind + ": reference");
+            assertFalse(p.callFunction("init_ran"), kind + ": reference: not run");
             assertEq("OK", p.callFunction("pending_call", kind, app, reg, sandboxed), kind);
             assertFalse(p.callFunction("init_ran"), kind + ": not run at once");
             # reading the app runs the initialization, whose failure is recorded
@@ -991,7 +996,12 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         string scheme2 = newName("scheme");
         on_exit ConnectionSchemeCache::deregisterScheme(scheme2 + "-sandboxed");
-        assertEq("OK", p.callFunction("pending_scheme", scheme2, s.getCallReference("reg_scheme")));
+        # a reference to that code is refused when it is registered, for any registrant (qore#6948)
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*provenance of a sandbox",
+            p.callFunction("pending_scheme", scheme2, s.getCallReference("reg_scheme")), "reference");
+        assertFalse(p.callFunction("init_ran"), "reference: not run");
+        assertEq("OK", p.callFunction("pending_scheme", scheme2,
+            sub (string name) { s.callFunction("reg_scheme", name); }));
         assertFalse(p.callFunction("init_ran"), "refused: not run at once");
         try {
             ConnectionSchemeCache::getScheme(scheme2);
@@ -1199,8 +1209,7 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         # the check cannot follow to the end is refused, and the host's registration walks the values that the
         # initialization holds (qore#6948): a call reference to the code of a sandboxed Program records its sandbox,
         # and a weak reference to a hash or a list that nothing holds strongly is not followed, so they are refused
-        # when they are registered, and so is an object of the registrant's Program whose private data the check of
-        # an initialization that runs as trusted code cannot read
+        # when they are registered
         Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         on_exit {
             remove Holder::keep;
@@ -1282,8 +1291,6 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
             "queue-sandboxed": "with a call reference that records the provenance of a sandbox",
             "weak-hash": "with a weak reference to a hash or a list that the value does not also hold through a "
                 "strong reference",
-            "restricted-program": "cannot be registered to run later as the code of the registrant: "
-                "SANDBOX-REGISTRATION-ERROR: the value cannot be checked \\(an object of class 'StaticMethod'",
         };
         foreach hash<auto> i in (probes.pairIterator()) {
             hash<auto> app = newApp("reached-" + i.key);

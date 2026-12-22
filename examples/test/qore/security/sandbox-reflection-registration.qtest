@@ -30,6 +30,9 @@ class HostC6948r {
 
     m(int x = 1) {
     }
+
+    static stm(int x = 1) {
+    }
 }
 
 #! a hashdecl of the host whose member has the type of the class
@@ -78,9 +81,9 @@ namespace HostNS6948r {
 #! The objects of the reflection classes that designate declarations are judged by the values that they reach
 #! (qore#6948)
 /** A registration of code that no sandbox governs accepts an object of \c Class, \c Type, \c TypedHash,
-    \c TypedHashMember, \c NormalMethod, \c Function and \c Namespace (as the types of data providers hold them) if the
-    declarations that it designates hold no value that the registration refuses and were not declared by sandboxed
-    code; a registration of code that a sandbox governs refuses them.
+    \c TypedHashMember, \c NormalMethod, \c StaticMethod, \c Function and \c Namespace (as the types of data providers
+    hold them) if the declarations that it designates hold no value that the registration refuses and were not declared
+    by sandboxed code; a registration of code that a sandbox governs refuses them.
 */
 class SandboxReflectionRegistrationTest inherits QUnit::Test {
     private {
@@ -100,6 +103,9 @@ class TBox6948r {
 
     tm() {
     }
+
+    static tsm() {
+    }
 }
 
 TBox6948r sub make_tbox() {
@@ -116,6 +122,9 @@ hashdecl TenantH6948r {
 
 class TClass6948r {
     m() {
+    }
+
+    static sm() {
     }
 }
 
@@ -147,6 +156,7 @@ string sub check_object(string what) {
         case 'Function': o = Function::forName('tenant_f6948r'); break;
         case 'TypedHashMember': o = TypedHash::forName('TenantH6948r').getMember('a'); break;
         case 'NormalMethod': o = Class::forName('TClass6948r').getNormalMethod('m'); break;
+        case 'StaticMethod': o = Class::forName('TClass6948r').getStaticMethod('sm'); break;
         case 'host Type': o = host_type(); break;
         case 'host Class': o = host_class(); break;
         # made in callDetached() (S1): governed code registers none of these either
@@ -213,6 +223,7 @@ string sub check_object(string what) {
             "TypedHash": TypedHash::forName("HostH6948r"),
             "TypedHashMember": TypedHash::forName("HostHC6948r").getMember("c"),
             "NormalMethod": Class::forName("HostC6948r").getMethod("m"),
+            "StaticMethod": Class::forName("HostC6948r").getStaticMethod("stm"),
             "Function": Function::forName("host_f6948r"),
             "Namespace": Namespace::forName("HostNS6948r"),
         };
@@ -289,6 +300,7 @@ string sub check_object(string what) {
             "Namespace": t.getTypedHash().getNamespace(),
             "Function": t.getTypedHash().getNamespace().getFunction("tenant_f6948r"),
             "NormalMethod": Class::getClass(tbox).getNormalMethod("tm"),
+            "StaticMethod": Class::getClass(tbox).getStaticMethod("tsm"),
             "Class": Class::getClass(tbox),
             "TypedHash forName": TypedHash::forName(pgm, "TenantH6948r"),
             "Function forName": Function::forName(pgm, "tenant_f6948r"),
@@ -309,7 +321,7 @@ string sub check_object(string what) {
             HostC6948r::sv = v.value;
             on_exit HostC6948r::sv = NOTHING;
             hash<string, object> h = hostObjects();
-            foreach string k in ("Class", "Type", "TypedHashMember", "NormalMethod") {
+            foreach string k in ("Class", "Type", "TypedHashMember", "NormalMethod", "StaticMethod") {
                 assertRefused(v.label + " " + k, h{k}, v.re);
             }
             assertRefused(v.label + " TypedHash", TypedHash::forName("HostHC6948r"), v.re);
@@ -334,8 +346,8 @@ string sub check_object(string what) {
 
     #! code that a sandbox governs has no rule for these objects: refused, also for an object of a host class
     governedTest() {
-        foreach string what in ("Class", "Type", "TypedHash", "TypedHashMember", "NormalMethod", "Namespace",
-                "Function") {
+        foreach string what in ("Class", "Type", "TypedHash", "TypedHashMember", "NormalMethod", "StaticMethod",
+                "Namespace", "Function") {
             string rv = pgm.callFunction("check_object", what);
             assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot probe with an object of "
                 "class '" + what + "'", rv, what);
@@ -376,7 +388,7 @@ string sub check_object(string what) {
         Program cp(PO_NEW_STYLE);
         cp.parse("%requires reflection
 hashdecl CH6948r { int a = 1; }
-class CC6948r { m(int x = 1) {} }
+class CC6948r { m(int x = 1) {} static sm(int x = 1) {} }
 sub cf6948r(int x = 1) {}
 namespace CNS6948r { const Y = 1; }
 hash<CH6948r> sub make_ch() { return <CH6948r>{}; }
@@ -386,6 +398,7 @@ hash<CH6948r> sub make_ch() { return <CH6948r>{}; }
             "TypedHashMember": TypedHash::forName(cp, "CH6948r").getMember("a"),
             "Class": Class::forName(cp, "CC6948r"),
             "NormalMethod": Class::forName(cp, "CC6948r").getNormalMethod("m"),
+            "StaticMethod": Class::forName(cp, "CC6948r").getStaticMethod("sm"),
             "Function": Function::forName(cp, "cf6948r"),
             "Namespace": Namespace::forName(cp, "CNS6948r"),
         };
@@ -457,7 +470,9 @@ hash<CH6948r> sub make_ch() { return <CH6948r>{}; }
         # the object of the static variable stays writable without a check of a registered object
         o.v = 2;
         assertEq(2, o.v);
-        # a value that the registration holds itself is marked
+        # a value that the registration holds itself is marked; every caller of the catalog shares it, so the registry
+        # accepts only one that is frozen (qore#8992)
+        SandboxManager::shareObject(o);
         marked = ();
         # also when the same registration reaches it through the declaration first
         HashDataType dt2();

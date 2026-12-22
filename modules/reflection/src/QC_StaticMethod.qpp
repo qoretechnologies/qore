@@ -118,7 +118,7 @@ static const QoreLexicalMethodRegistrationHelper::Entry lexical_entries_StaticMe
 
     @since %Qore 0.9.0
  */
-qclass StaticMethod [ns=Qore::Reflection; arg=QoreReflectionMethod* m; vparent=AbstractMethod; dom=REFLECTION];
+qclass StaticMethod [ns=Qore::Reflection; arg=QoreReflectionMethod* m; vparent=AbstractMethod; dom=REFLECTION; values_visitor=reflection_method_values; flags=immutable];
 
 //! Creates the object from the class and static method name
 /** @par Example:

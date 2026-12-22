@@ -6498,9 +6498,10 @@ private:
                 && !made_by->policy_restricted && !made_by->isolation
                 && !qore_provenance_records_restrictions_only(*made_by);
             if (host_trusted_made || !strict_governed) {
-                // the code of a class that sandboxed code declared, which that sandbox governs whoever calls it
+                // the code of a class that sandboxed code declared, which that sandbox governs whoever calls it; the
+                // cause is the provenance of the sandbox if the object records it, as below (qore#8245)
                 if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)) {
-                    return failObjectOrigin(obj, false);
+                    return failObjectOrigin(obj, prov_ctx && qore_provenance_names_sandbox(*prov_ctx));
                 }
             } else {
                 bool provenance = prov_ctx && qore_provenance_names_sandbox(*prov_ctx);
@@ -6658,10 +6659,11 @@ private:
             if (!rule && (restricted_origin || !governedCaller()) && qore_private_data_holds_no_values(i.first)) {
                 continue;
             }
-            // a Program is accepted: its values are its global state, which no walk follows (as the static variables of
-            // a class), the code that reaches them is checked as itself when it runs, and its restrictions (parse
-            // options), without a sandbox, need no protection (qore#8245)
-            if (!rule && restricted_origin && (i.first == CID_PROGRAM || i.first == CID_PROGRAMCONTROL)) {
+            // the check of a restricted origin accepts a Program: its values are its global state, which that check
+            // does not follow (the visitor of a Program is for the check of a registration; qore#6948), the code that
+            // reaches them is checked as itself when it runs, and its restrictions (parse options), without a sandbox,
+            // need no protection (qore#8245)
+            if (restricted_origin && (i.first == CID_PROGRAM || i.first == CID_PROGRAMCONTROL)) {
                 continue;
             }
             if (!rule) {
@@ -6737,7 +6739,9 @@ private:
                 // when the walk reaches it there; the nodes that they reach are recorded apart (decl_visited), once
                 // for the outermost of nested checks of such values; restored at the end of the scope, also when an
                 // exception ends it
-                DeclValuesScope ds(*this, decl_values);
+                // the contents of a queue are channel data for the check of a published value (setCheckedLeaves()):
+                // checked for their origin, but not collected, as they need not be frozen (qore#8992)
+                DeclValuesScope ds(*this, decl_values || (checked_leaves && i.first == CID_QUEUE));
                 ConstListIterator li(values);
                 while (li.next()) {
                     if (!check(li.getValue(), depth + 1)) {

@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires reflection
 %requires DataProvider
 
 %exec-class SandboxRefusalCauseTest
@@ -279,18 +280,19 @@ public auto sub store_own() { try { Holder h = get_holder(); h.v = new Holder();
     }
 
     #! SandboxManager::checkUnrestrictedOrigin() refuses no value for its origin, also when a sandbox is its cause
-    /** The value of each row is refused by a publication check for its sandbox cause, which proves that it has that
-        cause, and accepted by the check of a restricted origin, alone and nested in a container: the provenance of a
+    /** The value of each row but one is refused by a publication check for its sandbox cause, which proves that it has
+        that cause (an object of a library class that a trusted tenant created runs none of its code and is judged by
+        what it holds, qore#6948: one that holds nothing is accepted), and accepted by the check of a restricted origin, alone and nested in a container: the provenance of a
         sandbox and the code of a sandboxed Program are checked as themselves when they run (qore#8245).  A value that
         the check cannot read is still refused, so the check is not vacuous.
     */
     restrictedOriginTest() {
         # [maker, expected cause of a publication check]
-        list<list<string>> rows = (
+        list<list<*string>> rows = (
             ("make", "sandbox-provenance"),
             ("make_closure", "sandbox-provenance"),
             ("make_call_ref", "sandbox-provenance"),
-            ("make_library", "sandbox-provenance"),
+            ("make_library", NOTHING),
             ("make_detached", "sandboxed-code"),
             ("make_detached_closure", "sandboxed-code"),
             ("make_detached_call_ref", "sandboxed-code"),
@@ -311,17 +313,17 @@ public auto sub store_own() { try { Holder h = get_holder(); h.v = new Holder();
         }
         # a value that the check cannot read to the end is refused (fails closed)
         assertEq("SANDBOX-REGISTRATION-ERROR", getCause(sub () {
-            SandboxManager::checkUnrestrictedOrigin({"i": new ListIterator((1, 2))});
+            SandboxManager::checkUnrestrictedOrigin({"i": Function::forName("get_holder").getVariants()[0]});
         }).err, "unreadable private data");
     }
 
     #! checks the values that the makers of \a p return: refused by a publication check for the cause given,
     #! accepted by SandboxManager::checkUnrestrictedOrigin()
-    private checkRestrictedOrigin(Program p, string label, list<list<string>> rows) {
-        foreach list<string> row in (rows) {
+    private checkRestrictedOrigin(Program p, string label, list<list<*string>> rows) {
+        foreach list<*string> row in (rows) {
             string what = label + ": " + row[0];
             auto v = p.callFunction(row[0]);
-            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": row[1]},
+            assertEq({"err": row[1] ? "SANDBOX-REGISTRATION-ERROR" : NOTHING, "cause": row[1]},
                 getCause(sub () { SandboxManager::checkPublication(v); }), what + ": publication cause");
             assertEq({"err": NOTHING, "cause": NOTHING},
                 getCause(sub () { SandboxManager::checkUnrestrictedOrigin(v); }), what + ": restricted origin");
