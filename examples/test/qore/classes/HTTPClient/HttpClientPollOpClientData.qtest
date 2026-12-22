@@ -20,6 +20,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 %requires ../../../RawHttp2TestServer.qm
 
 %exec-class HttpClientPollOpClientDataTest
@@ -160,6 +161,117 @@ class SilentServer {
     }
 }
 
+#! A server that never answers a request for /hold, and answers any other with "ok" and keeps the connection open
+class HoldServer {
+    public {
+        #! reached when a request for /hold has arrived
+        Counter arrived(1);
+        #! reached when the connection of a request for /hold has ended
+        Counter held_closed(1);
+        #! reached when the first connection that had no request for /hold has ended
+        Counter idle_closed(1);
+        string url;
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+        bool tls;
+        *string alt_svc;
+        Mutex m();
+        bool idle_ended = False;
+    }
+
+    constructor(bool tls = False, *string alt_svc) {
+        self.tls = tls;
+        self.alt_svc = alt_svc;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        url = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", listener.getSocketInfo().port);
+        background run();
+    }
+
+    stop() {
+        listener.close();
+        running.waitForZero(HangGuard);
+    }
+
+    private run() {
+        on_exit running.dec();
+        try {
+            while (True) {
+                Socket conn = listener.accept(HangGuard);
+                running.inc();
+                background serve(conn);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    private serve(Socket conn) {
+        bool hold = False;
+        on_exit {
+            if (hold) {
+                held_closed.dec();
+            } else {
+                AutoLock al(m);
+                if (!idle_ended) {
+                    idle_ended = True;
+                    idle_closed.dec();
+                }
+            }
+            running.dec();
+        }
+        try {
+            if (tls) {
+                conn.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                conn.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                conn.upgradeServerToSSL(HangGuard);
+            }
+            while (True) {
+                # ends with an exception when the client has closed the connection
+                hash<auto> hdr = conn.readHTTPHeader(NoTimeout);
+                # a request to a proxy has the whole URL
+                if (hdr.path =~ /\/hold$/) {
+                    hold = True;
+                    arrived.dec();
+                    # as above
+                    while (True) {
+                        conn.recvBinary(1, NoTimeout);
+                    }
+                }
+                hash<auto> h = {"Content-Type": "text/plain"};
+                if (alt_svc) {
+                    h."Alt-Svc" = alt_svc;
+                }
+                conn.sendHTTPResponse(200, "OK", "1.1", h, "ok", HangGuard);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+#! A proxy for one CONNECT tunnel, which is opened once \c go is released
+class ConnectProxy inherits HeldRelay {
+    public {
+        #! reached when the CONNECT request has arrived
+        Counter arrived(1);
+    }
+
+    constructor(int target) : HeldRelay(target) {
+    }
+
+    private begin(Socket client) {
+        hash<auto> hdr = client.readHTTPHeader(HangGuard);
+        if (hdr.method != "CONNECT") {
+            throw "PROXY-ERROR", sprintf("unexpected method %y", hdr.method);
+        }
+        arrived.dec();
+        go.waitForZero(HangGuard);
+        client.send("HTTP/1.1 200 Connection established\r\n\r\n");
+    }
+}
+
 #! Runs code in its destructor
 class DestroyHook {
     public {
@@ -235,11 +347,16 @@ class HeldRelay {
         running.waitForZero(HangGuard);
     }
 
+    #! called with the client's connection; returns when the data can be forwarded
+    private begin(Socket client) {
+        go.waitForZero(HangGuard);
+    }
+
     private serve(int target) {
         on_exit running.dec();
         try {
             Socket client = listener.accept(HangGuard);
-            go.waitForZero(HangGuard);
+            begin(client);
             Socket server();
             server.connect("127.0.0.1:" + target, HangGuard);
             running.inc();
@@ -329,13 +446,23 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         addTestCase("a deleted client closes its HTTP/2 connection at once", \testHttp2ConnectionClosedAtOnce());
         addTestCase("a client whose constructor fails lives as long as its operation", \testFailedConstructor());
         addTestCase("a client that holds its own operation", \testOwnOperation());
+        addTestCase("a client with a proxy is deleted during an operation", \testDeletedProxyClient());
+        addTestCase("a client of a sandboxed Program is deleted during an operation", \testDeletedSandboxedClient());
         addTestCase("a disconnect during the hand-over of a connection", \testDisconnectDuringHandOver());
         addTestCase("no request is sent after a disconnect during the hand-over", \testNothingSentAfterDisconnect());
         addTestCase("a disconnect during the hand-over in the start call", \testDisconnectDuringStart());
         addTestCase("a disconnect during the hand-over for a redirect", \testDisconnectDuringRedirectHandOver());
         addTestCase("a disconnect after the check of a poll", \testDisconnectAfterCheck());
+        addTestCase("a disconnect between the hand-over and the submit", \testDisconnectBeforeSubmit());
         addTestCase("a streaming request closes its connection when it ends", \testStreamCloses());
         addTestCase("the connection of a streaming request is closed once", \testOneClose());
+        addTestCase("a disconnect while a streaming request closes its connection", \testDisconnectDuringClose());
+        addTestCase("a disconnect while a change of the settings retires the connections", \testRetireForSettings());
+        addTestCase("a disconnect while the retirement closes an idle connection", \testRetireClosesIdle());
+        addTestCase("a disconnect while the upgrade to HTTP/3 retires the connections", \testRetireForUpgrade());
+        addTestCase("a disconnect while the fallback from HTTP/3 retires the connections", \testRetireForFallback());
+        addTestCase("a disconnect while the connections of older settings are retired", \testRetireOlderSettings());
+        addTestCase("a request that connects after the client replaced its connections", \testConnectBeforeRetire());
         addTestCase("a disconnect is reported once, whatever was received before", \testReport());
         addTestCase("the next poll reports a disconnect that is still in progress", \testReportDuringDisconnect());
         addTestCase("a disconnect does not change an operation that has ended", \testEndedBeforeDisconnect());
@@ -1166,6 +1293,172 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq(0, srv.ended.waitForZero(CloseGuard));
     }
 
+    #! checks an operation whose client was deleted before the operation ended
+    private checkDeleted(AbstractPollOperation op, string label) {
+        assertFalse(op.goalReached(), label);
+        assertTrue(op.getState().val(), label);
+        assertNothing(op.getOutput(), label);
+        assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, label);
+        op.abort();
+        assertFalse(op.goalReached(), label);
+    }
+
+    #! plain HTTP through the proxy, HTTPS in a CONNECT tunnel, and HTTPS when the proxy has not opened the tunnel yet
+    testDeletedProxyClient() {
+        foreach string how in ("http", "https", "tunnel") {
+            foreach string type in ("sendrecv", "stream") {
+                string label = how + " " + type;
+                HoldServer srv(how != "http");
+                on_exit srv.stop();
+                *ConnectProxy proxy;
+                if (how != "http") {
+                    proxy = new ConnectProxy(parse_url(srv.url).port);
+                    if (how == "https") {
+                        proxy.go.dec();
+                    }
+                }
+                on_exit if (proxy) {
+                    proxy.stop();
+                }
+                HTTPClient hc({
+                    # the plain proxy answers in the place of the server, whose port is not used
+                    "url": proxy ? srv.url : "http://127.0.0.1:1",
+                    "proxy": proxy ? "http://127.0.0.1:" + proxy.port : srv.url,
+                    "timeout": NoTimeout,
+                    "connect_timeout": 30s,
+                    "ssl_verify_cert": False,
+                });
+                if (how == "tunnel") {
+                    # with a protocol to negotiate, the start call waits for the tunnel
+                    hc.setHttp2Mode("disabled");
+                }
+                AbstractPollOperation op = type == "stream"
+                    ? hc.startPollSendAndStream("GET", "/hold")
+                    : hc.startPollSendRecv("GET", "/hold");
+                if (how == "tunnel") {
+                    assertEq(0, proxy.arrived.waitForZero(HangGuard), label);
+                    assertEq("connecting", op.getState(), label);
+                } else {
+                    # the operation sends its request once its connection is ready
+                    while (op.getState() == "connecting") {
+                        *hash<SocketPollInfo> info = op.continuePoll();
+                        if (op.getState() == "connecting") {
+                            Socket::poll((info,), HangGuard);
+                        }
+                    }
+                    assertEq(0, srv.arrived.waitForZero(HangGuard), label);
+                }
+                delete hc;
+                checkDeleted(op, label);
+                if (how != "tunnel") {
+                    assertEq(0, srv.held_closed.waitForZero(CloseGuard), "the connection is closed: " + label);
+                }
+            }
+        }
+    }
+
+    #! the host holds the operation of a client that sandboxed code deletes, or that ends with its Program
+    testDeletedSandboxedClient() {
+        foreach string how in ("delete", "program") {
+            foreach string type in ("sendrecv", "stream") {
+                string label = how + " " + type;
+                HoldServer srv();
+                on_exit srv.stop();
+                Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL);
+                SandboxManager sm();
+                sm.addNetworkAllowedHost("127.0.0.1");
+                p.setSandboxManager(sm);
+                p.parse("our HTTPClient hc;
+AbstractPollOperation sub start(string url, bool stream) {
+    hc = new HTTPClient({'url': url, 'timeout': 10m});
+    return stream ? hc.startPollSendAndStream('GET', '/hold') : hc.startPollSendRecv('GET', '/hold');
+}
+sub stop() {
+    delete hc;
+}", "sandboxed client");
+                AbstractPollOperation op = p.callFunction("start", srv.url, type == "stream");
+                while (op.getState() == "connecting") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    if (op.getState() == "connecting") {
+                        Socket::poll((info,), HangGuard);
+                    }
+                }
+                assertEq(0, srv.arrived.waitForZero(HangGuard), label);
+                if (how == "delete") {
+                    p.callFunction("stop");
+                    checkDeleted(op, label);
+                } else {
+                    # the operation keeps the client and its connection until it is released
+                    delete p;
+                    assertNeq("ok", drive(op), label);
+                    assertFalse(op.goalReached(), label);
+                    delete op;
+                }
+                assertEq(0, srv.held_closed.waitForZero(CloseGuard), "the connection is closed: " + label);
+            }
+        }
+    }
+
+    #! the client is disconnected after the check that follows the hand-over: before the poll reads the state of the
+    #! connection, an HTTP/2 one that is not ready yet, and after it found an HTTP/1.1 one ready, before the submit
+    testDisconnectBeforeSubmit() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string point in ("poll-handed-over", "poll-submit") {
+            on_exit call_function("dbg_http_hold_clear");
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
+            Counter go(1);
+            *string alpn;
+            Counter ended = run(sub () {
+                try {
+                    Socket conn = listener.accept(HangGuard);
+                    go.waitForZero(HangGuard);
+                    conn.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                    conn.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                    if (point == "poll-handed-over") {
+                        conn.setAlpnProtocols(("h2",));
+                    }
+                    conn.upgradeServerToSSL(HangGuard);
+                    alpn = conn.getAlpnProtocol();
+                    # no HTTP/2 SETTINGS frame is sent, so that an HTTP/2 connection never gets ready
+                    while (True) {
+                        conn.recvBinary(1, NoTimeout);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+            HTTPClient hc(clients.alpn + {
+                "url": "https://127.0.0.1:" + listener.getSocketInfo().port,
+                "timeout": NoTimeout,
+                "connect_timeout": NoTimeout,
+            });
+            HeldPoll poll();
+            poll.op = hc.startPollSendRecv("GET", "/x");
+            assertEq("connecting", poll.op.getState(), point);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", point, reached, poll.release);
+            background sub () {
+                on_exit poll.done.dec();
+                poll.result = drive(poll.op);
+            }();
+            go.dec();
+            assertEq(0, reached.waitForZero(HangGuard), point);
+            hc.disconnect();
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard), point);
+            assertEq("SOCKET-NOT-OPEN", poll.result, point);
+            assertFalse(poll.op.goalReached(), point);
+            listener.close();
+            assertEq(0, ended.waitForZero(CloseGuard), point);
+            if (point == "poll-handed-over") {
+                assertEq("h2", alpn);
+            }
+        }
+    }
+
     #! the operation ends with the response headers, and its connection is closed then
     testStreamCloses() {
         Socket listener();
@@ -1212,6 +1505,294 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             assertEq("SOCKET-NOT-OPEN", result, proto);
             assertEq(0, beside, "no second close beside that of disconnect(): " + proto);
         }
+    }
+
+    #! the operation closes its connection when the client is disconnected or deleted: the connection is closed once,
+    #! also if its manager was retired before
+    testDisconnectDuringClose() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string how in ("disconnect", "delete", "retired disconnect", "retired delete") {
+            on_exit call_function("dbg_http_hold_clear");
+            RawHttp2Listener listener();
+            on_exit listener.close();
+            HTTPClient hc({"url": listener.getUrl(), "timeout": 30s});
+            hc.setHttp2Mode("h2c");
+            HeldPoll poll();
+            poll.op = hc.startPollSendAndStream("GET", "/x");
+            RawHttp2Connection conn = listener.accept(HangGuard);
+            while (poll.op.getState() == "connecting") {
+                *hash<SocketPollInfo> info = poll.op.continuePoll();
+                if (poll.op.getState() == "connecting") {
+                    Socket::poll((info,), HangGuard);
+                }
+            }
+            int stream_id = conn.readRequest(HangGuard);
+            if (how =~ /retired/) {
+                # a request with other settings replaces the manager, which is retired with the connection in its pool
+                hc.setTimeout(29s);
+                hc.setURL(clients.h1.url);
+                hc.setHttp2Mode("disabled");
+                hc.get("/fast");
+            }
+            # the operation ends with the headers, and closes its connection
+            conn.respondHeaders(stream_id);
+            int closes = call_function("dbg_http_concurrent_closes");
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "close", reached, poll.release);
+            background sub () {
+                on_exit poll.done.dec();
+                poll.result = drive(poll.op);
+            }();
+            assertEq(0, reached.waitForZero(HangGuard), "the operation closes its connection: " + how);
+            if (how =~ /delete/) {
+                delete hc;
+            } else {
+                hc.disconnect();
+            }
+            int beside = call_function("dbg_http_concurrent_closes") - closes;
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard), how);
+            assertEq(0, beside, "no second close beside that of the operation: " + how);
+            assertEq("ok", poll.result, how);
+            conn.close();
+        }
+    }
+
+    #! runs a request in a thread; its error, if any, is pushed to \a results, or "ok"
+    private Counter request(HTTPClient hc, Queue results, string path, *string url) {
+        return run(sub () {
+            try {
+                if (url) {
+                    hc.sendUrl(NOTHING, "GET", url + path);
+                } else {
+                    hc.get(path);
+                }
+                results.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        });
+    }
+
+    #! holds the thread that reaches \a point next while \a release is not zero; returns the Counter for its arrival
+    private Counter holdAt(string point, Counter release) {
+        Counter reached(1);
+        call_function("dbg_http_hold_at", point, reached, release);
+        return reached;
+    }
+
+    #! a request with changed settings has replaced the client's connections and has not retired them yet: a disconnect
+    #! closes the connection of a request in progress on them
+    testRetireForSettings() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        HoldServer srv();
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        Queue held();
+        Counter held_done = request(hc, held, "/hold");
+        assertEq(0, srv.arrived.waitForZero(HangGuard));
+
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        Counter reached = holdAt("conn-mgr-retire", release);
+        hc.setTimeout(NoTimeout + 1s);
+        Queue results();
+        Counter done = request(hc, results, "/");
+        assertEq(0, reached.waitForZero(HangGuard), "the request has replaced the connections");
+        hc.disconnect();
+        assertEq(0, srv.held_closed.waitForZero(CloseGuard), "the disconnect closes the connection");
+        release.dec();
+        assertEq(0, held_done.waitForZero(HangGuard));
+        assertNeq("ok", held.get(HangGuard), "the request in progress fails");
+        assertEq(0, done.waitForZero(HangGuard));
+    }
+
+    #! as above, when the retirement is about to close an idle connection
+    testRetireClosesIdle() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        HoldServer srv();
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        Queue held();
+        Counter held_done = request(hc, held, "/hold");
+        assertEq(0, srv.arrived.waitForZero(HangGuard));
+        # a second connection, which is idle then
+        assertEq("ok", hc.get("/"));
+
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        Counter reached = holdAt("close", release);
+        hc.setTimeout(NoTimeout + 1s);
+        Queue results();
+        Counter done = request(hc, results, "/");
+        assertEq(0, reached.waitForZero(HangGuard), "the retirement closes the idle connection");
+        hc.disconnect();
+        int rc = srv.held_closed.waitForZero(CloseGuard);
+        release.dec();
+        assertEq(0, rc, "the disconnect closes the connection of the request in progress");
+        assertEq(0, srv.idle_closed.waitForZero(CloseGuard));
+        assertEq(0, held_done.waitForZero(HangGuard));
+        assertNeq("ok", held.get(HangGuard), "the request in progress fails");
+        assertEq(0, done.waitForZero(HangGuard));
+    }
+
+    #! the request that makes the upgrade to HTTP/3 has replaced the client's connections and has not retired them yet
+    testRetireForUpgrade() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        # no HTTP/3 server: the upgrade fails after the disconnect
+        RefusedUdpPort dead();
+        on_exit dead.close();
+        HoldServer srv(True, sprintf("h3=\":%d\"; ma=60", dead.port));
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout, "connect_timeout": 30s, "ssl_verify_cert": False});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        # sent before the client knows of the advertisement
+        Queue held();
+        Counter held_done = request(hc, held, "/hold");
+        assertEq(0, srv.arrived.waitForZero(HangGuard));
+        assertEq("ok", hc.get("/"));
+
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        Counter reached = holdAt("conn-mgr-retire", release);
+        Queue results();
+        Counter done = request(hc, results, "/");
+        assertEq(0, reached.waitForZero(HangGuard), "the upgrade has replaced the connections");
+        assertTrue(hc.isHttp3Active());
+        hc.disconnect();
+        assertEq(0, srv.held_closed.waitForZero(CloseGuard), "the disconnect closes the connection");
+        release.dec();
+        assertEq(0, held_done.waitForZero(HangGuard));
+        assertNeq("ok", held.get(HangGuard), "the request in progress fails");
+        assertEq(0, done.waitForZero(HangGuard));
+    }
+
+    #! the request whose upgrade to HTTP/3 failed has replaced the client's connections and has not retired them yet;
+    #! the request in progress is one to another origin, which has connections of its own
+    testRetireForFallback() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        RefusedUdpPort dead();
+        on_exit dead.close();
+        HoldServer srv(True, sprintf("h3=\":%d\"; ma=60", dead.port));
+        on_exit srv.stop();
+        HoldServer other();
+        on_exit other.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout, "connect_timeout": 30s, "ssl_verify_cert": False});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        assertEq("ok", hc.get("/"));
+
+        # the next request makes the upgrade, and is held before it connects
+        on_exit call_function("dbg_http_hold_clear");
+        Counter connect(1);
+        Counter connecting = holdAt("acquire-start", connect);
+        Queue results();
+        Counter done = request(hc, results, "/");
+        assertEq(0, connecting.waitForZero(HangGuard), "the request has made the upgrade");
+        assertTrue(hc.isHttp3Active());
+        # a request on the connections of the client that the upgrade made
+        Queue held();
+        Counter held_done = request(hc, held, "/hold", other.url);
+        assertEq(0, other.arrived.waitForZero(HangGuard));
+
+        Counter release(1);
+        Counter reached = holdAt("conn-mgr-retire", release);
+        connect.dec();
+        assertEq(0, reached.waitForZero(HangGuard), "the fallback has replaced the connections");
+        assertFalse(hc.isHttp3Active());
+        hc.disconnect();
+        assertEq(0, other.held_closed.waitForZero(CloseGuard), "the disconnect closes the connection");
+        release.dec();
+        assertEq(0, held_done.waitForZero(HangGuard));
+        assertNeq("ok", held.get(HangGuard), "the request in progress fails");
+        assertEq(0, done.waitForZero(HangGuard));
+    }
+
+    #! the connection of a request that started with older settings is idle: a later request is about to retire it
+    testRetireOlderSettings() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        HoldServer srv();
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_hold_clear");
+        # the URL is changed after the request copied it and before the client has any connection
+        Counter copied(1);
+        Counter copy_reached = holdAt("conn-mgr", copied);
+        Queue results();
+        Counter done = request(hc, results, "/");
+        assertEq(0, copy_reached.waitForZero(HangGuard));
+        hc.setURL(clients.h1.url);
+        copied.dec();
+        assertEq(0, done.waitForZero(HangGuard));
+        assertEq("ok", results.get(HangGuard), "the request goes on with its own settings");
+        assertEq(1, srv.idle_closed.getCount(), "its connection is open");
+
+        Counter release(1);
+        Counter reached = holdAt("conn-mgr-retire", release);
+        done = request(hc, results, "/fast");
+        assertEq(0, reached.waitForZero(HangGuard), "the request is about to retire the connection");
+        hc.disconnect();
+        assertEq(0, srv.idle_closed.waitForZero(CloseGuard), "the disconnect closes the connection");
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard));
+    }
+
+    #! a request that got the client's connections before another one replaced them connects before they are retired:
+    #! they are still the client's, whatever other requests do meanwhile, so a disconnect closes its connection
+    testConnectBeforeRetire() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        HoldServer srv();
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        # before the server is stopped, which waits for the connections
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_hold_clear");
+        Counter connect(1);
+        Counter connecting = holdAt("acquire-start", connect);
+        Queue held();
+        Counter held_done = request(hc, held, "/hold");
+        assertEq(0, connecting.waitForZero(HangGuard));
+
+        hc.setURL(clients.h1.url);
+        hc.setTimeout(NoTimeout + 1s);
+        Counter release(1);
+        Counter reached = holdAt("conn-mgr-retire", release);
+        Queue results();
+        Counter done = request(hc, results, "/fast");
+        assertEq(0, reached.waitForZero(HangGuard), "the request has replaced the connections");
+        # this request releases the retired connections that have ended
+        hc.get("/fast");
+        connect.dec();
+        assertEq(0, srv.arrived.waitForZero(HangGuard), "the first request is sent");
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard));
+        assertEq("ok", results.get(HangGuard));
+        assertEq(1, srv.held_closed.getCount(), "the request is in progress");
+        hc.disconnect();
+        assertEq(0, srv.held_closed.waitForZero(CloseGuard), "the disconnect closes the connection");
+        assertEq(0, held_done.waitForZero(HangGuard));
+        assertNeq("ok", held.get(HangGuard), "the request in progress fails");
     }
 
     #! the number of exceptions that several polls of an operation raise; \a err is the first
