@@ -760,12 +760,18 @@ class SandboxCopyReleaseTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             return False;
         }
-        ServerSentEventClientIo::dbgSetConnectHook(sub (string stage) {
+        setConnectHook(sub (string stage) {
             if (stage == "disconnect-before-op-lock") {
                 parker.open();
             }
         });
         return True;
+    }
+
+    #! sets or removes the connect hook; called by name, because the method exists only in a debug build of the
+    #! library and a direct call does not parse in a release build
+    private static setConnectHook(*code<nothing(string)> hook) {
+        call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook", hook);
     }
 
     #! parks the event thread of the only connected client, so that the test's release of the client is its last
@@ -779,7 +785,7 @@ class SandboxCopyReleaseTest inherits QUnit::Test {
         ThreadParker parker();
         bool parking = setParkHook(parker);
         on_exit if (parking) {
-            ServerSentEventClientIo::dbgSetConnectHook();
+            setConnectHook();
         }
         foreach string kind in (("class", "subclass")) {
             hash<auto> opts = parkedClientOptions(parker);
@@ -875,7 +881,7 @@ class SandboxCopyReleaseTest inherits QUnit::Test {
         ThreadParker parker();
         bool parking = setParkHook(parker);
         on_exit if (parking) {
-            ServerSentEventClientIo::dbgSetConnectHook();
+            setConnectHook();
         }
         # the host copies a client that is not connected, the copy connects, and the host releases the copy: the copy's
         # own run is stopped, and the original and its REST client are untouched
