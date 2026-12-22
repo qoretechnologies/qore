@@ -521,14 +521,15 @@ ftp.get("file.txt", "/tmp/file-1.txt");
     @see FtpClient::getAsString(), FtpClient::getAsData()
 */
 nothing FtpClient::get(string remote_path, *string local_path) [dom=FILESYSTEM;flags=NAMED_ARGS] {
-    if (ftp_check_remote_path(remote_path, "FTP-GET-ERROR", xsink)) {
-        return QoreValue();
-    }
     // without a local path, the local filename is the basename of the remote path;
-    // convert the local path (explicit or derived) to QCS_DEFAULT while preserving remote_path bytes for the protocol
+    // convert the local path (explicit or derived) to QCS_DEFAULT while preserving remote_path bytes for the protocol;
+    // check the local path before the remote path so a NUL in a derived local path raises FTP-FILE-OPEN-ERROR (#9474)
     const QoreStringNode* lp = local_path ? local_path : remote_path;
     TempEncodingHelper nlocal(lp, QCS_DEFAULT, xsink);
     if (*xsink || q_check_path(**nlocal, "FTP-FILE-OPEN-ERROR", xsink)) {
+        return QoreValue();
+    }
+    if (ftp_check_remote_path(remote_path, "FTP-GET-ERROR", xsink)) {
         return QoreValue();
     }
     if (local_path) {
