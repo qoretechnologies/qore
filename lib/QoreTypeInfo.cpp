@@ -1705,6 +1705,7 @@ static void type_owner_keep(QoreTypeOwner* keeper, QoreTypeOwner* n) {
 }
 
 //! Generation of retired_type_owners and negative/witness caches, guarded by ctl (qore#8923, qore#9410)
+static_assert(std::is_trivially_destructible_v<QoreTypeRetirementMin>);
 static uint64_t retired_type_owners_gen = 0;
 static uint64_t cycle_search_neg_gen = 0;
 static QoreTypeRetirementMin cycle_search_neg_min;
