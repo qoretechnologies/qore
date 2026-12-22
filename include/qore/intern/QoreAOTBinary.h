@@ -1436,6 +1436,7 @@ enum class QoreAOTSectionType : uint16_t {
     TIME_ZONE            = 34,  //!< The time zone set with `%set-time-zone` (StringRef, then u8 flags: 1 if the
                                 //!< directive follows the header of a module, 2 if it applies only to a load of the
                                 //!< module as library code); absent if none (qore#6270, qore#6352)
+    MODULE_VERSIONS      = 35,  //!< Versioned provider requirements. Older files have no constraints (qore#9750).
 };
 
 //! Symbol kinds written to the optional SYMBOL_INDEX section.
@@ -3101,6 +3102,10 @@ void serializeDependencies(QoreAOTBinaryWriter& writer, const std::vector<std::s
 bool readDependencies(const uint8_t* data, uint32_t size, std::vector<std::string>& dependencies, std::string& error);
 bool readDependencies(const QoreAOTBinaryReader& reader, std::vector<std::string>& dependencies,
         std::string& error);
+
+//! Optional version constraints, separate from the provider names used for linking and imports.
+void serializeModuleVersions(QoreAOTBinaryWriter& writer, const std::vector<std::string>& specs);
+bool readModuleVersions(const QoreAOTBinaryReader& reader, std::vector<std::string>& specs, std::string& error);
 
 //! Serialize direct namespace-import dependencies into the IMPORT_DEPENDENCIES section
 /** DEPENDENCIES contains every provider required by compiled metadata/code. This narrower list contains only

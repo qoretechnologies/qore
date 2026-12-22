@@ -743,6 +743,17 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     loader's diagnostic, in every module mode (a module file, a separated module, its per-file objects with \c -c and
     \c --context, a module built from them with \c --from-objects, and an archive with \c -a).
 
+    @subsection qcc_module_versions Module Version Requirements
+
+    Compiled programs and modules check the version requirements of their source directives when loading
+    dependencies, including a module already loaded and a reexported module.  If the loaded version does
+    not match, the load fails with \c LOAD-MODULE-ERROR.  Rebuild older files with the matching \c qcc when
+    the runtime identity changes.  A compatible file without version information has no recorded constraints.
+
+    A \c %%try-module branch is chosen at compile time.  If the request succeeded, the compiled code needs
+    a matching module at run time.  If it failed, the compiled fallback code has no such requirement.
+    The separate \c %%try-child-module request remains optional and checks its version when attaching the child.
+
     @subsection qcc_optional_module_variants Optional-Module Variants
     A module compiled with a module that it requests with @ref try-module "%try-module" references that module's
     symbols and cannot be loaded without it: the module loader loads its source instead.  <tt>qcc --without-module=</tt>

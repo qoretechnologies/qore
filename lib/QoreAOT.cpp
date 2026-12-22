@@ -28434,6 +28434,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
         }
         appendBuildInfoSection(writer, "script", target_triple, opt_level, include_source);
 
+        std::vector<std::string> versions;
         // Serialize dependencies from the parsed program's feature lists.
         // This captures ALL module dependencies including those from %include'd files,
         // which a scan of the raw source text would miss.
@@ -28457,6 +28458,14 @@ bool QoreAOT::compile(QoreProgram* pgm,
             auto embedded_module = [&local_module_names](const std::string& feat) {
                 return local_module_names.find(feat) != local_module_names.end();
             };
+            auto add_versions = [&](const qore_program_private* program) {
+                for (const auto& [name, constraint] : program->parse_module_versions) {
+                    if (!embedded_module(name)) {
+                        versions.push_back(name + " " + constraint);
+                    }
+                }
+            };
+            add_versions(pp);
             for (const auto& feat : pp->featureList) {
                 aotAddFeatureDependency(all_deps, dep_seen, feat);
             }
@@ -28474,6 +28483,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     continue;
                 }
                 qore_program_private* mpp = qore_program_private::get(*user_mod->getProgram());
+                add_versions(mpp);
                 for (const auto& feat : mpp->featureList) {
                     aotAddFeatureDependency(all_deps, dep_seen, feat);
                 }
@@ -28488,6 +28498,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                 aotAddExplicitBuiltinDependency(all_deps, dep_seen, dep);
             }
         }
+        serializeModuleVersions(writer, versions);
         serializeDependencies(writer, all_deps);
 
         // Serialize program-level metadata (exec-class name)
@@ -32130,6 +32141,13 @@ static bool serializeProgramFeatureDependencies(QoreAOTBinaryWriter& writer,
         }
     }
     serializeDependencies(writer, all_deps);
+    std::vector<std::string> versions;
+    for (const auto& [name, constraint] : pp->parse_module_versions) {
+        if (!skip_feature || name != skip_feature) {
+            versions.push_back(name + " " + constraint);
+        }
+    }
+    serializeModuleVersions(writer, versions);
     serializeImportDependencies(writer, import_deps);
     return true;
 }

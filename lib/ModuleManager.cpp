@@ -6852,6 +6852,24 @@ static int qore_parse_module_spec(const char* spec, QoreString& name, mod_op_e& 
     return 0;
 }
 
+void qore_check_aot_module_version(const char* spec, ExceptionSink& xsink) {
+    QoreString name;
+    mod_op_e op;
+    version_list_t version;
+    if (qore_parse_module_spec(spec, name, op, version, xsink)) {
+        return;
+    }
+    if (op == MOD_OP_NONE) {
+        xsink.raiseException("LOAD-MODULE-ERROR", "missing version in compiled requirement '%s'", spec);
+    } else if (QoreAbstractModule* mi = QMM.findModule(name.c_str())) {
+        check_module_version(mi, op, version, xsink);
+    } else if (!strcmp(name.c_str(), "qore") || qoreFeatureList.find(name.c_str()) != qoreFeatureList.end()) {
+        check_qore_version(name.c_str(), op, version, xsink);
+    } else {
+        xsink.raiseException("LOAD-MODULE-ERROR", "compiled requirement '%s' has no loaded module", spec);
+    }
+}
+
 bool QoreModuleManager::findAvailableOptionalModule(ExceptionSink& xsink, const std::vector<std::string>& specs,
         QoreProgram* path_pgm, std::string& available) {
     for (size_t i = 0; i < specs.size(); ++i) {
@@ -7199,6 +7217,12 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         }
     }
 
+    // Keep every constraint separately from the deduplicated provider/import lists. A failed
+    // %try-module took its fallback branch and imposes no runtime requirement.
+    if (loc && !xsink && mo != MOD_OP_NONE) {
+        qore_program_private::get(*pgm)->parse_module_versions.emplace_back(
+            mod ? mod->getName() : str.c_str(), std::string(get_op_string(mo)) + " " + *iv);
+    }
     if (mod) {
         assert(!xsink);
         qore_program_private* pp = qore_program_private::get(*pgm);

@@ -10732,6 +10732,24 @@ static bool aotRequiredDepUnavailable(const char* dep) {
     return !QMM.findModule(dep);
 }
 
+// Check after loading providers and before deserializing code. This also covers a provider
+// already in the process, without adding any namespace imports or replaying module initialization.
+static bool aotCheckModuleVersions(const QoreAOTBinaryReader& reader, ExceptionSink& xsink) {
+    std::vector<std::string> specs;
+    std::string error;
+    if (!readModuleVersions(reader, specs, error)) {
+        xsink.raiseException("LOAD-MODULE-ERROR", "%s", error.c_str());
+        return false;
+    }
+    for (const auto& spec : specs) {
+        qore_check_aot_module_version(spec.c_str(), xsink);
+        if (xsink) {
+            return false;
+        }
+    }
+    return true;
+}
+
 //! why a required dependency failed to load
 enum class AOTDepLoadFailure {
     //! a circular or in-progress dependency, registered in the module map and resolved later
@@ -11034,6 +11052,7 @@ static thread_local QoreProgram* aot_module_init_loader_pgm = nullptr;
     missing module when it loads the source module instead (qore#7004).
 
     The codes:
+    - \c LOAD-MODULE-ERROR: a loaded dependency fails a version requirement (qore#9750)
     - \c AOT-MODULE-RESTRICTED: the module uses functionality that the restrictions inherited from the Program loading
       it do not allow (see design/module-parse-option-masks.md)
     - \c PARSE-EXCEPTION: the module, which is not library code, sets parse options that give capabilities, and code
@@ -11069,6 +11088,19 @@ static QoreStringNode* aotMissingDependencyInitError(QoreStringNode* err, const 
     aot_module_init_error().desc = err;
     aot_module_init_error().err = "MODULE-LOAD-ERROR";
     aot_module_init_error().dep = dep;
+    return err;
+}
+
+//! Preserve the module loader's version error and its argument across the AOT initialization ABI.
+static QoreStringNode* aotVersionInitError(ExceptionSink& xsink) {
+    QoreStringValueHelper desc(xsink.getExceptionDesc());
+    QoreStringNode* err = new QoreStringNode(desc->c_str());
+    QoreValue arg = xsink.getExceptionArg();
+    auto& recorded = aot_module_init_error();
+    recorded.desc = err;
+    recorded.err = "LOAD-MODULE-ERROR";
+    recorded.dep = arg.getType() == NT_STRING ? QoreStringValueHelper(arg)->c_str() : "";
+    xsink.clear();
     return err;
 }
 
@@ -12655,6 +12687,10 @@ static int qore_aot_run_program(
                 }
             }
         }
+        if (!dep_unavailable_v3 && !aotCheckModuleVersions(metadata_reader, xsink)) {
+            xsink.handleExceptions();
+            dep_unavailable_v3 = true;
+        }
         if (dep_unavailable_v3) {
             rc = 2;
             break;
@@ -13940,7 +13976,9 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
     // base classes, types, and other references from dependency modules.
     std::vector<std::string> deps;
     std::string dep_error;
-    if (!readDependencies(metadata, static_cast<uint32_t>(metadata_len), deps, dep_error)) {
+    QoreAOTBinaryReader version_reader;
+    if (!version_reader.open(metadata, static_cast<uint32_t>(metadata_len), dep_error)
+            || !readDependencies(version_reader, deps, dep_error)) {
         QoreStringNode* err = new QoreStringNodeMaker(
             "AOT module dependency read error for module '%s' (%s): %s",
             mod_name ? mod_name : "<unknown>",
@@ -13951,7 +13989,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
     }
     std::vector<std::string> import_deps;
     bool import_deps_present = false;
-    if (!readImportDependencies(metadata, static_cast<uint32_t>(metadata_len), import_deps,
+    if (!readImportDependencies(version_reader, import_deps,
             import_deps_present, dep_error)) {
         QoreStringNode* err = new QoreStringNodeMaker(
             "AOT module import dependency read error for module '%s' (%s): %s",
@@ -13997,6 +14035,11 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
         return err;
     }
 
+    if (!aotCheckModuleVersions(version_reader, xsink)) {
+        QoreStringNode* err = aotVersionInitError(xsink);
+        local_pgm->waitForTerminationAndDeref(nullptr);
+        return err;
+    }
     printd(5, "AOT module v2 '%s': loaded %d providers and imported %d dependencies%s\n", mod_name,
         (int)deps.size(), (int)(import_deps_present ? import_deps.size() : deps.size()),
         import_deps_present ? "" : " (legacy metadata)");
@@ -16398,6 +16441,11 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     }
 
     AOT_TRACE("deps loaded");
+    if (!aotCheckModuleVersions(metadata_reader, xsink)) {
+        QoreStringNode* err = aotVersionInitError(xsink);
+        local_pgm->waitForTerminationAndDeref(nullptr);
+        return err;
+    }
     printd(5, "AOT module v3 '%s': loaded %d providers and imported %d dependencies%s\n", mod_name,
         (int)deps.size(), (int)(import_deps_present ? import_deps.size() : deps.size()),
         import_deps_present ? "" : " (legacy metadata)");
@@ -17048,6 +17096,10 @@ static int qore_aot_script_register_intern(QoreProgram* tpgm,
                 }
                 ++dep_cancel_i;
             }
+            if (!dep_failed && !aotCheckModuleVersions(metadata_reader, xsink)) {
+                xsink.handleExceptions();
+                return 7;
+            }
             if (dep_failed) {
                 return 7;
             }
@@ -17496,6 +17548,10 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
                     }
                     ++dep_load_i;
                 }
+            }
+            if (!dep_failed && !aotCheckModuleVersions(*blob_readers[i], xsink)) {
+                xsink.handleExceptions();
+                return 13;
             }
             ++dep_cancel_i;
         }

@@ -1032,6 +1032,10 @@ public:
     */
     std::vector<ParseModuleImport> parse_module_imports;
 
+    //! Each successful versioned directive, including repeated requirements and successful optional imports.
+    //! The first string is the resolved feature name, the second is its version operator and version (qore#9750).
+    std::vector<std::pair<std::string, std::string>> parse_module_versions;
+
     //! a %requires directive that the Program's parse read and whose request was loaded
     struct ParseRequiresDirective {
         //! the request as the directive gave it, without its version requirement (a name or a path)
