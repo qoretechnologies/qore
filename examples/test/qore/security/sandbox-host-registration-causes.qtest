@@ -147,50 +147,64 @@ string sub write_kept() {
         };
     }
 
+    #! Registers \a act in one of three ways: "single", "list", or "deferred" (a list, when the actions of the app are
+    #! read); returns the error, if any: raised to the caller, or retained as the failure of a deferred registration
+    private static *string registerAs(string how, string app, hash<DataProviderActionInfo> act) {
+        try {
+            switch (how) {
+                case "single":
+                    DataProviderActionCatalog::registerAction(act);
+                    break;
+                case "list":
+                    DataProviderActionCatalog::registerActions((act,));
+                    break;
+                case "deferred":
+                    DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                        DataProviderActionCatalog::registerActions((act,));
+                    });
+                    DataProviderActionCatalog::getActions(app);
+                    break;
+                default:
+                    throw "TEST-ERROR", how;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return DataProviderActionCatalog::getInitializationFailures((app,))[0].error;
+    }
+
     #! The names of the actions of an app
     private static list<string> registered(string app) {
         return map $1.action, (DataProviderActionCatalog::getActionsNoInit(app) ?? ());
     }
 
     #! the catalog publishes the action, which marks what it holds: a tenant-made object that holds nothing of the
-    #! sandbox is accepted, by registerAction() and by registerActions(), and the tenant cannot give it code afterwards
+    #! sandbox is accepted, by each way to register it, and the tenant cannot give it code afterwards
     actionTest() {
-        foreach bool as_list in ((False, True)) {
+        foreach string how in (("single", "list", "deferred")) {
             string app = registerTempApp("CauseAct");
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
             CauseHolder6948 h = pgm.callFunction("make_detached");
-            hash<DataProviderActionInfo> act = action(app, h, new Counter());
-            if (as_list) {
-                DataProviderActionCatalog::registerActions((act,));
-            } else {
-                DataProviderActionCatalog::registerAction(act);
-            }
-            assertEq(("act",), registered(app));
-            assertTrue(SandboxManager::isRegisteredObject(h), "the tenant-made object is marked");
-            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_kept"));
-            assertNothing(h.v);
+            assertNothing(registerAs(how, app, action(app, h, new Counter())), how);
+            assertEq(("act",), registered(app), how);
+            assertTrue(SandboxManager::isRegisteredObject(h), how + ": the tenant-made object is marked");
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_kept"), how);
+            assertNothing(h.v, how);
         }
     }
 
     #! an object that already holds the tenant's code is refused before a callback of the action runs, and nothing is
     #! registered
     actionTenantCodeTest() {
-        foreach bool as_list in ((False, True)) {
+        foreach string how in (("single", "list", "deferred")) {
             string app = registerTempApp("CauseRef");
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
             CauseHolder6948 h = pgm.callFunction("make_detached");
             assertEq("written", pgm.callFunction("write_kept"));
             Counter calls();
-            hash<DataProviderActionInfo> act = action(app, h, calls);
-            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
-                if (as_list) {
-                    DataProviderActionCatalog::registerActions((act,));
-                } else {
-                    DataProviderActionCatalog::registerAction(act);
-                }
-            });
-            assertEq((), registered(app));
-            assertEq(0, calls.getCount(), "no callback ran");
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", registerAs(how, app, action(app, h, calls)), how);
+            assertEq((), registered(app), how);
+            assertEq(0, calls.getCount(), how + ": no callback ran");
         }
     }
 }
