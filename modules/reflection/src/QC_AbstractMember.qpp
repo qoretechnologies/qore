@@ -89,6 +89,9 @@ bool AbstractMember::isEqual(AbstractMember[QoreReflectionMember] mem) [flags=CO
 Type t = m.getType();
     @endcode
 
+    For a normal member, type parameters supplied by the reflected class or by the object passed to
+    @ref Class::getClass() are substituted. A lookup on the generic declaration retains its type parameters.
+
     @return the type object for this member
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
@@ -102,7 +105,10 @@ Type AbstractMember::getType() [flags=RET_VALUE_ONLY] {
 
     // the class ptr must be valid
     // pass the source program to keep it alive while the Type object exists (issue #4816)
-    QoreType* qt = new QoreType(m->mem->getTypeInfo(), m->pgm);
+    const auto* cm = dynamic_cast<const QoreReflectionClassMember*>(m);
+    const QoreTypeInfo* ti = cm && !cm->is_static
+        ? m->mem->getTypeInfo(*cm->cls, cm->receiver) : m->mem->getTypeInfo();
+    QoreType* qt = new QoreType(ti, m->pgm);
     QoreObject* rv = new QoreObject(QC_TYPE, m->pgm, qt);
     qt->setContainer(rv);
     return rv;
@@ -113,6 +119,11 @@ Type AbstractMember::getType() [flags=RET_VALUE_ONLY] {
     the member (no class context for a member of a @ref hashdecl "hashdecl"), and outside of the closure, if any, that
     calls this method: the object that calls this method, which can be an object of the member's class, is not
     the object of the expression.
+
+    For a normal member of a generic class, evaluation and conversion use the type arguments supplied by the
+    reflected class through inheritance or by the object passed to @ref Class::getClass(). Looking up the generic
+    declaration alone with @ref Class::forName() supplies no arguments. In that case the expression keeps its
+    type parameters and the value is returned without conversion to an unknown member type.
 
     An initialization expression of a normal member that needs an object of its class cannot be evaluated without one,
     and this method throws a \c MEMBER-INITIALIZER-ERROR exception for it without evaluating any of it: an expression
@@ -194,7 +205,7 @@ auto AbstractMember::getDefaultValue() {
     // the class or hashdecl is still reachable from the reflection object's Program (an inherited or imported
     // declaration, or the type of a value)
     if (const QoreReflectionClassMember* cm = dynamic_cast<const QoreReflectionClassMember*>(m)) {
-        return m->mem->getDefaultValue(*cm->cls, xsink);
+        return m->mem->getDefaultValue(*cm->cls, cm->receiver, cm->name.c_str(), xsink);
     }
     if (const QoreReflectionHashDeclMember* hm = dynamic_cast<const QoreReflectionHashDeclMember*>(m)) {
         return m->mem->getDefaultValue(*hm->th, xsink);

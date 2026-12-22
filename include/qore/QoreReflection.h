@@ -171,6 +171,14 @@ public:
     //! returns the type info for the member
     DLLEXPORT const QoreTypeInfo* getTypeInfo() const;
 
+    //! Returns the member type with the type arguments of the class used for lookup
+    /** @param cls the class used for member lookup
+        @param receiver the object's instantiated type, or nullptr for a lookup by class alone
+        @since %Qore 3.0
+    */
+    DLLEXPORT const QoreTypeInfo* getTypeInfo(const QoreClass& cls, const QoreTypeInfo* receiver) const;
+
+
     //! evaluates the initialization expression for the member and returns the referenced value
     /** The expression is code of the Program that declared the member, which must not have been deleted; use the
         variant that takes the class or hashdecl of the member to have that checked
@@ -194,6 +202,16 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT QoreValue getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const;
+
+    //! As getDefaultValue(const QoreClass&, ExceptionSink*) const with the concrete type of the reflected object
+    /** @param cls the class used for member lookup
+        @param receiver the object's instantiated type, or nullptr for a lookup by class alone
+        @param name the member name for conversion errors
+        @param xsink receives evaluation and conversion exceptions
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreValue getDefaultValue(const QoreClass& cls, const QoreTypeInfo* receiver, const char* name,
+        ExceptionSink* xsink) const;
 
     //! evaluates the initialization expression for a member of the given hashdecl and returns the referenced value
     /** @param hd the hashdecl that declares the member

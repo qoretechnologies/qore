@@ -135,6 +135,15 @@ public class HttpClientResponseStream {
         Mutex m();
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor cancels the stream only for this object: a copy has the members of the original, also this
+            one, but another identity, whichever class's \c copy() method fails, so the destructor of a copy, also of
+            one that failed, never cancels the original's stream
+        */
+        *string holder_id;
+    }
+
     #! Creates the object; use HttpClientConnectionManager::openStream() to open a response stream
     /** @param sh the stream handle of the response
         @param response the response metadata
@@ -146,6 +155,7 @@ public class HttpClientResponseStream {
     */
     constructor(HttpClientStreamHandle sh, hash<auto> response, string effective_url,
             list<hash<HttpRedirectInfo>> redirects, list<binary> pending, bool ended, bool decode) {
+        holder_id = get_object_unique_hash(self);
         self.sh = sh;
         self.response = response;
         self.effective_url = effective_url;
@@ -164,8 +174,26 @@ public class HttpClientResponseStream {
         }
     }
 
-    #! Cancels a stream whose body has not been read completely
+    #! Code that a sandbox restricts cannot copy a stream
+    /** A copy shares the original's stream handle and could outlive the original; code that a sandbox does not
+        restrict copies a stream as before.  The destructor of a copy, which also runs for a copy that failed, does
+        nothing (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+    }
+
+    #! Cancels a stream whose body has not been read completely; the destructor of a copy does nothing (qore#9608)
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         cancel();
     }
 

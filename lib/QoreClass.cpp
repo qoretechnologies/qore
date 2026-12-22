@@ -4608,7 +4608,14 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         }
         // the initializer is evaluated as a statement of its own: a value that it reads or creates is not a
         // temporary of the statement that creates the object (see design/temporary-lifetime.md)
+        // A caller's generic receiver takes precedence over the stack object during expression evaluation.
+        // Bind the new object even for an inherited initializer (qore#9271).
+        std::optional<QoreRtReceiverTypeInfoGuard> receiver;
+        if (decl_cls && decl_cls->hasTypeParams() && info.initIsCode()) {
+            receiver.emplace(qore_get_object_receiver_type_info(&o));
+        }
         QoreScopedEvalHolder val(info.exp, true, xsink);
+        receiver.reset();
         init_cls_ctx.reset();
         if (*xsink) {
             return -1;

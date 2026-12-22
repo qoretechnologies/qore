@@ -3,10 +3,14 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+# the restricted top-level code of hostParameterForRestrictedTest() runs in a child Program
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/logger-host-info-modules"
 %requires QUnit
 %requires Logger
+%requires LoggerHostInfoLayouts
 
 %exec-class LoggerLocationViewFollowsCodeTest
 
@@ -174,8 +178,180 @@ hash<auto> sub make_reentrant_param(LoggerEvent ev, code host_read) {
     return {\"param\": param, \"seen\": \\seen};
 }
 
+#! a pattern layout whose resolveField() override reads the location of the event
+class RestrictedResolveFieldSubclass inherits LoggerLayoutPattern {
+    public {
+        list<auto> seen = ();
+    }
+
+    constructor() : LoggerLayoutPattern(\"%F:%L\") {
+    }
+
+    private *string resolveField(auto event, string key, *string option) {
+        if (event instanceof LoggerEvent) {
+            seen += cast<LoggerEvent>(event).getLocationInfo();
+        }
+        return LoggerLayoutPattern::resolveField(event, key, option);
+    }
+}
+
+RestrictedResolveFieldSubclass sub make_resolve_field_subclass() {
+    return new RestrictedResolveFieldSubclass();
+}
+
+#! a pattern layout whose format() override calls LoggerPattern::format(), which calls its resolveField() override
+class RestrictedBaseFormatSubclass inherits RestrictedResolveFieldSubclass {
+    string format(LoggerEvent event) {
+        return LoggerPattern::format(event);
+    }
+}
+
+RestrictedBaseFormatSubclass sub make_base_format_subclass() {
+    return new RestrictedBaseFormatSubclass();
+}
+
+#! a message parameter that posts \\a ev to \\a target when it is formatted
+LoggerEventParameter sub make_post_param(LoggerEvent ev, LoggerAppender target) {
+    return new LoggerEventParameter(string sub () {
+        target.post(ev);
+        return \"param\";
+    });
+}
+
+#! a message parameter that formats \\a ev with \\a pattern when it is formatted
+hash<auto> sub make_format_param(LoggerLayoutPattern pattern, LoggerEvent ev) {
+    list<string> seen = ();
+    LoggerEventParameter param(string sub () {
+        seen += pattern.format(ev);
+        return \"param\";
+    });
+    return {\"param\": param, \"seen\": \\seen};
+}
+
+#! a message parameter that formats \\a ev with \\a pattern through \\a fmt (module code) when it is formatted
+hash<auto> sub make_format_param_via(LoggerLayoutPattern pattern, LoggerEvent ev, code fmt) {
+    list<string> seen = ();
+    LoggerEventParameter param(string sub () {
+        seen += fmt(pattern, ev);
+        return \"param\";
+    });
+    return {\"param\": param, \"seen\": \\seen};
+}
+
+#! a message parameter that has the host's Program \\a hp format \\a ev with \\a pattern (a lent Program call)
+hash<auto> sub make_lent_format_param(Program hp, LoggerLayoutPattern pattern, LoggerEvent ev) {
+    list<string> seen = ();
+    LoggerEventParameter param(string sub () {
+        seen += hp.callFunction(\"fmt\", pattern, ev);
+        return \"param\";
+    });
+    return {\"param\": param, \"seen\": \\seen};
+}
+
+#! sets the layout \\a layout for \\a a
+sub set_layout_object(LoggerAppenderWithLayout a, LoggerLayout layout) {
+    a.setLayout(layout);
+}
+
+#! formats \\a ev with \\a pattern
+string sub format_event(LoggerLayoutPattern pattern, LoggerEvent ev) {
+    return pattern.format(ev);
+}
+
 sub own_log(Logger l) {
     l.info(\"own\"); # @OWN-LOG
+}
+
+#! a message parameter whose callback is a call reference that this code creates to the format() method of \\a fmt
+#! (a host's object): no code of this Program runs when it is formatted
+LoggerEventParameter sub make_ref_param(object fmt, LoggerEvent ev) {
+    return new LoggerEventParameter(\\fmt.format(), ev);
+}
+
+#! calls \\a c: the host's code that \\a c runs is called by this code
+sub call_code(code c) {
+    c();
+}
+
+#! a layout of this code that formats with the pattern layout that it is given; imported into a Program of the host,
+#! its code runs there as this code (qore#7202)
+public class ImportedLayout inherits LoggerLayout {
+    private {
+        LoggerLayoutPattern pattern;
+    }
+
+    constructor(LoggerLayoutPattern pattern) {
+        self.pattern = pattern;
+    }
+
+    string format(LoggerEvent event) {
+        return pattern.format(event);
+    }
+}
+
+#! imports ImportedLayout into \\a target
+sub export_layout_to(Program target) {
+    target.importClass(\"ImportedLayout\");
+}
+
+#! a filter that keeps the events that it sees and denies them while \\a deny is set
+class RestrictedKeepFilter inherits LoggerFilter {
+    public {
+        list<LoggerEvent> events = ();
+        bool deny = True;
+    }
+
+    int eval(LoggerEvent event) {
+        events += event;
+        return deny ? DENY : NEUTRAL;
+    }
+}
+
+#! adds a filter to an appender of the host that keeps its events and denies them, so that their messages are not
+#! rendered
+RestrictedKeepFilter sub add_keep_filter(LoggerAppender a) {
+    RestrictedKeepFilter f();
+    a.addFilter(f, True);
+    return f;
+}
+
+#! posts the first event that \\a f kept to \\a a again, then reads its message and its location
+hash<auto> sub repost_and_read(RestrictedKeepFilter f, LoggerAppender a) {
+    f.deny = False;
+    LoggerEvent ev = f.events[0];
+    a.post(ev);
+    return {\"message\": ev.getMessage(), \"location\": ev.getLocationInfo()};
+}
+
+#! reads the message of \\a ev, which is not rendered yet
+string sub read_message(LoggerEvent ev) {
+    return ev.getMessage();
+}
+
+#! logs \\a param through \\a l to the appenders of the host that it has and to an appender of this code, and
+#! returns what this code's appender gets
+list<string> sub log_with_own_appender(Logger l, LoggerEventParameter param) {
+    RestrictedBuiltinAppender own = make_builtin_appender(\"%m\");
+    l.addAppender(own);
+    l.info(\"%s\", param);
+    return own.seen;
+}
+";
+
+#! the top-level code of a restricted Program that posts the event of the host that it is given to the host's appender
+#! and reads its message: it has no frame of its own
+const RestrictedTopLevelCode = "
+%new-style
+%require-types
+%strict-args
+
+our LoggerAppender appender;
+our LoggerEvent event;
+our *string message;
+
+if (appender) {
+    appender.post(event);
+    message = event.getMessage();
 }
 ";
 
@@ -238,6 +414,86 @@ class HostLayout inherits LoggerLayout {
     }
 }
 
+#! a layout of the host whose format() reads the location of the event itself and in a call that \a pgm's sandbox
+#! governs
+class HostGovernedLayout inherits LoggerLayout {
+    public {
+        list<auto> seen = ();
+    }
+
+    private {
+        Program pgm;
+    }
+
+    constructor(Program pgm) {
+        self.pgm = pgm;
+    }
+
+    string format(LoggerEvent event) {
+        seen += event.getLocationInfo();
+        seen += SandboxManager::callGoverned(*hash<auto> sub () { return event.getLocationInfo(); }, pgm);
+        return "layout";
+    }
+}
+
+#! a layout of the host that formats with a pattern layout of the host: the location is read by the builtin code of
+#! the host's pattern, which the event's provenance does not apply to
+class HostPatternCallLayout inherits LoggerLayout {
+    private {
+        LoggerLayoutPattern pattern("%F:%L");
+    }
+
+    string format(LoggerEvent event) {
+        return pattern.format(event);
+    }
+}
+
+#! a layout of the host that formats with a pattern layout of the host that it is given
+class HostPatternFormatLayout inherits LoggerLayout {
+    private {
+        LoggerLayoutPattern pattern;
+    }
+
+    constructor(LoggerLayoutPattern pattern) {
+        self.pattern = pattern;
+    }
+
+    string format(LoggerEvent event) {
+        return pattern.format(event);
+    }
+}
+
+#! a class of the host that the restricted code gets imported: an object that the restricted code creates runs its
+#! code for that code (its provenance)
+public class HostFormatter {
+    string fmt(LoggerLayoutPattern pattern, LoggerEvent event) {
+        return pattern.format(event);
+    }
+}
+
+#! a layout of the host that reads the location of an event and throws an exception
+class ThrowingLayout inherits LoggerLayout {
+    public {
+        LoggerEvent event;
+        list<auto> seen = ();
+    }
+
+    constructor(LoggerEvent event) {
+        self.event = event;
+    }
+
+    string format(LoggerEvent e) {
+        seen += event.getLocationInfo();
+        throw "TEST-9613", "an exception in the formatting";
+    }
+}
+
+#! a pattern layout of the host that does not override format()
+class HostPatternSubclass inherits LoggerLayoutPattern {
+    constructor(string pattern) : LoggerLayoutPattern(pattern) {
+    }
+}
+
 #! a filter of the host that keeps the location of each event that it sees
 class HostFilter inherits LoggerFilter {
     public {
@@ -261,7 +517,11 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
         string script_name = get_script_name();
     }
 
+    #! the environment variable of the %E fields of the tests of the host's values
+    const HostInfoVar = "QORE_TEST_9613_HOST_INFO";
+
     constructor() : Test("LoggerLocationViewFollowsCodeTest", "1.0") {
+        setenv(HostInfoVar, "host-info-9613");
         addTestCase("a restricted layout in a host's appender gets its own view", \restrictedLayoutTest());
         addTestCase("a restricted message parameter in a host's appender gets its own view",
             \restrictedParameterTest());
@@ -279,6 +539,23 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
             \restrictedReceiverOwnLocationTest());
         addTestCase("host code formatting for an appender restricted from external information gets file names only",
             \receiverNoExternalInfoTest());
+        addTestCase("code restricted only by its parse options reads locations for the appender",
+            \parseOptionsOnlyTest());
+        addTestCase("a restricted resolveField() override", \resolveFieldOverrideTest());
+        addTestCase("an exception in the formatting", \exceptionTest());
+        addTestCase("re-entrant post() in the formatting", \reentrantPostTest());
+        addTestCase("the %M and %l fields", \functionFieldsTest());
+        addTestCase("the host's values of %h, %P and %E in the formatting", \hostInfoTest());
+        addTestCase("the host's layouts of a user module keep the host's values", \hostModuleLayoutTest());
+        addTestCase("the host's code called by restricted code that logs gets the appender's view",
+            \hostCodeForRestrictedTest());
+        addTestCase("a host's message parameter renders the message for restricted code below the formatting",
+            \hostParameterForRestrictedTest());
+        addTestCase("a lent Program call in the formatting of a host's appender", \lentProgramHostInfoTest());
+        addTestCase("the host's code governed by a sandbox in the formatting", \governedCallLocationTest());
+        addTestCase("untracked foreign code in the formatting", \foreignCodeEntryHostInfoTest());
+        addTestCase("an appender whose layout restricted code set formats no host values",
+            \restrictedSetLayoutHostInfoTest());
         set_return_value(main());
     }
 
@@ -357,8 +634,7 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
             Program p = newProgram(cfg);
             object a = p.callFunction("make_serializing_appender");
             # also when the host sets the layout of the restricted appender, the builtin serializeImpl() that its
-            # override calls gives the override the view of its own code (the host's setLayout() of the appender of
-            # PO_NO_EXTERNAL_INFO code captures a view that sees the host's locations)
+            # override calls gives the override the view of its own code
             a.setLayout(new LoggerLayoutPattern("%F:%L"));
             logger.addAppender(a);
             hostLog(logger);
@@ -387,27 +663,18 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
             assertEq(2, rp.seen.size(), cfg.label + ": premise: two reads");
             checkRedacted(rp.seen[0], cfg.label + ": before the nested logging");
             checkRedacted(rp.seen[1], cfg.label + ": after the nested logging");
-            # the host's appender of the nested logger gets the restricted code's location with its directories (host
-            # code that runs for PO_NO_EXTERNAL_INFO code has the view of the call stack of that code's caller, which
-            # does not see that code's locations: only sandboxed and tenant code)
+            # the host's appender of the nested logger gets the restricted code's location (with its directories,
+            # except for code restricted from external information, whose events have the file name only)
             assertEq(1, na.seen.size(), cfg.label + ": premise: one nested event");
-            if (cfg.sm) {
-                assertEq(ownPath(cfg), na.seen[0].file, cfg.label + ": the nested event's file");
-                assertEq(lineOf("@NESTED-LOG", RestrictedCode), na.seen[0].line,
-                    cfg.label + ": the nested event's line");
-            }
+            assertEq(ownFile(cfg), na.seen[0].file, cfg.label + ": the nested event's file");
+            assertEq(lineOf("@NESTED-LOG", RestrictedCode), na.seen[0].line, cfg.label + ": the nested event's line");
             assertEq((sprintf("%s:%d param", script_file, lineOf("@HOST-NESTED-LOG")),), a.seen,
                 cfg.label + ": the outer host's appender");
         }
     }
 
     reentrantTest() {
-        # PO_NO_EXTERNAL_INFO restricts only the code of its own Program, so host code that it calls sees the host's
-        # locations (see logger-location-redaction.qtest's getLocationTest()): only sandboxed and tenant code
         foreach hash<auto> cfg in (getConfigs()) {
-            if (!cfg.sm) {
-                continue;
-            }
             LoggerEvent captured = getHostEvent();
             Logger logger("reentrant-" + cfg.label);
             logger.setLevel(LoggerLevel::ALL);
@@ -494,20 +761,23 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
             HostBuiltinAppender a(layout);
             a.open();
             logger.addAppender(a);
+            HostBuiltinAppender ba(new LoggerLayoutPattern("%F:%L"));
+            ba.open();
+            logger.addAppender(ba);
             hostLog(logger);
             Program p = newProgram(cfg);
             p.callFunction("own_log", logger);
             assertEq(script_file, layout.seen[0].file, cfg.label + ": the host's file");
             assertEq(host_line, layout.seen[0].line, cfg.label + ": the host's line");
-            # the restricted code's logging (see nestedTest() for PO_NO_EXTERNAL_INFO code)
-            if (cfg.sm) {
-                assertEq(ownPath(cfg), layout.seen[1].file, cfg.label + ": the restricted code's file");
-                assertEq((sprintf("%s:%d", script_file, host_line),
-                    sprintf("%s:%d", ownPath(cfg), lineOf("@OWN-LOG", RestrictedCode))), a.seen,
-                    cfg.label + ": the host's appender");
-            } else {
-                assertEq(sprintf("%s:%d", script_file, host_line), a.seen[0], cfg.label + ": the host's appender");
-            }
+            # the restricted code's logging: the host's builtin formatting gets the location as the host sees it; the
+            # host's layout calls a method of the event that the restricted code logged, which has that code's
+            # sandbox provenance, so it gets the location as both see it (fails closed)
+            int own_line = lineOf("@OWN-LOG", RestrictedCode);
+            assertEq(ownFile(cfg), layout.seen[1].file, cfg.label + ": the restricted code's file");
+            assertEq((sprintf("%s:%d", script_file, host_line), sprintf("%s:%d", ownPath(cfg), own_line)), ba.seen,
+                cfg.label + ": the host's builtin formatting");
+            assertEq((sprintf("%s:%d", script_file, host_line), sprintf("%s:%d", ownFile(cfg), own_line)), a.seen,
+                cfg.label + ": the host's layout");
         }
         # a host's message parameter in a host's appender
         {
@@ -586,11 +856,7 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
     }
 
     restrictedReceiverOwnLocationTest() {
-        # sandboxed and tenant code, also sandboxed code restricted from external information (the host does not see
-        # the locations of code restricted only with PO_NO_EXTERNAL_INFO, even outside formatting: see nestedTest())
-        list<hash<auto>> configs = (map $1, getConfigs(), $1.sm) + ({"label": "sandboxed-nei",
-            "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "sm": SandboxManager sub () { return new SandboxManager(); }},);
-        foreach hash<auto> cfg in (configs) {
+        foreach hash<auto> cfg in (getConfigs()) {
             Program p = newProgram(cfg);
             # an event that the restricted code logged
             Logger src("receiver-own-src-" + cfg.label);
@@ -657,6 +923,704 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
         # file name only
         assertEq("tenant-a.q", seen[0].file, "the file name only");
         assertEq(lineOf("@OWN-LOG", RestrictedCode), seen[0].line, "the line of A's code");
+
+        # A's own message parameter in B's appender: both see A's location, and B is restricted from external
+        # information
+        hash<auto> rp = pa.callFunction("make_param", captured);
+        logger.info("%s", rp.param);
+        assertEq(1, rp.seen.size(), "premise: one read by A");
+        assertEq("tenant-a.q", rp.seen[0].file, "A's parameter in B's appender: the file name only");
+        assertEq(lineOf("@OWN-LOG", RestrictedCode), rp.seen[0].line, "A's parameter in B's appender: the line");
+    }
+
+    parseOptionsOnlyTest() {
+        foreach hash<auto> cfg in (getParseOptionsOnlyConfigs()) {
+            parseOptionsOnlyIntern(cfg);
+        }
+    }
+
+    private parseOptionsOnlyIntern(hash<auto> cfg) {
+        string label = cfg.label;
+        int own_line = lineOf("@OWN-LOG", RestrictedCode);
+        # a host's layout in a host's appender formats the code's logging with the code's own location as the host
+        # sees it (with its directories), as before qore#9613
+        {
+            Logger logger("po-host-layout-" + label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostLayout layout();
+            HostBuiltinAppender a(layout);
+            a.open();
+            logger.addAppender(a);
+            Program p = newProgram(cfg);
+            p.callFunction("own_log", logger);
+            assertEq(1, layout.seen.size(), label + ": premise: one read by the host's layout");
+            assertEq(ownPath(cfg), layout.seen[0].file, label + ": the host's layout: the code's file");
+            assertEq(own_line, layout.seen[0].line, label + ": the host's layout: the code's line");
+            assertEq((sprintf("%s:%d", ownPath(cfg), own_line),), a.seen, label + ": the host's appender");
+        }
+        # the code's layout in a host's appender reads the locations for the appender, as before qore#9613: such code
+        # has no sandbox, and its own call stacks only are restricted
+        {
+            Logger logger("po-layout-" + label);
+            logger.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            object layout = p.callFunction("make_layout");
+            HostBuiltinAppender a(layout);
+            a.open();
+            logger.addAppender(a);
+            hostLog(logger);
+            assertEq(script_file, layout.seen[0].file, label + ": the code's layout: the appender's view");
+            assertEq(lineOf("@HOST-LOG"), layout.seen[0].line, label + ": the code's layout: the appender's line");
+        }
+        # a host's parameter in the formatting of an appender whose layout the code set: what that code sees
+        {
+            LoggerEvent captured = getHostEvent();
+            Logger logger("po-host-param-" + label);
+            logger.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+            p.callFunction("set_layout", a, "%m");
+            a.open();
+            logger.addAppender(a);
+            list<auto> seen = ();
+            LoggerEventParameter param(string sub () {
+                seen += captured.getLocationInfo();
+                return "param";
+            });
+            logger.info("%s", param);
+            assertEq(1, seen.size(), label + ": premise: one read by the host's parameter");
+            checkRedacted(seen[0], label + ": the host's parameter for the code's appender");
+        }
+    }
+
+    resolveFieldOverrideTest() {
+        foreach hash<auto> cfg in (getConfigs()) {
+            Logger logger("resolve-field-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            object layout = p.callFunction("make_resolve_field_subclass");
+            # a layout that the restricted code made, set by the host: the appender's builtin formatting
+            HostBuiltinAppender a(layout);
+            a.open();
+            logger.addAppender(a);
+            hostLog(logger);
+            # the override does not format the fields of a LoggerEvent: the builtin formatting does
+            # (QoreLoggerPattern::callResolveField())
+            assertEq((), layout.seen, cfg.label + ": the restricted resolveField() override is not called");
+            assertEq((sprintf("%s:%d", script_file, lineOf("@HOST-LOG")),), a.seen,
+                cfg.label + ": the host's appender formats with the host's view");
+            # the restricted code's appender with the same kind of layout
+            object ra = p.callFunction("make_builtin_appender", "%F:%L");
+            ra.setLayout(p.callFunction("make_resolve_field_subclass"));
+            Logger logger2("resolve-field-restricted-" + cfg.label);
+            logger2.setLevel(LoggerLevel::ALL);
+            logger2.addAppender(ra);
+            hostLog(logger2);
+            assertEq(("<builtin>:-1",), ra.seen, cfg.label + ": the restricted appender");
+
+            # a format() override that calls LoggerPattern::format(), which calls the resolveField() override, in the
+            # formatting of a host's appender: the override reads the location as the restricted code sees it
+            object bl = p.callFunction("make_base_format_subclass");
+            HostBuiltinAppender ba(bl);
+            ba.open();
+            Logger logger3("resolve-field-base-" + cfg.label);
+            logger3.setLevel(LoggerLevel::ALL);
+            logger3.addAppender(ba);
+            hostLog(logger3);
+            assertEq(2, bl.seen.size(), cfg.label + ": premise: the override formats both fields");
+            map checkRedacted($1, cfg.label + ": the restricted override in a host's appender"), bl.seen;
+            assertEq(("<builtin>:-1",), ba.seen, cfg.label + ": the host's appender with the restricted override");
+        }
+    }
+
+    exceptionTest() {
+        LoggerEvent captured = getHostEvent();
+        LoggerLayoutPattern host_pattern("%h|%P");
+        string host_values = sprintf("%s|%d", gethostname(), getpid());
+        foreach hash<auto> cfg in (getConfigs()) {
+            Logger logger("exception-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            # a restricted appender, whose layout the restricted code set: a host's layout that throws
+            object ra = p.callFunction("make_builtin_appender", "%m");
+            ThrowingLayout layout(captured);
+            p.callFunction("set_layout_object", ra, layout);
+            logger.addAppender(ra);
+            *string err;
+            try {
+                logger.info("x");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("TEST-9613", err, cfg.label + ": premise: the exception is raised to the caller");
+            assertEq(1, layout.seen.size(), cfg.label + ": premise: one read");
+            checkRedacted(layout.seen[0], cfg.label + ": in the formatting");
+            # the view and the decision on the host's values of the formatting end with it
+            assertEq(script_file, captured.getLocationInfo().file, cfg.label + ": the host's file after the exception");
+            assertEq(host_values, host_pattern.format(captured), cfg.label + ": the host's values after the exception");
+
+            # a host's appender, which may format the host's values and holds the mark of its formatting: the restricted
+            # code logs, the host's layout throws, and the mark ends with the formatting
+            Logger logger2("exception-host-" + cfg.label);
+            logger2.setLevel(LoggerLevel::ALL);
+            ThrowingLayout hl(captured);
+            HostBuiltinAppender ha(hl);
+            ha.open();
+            logger2.addAppender(ha);
+            err = NOTHING;
+            try {
+                p.callFunction("own_log", logger2);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("TEST-9613", err, cfg.label + ": premise: the exception of the host's layout");
+            assertEq(host_values, host_pattern.format(captured),
+                cfg.label + ": the host's values after the exception of the host's appender");
+            assertEq((cfg.po & PO_NO_EXTERNAL_INFO) ? "|" : host_values,
+                p.callFunction("format_event", host_pattern, captured),
+                cfg.label + ": the restricted code after the exception of the host's appender");
+        }
+    }
+
+    reentrantPostTest() {
+        LoggerEvent captured = getHostEvent();
+        foreach hash<auto> cfg in (getConfigs()) {
+            Program p = newProgram(cfg);
+            # the restricted code posts the host's event to its own appender in the formatting of a host's appender
+            {
+                object ra = p.callFunction("make_builtin_appender", "%F:%L");
+                object rl = p.callFunction("make_layout");
+                object rla = p.callFunction("make_builtin_appender", "%m");
+                rla.setLayout(rl);
+                Logger logger("reentrant-post-" + cfg.label);
+                logger.setLevel(LoggerLevel::ALL);
+                HostBuiltinAppender a(new LoggerLayoutPattern("%F:%L %m"));
+                a.open();
+                logger.addAppender(a);
+                logger.info("%s", p.callFunction("make_post_param", captured, ra)); # @HOST-POST-LOG
+                logger.info("%s", p.callFunction("make_post_param", captured, rla)); # @HOST-POST-LOG2
+                assertEq(("<builtin>:-1",), ra.seen, cfg.label + ": the restricted appender's builtin formatting");
+                assertEq(1, rl.seen.size(), cfg.label + ": premise: the restricted layout formatted once");
+                checkRedacted(rl.seen[0], cfg.label + ": the restricted layout");
+                assertEq((sprintf("%s:%d param", script_file, lineOf("@HOST-POST-LOG")),
+                    sprintf("%s:%d param", script_file, lineOf("@HOST-POST-LOG2"))), a.seen,
+                    cfg.label + ": the host's appender");
+            }
+            # the restricted code posts the host's event back to the host's appender that formats: the appender
+            # formats it again for itself, with the view of the code that set its layout, then the event that it was
+            # formatting
+            {
+                Logger logger("reentrant-post-self-" + cfg.label);
+                logger.setLevel(LoggerLevel::ALL);
+                HostBuiltinAppender a(new LoggerLayoutPattern("%F:%L %m"));
+                a.open();
+                logger.addAppender(a);
+                logger.info("%s", p.callFunction("make_post_param", captured, a)); # @HOST-POST-SELF
+                assertEq((sprintf("%s:%d host", script_file, lineOf("@HOST-LOG")),
+                    sprintf("%s:%d param", script_file, lineOf("@HOST-POST-SELF"))), a.seen,
+                    cfg.label + ": the host's appender that the code posts back to");
+            }
+            # the host posts its event to a host's appender with a host's layout in the formatting of a restricted
+            # appender: the host's appender processes it for itself
+            {
+                HostLayout hl();
+                HostBuiltinAppender ha(hl);
+                ha.open();
+                object ra = p.callFunction("make_builtin_appender", "%m");
+                Logger logger("reentrant-post-host-" + cfg.label);
+                logger.setLevel(LoggerLevel::ALL);
+                logger.addAppender(ra);
+                LoggerEventParameter param(string sub () {
+                    ha.post(captured);
+                    return "param";
+                });
+                logger.info("%s", param);
+                assertEq(1, hl.seen.size(), cfg.label + ": premise: the host's layout formatted once");
+                assertEq(script_file, hl.seen[0].file, cfg.label + ": the host's layout's file");
+                assertEq(lineOf("@HOST-LOG"), hl.seen[0].line, cfg.label + ": the host's layout's line");
+                assertEq(("param",), ra.seen, cfg.label + ": the restricted appender");
+            }
+        }
+    }
+
+    functionFieldsTest() {
+        LoggerEvent captured = getHostEvent();
+        string func = captured.getLocationInfo().function;
+        string full = sprintf("%s|%s:%d [%s()]", func, script_file, lineOf("@HOST-LOG"), func);
+        string redacted = sprintf("%s|<builtin>:-1 [%s()]", func, func);
+        foreach hash<auto> cfg in (getConfigs()) {
+            Logger logger("fields-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            # the builtin formatting of a restricted appender and of a host's appender
+            object ra = p.callFunction("make_builtin_appender", "%M|%l");
+            logger.addAppender(ra);
+            HostBuiltinAppender ha(new LoggerLayoutPattern("%M|%l %m"));
+            ha.open();
+            logger.addAppender(ha);
+            # the restricted code formats the host's event with a host's pattern in the host's appender's formatting
+            hash<auto> rp = p.callFunction("make_format_param", new LoggerLayoutPattern("%M|%l"), captured);
+            logger.info("%s", rp.param); # @HOST-FIELDS-LOG
+            assertEq(1, ra.seen.size(), cfg.label + ": premise: one event for the restricted appender");
+            string log_func = ra_function(ra.seen[0]);
+            # the function of the location: the logging call's
+            assertEq("Logger::info", log_func, cfg.label + ": premise: the function's name");
+            assertEq(sprintf("%s|<builtin>:-1 [%s()]", log_func, log_func), ra.seen[0],
+                cfg.label + ": the restricted appender");
+            assertEq((redacted,), rp.seen, cfg.label + ": the restricted code's pattern");
+            assertEq((sprintf("%s|%s:%d [%s()] param", log_func, script_file, lineOf("@HOST-FIELDS-LOG"), log_func),),
+                ha.seen, cfg.label + ": the host's appender");
+            # the host's own formatting
+            assertEq(full, (new LoggerLayoutPattern("%M|%l")).format(captured), cfg.label + ": the host");
+        }
+    }
+
+    #! returns the function name that a "%M|..." field gives
+    private string ra_function(string formatted) {
+        return formatted.split("|")[0];
+    }
+
+    hostInfoTest() {
+        LoggerEvent captured = getHostEvent();
+        string pattern = "%h|%P|%E{" + HostInfoVar + "}";
+        LoggerLayoutPattern host_pattern(pattern);
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        assertEq(host_values, host_pattern.format(captured), "premise: the host's values");
+        foreach hash<auto> cfg in (getConfigs() + getTenantNoExternalInfoConfig() + getParseOptionsOnlyConfigs()) {
+            # code restricted from external information gets none of the host's values; other sandboxed code can read
+            # them itself
+            string expected = (cfg.po & PO_NO_EXTERNAL_INFO) ? "||" : host_values;
+            # in the formatting of a host's appender, which may format them, only sandboxed code is protected: code
+            # restricted only by its parse options gets them there, as before qore#9613
+            string in_formatting = ((cfg.po & PO_NO_EXTERNAL_INFO) && cfg.sm) ? "||" : host_values;
+            Program p = newProgram(cfg);
+            assertEq(expected, p.callFunction("format_event", host_pattern, captured),
+                cfg.label + ": outside the formatting");
+            # in the formatting of a host's appender: the code calls the host's pattern directly, and through module
+            # code
+            Logger logger("host-info-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a(new LoggerLayoutPattern(pattern + " %m"));
+            a.open();
+            logger.addAppender(a);
+            hash<auto> rp = p.callFunction("make_format_param", host_pattern, captured);
+            hash<auto> mp = p.callFunction("make_format_param_via", host_pattern, captured, \format_with());
+            logger.info("%s %s", rp.param, mp.param);
+            assertEq((in_formatting,), rp.seen, cfg.label + ": in the formatting of a host's appender");
+            assertEq((in_formatting,), mp.seen, cfg.label + ": through module code in the formatting of a host's "
+                "appender");
+            assertEq((host_values + " param param",), a.seen, cfg.label + ": the host's appender");
+            # an object of a host's class (inherited by the Program) that the restricted code created: its sandbox
+            # provenance records the restrictions of its class's code (the host's), as for every caller check
+            # (qore_caller_may_read_external_info()), so the host that calls its method in the formatting of a host's
+            # appender gets the host's values for itself
+            Program hp(cfg.po);
+            if (cfg.sm) {
+                hp.setSandboxManager(call_function(cfg.sm));
+            }
+            hp.parse("object sub make_host_formatter() { return new HostFormatter(); }", "host-formatter");
+            object hf = hp.callFunction("make_host_formatter");
+            assertEq("HostFormatter", hf.className(), cfg.label + ": premise: the host's class");
+            list<string> hf_seen = ();
+            LoggerEventParameter hf_param(string sub () {
+                hf_seen += hf.fmt(host_pattern, captured);
+                return "param";
+            });
+            logger.info("%s", hf_param);
+            assertEq((host_values,), hf_seen, cfg.label + ": an object that the code created, called by the host in "
+                "the formatting of a host's appender");
+            # a message parameter whose callback is a call reference that the restricted code created to the format()
+            # method of a host's pattern and of a host's layout of a user module: no code of the restricted code's
+            # Program runs in the formatting, the call reference's provenance counts
+            Logger ref_logger("host-info-ref-" + cfg.label);
+            ref_logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender ref_appender(new LoggerLayoutPattern("%m"));
+            ref_appender.open();
+            ref_logger.addAppender(ref_appender);
+            # (the call reference does not keep the object: the host keeps it)
+            ModuleLayout module_layout(pattern);
+            ref_logger.info("%s/%s", p.callFunction("make_ref_param", host_pattern, captured),
+                p.callFunction("make_ref_param", module_layout, captured));
+            assertEq((in_formatting + "/" + in_formatting,), ref_appender.seen, cfg.label + ": call references that "
+                "the code created to a host's pattern and to a host's module layout, in the formatting of a host's "
+                "appender");
+            # the host's appenders keep the host's values for the code's logging: a pattern layout, and one of a
+            # subclass that does not override format()
+            Logger logger2("host-info-own-" + cfg.label);
+            logger2.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender pa(new LoggerLayoutPattern(pattern));
+            pa.open();
+            logger2.addAppender(pa);
+            HostBuiltinAppender sa(new HostPatternSubclass(pattern));
+            sa.open();
+            logger2.addAppender(sa);
+            p.callFunction("own_log", logger2);
+            assertEq((host_values,), pa.seen, cfg.label + ": the host's pattern layout");
+            assertEq((host_values,), sa.seen, cfg.label + ": the host's pattern layout subclass");
+
+            # a host's appender that formats in the restricted code's call of a format method (a host's message
+            # parameter that the code's formatting renders logs to it) keeps the host's values
+            Logger logger3("host-info-nested-" + cfg.label);
+            logger3.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender na(new LoggerLayoutPattern(pattern));
+            na.open();
+            logger3.addAppender(na);
+            LoggerEventParameter host_param(string sub () {
+                logger3.info("nested");
+                return "param";
+            });
+            LoggerEvent unrendered = getHostEvent("%s", host_param);
+            assertEq("param", p.callFunction("format_event", new LoggerLayoutPattern("%m"), unrendered),
+                cfg.label + ": premise: the code renders the message");
+            assertEq((host_values,), na.seen, cfg.label + ": the host's appender in the code's format call");
+        }
+    }
+
+    hostModuleLayoutTest() {
+        string pattern = "%h|%P|%E{" + HostInfoVar + "}";
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        foreach hash<auto> cfg in (getConfigs() + getParseOptionsOnlyConfigs()) {
+            # the restricted code logs to the host's appenders whose layouts are of a user module: module code acts
+            # for the restricted code that logged, but the appender has decided for that code
+            Logger logger("host-module-layout-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender ma(new ModuleLayout(pattern));
+            ma.open();
+            logger.addAppender(ma);
+            HostBuiltinAppender oa(new ModulePatternOverride(pattern));
+            oa.open();
+            logger.addAppender(oa);
+            Program p = newProgram(cfg);
+            p.callFunction("own_log", logger);
+            assertEq((host_values,), ma.seen, cfg.label + ": the host's layout of a user module");
+            assertEq((host_values,), oa.seen, cfg.label + ": the host's pattern layout override of a user module");
+            # the host logs as well
+            hostLog(logger);
+            assertEq((host_values, host_values), ma.seen, cfg.label + ": the host's logging");
+
+            # a layout class of the restricted code imported into a Program of the host, whose object the host
+            # creates there: its code is the restricted code's in the formatting of a host's appender (qore#7202)
+            Program host_pgm(PO_NEW_STYLE);
+            p.callFunction("export_layout_to", host_pgm);
+            host_pgm.parse("object sub make(LoggerLayoutPattern p) { return new ImportedLayout(p); }", "host-program");
+            Logger logger2("host-imported-layout-" + cfg.label);
+            logger2.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender ia(host_pgm.callFunction("make", new LoggerLayoutPattern(pattern)));
+            ia.open();
+            logger2.addAppender(ia);
+            hostLog(logger2);
+            string imported = ((cfg.po & PO_NO_EXTERNAL_INFO) && cfg.sm) ? "||" : host_values;
+            assertEq((imported,), ia.seen, cfg.label + ": the restricted code's imported layout");
+        }
+    }
+
+    hostCodeForRestrictedTest() {
+        foreach hash<auto> cfg in (getConfigs() + getParseOptionsOnlyConfigs()) {
+            # the restricted code calls the host's code that logs to a host's appender: the host's builtin formatting
+            # gets the host's location; the event has the sandbox provenance of the restricted code that is on the
+            # stack when it is logged, so a host's layout that calls its getLocationInfo() gets the location as that
+            # code sees it as well (fails closed), and as the host sees it for code restricted only by its parse
+            # options
+            Logger logger("host-code-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostLayout layout();
+            HostBuiltinAppender a(layout);
+            a.open();
+            logger.addAppender(a);
+            HostBuiltinAppender ba(new LoggerLayoutPattern("%F:%L"));
+            ba.open();
+            logger.addAppender(ba);
+            # a host's layout that calls a host's pattern: no code entered in the formatting is sandboxed code, so it
+            # gets the location as the appender sees it, although sandboxed code is on the stack below the formatting
+            HostBuiltinAppender pa(new HostPatternCallLayout());
+            pa.open();
+            logger.addAppender(pa);
+            Program p = newProgram(cfg);
+            p.callFunction("call_code", sub () {
+                logger.info("host code"); # @HOST-CB-LOG
+            });
+            string host_loc = sprintf("%s:%d", script_file, lineOf("@HOST-CB-LOG"));
+            assertEq((host_loc,), ba.seen, cfg.label + ": the host's builtin formatting");
+            assertEq((host_loc,), pa.seen, cfg.label + ": the host's layout that calls a host's pattern");
+            assertEq(1, layout.seen.size(), cfg.label + ": premise: one read");
+            if (cfg.sm) {
+                checkRedacted(layout.seen[0], cfg.label + ": the host's layout");
+                assertEq(("<builtin>:-1",), a.seen, cfg.label + ": the host's layout's output");
+            } else {
+                assertEq(script_file, layout.seen[0].file, cfg.label + ": the host's layout: the host's file");
+                assertEq((host_loc,), a.seen, cfg.label + ": the host's layout's output");
+            }
+        }
+    }
+
+    hostParameterForRestrictedTest() {
+        string pattern = "%F:%L|%h|%P|%E{" + HostInfoVar + "}";
+        LoggerLayoutPattern host_pattern(pattern);
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        LoggerEvent captured = getHostEvent();
+        string host_loc = sprintf("%s:%d", script_file, lineOf("@HOST-LOG"));
+        assertEq(host_loc + "|" + host_values, host_pattern.format(captured),
+            "premise: the host's location and values");
+        foreach hash<auto> cfg in (getConfigs() + getTenantNoExternalInfoConfig() + getParseOptionsOnlyConfigs()) {
+            # the message is kept for every reader: while it renders, sandboxed code anywhere on the stack counts, also
+            # below the formatting of the host's appender, and the host's parameter gets only what that code may get;
+            # code restricted only by its parse options does not count, as in the formatting
+            string expected = sprintf("%s|%s", cfg.sm ? "<builtin>:-1" : host_loc,
+                ((cfg.po & PO_NO_EXTERNAL_INFO) && cfg.sm) ? "||" : host_values);
+            # a message parameter of the host that formats an event of the host with a pattern of the host
+            LoggerEventParameter param(string sub () {
+                return host_pattern.format(captured);
+            });
+
+            # the restricted code adds a filter to the host's appender that denies the host's event, so that its
+            # message is not rendered, posts the event to the appender again and reads the message (qore#9613)
+            Logger logger("host-param-repost-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+            a.open();
+            logger.addAppender(a);
+            Program p = newProgram(cfg);
+            object f = p.callFunction("add_keep_filter", a);
+            logger.info("%s", param);
+            assertEq((), a.seen, cfg.label + ": premise: the event was denied");
+            assertEq(1, f.events.size(), cfg.label + ": premise: the filter kept the event");
+            hash<auto> h = p.callFunction("repost_and_read", f, a);
+            assertEq(expected, h.message, cfg.label + ": the message that the restricted code reads after posting the "
+                "event again");
+            assertEq((expected,), a.seen, cfg.label + ": the host's appender in the restricted code's post");
+            # the location is not kept: the code that reads it decides
+            if (cfg.sm) {
+                checkRedacted(h.location, cfg.label + ": the event's location that the restricted code reads");
+            }
+
+            # the restricted code reads the message of an unrendered event of the host outside any formatting
+            assertEq(expected, p.callFunction("read_message", getHostEvent("%s", param)),
+                cfg.label + ": the message that the restricted code renders itself");
+
+            # the restricted code logs the host's parameter through the host's logger, to the host's appender and an
+            # appender of its own, which gets the message that the host's appender rendered
+            Logger logger2("host-param-own-" + cfg.label);
+            logger2.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a2(new LoggerLayoutPattern("%m"));
+            a2.open();
+            logger2.addAppender(a2);
+            assertEq((expected,), p.callFunction("log_with_own_appender", logger2, param),
+                cfg.label + ": the restricted code's own appender");
+            assertEq((expected,), a2.seen, cfg.label + ": the host's appender in the restricted code's logging");
+
+            # the same with the host's appender on a queue that the host processes afterwards (the application
+            # server pattern of Logger.qm): the appender formats in the restricted code's logging, and the queue
+            # defers only processEventImpl()
+            Logger logger5("host-param-queued-" + cfg.label);
+            logger5.setLevel(LoggerLevel::ALL);
+            LoggerAppenderQueue q5();
+            HostBuiltinAppender a5(new LoggerLayoutPattern("%m"));
+            a5.setQueue(q5);
+            a5.open();
+            logger5.addAppender(a5);
+            assertEq((expected,), p.callFunction("log_with_own_appender", logger5, param),
+                cfg.label + ": the restricted code's own appender, with the host's appender queued");
+            assertEq((), a5.seen, cfg.label + ": premise: the host has not processed its appender's queue");
+            q5.process(0);
+            assertEq((expected,), a5.seen, cfg.label + ": the host's queued appender, processed by the host");
+
+            # a host's parameter that formats the location of an event that the restricted code logged: its own
+            # location, whose directories code restricted from external information may not read, also through the
+            # message (outside any formatting, and in the formatting of the host's appender, whose view has them)
+            Logger own_logger("host-param-own-location-" + cfg.label);
+            own_logger.setLevel(LoggerLevel::ALL);
+            HostEventAppender ea();
+            ea.open();
+            own_logger.addAppender(ea);
+            p.callFunction("own_log", own_logger);
+            LoggerEvent own_event = ea.events[0];
+            LoggerLayoutPattern file_pattern("%F:%L");
+            LoggerEventParameter own_param(string sub () {
+                return file_pattern.format(own_event);
+            });
+            string own_loc = sprintf("%s:%d", ownPath(cfg), lineOf("@OWN-LOG", RestrictedCode));
+            assertEq(own_loc, file_pattern.format(own_event), cfg.label + ": premise: the host reads the directories");
+            string own_expected = sprintf("%s:%d", cfg.sm ? ownFile(cfg) : ownPath(cfg),
+                lineOf("@OWN-LOG", RestrictedCode));
+            assertEq(own_expected, p.callFunction("read_message", getHostEvent("%s", own_param)),
+                cfg.label + ": the code's own location in a message that it renders itself");
+            Logger logger4("host-param-own-location-log-" + cfg.label);
+            logger4.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a4(new LoggerLayoutPattern("%m"));
+            a4.open();
+            logger4.addAppender(a4);
+            assertEq((own_expected,), p.callFunction("log_with_own_appender", logger4, own_param),
+                cfg.label + ": the code's own location in the message of its logging to the host's appender");
+            assertEq((own_expected,), a4.seen, cfg.label + ": the host's appender in the code's logging");
+
+            # a host's parameter that logs to a host's appender while the message renders: that appender's formatting
+            # decides for itself, so its host's layout keeps the host's values that a host's pattern formats
+            Logger nested_logger("host-param-nested-" + cfg.label);
+            nested_logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender na(new HostPatternFormatLayout(new LoggerLayoutPattern("%h|%P|%E{" + HostInfoVar
+                + "}")));
+            na.open();
+            nested_logger.addAppender(na);
+            LoggerEventParameter nested_param(string sub () {
+                nested_logger.info("nested");
+                return "param";
+            });
+            assertEq("param", p.callFunction("read_message", getHostEvent("%s", nested_param)),
+                cfg.label + ": premise: the code renders the message");
+            assertEq((host_values,), na.seen, cfg.label + ": a host's appender that a host's parameter logs to");
+
+            # the top-level code of a restricted Program, which has no frame of its own, posts the host's unrendered
+            # event to the host's appender and reads its message
+            Program tp(cfg.po);
+            if (cfg.sm) {
+                tp.setSandboxManager(call_function(cfg.sm));
+            }
+            tp.parse(RestrictedTopLevelCode, ownPath(cfg) + "-top-level");
+            HostBuiltinAppender a3(new LoggerLayoutPattern("%m"));
+            a3.open();
+            tp.setGlobalVarValue("appender", a3);
+            tp.setGlobalVarValue("event", getHostEvent("%s", param));
+            tp.run();
+            assertEq(expected, tp.getGlobalVariable("message"), cfg.label + ": the restricted top-level code");
+            assertEq((expected,), a3.seen, cfg.label + ": the host's appender in the restricted top-level code's post");
+        }
+        # the host's own logging of its parameter with no restricted code on the stack keeps the host's values
+        Logger logger("host-param-host");
+        logger.setLevel(LoggerLevel::ALL);
+        HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+        a.open();
+        logger.addAppender(a);
+        logger.info("%s", new LoggerEventParameter(string sub () {
+            return host_pattern.format(captured);
+        }));
+        assertEq((host_loc + "|" + host_values,), a.seen, "the host's own logging");
+    }
+
+    #! a lent Program call that the code makes in the formatting answers as the borrower would (qore#7678)
+    lentProgramHostInfoTest() {
+        LoggerEvent captured = getHostEvent();
+        string pattern = "%h|%P|%E{" + HostInfoVar + "}";
+        LoggerLayoutPattern host_pattern(pattern);
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        # a Program of the host that formats with the pattern that it is given
+        Program hp(PO_NEW_STYLE);
+        hp.parse("string sub fmt(object p, object e) { return p.format(e); }", "lent-host-9613");
+        assertEq(host_values, hp.callFunction("fmt", host_pattern, captured), "premise: the host calls its Program");
+        foreach hash<auto> cfg in (getParseOptionsOnlyConfigs()) {
+            Program p = newProgram(cfg);
+            Logger logger("lent-host-info-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+            a.open();
+            logger.addAppender(a);
+            hash<auto> direct = p.callFunction("make_format_param", host_pattern, captured);
+            hash<auto> lent = p.callFunction("make_lent_format_param", hp, host_pattern, captured);
+            logger.info("%s %s", direct.param, lent.param);
+            # code restricted only by its parse options gets the host's values in a host appender's formatting
+            assertEq((host_values,), direct.seen, cfg.label + ": premise: the code's own call");
+            # the host's Program that the code calls answers as the borrower would (qore#7678): no host values for a
+            # borrower restricted from external information; a borrower that may read it gets them through the call
+            assertEq(((cfg.po & PO_NO_EXTERNAL_INFO) ? "||" : host_values,), lent.seen,
+                cfg.label + ": a lent Program call in the formatting of a host's appender");
+            assertEq(("param param",), a.seen, cfg.label + ": the host's appender");
+        }
+    }
+
+    #! the host's code that a tenant's sandbox governs in the formatting is sandboxed code
+    governedCallLocationTest() {
+        LoggerEvent captured = getHostEvent();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-9613-governed");
+        # SandboxManager::callGoverned() needs only the Program's sandbox manager: no code is parsed in it
+        Program gp(PO_NEW_STYLE);
+        gp.setSandboxManager(sm);
+        Logger logger("governed-call");
+        logger.setLevel(LoggerLevel::ALL);
+        HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+        a.open();
+        logger.addAppender(a);
+        list<auto> seen = ();
+        LoggerEventParameter param(string sub () {
+            seen += captured.getLocationInfo();
+            seen += SandboxManager::callGoverned(*hash<auto> sub () { return captured.getLocationInfo(); }, gp);
+            return "param";
+        });
+        logger.info("%s", param);
+        assertEq(2, seen.size(), "premise: two reads");
+        assertEq(script_file, seen[0].file, "premise: the host's parameter gets the appender's view");
+        assertEq(lineOf("@HOST-LOG"), seen[0].line, "premise: the host's line");
+        # the host's code that a tenant's sandbox governs, entered after the mark, is sandboxed code
+        checkRedacted(seen[1], "the host's code governed by the tenant's sandbox in the formatting");
+        assertEq(("param",), a.seen, "the host's appender");
+
+        # the same in a host's layout, which reads the location with the formatting's mark (a message parameter reads
+        # it for the whole stack)
+        HostGovernedLayout layout(gp);
+        HostBuiltinAppender la(layout);
+        la.open();
+        Logger layout_logger("governed-layout");
+        layout_logger.setLevel(LoggerLevel::ALL);
+        layout_logger.addAppender(la);
+        hostLog(layout_logger);
+        assertEq(2, layout.seen.size(), "premise: two reads in the layout");
+        assertEq(script_file, layout.seen[0].file, "premise: the host's layout gets the appender's view");
+        assertEq(lineOf("@HOST-LOG"), layout.seen[0].line, "premise: the host's line in the layout");
+        checkRedacted(layout.seen[1], "the host's code governed by the tenant's sandbox in a host's layout");
+        assertEq(("layout",), la.seen, "the host's appender with the host's layout");
+    }
+
+    #! code of a sandboxed Program entered without a frame of its own in the formatting counts
+    foreignCodeEntryHostInfoTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_sandbox_foreign_code_call() needs a debug build");
+        }
+        LoggerEvent captured = getHostEvent();
+        string pattern = "%h|%P|%E{" + HostInfoVar + "}";
+        LoggerLayoutPattern host_pattern(pattern);
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        # the sandboxed Program restricted from external information
+        hash<auto> cfg = getConfigs()[2];
+        assertEq("sandboxed-nei", cfg.label, "premise: the configuration");
+        Program sp = newProgram(cfg);
+        Logger logger("foreign-entry-" + cfg.label);
+        logger.setLevel(LoggerLevel::ALL);
+        HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+        a.open();
+        logger.addAppender(a);
+        code fmt = string sub () { return host_pattern.format(captured); };
+        list<string> seen = ();
+        LoggerEventParameter param(string sub () {
+            seen += fmt();
+            seen += call_function("dbg_sandbox_foreign_code_call", sp, fmt);
+            return "param";
+        });
+        logger.info("%s", param);
+        assertEq(2, seen.size(), "premise: two formattings");
+        assertEq(host_values, seen[0], "premise: the host's parameter gets the host's values");
+        # code of the sandboxed Program on the thread's stack after the mark (no frame of its own)
+        assertEq("||", seen[1], "untracked code of a sandboxed Program restricted from external information");
+        assertEq(("param",), a.seen, "the host's appender");
+    }
+
+    #! a host's layout that restricted code sets on a host's appender formats no host values for it
+    restrictedSetLayoutHostInfoTest() {
+        string pattern = "%h|%P|%E{" + HostInfoVar + "}";
+        string host_values = sprintf("%s|%d|%s", gethostname(), getpid(), getenv(HostInfoVar));
+        foreach hash<auto> cfg in (getConfigs() + getTenantNoExternalInfoConfig() + getParseOptionsOnlyConfigs()) {
+            Program p = newProgram(cfg);
+            # a pattern layout of the host, set on a host's appender by the code
+            LoggerLayoutPattern host_layout(pattern);
+            HostBuiltinAppender a(new LoggerLayoutPattern("%m"));
+            p.callFunction("set_layout_object", a, host_layout);
+            a.open();
+            Logger logger("restricted-set-layout-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            logger.addAppender(a);
+            hostLog(logger);
+            string expected = (cfg.po & PO_NO_EXTERNAL_INFO) ? "||" : host_values;
+            assertEq((expected,), a.seen, cfg.label + ": the host's layout set by the code on a host's appender");
+        }
     }
 
     #! checks that \a loc is the redacted location of host code
@@ -670,13 +1634,19 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
     }
 
     #! returns an event that the host logged: its location is the host's code, with its Programs
-    private LoggerEvent getHostEvent() {
+    /** With \a fmt, the event of a host's logging of \a fmt and \a param, whose message is not rendered
+    */
+    private LoggerEvent getHostEvent(*string fmt, *LoggerEventParameter param) {
         Logger logger("host-event");
         logger.setLevel(LoggerLevel::ALL);
         HostEventAppender a();
         a.open();
         logger.addAppender(a);
-        hostLog(logger);
+        if (fmt) {
+            logger.info(fmt, param);
+        } else {
+            hostLog(logger);
+        }
         assertEq(1, a.events.size(), "premise: one event");
         return a.events[0];
     }
@@ -698,6 +1668,9 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
     }
 
     #! the restricted configurations: the label is also the parse label of the Program
+    /** Only sandboxed and tenant code is protected; code restricted only by its parse options reads the locations
+        for the appender (see parseOptionsOnlyTest())
+    */
     private list<hash<auto>> getConfigs() {
         return (
             {"label": "sandboxed", "po": PO_NEW_STYLE, "sm": SandboxManager sub () { return new SandboxManager(); }},
@@ -707,7 +1680,29 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
                 sm.setIsolationDomain("tenant-9613-logger");
                 return sm;
             }},
+            {"label": "sandboxed-nei", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO,
+                "sm": SandboxManager sub () { return new SandboxManager(); }},
+        );
+    }
+
+    #! a tenant restricted from external information
+    private list<hash<auto>> getTenantNoExternalInfoConfig() {
+        return (
+            {"label": "tenant-nei", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "sm": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("tenant-9613-logger-nei");
+                return sm;
+            }},
+        );
+    }
+
+    #! the configurations of Programs restricted only by their parse options
+    private list<hash<auto>> getParseOptionsOnlyConfigs() {
+        return (
             {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO},
+            {"label": "PO_NO_THREAD_INFO", "po": PO_NEW_STYLE | PO_NO_THREAD_INFO},
+            {"label": "PO_NO_THREAD_INFO-nei", "po": PO_NEW_STYLE | PO_NO_THREAD_INFO | PO_NO_EXTERNAL_INFO},
         );
     }
 

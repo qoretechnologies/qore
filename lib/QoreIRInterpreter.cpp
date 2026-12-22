@@ -16,6 +16,7 @@
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
 #include "QoreIRTypeProfile.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 // the bodies of QoreValue::getType(), isNothing() and isNull() for inlining: this file is compiled outside the single
 // compilation unit (qore#7936), where it would not see them, and QoreIRInterpreter::execute() would then call them out
 // of line, so that every value whose type it tests would need a stack slot of its own in its frame
@@ -2255,6 +2256,7 @@ struct IRCallFrame {
     // list-element reads avoid hash-table traffic; storage is pooled per frame.
     std::vector<int32_t> borrowed_temp_remaining;
     uint32_t borrowed_temp_active = 0;
+    bool has_pin_fallback = false;
     IRLocalSlotCache locals_slot_cache;
     std::vector<LocalVarValue*> locals_lvar_cache;
     // allocation-free sets: a declaration in a loop inserts and erases its local in every iteration
@@ -5017,9 +5019,12 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (size_t i = 1; i < inst->operands.size(); ++i) {
                     markIRValueUse(non_dot_eval_uses, inst->operands[i]);
                 }
-            } else if (inst->opcode == QoreIROpcode::PinMemberCallTarget && inst->operands.size() == 2) {
-                // the pin reads its receiver and gives the call a reference of its own to it (or to the code of the
-                // member), so that the receiver stays borrowed as for a call that has no pin (qore#8419)
+            } else if ((inst->opcode == QoreIROpcode::PinMemberCallTarget
+                    || (inst->opcode == QoreIROpcode::Invoke
+                        && static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                            == QoreIROpcode::PinMemberCallTarget))
+                    && inst->operands.size() == 2) {
+                // the pin borrows its receiver when no member is pinned (qore#8419, qore#8536)
                 markIRValueUse(dot_eval_base_candidates, inst->operands[0]);
                 markIRValueUse(non_dot_eval_uses, inst->operands[1]);
             } else if (inst->opcode == QoreIROpcode::CheckCallTarget) {
@@ -5718,6 +5723,153 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
         func.interpreter_slot_locals = std::move(slot_locals);
     }
+    // Borrowed no-pin protocol for PinMemberCallTarget (qore#8536): record each pin's original receiver so the
+    // following dot-eval call falls back to it when the pin returns NOTHING, elide ConstString allocation for pin-only
+    // constant method names, and pair CheckCallTarget with its immediately following PinMemberCallTarget so a
+    // QoreCallTargetCheckCache hit skips the pin completely.
+    {
+        const std::vector<uint32_t>& use_counts = func.interpreter_value_use_counts;
+        const size_t nvals = use_counts.size();
+        std::vector<uint32_t> pin_fallback_base(nvals, 0);
+        std::vector<uint8_t> pin_name_constants(nvals, 0);
+        std::unordered_map<const QoreIRInstruction*, const std::string*> pin_const_names;
+        std::unordered_map<const QoreIRInstruction*, QoreIRFunction::InterpreterCheckPinSkip> check_pin_skip;
+        std::vector<const QoreIRConstInstruction*> const_string_defs(nvals, nullptr);
+        std::vector<uint32_t> pin_name_uses(nvals, 0);
+        auto is_pin_inst = [](const QoreIRInstruction* inst) -> bool {
+            return inst && (inst->opcode == QoreIROpcode::PinMemberCallTarget
+                || (inst->opcode == QoreIROpcode::Invoke
+                    && static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                        == QoreIROpcode::PinMemberCallTarget))
+                && inst->operands.size() == 2;
+        };
+        bool has_pin = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst_uptr : block->instructions) {
+                const QoreIRInstruction* inst = inst_uptr.get();
+                if (!inst) {
+                    continue;
+                }
+                if (inst->opcode == QoreIROpcode::ConstString && inst->result.isValid()
+                        && inst->result.id < nvals) {
+                    const_string_defs[inst->result.id] = static_cast<const QoreIRConstInstruction*>(inst);
+                    continue;
+                }
+                if (!is_pin_inst(inst)) {
+                    continue;
+                }
+                has_pin = true;
+                if (inst->result.isValid() && inst->result.id < nvals && inst->operands[0].isValid()) {
+                    pin_fallback_base[inst->result.id] = inst->operands[0].id + 1;
+                }
+                if (inst->operands[1].isValid() && inst->operands[1].id < nvals
+                        && inst->operands[0].id != inst->operands[1].id) {
+                    ++pin_name_uses[inst->operands[1].id];
+                }
+            }
+        }
+        if (has_pin) {
+            bool has_pin_const = false;
+            for (uint32_t id = 0; id < nvals; ++id) {
+                if (pin_name_uses[id] && pin_name_uses[id] == use_counts[id] && const_string_defs[id]) {
+                    pin_name_constants[id] = 1;
+                    has_pin_const = true;
+                }
+            }
+            for (const auto& block : func.blocks) {
+                const auto& insts = block->instructions;
+                for (size_t i = 0; i < insts.size(); ++i) {
+                    const QoreIRInstruction* inst = insts[i].get();
+                    if (is_pin_inst(inst)) {
+                        uint32_t name_id = inst->operands[1].id;
+                        if (name_id < nvals && pin_name_constants[name_id]) {
+                            pin_const_names[inst] = &const_string_defs[name_id]->constant.string_value;
+                        }
+                        continue;
+                    }
+                    if ((inst->opcode == QoreIROpcode::DotEvalMethodDirect
+                                || inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect)
+                            && !inst->operands.empty()) {
+                        uint32_t bid = inst->operands[0].id;
+                        if (bid < nvals && pin_fallback_base[bid]) {
+                            uint32_t orig_id = pin_fallback_base[bid] - 1;
+                            if (orig_id < func.interpreter_operand_use_counts.size()) {
+                                ++func.interpreter_operand_use_counts[orig_id];
+                            }
+                        }
+                        continue;
+                    }
+                    if (inst->opcode != QoreIROpcode::CheckCallTarget || inst->operands.empty()) {
+                        continue;
+                    }
+                    const auto* chk = static_cast<const QoreIRExprInstruction*>(inst);
+                    if (chk->check_after_args || chk->check_class || chk->check_any_class || !chk->check_cache
+                            || !chk->expr.hasNode()) {
+                        continue;
+                    }
+                    size_t next_idx = i + 1;
+                    while (next_idx < insts.size() && insts[next_idx]->opcode == QoreIROpcode::ConstString
+                            && insts[next_idx]->result.isValid()
+                            && insts[next_idx]->result.id < nvals
+                            && pin_name_constants[insts[next_idx]->result.id]) {
+                        ++next_idx;
+                    }
+                    if (next_idx < insts.size() && insts[next_idx]->opcode == QoreIROpcode::PinMemberCallTarget
+                            && insts[next_idx]->operands.size() == 2
+                            && insts[next_idx]->operands[0].id == chk->operands[0].id
+                            && insts[next_idx]->operands[1].id < nvals
+                            && pin_name_constants[insts[next_idx]->operands[1].id]
+                            && insts[next_idx]->result.isValid()) {
+                        const auto* pin_expr = static_cast<const QoreIRExprInstruction*>(insts[next_idx].get());
+                        if (pin_expr->expr.hasNode()
+                                && pin_expr->expr.getInternalNode() == chk->expr.getInternalNode()) {
+                            check_pin_skip[chk] = {insts[next_idx]->result.id,
+                                static_cast<uint32_t>(next_idx - i)};
+                        }
+                    }
+                }
+            }
+            // Under the borrowed no-pin protocol, a DotEvalMethodDirect / InvokeDotEvalMethodDirect whose operand 0 is
+            // a PinMemberCallTarget result uses the pin's original receiver when no member is pinned; mark that
+            // original local/closure load as a call receiver so weak-assigned and foreach-element locals keep a strong
+            // hold across argument evaluation until the call returns, matching AST parity (qore#8536).
+            {
+                const std::vector<uint8_t>& dot_eval_only = func.interpreter_dot_eval_only_bases;
+                for (const auto& block : func.blocks) {
+                    for (const auto& inst_ptr : block->instructions) {
+                        uint32_t id = qore_ir_call_receiver_id(inst_ptr.get());
+                        if (!id || id >= pin_fallback_base.size() || !pin_fallback_base[id]) {
+                            continue;
+                        }
+                        uint32_t orig_id = pin_fallback_base[id] - 1;
+                        if (!orig_id || orig_id >= value_defs.inst.size() || !value_defs.inst[orig_id]
+                                || orig_id >= dot_eval_only.size() || !dot_eval_only[orig_id]
+                                || (value_defs.inst[orig_id]->opcode != QoreIROpcode::LoadLocal
+                                    && value_defs.inst[orig_id]->opcode != QoreIROpcode::LoadClosure)) {
+                            continue;
+                        }
+                        if (func.interpreter_local_call_receivers.empty()) {
+                            func.interpreter_local_call_receivers.assign(func.max_value_id + 1, 0);
+                        }
+                        func.interpreter_local_call_receivers[orig_id] = 1;
+                    }
+                }
+            }
+            func.interpreter_pin_fallback_base = std::move(pin_fallback_base);
+            if (has_pin_const) {
+                func.interpreter_pin_name_constants = std::move(pin_name_constants);
+            } else {
+                func.interpreter_pin_name_constants.clear();
+            }
+            func.interpreter_pin_const_names = std::move(pin_const_names);
+            func.interpreter_check_pin_skip = std::move(check_pin_skip);
+        } else {
+            func.interpreter_pin_fallback_base.clear();
+            func.interpreter_pin_name_constants.clear();
+            func.interpreter_pin_const_names.clear();
+            func.interpreter_check_pin_skip.clear();
+        }
+    }
     // the loads of IR-only locals whose only use is the base of a method call in the same block, with no write to
     // the local between: when the value is an object, they borrow it, as the AST interpreter evaluates the base of a
     // method call without a reference of its own (it takes one only while arguments that need evaluation are
@@ -5803,16 +5955,18 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
                 for (size_t j = 0; j < insts.size(); ++j) {
                     const QoreIRInstruction* next = insts[j].get();
                     bool dot_eval = next->opcode == QoreIROpcode::DotEvalMethodDirect
+                        || next->opcode == QoreIROpcode::InvokeDotEvalMethodDirect
                         || (next->opcode == QoreIROpcode::Invoke && isDotEvalInvokeOpcode(
                             static_cast<const QoreIRInvokeInstruction*>(next)->invoke_opcode));
                     if (dot_eval && !next->operands.empty()) {
                         uint32_t id = next->operands[0].id;
                         first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
-                    }
-                    if (next->opcode == QoreIROpcode::PinMemberCallTarget && next->operands.size() == 2) {
-                        // the pin takes the receiver's reference of its own (qore#8419)
-                        uint32_t id = next->operands[0].id;
-                        first_use.try_emplace(id, FirstUse{j, id < bases.size() && bases[id]});
+                        // a borrowed no-pin call uses the original receiver until the call itself (qore#8536)
+                        if (id < func.interpreter_pin_fallback_base.size()
+                                && func.interpreter_pin_fallback_base[id]) {
+                            uint32_t orig_id = func.interpreter_pin_fallback_base[id] - 1;
+                            first_use.try_emplace(orig_id, FirstUse{j, orig_id < bases.size() && bases[orig_id]});
+                        }
                     }
                     if (qore_ir_operator_keeps_no_operand(next->opcode)) {
                         for (const QoreIRValue& op : next->operands) {
@@ -6246,6 +6400,12 @@ static inline bool qore_ir_direct_params_accept_args_inline(const UserSignature*
 //! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300), for the
 //! tests (dbg_ir_direct_param_calls())
 std::atomic<int64_t> qore_dbg_ir_direct_param_calls{0};
+//! the descriptors of calls through function references that the interpreter filled, for the tests
+//! (dbg_ir_funcref_descriptor_fills(), qore#9524)
+std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_fills{0};
+//! the descriptors of calls through function references whose call state the interpreter derived from the callee's IR
+//! rather than copied from its template, for the tests (dbg_ir_funcref_descriptor_derivations(), qore#9524)
+std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_derivations{0};
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 #endif
 
@@ -8655,6 +8815,299 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     return true;
 }
 
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+namespace {
+//! copies the state of a call through a reference from the template of the callee's IR (see QoreIRRefCallTemplate) to
+//! \a d, a descriptor that is being filled
+static void copyInterpreterRefCallTemplate(QoreIRCallDirectInstruction& d, const QoreIRCallDirectInstruction& t) {
+    d.cached_callee_ir = t.cached_callee_ir;
+    d.cached_uvb = t.cached_uvb;
+    d.cached_return_type = t.cached_return_type;
+    d.cached_switches_context = t.cached_switches_context;
+    int8_t leaf_state = t.native_leaf_state.load(std::memory_order_relaxed);
+    if (leaf_state == 1 || leaf_state == -1) {
+        d.native_leaf_kind = t.native_leaf_kind;
+        d.native_leaf_opcode = t.native_leaf_opcode;
+        d.native_leaf_lhs_param = t.native_leaf_lhs_param;
+        d.native_leaf_rhs_param = t.native_leaf_rhs_param;
+        d.native_leaf_lhs_int = t.native_leaf_lhs_int;
+        d.native_leaf_rhs_int = t.native_leaf_rhs_int;
+        d.native_leaf_lhs_float = t.native_leaf_lhs_float;
+        d.native_leaf_rhs_float = t.native_leaf_rhs_float;
+        d.native_leaf_local = t.native_leaf_local;
+        d.native_leaf_delta = t.native_leaf_delta;
+        d.native_leaf_state.store(leaf_state, std::memory_order_relaxed);
+    }
+    // the descriptor is read by its own thread only: no ordering is needed
+    d.inline_ir_state.store(t.inline_ir_state.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+//! The per-thread descriptors of the direct calls that the interpreter makes for calls through function references
+//! (see tryExecuteInterpreterInlineIRFunctionRef(), qore#9524)
+/** Each descriptor stands for the CallDirect instruction of a direct call of one variant with a number of arguments: it
+    holds the inline call state and the native leaf state that ensureInterpreterInlineIRFunctionState() and
+    qore_ir_try_execute_native_leaf() derive from the variant and its IR.  The descriptors outlive the variants: a
+    variant is freed with its Program, or while it lives (the code of an Expression), and the allocator can give its
+    memory to another variant, so an entry is keyed by the variant's serial, which is never reused
+    (UserVariantBase::serial): the variant with the serial cached is the one cached, and its IR, which is published once
+    and never replaced (UserVariantBase::setCachedIR()), the IR cached; the descriptor of a variant that was freed is
+    never read again, only overwritten.  Each thread has descriptors of its own, which no other thread reads, so they
+    need no synchronization.  Held by QoreTeardownSafeTls, as code run at exit by the static objects can call through
+    references after exit() destroyed the thread-local objects of its thread (qore#8448).
+
+    A descriptor is in use while a call runs with it (Entry::active): tryExecuteInterpreterInlineIRFunction() reads it
+    again when the callee's body has returned (the return type, QoreIRCallDirectInstruction::cached_return_type), and
+    the body can make calls through other references meanwhile, so an entry in use is never given to another variant;
+    a call that finds every entry in use is made without a descriptor (qore_rt_call_admitted_function_reference_ir()).
+
+    The state of a descriptor depends only on the variant, its IR and the number of arguments: the first descriptor
+    that derives a state with which the call can be inlined (ensureInterpreterInlineIRFunctionState() and the analysis
+    of the native leaf) publishes it with the IR (QoreIRRefCallTemplate), and a descriptor filled later for the variant,
+    in any thread, copies it (copyInterpreterRefCallTemplate()), as deriving it again costs more than the call that the
+    runtime's fast call makes.  A thread that calls through references to more functions in turn than there are
+    entries still fills a descriptor for most of its calls, each of them by copying the template.  An entry is
+    replaced as in the clock algorithm: a call that finds its entry marks it (Entry::referenced), and a call that
+    finds none takes the next entry that is not marked, clearing the marks of those that it passes; if it passes all
+    of them, the call is made without a descriptor.  The entries of the functions that a thread calls through
+    references to repeatedly then keep serving their calls, and an entry that no call finds any more is replaced at
+    the second call that misses.
+*/
+struct QoreIRFunctionRefInlineCache {
+    //! the number of variants whose descriptors are kept
+    static constexpr unsigned NUM_ENTRIES = 4;
+
+    //! the descriptor of the direct call of one variant with a number of arguments
+    struct Entry {
+        Entry() : descriptor(nullptr, nullptr, nullptr, QoreValue()) {
+        }
+
+        //! the serial of the variant that the descriptor is for; 0 if none (serials start at 1)
+        uint64_t serial = 0;
+        //! the number of arguments of the call
+        int nargs = -1;
+        //! the number of calls that run with the descriptor now (a recursion through the reference runs several)
+        unsigned active = 0;
+        //! true if a call found the entry since a call that missed passed it last
+        bool referenced = false;
+        //! true if the state of the descriptor was copied from the template of the variant's IR, or another template is
+        //! published there: the descriptor publishes none (see publishInterpreterRefCallTemplate())
+        bool templated = false;
+        //! the descriptor: a CallDirect instruction of the call
+        QoreIRCallDirectInstruction descriptor;
+    };
+
+    //! Marks an entry in use for the scope of a call that runs with its descriptor
+    class InUse {
+    public:
+        explicit InUse(Entry& entry) : entry(entry) {
+            ++entry.active;
+        }
+
+        ~InUse() {
+            assert(entry.active);
+            --entry.active;
+        }
+
+        InUse(const InUse&) = delete;
+        InUse& operator=(const InUse&) = delete;
+
+    private:
+        Entry& entry;
+    };
+
+    //! the entries
+    Entry entries[NUM_ENTRIES];
+    //! the entry that a call that misses looks at first (the hand of the clock)
+    unsigned next = 0;
+
+    //! returns the entry of a direct call of \a variant of \a func with \a nargs arguments, or nullptr if there is
+    //! none and every entry is in use or marked (see the replacement above)
+    Entry* get(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+            const UserVariantBase* uvb, int nargs) {
+        for (Entry& entry : entries) {
+            if (entry.serial == uvb->serial && entry.nargs == nargs) {
+                entry.referenced = true;
+                return &entry;
+            }
+        }
+        for (unsigned i = 0; i < NUM_ENTRIES; ++i) {
+            unsigned index = (next + i) % NUM_ENTRIES;
+            Entry& entry = entries[index];
+            if (entry.active) {
+                continue;
+            }
+            if (entry.referenced) {
+                entry.referenced = false;
+                continue;
+            }
+            next = (index + 1) % NUM_ENTRIES;
+            entry.referenced = true;
+            entry.serial = uvb->serial;
+            entry.nargs = nargs;
+            // a descriptor in a state of its own: as a CallDirect instruction that has not been executed yet
+            QoreIRCallDirectInstruction& d = entry.descriptor;
+            d.func = func;
+            d.variant = variant;
+            d.pgm = nullptr;
+            d.has_ref_args = false;
+            d.interpreter_gives_call_args = 0;
+            d.cached_callee_ir = nullptr;
+            d.cached_uvb = nullptr;
+            d.cached_return_type = nullptr;
+            d.cached_switches_context = true;
+            d.inline_ir_state.store(0, std::memory_order_relaxed);
+            d.native_leaf_state.store(0, std::memory_order_relaxed);
+            entry.templated = false;
+            if (const QoreIRFunction* ir = uvb->getCachedIR()) {
+                if (const QoreIRRefCallTemplate* t = ir->interpreter_ref_call_template.get()) {
+                    entry.templated = true;
+                    if (t->nargs == nargs) {
+                        copyInterpreterRefCallTemplate(d, t->call);
+                    }
+                }
+            }
+#ifdef DEBUG
+            qore_dbg_ir_funcref_descriptor_fills.fetch_add(1, std::memory_order_relaxed);
+#endif
+            return &entry;
+        }
+        return nullptr;
+    }
+};
+}
+
+//! publishes the state of the descriptor of \a entry, which a call with \a nargs arguments derived and with which the
+//! call can be inlined, with the IR of its callee (QoreIRRefCallTemplate), for the descriptors filled later for the
+//! callee
+/** Called once for each filling of a descriptor that copied no template
+    (QoreIRFunctionRefInlineCache::Entry::templated); out of line, as it allocates
+*/
+static QORE_INTERN_NOINLINE void publishInterpreterRefCallTemplate(QoreIRFunctionRefInlineCache::Entry& entry,
+        int nargs) {
+    entry.templated = true;
+    const QoreIRCallDirectInstruction& d = entry.descriptor;
+    const QoreIRFunction* callee_ir = d.cached_callee_ir;
+    assert(callee_ir);
+    if (callee_ir->interpreter_ref_call_template.get()) {
+        return;
+    }
+    // the template is an optimization: a call made when there is no memory for it goes on without it
+    std::unique_ptr<QoreIRRefCallTemplate> t(new (std::nothrow) QoreIRRefCallTemplate(nargs));
+    if (!t) {
+        return;
+    }
+    t->call.func = d.func;
+    t->call.variant = d.variant;
+    copyInterpreterRefCallTemplate(t->call, d);
+    callee_ir->interpreter_ref_call_template.publish(std::move(t));
+}
+
+//! Runs a call through a reference to a user function as the interpreter runs a direct call of the function (qore#9524)
+/** The call is one that the admission of the runtime's fast call of a function reference admitted
+    (qore_rt_try_call_function_reference_ir()) of a function of the caller's Program that has IR and no native code
+    (the single user variant, no debugger, the creator context and the call context plain, arguments that the
+    parameters take as they are): that is the call that qore_rt_call_fast() makes for a direct call of the function,
+    and it is made here as the interpreter makes a direct call (irCallDirect()): the callee's native leaf
+    (qore_ir_try_execute_native_leaf()) or its IR run inline (tryExecuteInterpreterInlineIRFunction()), with the frame
+    of the call at the call's location, as a direct call has it; a callee that cannot run so is called by
+    qore_rt_call_fast(), as the runtime's fast call of the reference calls it.  The callee's body runs without the
+    caller's object and class context unless it does not observe it (the descriptor is not the caller's, so the
+    context of the caller is not taken into account).
+
+    Not inlined: its frame is not that of the interpreter loop (tools/stack-usage-budgets.txt), nor that of the calls
+    through references that it does not make (tryExecuteInterpreterInlineIRFunctionRef()).
+*/
+static QORE_INTERN_NOINLINE void executeInterpreterInlineIRFunctionRef(const QoreIRFunctionRefInlineCall& call,
+        const QoreIRInstruction* inst, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+        ExceptionSink* xsink, void* thread_data, bool& may_invalidate_external_caches) {
+    if (!caller_pgm) {
+        caller_pgm = getProgram();
+    }
+    struct function_ref_inline_cache_tag {};
+    using function_ref_inline_cache_tls = QoreTeardownSafeTls<QoreIRFunctionRefInlineCache,
+        function_ref_inline_cache_tag>;
+    QoreIRFunctionRefInlineCache* cache = function_ref_inline_cache_tls::tryGet();
+    QoreIRFunctionRefInlineCache::Entry* entry = cache && caller_pgm
+        ? cache->get(call.func, call.variant, call.uvb, nargs) : nullptr;
+    if (entry) {
+        QoreIRFunctionRefInlineCache::InUse in_use(*entry);
+        QoreIRCallDirectInstruction& d = entry->descriptor;
+        // the frame of the call is at the location of the call through the reference
+        d.loc = inst->loc;
+#ifdef DEBUG
+        // the state of a descriptor that is unchecked here is derived by the call below (the analysis of the context
+        // that the body observes, qore_ir_body_is_context_free()); one copied from a template is not
+        const bool derives = d.inline_ir_state.load(std::memory_order_relaxed) == QORE_IR_INLINE_UNCHECKED;
+#endif
+        const bool inline_eligible = ensureInterpreterInlineIRFunctionState(&d, caller_pgm, nargs, nullptr) > 0;
+#ifdef DEBUG
+        if (derives && inline_eligible) {
+            qore_dbg_ir_funcref_descriptor_derivations.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
+        const bool leaf_done = inline_eligible
+                && !call.uvb->hasCachedFunction()
+                && call.uvb->pgm == caller_pgm
+                && qore_ir_try_execute_native_leaf(&d, args, nargs, result);
+        if (inline_eligible && !entry->templated) {
+            publishInterpreterRefCallTemplate(*entry, nargs);
+        }
+        if (leaf_done) {
+            // the call is evaluated without entering the callee, so it is counted here for its promotion to native
+            // code, as qore_rt_call_fast() counts the calls it makes
+            call.uvb->recordFastCallExecution();
+            may_invalidate_external_caches = false;
+            return;
+        }
+        if (tryExecuteInterpreterInlineIRFunction<false>(&d, caller_pgm, args, nargs, result, xsink, thread_data,
+                nullptr, &may_invalidate_external_caches)) {
+            return;
+        }
+    }
+    // the call admitted is made as the runtime's fast call of the reference makes it
+    result = fromBits(qore_rt_call_admitted_function_reference_ir(call, args, nargs, xsink));
+    may_invalidate_external_caches = true;
+}
+
+//! returns true if \a ref_val is a reference to a function (see tryExecuteInterpreterInlineIRFunctionRef())
+static QORE_INTERN_ALWAYS_INLINE bool isInterpreterFunctionRef(QoreValue ref_val) {
+    return ref_val.hasNode() && ref_val.getInternalNode()->getType() == NT_FUNCREF;
+}
+
+//! Makes a call through a reference to a function (\a ref_val, see isInterpreterFunctionRef()), and returns true, or
+//! returns false if it is to be made as without this function (QORE_DISABLE_IR_FUNCREF_INLINE); see
+//! executeInterpreterInlineIRFunctionRef() for the call that runs as the interpreter runs a direct call
+/** The call is made as qore_rt_call_closure_fast() makes it (qore_rt_try_call_function_reference_ir(): its stack check,
+    then the runtime's fast call of a function reference with its admission, then, if that declines it, the generic
+    call path), except for a call that executeInterpreterInlineIRFunctionRef() makes.
+
+    Not inlined and small: the calls through references to functions are not on the hot path of the interpreter loop
+    (CallClosureDirect), whose frame must not grow by this function's (tools/stack-usage-budgets.txt), and a call that
+    the runtime's fast call declines costs no more than the call that qore_rt_call_closure_fast() makes.
+*/
+static QORE_INTERN_NOINLINE bool tryExecuteInterpreterInlineIRFunctionRef(QoreValue ref_val,
+        const QoreIRInstruction* inst, QoreProgram* caller_pgm, uint64_t* args, int nargs, QoreValue& result,
+        ExceptionSink* xsink, void* thread_data, bool& may_invalidate_external_caches) {
+    assert(isInterpreterFunctionRef(ref_val));
+    QoreIRFunctionRefInlineCall call;
+    uint64_t called_result;
+    switch (qore_rt_try_call_function_reference_ir(ref_val.getInternalNode(), args, nargs, call, called_result,
+            xsink)) {
+        case QoreIRFunctionRefCallOutcome::Miss:
+            return false;
+        case QoreIRFunctionRefCallOutcome::Called:
+            result = fromBits(called_result);
+            may_invalidate_external_caches = true;
+            return true;
+        case QoreIRFunctionRefCallOutcome::Admitted:
+            break;
+    }
+    executeInterpreterInlineIRFunctionRef(call, inst, caller_pgm, args, nargs, result, xsink, thread_data,
+        may_invalidate_external_caches);
+    return true;
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+
 //! returns true if the sandboxed rule of non-public method calls refuses the call (qore#7102); outlined from the
 //! inline method call path, which runs it only while code in the process is sandboxed
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDenied(const AbstractQoreFunctionVariant* inst_variant,
@@ -10186,7 +10639,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::XorAny:
         case QoreIROpcode::ShlInt:
         case QoreIROpcode::ShlAny:
-        case QoreIROpcode::PinMemberCallTarget:
         case QoreIROpcode::ShrInt:
         case QoreIROpcode::ShrAny:
         case QoreIROpcode::ShlAssignInt:
@@ -10319,6 +10771,17 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 return fromBits(qore_rt_add_assign_local_any(toBits(left), toBits(right), xsink));
             }
             return QoreIRInterpreter::evalBinary(op, left, right, xsink);
+        }
+        case QoreIROpcode::PinMemberCallTarget: {
+            QoreValue left = inv->operands.size() > 0 ? getIRValue(values, inv->operands[0]) : QoreValue();
+            if (func) {
+                auto it = func->interpreter_pin_const_names.find(inv);
+                if (it != func->interpreter_pin_const_names.end() && it->second) {
+                    return qore_pin_member_call_target(left, it->second->c_str(), it->second->size(), xsink);
+                }
+            }
+            QoreValue right = inv->operands.size() > 1 ? getIRValue(values, inv->operands[1]) : QoreValue();
+            return qore_pin_member_call_target(left, right, xsink);
         }
         case QoreIROpcode::ListStringJoin:
         case QoreIROpcode::ListStringJoinIdentityMap: {
@@ -11214,6 +11677,141 @@ static QORE_INTERN_NOINLINE bool qore_ir_call_target_check_slow(const QoreIRFunc
     QoreIRCallArgs call_args{ei, call, values};
     return !qore_check_call_target_after_args(ei->expr, target,
         call ? QoreCallArgsSource{qore_ir_build_call_args, &call_args} : QoreCallArgsSource(), xsink);
+}
+
+//! Consumes one skipped PinMemberCallTarget use of @a orig_id when CheckCallTarget hit QoreCallTargetCheckCache
+//! (qore#8536).  Because the following DotEvalMethodDirect still holds a remaining use, neither counter reaches zero.
+static inline void qore_ir_consume_skipped_pin_use(IRCallFrame& frame, uint32_t orig_id) {
+    if (frame.borrowed_temp_active && orig_id < frame.borrowed_temp_remaining.size()
+            && frame.borrowed_temp_remaining[orig_id] > 0) {
+        if (--frame.borrowed_temp_remaining[orig_id] == 0) {
+            --frame.borrowed_temp_active;
+            frame.values[orig_id] = QoreValue();
+        }
+    }
+    if (!frame.weak_load_temp_slots.empty()) {
+        auto wit = frame.weak_load_temp_slots.find(orig_id);
+        if (wit != frame.weak_load_temp_slots.end() && wit->second > 1) {
+            --wit->second;
+        }
+    }
+}
+
+//! Consumes the borrowed-temp use of the original receiver of a DotEvalMethodDirect / InvokeDotEvalMethodDirect
+//! whose operand 0 is a PinMemberCallTarget result (borrowed no-pin protocol, qore#8536).
+//! @return orig_id + 1 if @a orig_id also has a weak_load_temp_slots entry that the caller must consume, else 0
+static QORE_INTERN_NOINLINE uint32_t qore_ir_consume_pin_fallback_post(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRCallFrame& frame) {
+    if ((inst->opcode != QoreIROpcode::DotEvalMethodDirect && inst->opcode != QoreIROpcode::InvokeDotEvalMethodDirect)
+            || inst->operands.empty()) {
+        return 0;
+    }
+    uint32_t bid = inst->operands[0].id;
+    if (bid >= func.interpreter_pin_fallback_base.size() || !func.interpreter_pin_fallback_base[bid]) {
+        return 0;
+    }
+    uint32_t orig_id = func.interpreter_pin_fallback_base[bid] - 1;
+    if (frame.borrowed_temp_active && orig_id < frame.borrowed_temp_remaining.size()
+            && frame.borrowed_temp_remaining[orig_id] > 0) {
+        if (--frame.borrowed_temp_remaining[orig_id] == 0) {
+            --frame.borrowed_temp_active;
+            frame.values[orig_id] = QoreValue();
+        }
+    }
+    if (!frame.weak_load_temp_slots.empty() && frame.weak_load_temp_slots.count(orig_id)) {
+        return orig_id + 1;
+    }
+    return 0;
+}
+
+//! Clears the paired PinMemberCallTarget's result slot when a fused LoadLocal+CheckCallTarget hit
+//! QoreCallTargetCheckCache (qore#8536) and advances @a ip past the skipped pin (or by 1 if unpaired).
+static QORE_INTERN_NOINLINE void qore_ir_skip_pinned_after_check_hit(const QoreIRFunction& func,
+        const QoreIRInstruction* check, uint32_t orig_id, IRCallFrame& frame, ExceptionSink* xsink, size_t& ip) {
+    auto it = func.interpreter_check_pin_skip.find(check);
+    if (it == func.interpreter_check_pin_skip.end()) {
+        ++ip;
+        return;
+    }
+    uint32_t pin_id = it->second.pin_result_id;
+    if (!frame.values[pin_id].isNothing()) {
+        frame.values[pin_id].discard(xsink);
+        frame.values[pin_id] = QoreValue();
+    }
+    qore_ir_consume_skipped_pin_use(frame, orig_id);
+    ip += 1 + it->second.skip_steps;
+}
+
+//! Returns the original receiver for a DotEvalMethodDirect whose PinMemberCallTarget operand returned NOTHING
+//! (borrowed no-pin protocol, qore#8536).
+static QORE_INTERN_NOINLINE QoreValue qore_ir_pin_fallback_base(const QoreIRFunction& func, uint32_t bid,
+        const IRValueSlots& values) {
+    if (bid < func.interpreter_pin_fallback_base.size() && func.interpreter_pin_fallback_base[bid]) {
+        return getIRValue(values, QoreIRValue(func.interpreter_pin_fallback_base[bid] - 1));
+    }
+    return QoreValue();
+}
+
+//! Checks a CheckCallTarget instruction paired with an immediately following PinMemberCallTarget (qore#8536).
+//! Out of line so QoreIRInterpreter::execute() stays within its stack frame budget.
+//! @return 1 if handled (ip already advanced, skipping PinMemberCallTarget on a method-cache hit), 0 if not paired,
+//!        -1 if an exception was raised
+static QORE_INTERN_NOINLINE int qore_ir_check_call_target_with_pin(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRCallFrame& frame, ExceptionSink* xsink, size_t& ip) {
+    auto it = func.interpreter_check_pin_skip.find(inst);
+    if (it == func.interpreter_check_pin_skip.end()) {
+        return 0;
+    }
+    const auto* ei = static_cast<const QoreIRExprInstruction*>(inst);
+    uint32_t orig_id = inst->operands.front().id;
+    QoreValue target = orig_id < frame.values.size() ? frame.values[orig_id] : QoreValue();
+    if (qore_ir_call_target_cache_hit(func, ei, target)) {
+        uint32_t pin_id = it->second.pin_result_id;
+        if (!frame.values[pin_id].isNothing()) {
+            frame.values[pin_id].discard(xsink);
+            frame.values[pin_id] = QoreValue();
+        }
+        qore_ir_consume_skipped_pin_use(frame, orig_id);
+        ip += 1 + it->second.skip_steps;
+        return 1;
+    }
+    if (qore_check_call_target(ei->expr, target, xsink)) {
+        return -1;
+    }
+    ++ip;
+    return 1;
+}
+
+//! Executes PinMemberCallTarget out of line using the borrowed no-pin protocol (qore#8536).
+//! @return true on success, false if an exception was raised
+static QORE_INTERN_NOINLINE bool qore_ir_exec_pin_member_call_target(const QoreIRFunction& func,
+        const QoreIRInstruction* inst, IRValueSlots& values, IRCleanupSlots& cleanup, ExceptionSink* xsink) {
+    if (inst->operands.size() < 2) {
+        if (xsink) {
+            xsink->raiseException("IR-EXEC-ERROR", "PinMemberCallTarget missing operands");
+        }
+        return false;
+    }
+    QoreValue left = getIRValue(values, inst->operands[0]);
+    QoreValue res;
+    auto it = func.interpreter_pin_const_names.find(inst);
+    if (it != func.interpreter_pin_const_names.end() && it->second) {
+        res = qore_pin_member_call_target(left, it->second->c_str(), it->second->size(), xsink);
+    } else {
+        res = qore_pin_member_call_target(left, getIRValue(values, inst->operands[1]), xsink);
+    }
+    if (xsink && *xsink) {
+        res.discard(xsink);
+        return false;
+    }
+    if (res.isNothing()) {
+        if (!values[inst->result.id].isNothing()) {
+            setValueSlot(values, inst->result.id, QoreValue(), xsink);
+        }
+    } else {
+        setOwnedValueSlot(values, cleanup, inst->result.id, res, xsink);
+    }
+    return true;
 }
 
 // Drop duplicate runtime-local owners before each handler, including values written back by its predecessor.
@@ -12463,10 +13061,20 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_dismissed_exit(QoreIRDebugFrameStat
 template <typename Given>
 static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values, QoreIRInstruction* inst,
         QoreValue ref_val, uint64_t ref_bits, QoreProgram* pgm, int nargs, QoreValue& result, bool& used_inline_ir,
-        bool& inline_may_invalidate_external_caches, ExceptionSink* xsink) {
+        bool& inline_may_invalidate_external_caches, ExceptionSink* xsink, [[maybe_unused]] void* thread_data) {
     constexpr bool GIVEN = Given::GIVEN;
     if (nargs == 1) {
         uint64_t arg0 = toBits(getIRValue(values, inst->operands[1]));
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+        // a call through a reference to a function, which the closure's inline path does not take (qore#9524)
+        if constexpr (!GIVEN) {
+            if (isInterpreterFunctionRef(ref_val) && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm,
+                    &arg0, 1, result, xsink, thread_data, inline_may_invalidate_external_caches)) {
+                used_inline_ir = true;
+                return;
+            }
+        }
+#endif
         used_inline_ir = (!GIVEN || qore_ir_given_closure_may_inline(inst->interpreter_gives_call_args, ref_val))
             && tryExecuteInterpreterInlineIRClosure<GIVEN>(ref_val, pgm, inst->loc,
                 &arg0, 1, result, xsink, &inline_may_invalidate_external_caches, given.get());
@@ -12484,6 +13092,16 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+        // a call through a reference to a function, which the closure's inline path does not take (qore#9524)
+        if constexpr (!GIVEN) {
+            if (isInterpreterFunctionRef(ref_val) && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm,
+                    args, nargs, result, xsink, thread_data, inline_may_invalidate_external_caches)) {
+                used_inline_ir = true;
+                return;
+            }
+        }
+#endif
         used_inline_ir = (!GIVEN || qore_ir_given_closure_may_inline(inst->interpreter_gives_call_args, ref_val))
             && tryExecuteInterpreterInlineIRClosure<GIVEN>(ref_val, pgm, inst->loc,
                 args, nargs, result, xsink, &inline_may_invalidate_external_caches, given.get());
@@ -12939,7 +13557,7 @@ DLLLOCAL QORE_IR_COLD_NOINLINE bool irCallClosureGiven(const IRConsumedCallArgs&
     IRGivenCallArgs given(nargs, xsink);
     consumed.give(inst, given);
     irCallClosure(given, values, inst, ref_val, ref_bits, pgm, nargs, result, used_inline_ir,
-        inline_may_invalidate_external_caches, xsink);
+        inline_may_invalidate_external_caches, xsink, nullptr);
     // a reference given to the call that it did not release is released when it returns
     given.release();
     return used_inline_ir;
@@ -14947,6 +15565,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
         return false;
     }
+    frame.has_pin_fallback = !func.interpreter_pin_fallback_base.empty();
     QoreIRBasicBlock* block = func.blocks.front().get();
     QoreIRBasicBlock* prev_block = nullptr;
     size_t ip = 0;
@@ -15771,6 +16390,12 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::ConstString: {
                 auto* cinst = static_cast<QoreIRConstInstruction*>(inst);
+                if (cinst->result.id < func.interpreter_pin_name_constants.size()
+                        && func.interpreter_pin_name_constants[cinst->result.id]) {
+                    // method name constant consumed directly by PinMemberCallTarget (qore#8536)
+                    ++ip;
+                    break;
+                }
                 QoreStringNode* str = new QoreStringNode(cinst->constant.string_value, QCS_UTF8);
                 // a literal that is ASCII text has its ASCII prefix known, so that the operations on it do not scan
                 // it at each evaluation (qore#6625)
@@ -16493,8 +17118,13 @@ dispatch_folded_step_host:
                 bool inline_may_invalidate_external_caches = true;
                 bool used_inline_ir = false;
                 if (nargs == 0) {
-                    used_inline_ir = tryExecuteInterpreterInlineIRClosure(ref_val, pgm, inst->loc, nullptr, 0, result,
-                        xsink, &inline_may_invalidate_external_caches);
+                    // a call through a reference to a function, which the closure's inline path does not take
+                    // (qore#9524)
+                    used_inline_ir = (isInterpreterFunctionRef(ref_val)
+                        && tryExecuteInterpreterInlineIRFunctionRef(ref_val, inst, pgm, nullptr, 0, result, xsink,
+                            rl_cache.thread_data, inline_may_invalidate_external_caches))
+                        || tryExecuteInterpreterInlineIRClosure(ref_val, pgm, inst->loc, nullptr, 0, result, xsink,
+                            &inline_may_invalidate_external_caches);
                     if (!used_inline_ir) {
                         result = fromBits(qore_rt_call_closure_0(ref_bits, xsink));
                     }
@@ -16508,7 +17138,7 @@ dispatch_folded_step_host:
                     } else {
                         IRNoGivenCallArgs no_given;
                         irCallClosure(no_given, values, inst, ref_val, ref_bits, pgm, nargs, result, used_inline_ir,
-                            inline_may_invalidate_external_caches, xsink);
+                            inline_may_invalidate_external_caches, xsink, rl_cache.thread_data);
                     }
                 }
                 if (xsink && *xsink) {
@@ -17572,6 +18202,10 @@ load_local_done:
                     // a method call looked up by name for the object's class from this class context before
                     if (qore_ir_call_target_cache_hit(func, static_cast<const QoreIRExprInstruction*>(check),
                             out)) {
+                        if (!func.interpreter_check_pin_skip.empty()) {
+                            qore_ir_skip_pinned_after_check_hit(func, check, local_inst->result.id, frame, xsink, ip);
+                            break;
+                        }
                         ++ip;
                         break;
                     }
@@ -22010,6 +22644,20 @@ load_local_done:
             case QoreIROpcode::CheckCallTarget: {
                 // the target of a call is checked before its arguments are evaluated, as the AST interpreter checks
                 // it (issue #5784)
+                if (frame.has_pin_fallback) [[unlikely]] {
+                    int rc = qore_ir_check_call_target_with_pin(func, inst, frame, xsink, ip);
+                    if (rc > 0) {
+                        break;
+                    }
+                    if (rc < 0) {
+                        if (branchToExceptionTarget(inst, true)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                }
                 if (!call_target_check_ok(inst)) {
                     if (branchToExceptionTarget(inst, true)) {
                         break;
@@ -22659,7 +23307,6 @@ load_local_done:
             case QoreIROpcode::XorAny:
             case QoreIROpcode::ShlInt:
             case QoreIROpcode::ShlAny:
-            case QoreIROpcode::PinMemberCallTarget:
             case QoreIROpcode::ShrInt:
             case QoreIROpcode::ShrAny:
             case QoreIROpcode::ShlAssignInt:
@@ -22821,6 +23468,21 @@ load_local_done:
                 setValueSlot(values, inst->result.id, res, xsink);
                 if (res.needsRef()) {
                     cleanup.push_back(inst->result.id);
+                }
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::PinMemberCallTarget: {
+                if (!qore_ir_exec_pin_member_call_target(func, inst, values, cleanup, xsink)) [[unlikely]] {
+                    if (int rc = raiseInFrame(inst)) {
+                        if (rc == 2) {
+                            goto dbg_dismissed_exit;
+                        }
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -25356,6 +26018,9 @@ load_local_done:
 
                 // operands[0] is the base expression, operands[1..n-1] are arguments
                 QoreValue base = getIRValue(values, direct_inst->operands[0]);
+                if (base.isNothing()) [[unlikely]] {
+                    base = qore_ir_pin_fallback_base(func, direct_inst->operands[0].id, values);
+                }
 
                 // Unwrap weak references to get the underlying object —
                 // WeakReferenceNode is transparent for method dispatch
@@ -25441,6 +26106,9 @@ load_local_done:
 
                 // operands[0] is the base expression, operands[1..n-1] are arguments
                 QoreValue base = getIRValue(values, de_invoke_inst->operands[0]);
+                if (base.isNothing()) [[unlikely]] {
+                    base = qore_ir_pin_fallback_base(func, de_invoke_inst->operands[0].id, values);
+                }
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
@@ -26278,6 +26946,13 @@ load_local_done:
                 }
                 if (!weak_load_temp_slots.empty() && consumeOperandUse(op.id)) [[unlikely]] {
                     goto weak_receiver_raised;
+                }
+            }
+            if (frame.has_pin_fallback) [[unlikely]] {
+                if (uint32_t weak_id = qore_ir_consume_pin_fallback_post(func, inst, frame)) [[unlikely]] {
+                    if (consumeOperandUse(weak_id - 1)) [[unlikely]] {
+                        goto weak_receiver_raised;
+                    }
                 }
             }
         }

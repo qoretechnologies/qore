@@ -84,15 +84,31 @@ QoreStringNode* QoreLoggerLayoutPattern::getLineDelimiter() {
     return LineDelimeter->stringRefSelf();
 }
 
-// the depth of the public format calls of code restricted from external information in this thread (qore#7586)
+// the depth of the public format calls of code restricted from external information in this thread (qore#7586); in
+// an appender's formatting, 1 if the appender may not format the host's values, plus the depth of the public format
+// calls in it of such code (qore#9613)
 static thread_local int logger_host_info_suppressed = 0;
-// true while an appender formats in this thread
-static thread_local bool logger_appender_formats = false;
 // the view of the locations for the appender that formats in this thread (qore#9255)
 static thread_local const QoreLocationReceiverView* logger_appender_location_view = nullptr;
+// the mark of the code that runs in the formatting of an appender (qore#9613)
+static thread_local const QoreCallerCodeMark* logger_appender_mark = nullptr;
+// the depth of the renderings of the message of an event in this thread, in the innermost formatting of an appender
+// or outside any (qore#9613)
+static thread_local int logger_message_renders = 0;
 
 QoreLoggerHostInfoHelper::QoreLoggerHostInfoHelper() {
-    if (!logger_appender_formats && !QoreLoggerLayoutPattern::callerMayReadExternalInfo()) {
+    // in the formatting of an appender, the code entered since the formatting began decides, not the code that
+    // logged, for which the appender has decided (qore#9613); otherwise the code that calls (qore#7586); in the
+    // formatting of an appender that may not format the host's values, they are left out anyway
+    const QoreCallerCodeMark* mark = logger_appender_mark;
+    bool may = mark ? mark->mayReadExternalInfo() : QoreLoggerLayoutPattern::callerMayReadExternalInfo();
+    // the message of an event is rendered once and kept for every reader: while it renders, sandboxed code anywhere
+    // on the stack counts as well, also below the formatting, and the host's code that it called does not answer for
+    // itself (qore#9613)
+    if (may && logger_message_renders) {
+        may = QoreCallerCodeMark::stackMayReadExternalInfo();
+    }
+    if (!may) {
         ++logger_host_info_suppressed;
         set = true;
     }
@@ -105,32 +121,54 @@ QoreLoggerHostInfoHelper::~QoreLoggerHostInfoHelper() {
 }
 
 bool QoreLoggerHostInfoHelper::suppressed() {
-    return logger_host_info_suppressed > 0 && !logger_appender_formats;
+    assert(logger_host_info_suppressed >= 0);
+    return logger_host_info_suppressed > 0;
 }
 
 QoreLoggerAppenderFormatHelper::QoreLoggerAppenderFormatHelper(bool host_info, const QoreLocationReceiverView* view)
-        : prev(logger_appender_formats), suppressing(!host_info), prev_view(logger_appender_location_view) {
-    logger_appender_formats = host_info;
+        : prev_suppressed(logger_host_info_suppressed), suppressed(host_info ? 0 : 1),
+        prev_view(logger_appender_location_view), prev_mark(logger_appender_mark),
+        prev_message_renders(logger_message_renders) {
+    // the appender's decision, not that of a public format call that the formatting runs in (qore#7586, qore#9613)
+    logger_host_info_suppressed = suppressed;
     logger_appender_location_view = view;
-    if (suppressing) {
-        ++logger_host_info_suppressed;
-    }
+    // the code that runs from now on decides for the public format methods that it calls and for the locations that
+    // it reads (qore#9613)
+    logger_appender_mark = &mark;
+    // a message rendered in this formatting is rendered for it (an event that a message parameter logs)
+    logger_message_renders = 0;
 }
 
 QoreLoggerAppenderFormatHelper::~QoreLoggerAppenderFormatHelper() {
-    if (suppressing) {
-        --logger_host_info_suppressed;
-    }
-    logger_appender_formats = prev;
+    // the helpers of the code that ran in the formatting have restored the appender's decision
+    assert(logger_host_info_suppressed == suppressed);
+    assert(logger_appender_mark == &mark);
+    assert(!logger_message_renders);
+    logger_host_info_suppressed = prev_suppressed;
     logger_appender_location_view = prev_view;
-}
-
-bool QoreLoggerAppenderFormatHelper::active() {
-    return logger_appender_formats;
+    logger_appender_mark = prev_mark;
+    logger_message_renders = prev_message_renders;
 }
 
 const QoreLocationReceiverView* QoreLoggerAppenderFormatHelper::locationView() {
     return logger_appender_location_view;
+}
+
+const QoreCallerCodeMark* QoreLoggerAppenderFormatHelper::codeMark() {
+    return logger_appender_mark;
+}
+
+QoreLoggerMessageRenderHelper::QoreLoggerMessageRenderHelper() {
+    ++logger_message_renders;
+}
+
+QoreLoggerMessageRenderHelper::~QoreLoggerMessageRenderHelper() {
+    assert(logger_message_renders > 0);
+    --logger_message_renders;
+}
+
+bool QoreLoggerMessageRenderHelper::active() {
+    return logger_message_renders > 0;
 }
 
 QoreLoggerAppenderLocationViewHelper::QoreLoggerAppenderLocationViewHelper(const QoreLocationReceiverView* view)

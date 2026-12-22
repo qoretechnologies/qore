@@ -40,6 +40,7 @@
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.10
+%requires HttpClientIo >= 1.6
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
@@ -54,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.14";
+    version = "2.15";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,6 +351,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_15 RestClient v2.15
+    - a client keeps the proof that the code that created it may create an HTTP client connection manager, bound to its
+      origin, proxy and CA certificate locations, so that the event streams that the AI clients open for code that was
+      lent the client work also for code restricted from the \c NETWORK functional domain; a client that a connection
+      creates for code that it was lent to takes the connection's proof
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>)
 
     @section restclientv2_14 RestClient v2.14
     - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
@@ -4828,6 +4836,18 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             see checkUpdateOptionsCaller()
         */
         transient *int owner_pgm_id;
+
+        #! The proof that the code that created the client may create an HTTP client connection manager (qore#9612)
+        /** Taken when the client is created (see
+            @ref HttpClientIo::HttpClientCreatorProof::forClient() "HttpClientCreatorProof::forClient()"), bound to
+            the client's URL, proxy and CA certificate locations then: the proof of the code that created the client,
+            or of a connection object that created it for code that it was lent to; nothing for code that may not
+            create a connection manager.  grantCreatorProof() grants it to the asynchronous client that a method of
+            the client creates for an event stream, so that code that was lent the client opens the client's streams,
+            whose connection manager is then the creator's.  Never handed out; transient: a deserialized client has
+            none, and copies of clients are refused
+        */
+        transient *HttpClientIo::HttpClientCreatorProof creator_proof;
     }
 
     private:internal {
@@ -5192,6 +5212,40 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         initRestClient(opts, do_not_connect);
     }
 
+    #! Grants the proof of the client's creator to the next HTTP client of its target created in this thread (qore#9612)
+    /** For the methods of subclasses that open an event stream with an asynchronous client created from this
+        client's options (such as \c openMessagesStream() of \c AnthropicRestClient): while the returned object exists,
+        the next client of this client's origin that trusted code that the calling method called creates takes the
+        proof that the client's creator took (see
+        @ref HttpClientIo::HttpClientCreatorProofGrant "HttpClientCreatorProofGrant"), so code that was lent this
+        client opens its streams, as it makes its requests, also if it may not create a connection manager itself
+        (as code restricted from the \c NETWORK functional domain); the connection manager of the stream's client is
+        then the creator's, bound to this client's origin, proxy and CA certificate locations.
+
+        The method is private: sandboxed code cannot call it, as a class that it declares cannot use the private
+        declarations of a class that trusted code declared, and the grant is taken only by a client that trusted code
+        creates in the same call (see @ref HttpClientIo::HttpClientCreatorProof::forClient()
+        "HttpClientCreatorProof::forClient()").  A client whose creator could not create a connection manager has no
+        proof.
+
+        The proof is granted only to calling code that the client was lent to and that is restricted from the
+        \c NETWORK functional domain (see @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()"), as a connection grants its proof (see
+        @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()"): other code creates the
+        stream's client with a proof of its own, so the connection manager of the stream's client is that code's, and
+        its \c close() closes the manager
+
+        @return an object that withdraws the grant when it goes out of scope if it was not taken, or nothing if the
+        client has no proof or the calling code is not restricted from the \c NETWORK functional domain
+
+        @since %RestClient 2.15
+    */
+    private *HttpClientIo::HttpClientCreatorProofGrant grantCreatorProof() {
+        if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return creator_proof.grantNext();
+        }
+    }
+
     #! Raises an exception if the calling code may not replace the callback that persists the client's options
     /** The \c update_options callback of a client that a connection created persists the options that the creator of
         the connection stores: code that did not create the client and that is sandboxed, restricted from external
@@ -5223,6 +5277,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         saved_opts = (opts ?? {}) - "oauth2_sealed_credentials";
         # the secrets of the client are the creator's (qore#7864)
         owner_pgm_id = SandboxManager::getCallerProgramId();
+        # the proof that the creator may create a connection manager, for the clients of the client's streams
+        # (qore#9612): bound to the URL that those clients are created with (getConstructorOptions()), the proxy and
+        # the CA certificate locations
+        creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(saved_opts.url ?? HTTPClient::getURL(),
+            saved_opts{"proxy", "ssl_ca_file", "ssl_ca_path"});
         # set logger, if any
         self.logger = remove opts.logger;
         # set update token code, if any

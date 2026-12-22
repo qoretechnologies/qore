@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class CallerCodeMarkTest
+
+#! the code of the restricted Programs: each function has the host's code \a c read the answers in another way
+const RestrictedCode = "
+%new-style
+%require-types
+%strict-args
+
+#! a class of this code whose method calls the host's code
+class Caller {
+    auto call(code c) {
+        return c();
+    }
+}
+
+#! this code calls the host's code
+auto sub call_direct(code c) {
+    return c();
+}
+
+#! a closure of this code that calls the host's code
+code sub make_closure(code c) {
+    return auto sub () { return c(); };
+}
+
+#! a call reference of this code to a method of the host's object: no code of this Program runs when it is called,
+#! and the call reference records the restrictions of the code of the object's class
+code sub make_ref(object o) {
+    return \\o.call();
+}
+
+#! an object of this code's class
+Caller sub make_caller() {
+    return new Caller();
+}
+
+#! this code reads the answers itself
+hash<auto> sub own_state() {
+    return call_function(\"dbg_caller_code_mark_state\");
+}
+
+#! a closure of this code that reads the answers itself
+code sub make_own_closure() {
+    return hash<auto> sub () { return call_function(\"dbg_caller_code_mark_state\"); };
+}
+";
+
+#! the top-level code of a restricted Program that calls the host's code: it has no frame of its own
+const RestrictedTopLevelCode = "
+%new-style
+%require-types
+%strict-args
+
+our code c;
+our auto result;
+
+if (c) {
+    result = c();
+}
+";
+
+#! the host's code that the restricted code calls: a class whose method calls a closure
+class HostCall {
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    auto call() {
+        return c();
+    }
+}
+
+#! Tests QoreCallerCodeMark (qore#9613): it fails closed when the state that a mark recorded is no longer the
+#! thread's, and its decision for the whole stack counts the sandboxed code that the caller predicates count
+class CallerCodeMarkTest inherits QUnit::Test {
+    constructor() : Test("CallerCodeMarkTest", "1.0") {
+        addTestCase("a mark fails closed", \failClosedTest());
+        addTestCase("the decision for the whole stack keeps in step with the caller predicates", \wholeStackTest());
+        set_return_value(main());
+    }
+
+    failClosedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_caller_code_mark_fail_closed())");
+        }
+        hash<auto> h = call_function("dbg_caller_code_mark_fail_closed");
+        # the mark's own state: no sandboxed code was entered after it
+        assertFalse(h.premise, "premise: the mark's own state");
+        # every state that the thread no longer has, or that cannot be resolved, counts as sandboxed code entered
+        foreach string key in ("other-thread", "frame-off-stack", "provenance-off-stack", "foreign-entries-shrank",
+                "unresolved", "frame-without-program") {
+            assertTrue(h{key}, key);
+        }
+        assertEq(7, h.size(), "every branch is reported");
+        # the decision for the whole stack fails closed as well
+        assertTrue(getState().'stack-may-read', "premise: the host's code");
+        call_function("dbg_caller_code_mark_fail_next", 1);
+        on_exit call_function("dbg_caller_code_mark_fail_next", 0);
+        assertFalse(getState().'stack-may-read', "the whole stack, unresolved");
+        assertTrue(getState().'stack-may-read', "the whole stack, resolved again");
+    }
+
+    wholeStackTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_caller_code_mark_state())");
+        }
+        code state = hash<auto> sub () { return getState(); };
+        hash<auto> host = state();
+        assertTrue(host.'stack-may-read', "the host's code: the whole stack");
+        assertTrue(host.'caller-may-read', "the host's code: the caller predicate");
+        assertFalse(host.'caller-sandboxed', "the host's code is not sandboxed");
+
+        foreach hash<auto> cfg in (getConfigs()) {
+            # sandboxed code restricted from external information on the stack: the whole stack may not read it,
+            # wherever that code is, also below the host's code that it called (which answers for itself to the
+            # caller predicate); sandboxed code that may read it and code restricted only by its parse options do not
+            # count
+            bool stack_may = !(cfg.sm && (cfg.po & PO_NO_EXTERNAL_INFO));
+            Program p = newProgram(cfg);
+            HostCall hc(state);
+            object caller = p.callFunction("make_caller");
+            hash<string, hash<auto>> routes = {
+                "direct": p.callFunction("call_direct", state),
+                "closure": p.callFunction("make_closure", state)(),
+                "call reference": p.callFunction("make_ref", hc)(),
+                "object": caller.call(state),
+                "top-level": runTopLevel(cfg, state),
+                # the restricted code reads them itself: no host's code answers for itself
+                "own": p.callFunction("own_state"),
+                "own closure": p.callFunction("make_own_closure")(),
+            };
+            int refused = 0;
+            foreach hash<auto> i in (routes.pairIterator()) {
+                string label = sprintf("%s: %s", cfg.label, i.key);
+                if (i.key == "call reference") {
+                    # a call reference to a method of an object of the host's class records the restrictions of that
+                    # class's code (the host's), for the caller predicate as for the whole stack
+                    assertTrue(i.value.'stack-may-read', label + ": the whole stack");
+                    assertTrue(i.value.'caller-may-read', label + ": in step with the caller predicate");
+                    continue;
+                }
+                assertEq(stack_may, i.value.'stack-may-read', label + ": the whole stack");
+                if (cfg.sm) {
+                    # (the host's code that the top-level code calls directly is not sandboxed for the predicate)
+                    if (i.key != "top-level") {
+                        assertTrue(i.value.'caller-sandboxed', label + ": premise: the caller is sandboxed");
+                    }
+                    # in step on these routes: what the caller predicate refuses for sandboxed code, the whole stack
+                    # refuses (a regression check of fixed routes: a new source of restricted code needs a route here)
+                    if (!i.value.'caller-may-read') {
+                        assertFalse(i.value.'stack-may-read', label + ": in step with the caller predicate");
+                        ++refused;
+                    }
+                }
+            }
+            # premise: the caller predicate refuses sandboxed code restricted from external information on some route
+            # (where no host's code answers for itself)
+            if (!stack_may) {
+                assertGt(0, refused, cfg.label + ": premise: the caller predicate refuses");
+            }
+            # the host's code after the restricted code returned
+            assertTrue(state().'stack-may-read', cfg.label + ": the host's code afterwards");
+        }
+    }
+
+    private hash<auto> runTopLevel(hash<auto> cfg, code c) {
+        Program tp(cfg.po);
+        if (cfg.sm) {
+            tp.setSandboxManager(call_function(cfg.sm));
+        }
+        tp.parse(RestrictedTopLevelCode, cfg.label + "-top-level");
+        tp.setGlobalVarValue("c", c);
+        tp.run();
+        return tp.getGlobalVariable("result");
+    }
+
+    private Program newProgram(hash<auto> cfg) {
+        Program p(cfg.po);
+        if (cfg.sm) {
+            p.setSandboxManager(call_function(cfg.sm));
+        }
+        p.parse(RestrictedCode, cfg.label);
+        return p;
+    }
+
+    private list<hash<auto>> getConfigs() {
+        return (
+            {"label": "sandboxed", "po": PO_NEW_STYLE, "sm": \getSandboxManager()},
+            {"label": "sandboxed-nei", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "sm": \getSandboxManager()},
+            {"label": "tenant-nei", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "sm": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("tenant-9613-mark-nei");
+                return sm;
+            }},
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO},
+        );
+    }
+
+    #! returns a sandbox manager whose code may call the uncontrolled debug functions through the host's code
+    private static SandboxManager getSandboxManager() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    #! returns the answers of the mark for the whole stack and of the caller predicates for the calling code
+    private static hash<auto> getState() {
+        return call_function("dbg_caller_code_mark_state");
+    }
+}

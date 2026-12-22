@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - stack limits of calls through function references and JIT code generation of the calls
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class IRFunctionReferenceInlineCallTest
+
+#! Calls through references to user functions that the IR interpreter runs as direct calls of the functions (qore#9524)
+/** A call through a reference that the runtime's fast call of a function reference admits, to a function of the
+    caller's Program that has IR and no native code, is run by the IR interpreter as it runs a direct call of the
+    function: as a native leaf or with the callee's IR inline.
+
+    FunctionReferenceInlineCall.q calls references with int, float, string and untyped (\c auto) arguments, with a
+    temporary argument, with a default argument, with too many, too few and wrong-type arguments, to functions that
+    raise exceptions (directly and in a nested call through a reference), that read the call stack, that recurse
+    through a reference and that overflow the stack through a reference, to functions that call through references
+    to as many functions and to more functions than the interpreter keeps the descriptors of their calls for, to
+    functions of another Program, which do not run inline, from another thread and from the expression of the
+    background operator, through a reference that sandboxed code made, whose calls take the generic call path, which
+    applies the sandbox's policy, and from a method to a plain function, which runs without the method's class context
+    and so cannot call the class's private static method, at its first call and at the calls whose descriptors are
+    filled again from the function's template; its output must be FunctionReferenceInlineCall.expected (the AST
+    interpreter's) in every execution mode, on the IR tier, and with each of the switches that turn the calls off
+    (QORE_DISABLE_IR_FUNCREF_INLINE, QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS).
+
+    In a debug build, its report gives the number of calls that took the runtime's fast call of a function reference
+    and that bound their arguments to the parameter slots of the callee, which only a call that the interpreter runs as
+    a direct call does: in the IR mode, every call through the reference does both (also those of another thread and
+    those of the function that calls through as many references as the interpreter keeps descriptors for, and the
+    calls that it makes), as a direct call does the latter, a call through the reference of another Program only the
+    former, and a call through the reference that sandboxed code made neither; the function that calls through more
+    references than the interpreter keeps descriptors for runs inline at every call, and the calls that it makes in
+    turn only as far as the descriptors that they share serve them.  QORE_DISABLE_IR_FUNCREF_INLINE leaves only the
+    former, and QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS neither.
+
+    The report also gives the number of descriptors that the calls filled and the number of calls that derived the
+    state of their descriptor from the callee's IR (the analysis of the context that the callee's body observes): a
+    descriptor derives it only for a callee that has no template yet, at its first call in the process, and copies the
+    template otherwise, also in another thread and when references to more functions than the interpreter keeps
+    descriptors for are called in turn (six native leaves and eight functions that run their IR inline), whose calls
+    evict each other's descriptors at every call.  The few derivations in the measured runs are those of the
+    warm-up: measure() runs each case once before it measures it, and a callee whose call that run made without a
+    descriptor (as every descriptor was marked or in use) is first derived in the measured run.
+*/
+class IRFunctionReferenceInlineCallTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = realpath(get_script_dir());
+        string fixture = dir + "/FunctionReferenceInlineCall.q";
+        string expected = ReadOnlyFile::readTextFile(dir + "/FunctionReferenceInlineCall.expected");
+        #! True if the library has the debug functions of the report
+        bool can_report;
+
+        #! the switches that turn the calls off, each of which must leave the output unchanged
+        const Switches = ("QORE_DISABLE_IR_FUNCREF_INLINE", "QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS");
+
+        #! the report of the IR mode
+        const ReportIR = "reference: fast 10 direct 10 fills 0 derived 0\n"
+            "direct: fast 0 direct 10 fills 0 derived 0\n"
+            "other Program: fast 10 direct 0 fills 0 derived 0\n"
+            # 10 calls of four_refs() and 30 calls through the references that it makes, all inline
+            "four references: fast 40 direct 40 fills 1 derived 1\n"
+            # 10 calls of many_refs(), all inline, as its descriptor is in use while it runs and is found by each call,
+            # and 50 calls through the references to the 5 functions that it calls in turn, which share the other 3
+            # descriptors: 38 of them run inline, the others without a descriptor, as the calls that find all
+            # descriptors marked or in use make them (the clock replacement of QoreIRFunctionRefInlineCache); each
+            # refill copies the template of its callee; the 2 derivations are those of the 2 callees whose calls in
+            # the warm-up run of measure() were all made without a descriptor, so that they have no template yet
+            "many references: fast 60 direct 48 fills 39 derived 2\n"
+            # the thread's own descriptor is filled from the template that the main thread published
+            "other thread: fast 10 direct 10 fills 1 derived 0\n"
+            "sandboxed creator: fast 0 direct 0 fills 0 derived 0\n"
+            # 60 calls through references to 6 native leaves in turn, which evict each other's descriptors: every
+            # refill copies the template of the callee, but for the derivation of the callee whose call in the
+            # warm-up run was made without a descriptor
+            "six references in turn: fast 60 direct 0 fills 48 derived 1\n"
+            # 80 calls through references to 8 functions that run their IR inline, in turn: the same, with 2 callees
+            # that the warm-up run called without a descriptor
+            "eight references in turn: fast 80 direct 64 fills 64 derived 2\n"
+            # 10 calls from a method through a reference to a plain function, each followed by the calls through the
+            # references of the six native leaves, which evict its descriptor: 8 of them run inline (the others find
+            # every descriptor marked or in use), each with a descriptor filled again by copying the template,
+            # including the context switch, and none derives
+            "class context: fast 70 direct 8 fills 56 derived 0\n";
+        #! the report of the IR mode with QORE_DISABLE_IR_FUNCREF_INLINE: the runtime's fast call makes the calls
+        const ReportIRNoInline = "reference: fast 10 direct 0 fills 0 derived 0\n"
+            "direct: fast 0 direct 10 fills 0 derived 0\n"
+            "other Program: fast 10 direct 0 fills 0 derived 0\n"
+            "four references: fast 40 direct 0 fills 0 derived 0\n"
+            "many references: fast 60 direct 0 fills 0 derived 0\n"
+            "other thread: fast 10 direct 0 fills 0 derived 0\n"
+            "sandboxed creator: fast 0 direct 0 fills 0 derived 0\n"
+            "six references in turn: fast 60 direct 0 fills 0 derived 0\n"
+            "eight references in turn: fast 80 direct 0 fills 0 derived 0\n"
+            "class context: fast 70 direct 0 fills 0 derived 0\n";
+        #! the report of the IR mode with QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS: the generic call path
+        const ReportIRNoFastCalls = "reference: fast 0 direct 0 fills 0 derived 0\n"
+            "direct: fast 0 direct 10 fills 0 derived 0\n"
+            "other Program: fast 0 direct 0 fills 0 derived 0\n"
+            "four references: fast 0 direct 0 fills 0 derived 0\n"
+            "many references: fast 0 direct 0 fills 0 derived 0\n"
+            "other thread: fast 0 direct 0 fills 0 derived 0\n"
+            "sandboxed creator: fast 0 direct 0 fills 0 derived 0\n"
+            "six references in turn: fast 0 direct 0 fills 0 derived 0\n"
+            "eight references in turn: fast 0 direct 0 fills 0 derived 0\n"
+            "class context: fast 0 direct 0 fills 0 derived 0\n";
+        #! the report of the AST interpreter
+        const ReportAST = "reference: fast 0 direct 0 fills 0 derived 0\n"
+            "direct: fast 0 direct 0 fills 0 derived 0\n"
+            "other Program: fast 0 direct 0 fills 0 derived 0\n"
+            "four references: fast 0 direct 0 fills 0 derived 0\n"
+            "many references: fast 0 direct 0 fills 0 derived 0\n"
+            "other thread: fast 0 direct 0 fills 0 derived 0\n"
+            "sandboxed creator: fast 0 direct 0 fills 0 derived 0\n"
+            "six references in turn: fast 0 direct 0 fills 0 derived 0\n"
+            "eight references in turn: fast 0 direct 0 fills 0 derived 0\n"
+            "class context: fast 0 direct 0 fills 0 derived 0\n";
+    }
+
+    constructor() : QUnit::Test("IR function reference inline call", "1.0", \ARGV) {
+        can_report = backquote(sprintf("%s --enable-debug -e 'printf(\"%%y\", "
+            "exists_function(\"dbg_ir_direct_param_calls\"));' 2>/dev/null", shellQuote(qore_bin))) == "True";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode)));
+            });
+            foreach string switch_name in (Switches) {
+                string env_name = switch_name;
+                addTestCase(sprintf("execution mode %s, %s", mode, env_name), sub () {
+                    assertEq(expected, runWith(command(execution_mode), env_name));
+                });
+            }
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("report", \checkReport());
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, *string arg) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s%s", shellQuote(qore_bin), mode, shellQuote(fixture),
+            arg ? " " + arg : "");
+    }
+
+    #! runs a command as ExecModeHarness::run() does, with the switch \a env_name set
+    private string runWith(string cmd, string env_name) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING,
+            ExecModeHarness::TraceEnv + " " + env_name + "=1");
+        ExecModeHarness::check_loader_warnings(r);
+        ExecModeHarness::check_native(r);
+        return r.out;
+    }
+
+    private checkReport() {
+        if (!can_report) {
+            testSkip("the library has no debug functions");
+        }
+        assertEq(ReportAST, ExecModeHarness::run(command("ast", "report")), "ast");
+        assertEq(ReportIR, ExecModeHarness::run(command("ir", "report")), "ir");
+        assertEq(ReportIRNoInline, runWith(command("ir", "report"), "QORE_DISABLE_IR_FUNCREF_INLINE"),
+            "ir, QORE_DISABLE_IR_FUNCREF_INLINE");
+        assertEq(ReportIRNoFastCalls, runWith(command("ir", "report"), "QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS"),
+            "ir, QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

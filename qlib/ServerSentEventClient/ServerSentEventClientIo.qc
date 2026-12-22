@@ -121,6 +121,32 @@ class SseIoThreadRef {
 public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionProvider::OptionHelper,
         DataProvider::DelayedObservable {
 
+    private:internal {
+        #! The closure that closes the REST client, taken when the client was created (qore#9608)
+        /** The destructor closes the REST client with it: the destructor runs as the code that releases the client,
+            which can be the code of another %Program than the code that created it (the host that releases a client
+            that a sandbox created), for which @ref RestClientIo::RestClientIo::close() "RestClientIo::close()" would
+            be refused.  Not set if the code that created the client may not close the REST client: one that a
+            connection of another %Program created for it, whose connection manager is that %Program's (see
+            @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"); that manager is closed when the REST
+            client is released
+        */
+        *code<nothing()> rest_closer;
+
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor disconnects the client and closes its REST client only for this object: a copy has the
+            members of the original, also this one, but another identity, whichever class's \c copy() method fails, so
+            the destructor of a copy, also of one that failed, never disconnects the original or closes its REST
+            client
+        */
+        *string holder_id;
+
+        #! The identity of the object whose connect() started the current run (qore#9608)
+        /** The destructor of a copy stops a run that the copy started itself, but no run of the original
+        */
+        *string run_holder;
+    }
+
     private {
         #! Protects the connection state
         Mutex m();
@@ -273,6 +299,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     constructor(hash<auto> opts) {
+        holder_id = get_object_unique_hash(self);
         url = getString(opts, "url");
         if (!url.val()) {
             throw "SSE-ERROR", "missing 'url' option";
@@ -367,6 +394,14 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         # certificate (qore#9124); ssl_verify_cert is given above as ssl_verify_mode
         rest_opts += HttpClientIo::http_client_tls_client_options(opts - "ssl_verify_cert", True, "SSE-ERROR");
         rest = new RestClientIo::RestClientIo(rest_opts);
+        # taken by the code that created the REST client, if it may close it (qore#9608)
+        try {
+            rest_closer = rest.getCloser();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
     }
 
 %ifdef QoreDebug
@@ -413,10 +448,62 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! @endcond
 %endif
 
+    #! Code that a sandbox restricts cannot copy a client
+    /** A copy shares the REST client of the original and could outlive the original; code that a sandbox does not
+        restrict copies a client.  The copy has its own locks and run state, and no run: its connect() and
+        disconnect() neither stop nor wait for a run of the original, and the original's neither stop nor wait for
+        one of the copy; the copy registers its runs with the host that the original registers its runs with.  The
+        destructor of a copy, which also runs for a copy that failed, neither disconnects the original nor closes its
+        REST client; it stops only a run that the copy's own connect() started.  The release of the original closes
+        the REST client that it shares with its copies: the event stream of a copy's run ends, and a copy that
+        reconnects fails to reconnect until it is disconnected or released (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+        # the copy's runs are its own: a shared op_lock would have its destructor wait for, or fail in, a connect()
+        # of the original in progress, and a shared run state would have its connect() and disconnect() stop the
+        # original's run; the run state's mutex and condition go with it; the copy keeps close_ctl, which opens a new
+        # run for each connect(), so its runs are registered with the original's host
+        m = new Mutex();
+        stop_cond = new Condition();
+        op_lock = new Mutex();
+        run_state = new SseIoRunState();
+        # the original's run, its state and its event thread: the copy's disconnect() would close them
+        remove close_run;
+        remove close_state;
+        remove tid;
+        # defensive: the original's identity never matches the copy's
+        remove run_holder;
+        # disconnect() calls of the original waiting for its lock: they would refuse every connect() of the copy
+        disconnect_pending = 0;
+        connected = False;
+        cid = -1;
+    }
+
     #! Destroys the client
+    /** The event thread is stopped and the REST client is closed, whoever's code releases the client: also the host
+        that releases a client that a sandbox created; the destructor of a copy stops only a run that the copy's own
+        connect() started, and closes nothing of the original (qoretechnologies/qore#9608)
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            # a copy stops the run that it started itself
+            if (run_holder == get_object_unique_hash(self)) {
+                disconnect();
+            }
+            return;
+        }
+        # the REST client is closed also if disconnecting raises an error
+        on_exit if (rest_closer) {
+            rest_closer();
+        }
         disconnect();
-        rest.close();
     }
 
     #! Sets or clears the logger
@@ -522,6 +609,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
             }
             run_state = state;
+            run_holder = get_object_unique_hash(self);
             setConnectedUnlocked(reader);
             # the event thread is accounted for before it is started: it can run to completion before the call
             # that starts it returns, so it cannot be recorded afterwards

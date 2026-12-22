@@ -30,8 +30,8 @@
 
 %requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClient >= 2.15
+%requires(reexport) RestClientIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires QoreLlmTypes
@@ -39,7 +39,7 @@
 %requires GeminiBodyShape
 
 module GeminiRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Google Gemini REST API services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -122,6 +122,13 @@ stream.close();
     certificates and a pinned certificate.
 
     @section GeminiRestClientRelnotes Release Notes
+
+    @subsection GeminiRestClientv1_2 GeminiRestClient v1.2
+    - code that was lent a client opens its event streams
+      (@ref GeminiRestClient::GeminiRestClient::openStreamingConnection() "openStreamingConnection()") also if it is
+      restricted from the \c NETWORK functional domain: the stream's client takes the proof of the client's creator
+      and is bound to the client's origin, proxy and CA certificate locations; requires RestClient 2.15 and
+      RestClientIo 1.6 (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>)
 
     @subsection GeminiRestClientv1_1 GeminiRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -225,6 +232,9 @@ GeminiRestClient rest({"apikey": api_key});
         @return an SSE stream object for reading events incrementally
     */
     GeminiResponseSseStream openStreamingConnection(string model, hash<auto> req, *hash<auto> hdr, *timeout to) {
+        # the stream's client takes the proof of this client's creator, so that code that was lent this client opens
+        # its streams (qore#9612)
+        *HttpClientIo::HttpClientCreatorProofGrant grant = grantCreatorProof();
         return new GeminiResponseSseStream(self, model, req, hdr, to);
     }
 }

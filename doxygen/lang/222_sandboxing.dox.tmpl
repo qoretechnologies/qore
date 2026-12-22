@@ -2717,9 +2717,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     "LoggerEvent::getLocationInfo()" and the \c %%F, \c %%L and \c %%M fields of
     @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern") is given with the same rule to the code that reads
     it: an appender in restricted code that a host's logger calls does not get the location of the host's code that
-    logged the event.  An exception that code receives later, in other code's context or from another thread, has the
-    locations that the code that registered for it sees, as it was when it registered: the \c ex key of the events of
-    an SQL mutation observer (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
+    logged the event.  While an appender's layout formats an event, the code that runs in the formatting (a layout's
+    \c format() method, a message parameter's callback) reads the location for the appender: as the code that set the
+    appender's layout sees it, and, for sandboxed and tenant code, only if that code sees it as well; code restricted
+    only by its parse options (such as \c PO_NO_EXTERNAL_INFO) gets it as the appender does.  The message of an
+    event is kept for every reader, so a message parameter (also one of the host) reads the location while the
+    message renders as both the appender and any sandboxed or tenant code on the stack see it, also code below the
+    formatting, such as the code that logged or posted the event.  An exception that code receives later, in other
+    code's context or from another thread, has the locations that the code that registered for it sees, as it was when
+    it registered: the \c ex key of the events of an SQL mutation observer
+    (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
     @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
     and \c cleanup_error keys of the thread events of a subscription
     (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
@@ -3022,6 +3029,39 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       \c HttpServer is not lent to restricted code at all (a host runs the handlers of restricted code in its own
       server); this protects shared pool mechanics, not the mutable state of a lent connection or SqlUtil table itself
       (lend each tenant its own object, as above)
+    - releasing an object of the library classes below never fails because of the code that created it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>).  A destructor runs as the code
+      that releases the object, so the host that releases an object that a sandbox created runs with the sandbox's
+      restrictions.  The library classes that close something in their destructor (the server-sent event streams and
+      persistent sessions of \c RestClientIo, the last client of a connection manager that a client created, and
+      \c ServerSentEventClientIo) therefore take the closure that closes it when the object is created
+      (@ref HttpClientIo::HttpClientConnectionManager::getCloser() "HttpClientConnectionManager::getCloser()",
+      @ref HttpClientIo::HttpClientConnectionManager::getSessionCloser() "getSessionCloser()",
+      @ref RestClientIo::RestClientIo::getCloser() "RestClientIo::getCloser()"), with the caller check of \c close().
+      An object closes or deletes an object that it was given only if the code that gave it may: a stream that a
+      borrower opens with a lent client leaves the client open, and a \c ServerSentEventClientDataProvider deletes a
+      lent client only if the borrower may delete it (a code-safety sandbox may, an isolating sandbox may not).  An
+      explicit \c close() keeps its caller check, except that
+      @ref RestClientIo::RestClientSyncSseStream::close() "RestClientSyncSseStream::close()" closes the stream's
+      client with the closure that the code that opened the stream took, else if the calling code may close it, and
+      otherwise leaves it open to be closed when it is released
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
+      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
+      for \c ServerSentEventClient, \c HttpClientResponseStream and
+      \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
+      that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created
+      (\c COPY-ERROR, see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy
+      shares the state of the original; other code copies them
+    - code that was lent a synchronous REST client opens the client's event streams (the \c open*Stream() methods of
+      the AI clients, such as @ref AnthropicRestClient::AnthropicRestClient::openMessagesStream()
+      "AnthropicRestClient::openMessagesStream()"), also if it is restricted from the \c NETWORK functional domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  A client keeps the
+      @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof" of the code that created it and grants it to
+      the client of each stream when the borrower is restricted from \c NETWORK; that client is then bound to the
+      lent client's origin, proxy and CA certificate locations as the lent client is, and another target is refused.
+      Other callers create the stream's client with a proof of their own, as before.  A client that the borrower has
+      created for itself, also through library code (such as \c copyWithUrl()), has no proof, and its streams are
+      refused as before
 
     @anchor sandbox_host_wide_objects
     An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a
@@ -3397,8 +3437,13 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       for a layout that such code created or whose pattern it set, and in what such code gets from the layout's
       format methods and from an appender whose layout such code set (when it created the appender or with
       \c setLayout()), also from a layout of the host; an appender whose layout the host set formats them whatever
-      code logs through it, as the file names of the Logger file appenders are kept; the \c host field of the documents of
-      the ElasticSearch and OpenSearch logger appenders is left out for an appender that such code created
+      code logs through it, as the file names of the Logger file appenders are kept, also with the host's layouts
+      that call the format methods (also those of a user module), while sandboxed code restricted from external
+      information that runs in its formatting gets none of them from the format methods that it calls (directly or
+      through module code; code restricted only by \c PO_NO_EXTERNAL_INFO gets them there), and the message of a
+      logging event, which is kept for every reader, is rendered without them if such sandboxed code is anywhere on
+      the stack, also with a message parameter of the host; the \c host field of the documents of the ElasticSearch
+      and OpenSearch logger appenders is left out for an appender that such code created
     - the host directories of the file data providers and connections that the host lends: a
       @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
       of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the

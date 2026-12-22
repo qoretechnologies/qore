@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The layouts of the host that logger-location-view-follows-code.qtest defines in a user module: module code acts for
+# the nearest Program on the stack that is not a module's, which is the restricted code that logged when an appender
+# of the host formats its event (qore#9613)
+
+%modern
+%requires Logger
+
+module LoggerHostInfoLayouts {
+    version = "1.0";
+    desc = "host layouts in a user module for the logger_bin tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LoggerHostInfoLayouts {
+#! a layout that formats with a pattern layout of its own
+public class ModuleLayout inherits LoggerLayout {
+    private {
+        LoggerLayoutPattern pattern;
+    }
+
+    constructor(string pattern) {
+        self.pattern = new LoggerLayoutPattern(pattern);
+    }
+
+    string format(LoggerEvent event) {
+        return pattern.format(event);
+    }
+}
+
+#! a pattern layout whose format() override calls the builtin method
+public class ModulePatternOverride inherits LoggerLayoutPattern {
+    constructor(string pattern) : LoggerLayoutPattern(pattern) {
+    }
+
+    string format(LoggerEvent event) {
+        return LoggerLayoutPattern::format(event);
+    }
+}
+
+#! formats \a event with \a pattern for the code that calls it
+public string sub format_with(LoggerLayoutPattern pattern, LoggerEvent event) {
+    return pattern.format(event);
+}
+}

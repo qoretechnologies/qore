@@ -35,6 +35,8 @@
 #include "QoreLoggerEvent.h"
 #include "QoreLoggerLayoutPattern.h"
 
+#include <memory>
+
 static QoreNeverDestroyed<SimpleRefHolder<DateTimeNode>> logger_event_startTime_storage;
 SimpleRefHolder<DateTimeNode>& QoreLoggerEvent::startTime = logger_event_startTime_storage.value;
 static QoreNeverDestroyed<Sequence> logger_event_sequence_storage(1);
@@ -95,12 +97,28 @@ QoreHashNode* QoreLoggerEvent::getLocationInfo(ExceptionSink* xsink) const {
     }
     // a location taken from the call stack is given as the reading code would get it from the call stack (qore#9255)
     if (hasLocationPids) {
-        // code that runs while an appender's layout formats the event (a layout's format(), a message parameter, a
-        // resolveField() override) reads it for the appender: it gets the location only as both it and the code that
-        // set the appender's layout see it, so that the appender's view never widens the view of the code that runs
-        // (qore#9613), nor does the view of that code widen the appender's (qore#9255)
+        // code that runs while an appender's layout formats the event (a layout's format(), a message parameter)
+        // reads it for the appender: sandboxed and tenant code entered in the formatting gets the location only as
+        // both it and the code that set the appender's layout see it, so that the appender's view never widens its
+        // view (qore#9613; also a method of an object or a call reference that has the provenance of sandboxed code,
+        // such as a call of this method on an event logged while sandboxed code was on the stack); other code, also a
+        // host's pattern that the host's layout calls for sandboxed code that logged, gets it as the appender sees it,
+        // so that its view never widens the appender's (qore#9255)
+        // while the message of an event renders, which is kept for every reader, the whole stack counts (no mark):
+        // sandboxed code below the formatting as well (qore#9613)
         if (const QoreLocationReceiverView* view = QoreLoggerAppenderFormatHelper::locationView()) {
-            return qore_get_location_for_caller_and_receiver(locationInfo, locationPids, *view, xsink);
+            return qore_get_location_for_caller_and_receiver(locationInfo, locationPids, *view, xsink,
+                QoreLoggerMessageRenderHelper::active() ? nullptr : QoreLoggerAppenderFormatHelper::codeMark());
+        }
+        // a message that renders outside the formatting of an appender: as the code that runs sees it, and as the
+        // whole stack sees it (also the file names)
+        if (QoreLoggerMessageRenderHelper::active()) {
+            std::unique_ptr<QoreLocationReceiverView, void (*)(QoreLocationReceiverView*)>
+                own(qore_location_receiver_view_capture(xsink), qore_location_receiver_view_delete);
+            if (!own) {
+                return nullptr;
+            }
+            return qore_get_location_for_caller_and_receiver(locationInfo, locationPids, *own, xsink);
         }
         return qore_get_location_for_caller(locationInfo, locationPids, xsink);
     }
@@ -292,6 +310,8 @@ void QoreLoggerEvent::setStartTime(const DateTimeNode* time) {
 }
 
 void QoreLoggerEvent::renderMessageLocked(ExceptionSink* xsink) const {
+    // the message is kept for every reader: the code below the formatting of an appender counts as well (qore#9613)
+    QoreLoggerMessageRenderHelper message_render_helper;
     // evaluating of callable parameters (via LoggerEventParameter) may be used to get time consuming stuff
     // i.e. they are evaluated only when logging is performed
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);

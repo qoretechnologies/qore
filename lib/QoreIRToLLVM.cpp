@@ -11977,6 +11977,47 @@ bool QoreIRToLLVM::trackResultForCleanup(llvm::Value* result, uint32_t result_id
     return defer_to != nullptr;
 }
 
+void QoreIRToLLVM::trackPinResultForCleanup(llvm::Value* result, uint32_t result_id, llvm::Function* llvm_func) {
+    if (canUseSsaCleanup(builder->GetInsertBlock())) {
+        pending_ssa_cleanup.push_back({result, builder->GetInsertBlock(), result_id});
+        invoke_alloca_map[result_id] = nullptr;
+        return;
+    }
+
+    llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
+    llvm::IRBuilder<> alloca_builder(entry, entry->begin());
+    llvm::AllocaInst* cleanup_alloca = alloca_builder.CreateAlloca(i64_type, nullptr, "pin.cleanup");
+    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), cleanup_alloca);
+
+    // Only touch the cleanup slot or call qore_rt_decref when either the previous slot value or the new pin result
+    // is non-NOTHING (borrowed no-pin protocol, qore#8536).
+    llvm::BasicBlock* cur_bb = builder->GetInsertBlock();
+    llvm::Value* nothing = llvm::ConstantInt::get(i64_type, VAL_NOTHING);
+    llvm::Value* old_val = builder->CreateLoad(i64_type, cleanup_alloca, "pin.old");
+    llvm::Value* old_ne = builder->CreateICmpNE(old_val, nothing, "pin.old.ne");
+    llvm::Value* new_ne = builder->CreateICmpNE(result, nothing, "pin.new.ne");
+    llvm::Value* need_update = builder->CreateOr(old_ne, new_ne, "pin.need.update");
+    llvm::BasicBlock* update_bb = llvm::BasicBlock::Create(ctx, "pin.cleanup.update", llvm_func);
+    llvm::BasicBlock* decref_bb = llvm::BasicBlock::Create(ctx, "pin.cleanup.decref", llvm_func);
+    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "pin.cleanup.done", llvm_func);
+    immediate_dominator[update_bb] = cur_bb;
+    immediate_dominator[decref_bb] = update_bb;
+    immediate_dominator[done_bb] = cur_bb;
+    builder->CreateCondBr(need_update, update_bb, done_bb);
+    builder->SetInsertPoint(update_bb);
+    builder->CreateStore(result, cleanup_alloca);
+    builder->CreateCondBr(old_ne, decref_bb, done_bb);
+    builder->SetInsertPoint(decref_bb);
+    auto decref_fn = current_module->getOrInsertFunction("qore_rt_decref",
+        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    builder->CreateCall(decref_fn, {old_val, xsink_arg});
+    builder->CreateBr(done_bb);
+    builder->SetInsertPoint(done_bb);
+
+    registerInvokeCleanupAlloca(cleanup_alloca);
+    setInvokeAlloca(result_id, cleanup_alloca);
+}
+
 // documented in QoreIRToLLVM.h
 llvm::BasicBlock* QoreIRToLLVM::getInvokeResultDeferBlock(const QoreIRBasicBlock* normal_target,
         const QoreIRBasicBlock* exception_target) {
@@ -13552,7 +13593,7 @@ bool QoreIRToLLVM::endWeakReceiverCall(const QoreIRInstruction* inst, llvm::Modu
     if (weak_receiver_holds.empty()) {
         return false;
     }
-    uint32_t receiver_id = qore_ir_call_receiver_id(inst);
+    uint32_t receiver_id = effectiveCallReceiverId(inst);
     auto it = receiver_id ? weak_receiver_holds.find(receiver_id) : weak_receiver_holds.end();
     if (it == weak_receiver_holds.end()) {
         return false;
@@ -23789,6 +23830,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     values.clear();
     value_definitions.clear();
     pin_name_constants.clear();
+    pin_fallback_base.clear();
+    check_to_pin.clear();
+    pin_skip_cond.clear();
     aot_hash_string_extraction_cache.clear();
     aot_hash_string_extraction_instruction = nullptr;
     current_self_bits = nullptr;
@@ -24418,6 +24462,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // First: collect all register IDs used as DotEval bases
     std::unordered_set<uint32_t> dot_eval_base_candidates;
     std::unordered_set<uint32_t> non_dot_eval_uses;
+    // Operands used by any Invoke other than Invoke(PinMemberCallTarget), computed once to keep pin-name analysis O(1)
+    std::unordered_set<uint32_t> non_pin_invoke_operands;
     std::unordered_map<uint32_t, int> to_bool_uses;
     // the results of comparisons that may dispatch to a plugin, which need not be booleans (qore#5911)
     std::unordered_set<uint32_t> plugin_comparison_results;
@@ -24632,6 +24678,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 operand_remaining_uses[op.id]++;
                 value_operand_users[op.id].push_back(inst_ptr->opcode);
             }
+            if (inst_ptr->opcode == QoreIROpcode::Invoke
+                    && static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())->invoke_opcode
+                        != QoreIROpcode::PinMemberCallTarget) {
+                for (const auto& op : inst_ptr->operands) {
+                    non_pin_invoke_operands.insert(op.id);
+                }
+            }
             if (uint32_t weak_result = qore_ir_weak_store_result(inst_ptr.get()); weak_result != UINT32_MAX) {
                 weak_store_results.insert(weak_result);
             }
@@ -24736,28 +24789,84 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             }
         }
     }
-    // a string constant that only names the method of a PinMemberCallTarget is not made: the pin gets the name as a
-    // constant C string (qore#8419)
+    // a string constant that only names the method of a PinMemberCallTarget (directly or as an Invoke) is not made:
+    // the pin gets the name and its length as constants (qore#8419, qore#8536).  Also record each pin's original
+    // receiver for the borrowed no-pin protocol and pair each CheckCallTarget with its immediately following pin.
+    auto is_pin_member_inst = [](const QoreIRInstruction* inst_p) -> bool {
+        return inst_p && (inst_p->opcode == QoreIROpcode::PinMemberCallTarget
+            || (inst_p->opcode == QoreIROpcode::Invoke
+                && static_cast<const QoreIRInvokeInstruction*>(inst_p)->invoke_opcode
+                    == QoreIROpcode::PinMemberCallTarget))
+            && inst_p->operands.size() == 2;
+    };
     for (const auto& block : func.blocks) {
         for (const auto& inst_ptr : block->instructions) {
-            if (!inst_ptr || inst_ptr->opcode != QoreIROpcode::PinMemberCallTarget || inst_ptr->operands.size() != 2) {
+            if (!is_pin_member_inst(inst_ptr.get())) {
                 continue;
+            }
+            if (inst_ptr->result.isValid()) {
+                pin_fallback_base[inst_ptr->result.id] = inst_ptr->operands[0].id;
             }
             uint32_t name_id = inst_ptr->operands[1].id;
             auto def = value_definitions.find(name_id);
             if (def == value_definitions.end() || !def->second || def->second->opcode != QoreIROpcode::ConstString) {
                 continue;
             }
-            bool only_pins = true;
-            for (QoreIROpcode user : value_operand_users[name_id]) {
-                if (user != QoreIROpcode::PinMemberCallTarget) {
-                    only_pins = false;
-                    break;
+            bool only_pins = !non_pin_invoke_operands.count(name_id);
+            if (only_pins) {
+                for (QoreIROpcode user : value_operand_users[name_id]) {
+                    if (user != QoreIROpcode::PinMemberCallTarget && user != QoreIROpcode::Invoke) {
+                        only_pins = false;
+                        break;
+                    }
                 }
             }
             // the receiver of a pin is never the name of another
             if (only_pins && inst_ptr->operands[0].id != name_id) {
                 pin_name_constants.insert(name_id);
+            }
+        }
+    }
+    // Under the borrowed no-pin protocol, a DotEval call whose receiver is a PinMemberCallTarget result falls back to
+    // the pin's original receiver when no member is pinned; mark that original receiver in receiver_value_ids so weak-
+    // assigned locals, closure-bound locals, and foreach element locals keep a strong hold across argument evaluation
+    // and release it when the call returns (endWeakReceiverCall(), qore#8536).
+    for (const auto& [pin_id, orig_id] : pin_fallback_base) {
+        if (receiver_value_ids.count(pin_id)) {
+            receiver_value_ids.insert(orig_id);
+        }
+    }
+    for (const auto& block : func.blocks) {
+        const auto& insts = block->instructions;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const QoreIRInstruction* inst_p = insts[i].get();
+            if (!inst_p || inst_p->opcode != QoreIROpcode::CheckCallTarget || inst_p->operands.empty()) {
+                continue;
+            }
+            const auto* chk = static_cast<const QoreIRExprInstruction*>(inst_p);
+            if (chk->check_after_args || chk->check_class || chk->check_any_class || !chk->expr.hasNode()) {
+                continue;
+            }
+            if (!aot_mode && !chk->check_cache) {
+                continue;
+            }
+            size_t next_idx = i + 1;
+            while (next_idx < insts.size() && insts[next_idx]
+                    && insts[next_idx]->opcode == QoreIROpcode::ConstString
+                    && insts[next_idx]->result.isValid()
+                    && pin_name_constants.count(insts[next_idx]->result.id)) {
+                ++next_idx;
+            }
+            if (next_idx < insts.size() && is_pin_member_inst(insts[next_idx].get())
+                    && insts[next_idx]->operands[0].id == chk->operands[0].id
+                    && insts[next_idx]->result.isValid()) {
+                const QoreIRInstruction* pin_p = insts[next_idx].get();
+                QoreValue pin_expr = pin_p->opcode == QoreIROpcode::Invoke
+                    ? static_cast<const QoreIRInvokeInstruction*>(pin_p)->expr
+                    : static_cast<const QoreIRExprInstruction*>(pin_p)->expr;
+                if (pin_expr.hasNode() && pin_expr.getInternalNode() == chk->expr.getInternalNode()) {
+                    check_to_pin[chk] = pin_p;
+                }
             }
         }
     }
@@ -32342,6 +32451,94 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         boxValue(list, inv->operands[1].id), xsink_arg});
                 // No reloadAllLocalsFromRuntime - pure computation
 
+            } else if (inv->invoke_opcode == QoreIROpcode::PinMemberCallTarget && inv->operands.size() == 2) {
+                auto* receiver = getVal(inv->operands[0].id, error);
+                if (!receiver) { return false; }
+                llvm::Value* recv_boxed = boxValue(receiver, inv->operands[0].id);
+                auto normal_it = block_map.find(inv->normal_target);
+                auto except_it = block_map.find(inv->exception_target);
+                if (normal_it == block_map.end()) {
+                    error = "invoke normal target block not found";
+                    return false;
+                }
+                if (except_it == block_map.end()) {
+                    error = "invoke exception target block not found";
+                    return false;
+                }
+                auto emit_pin_call = [&]() -> llvm::Value* {
+                    if (pin_name_constants.count(inv->operands[1].id)) {
+                        const auto* name_inst = static_cast<const QoreIRConstInstruction*>(
+                            value_definitions.at(inv->operands[1].id));
+                        llvm::Value* name_const = builder->CreateGlobalString(name_inst->constant.string_value);
+                        llvm::Value* name_len = llvm::ConstantInt::get(i64_type,
+                            name_inst->constant.string_value.size());
+                        auto pin_helper = module.getOrInsertFunction("qore_rt_pin_member_call_target_len",
+                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type, ptr_type}, false));
+                        return builder->CreateCall(pin_helper, {recv_boxed, name_const, name_len, xsink_arg});
+                    }
+                    auto* name = getVal(inv->operands[1].id, error);
+                    if (!name) { return nullptr; }
+                    llvm::Value* opcode_val = llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx),
+                        static_cast<int>(inv->invoke_opcode));
+                    auto helper = module.getOrInsertFunction("qore_rt_binary_op",
+                        llvm::FunctionType::get(i64_type,
+                            {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type}, false));
+                    return builder->CreateCall(helper,
+                        {opcode_val, recv_boxed, boxValue(name, inv->operands[1].id), xsink_arg});
+                };
+                auto skip_it = pin_skip_cond.find(inst);
+                llvm::Value* skip_cond = skip_it != pin_skip_cond.end() ? skip_it->second : nullptr;
+                auto has_ex = module.getOrInsertFunction("qore_rt_has_exception",
+                    llvm::FunctionType::get(i64_type, {ptr_type}, false));
+                if (skip_cond) {
+                    llvm::BasicBlock* entry_bb = builder->GetInsertBlock();
+                    llvm::BasicBlock* run_bb = llvm::BasicBlock::Create(ctx, "pin.invoke.run", llvm_func);
+                    llvm::BasicBlock* run_ok_bb = llvm::BasicBlock::Create(ctx, "pin.invoke.ok", llvm_func);
+                    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "pin.invoke.merge", llvm_func);
+                    immediate_dominator[run_bb] = entry_bb;
+                    immediate_dominator[run_ok_bb] = run_bb;
+                    immediate_dominator[merge_bb] = entry_bb;
+                    builder->CreateCondBr(skip_cond, merge_bb, run_bb);
+                    builder->SetInsertPoint(run_bb);
+                    llvm::Value* raw_pinned = emit_pin_call();
+                    if (!raw_pinned) { return false; }
+                    llvm::Value* ex_check = builder->CreateCall(has_ex, {xsink_arg});
+                    llvm::Value* has_exception = builder->CreateICmpNE(ex_check,
+                        llvm::ConstantInt::get(i64_type, 0));
+                    llvm::BasicBlock* exception_edge = getExceptionEdgeTarget(module, llvm_func, inst,
+                        except_it->second);
+                    edge_block_map[{current_lowering_block_, inv->exception_target}] =
+                        exception_edge == except_it->second ? builder->GetInsertBlock() : exception_edge;
+                    builder->CreateCondBr(has_exception, exception_edge, run_ok_bb);
+                    builder->SetInsertPoint(run_ok_bb);
+                    builder->CreateBr(merge_bb);
+                    builder->SetInsertPoint(merge_bb);
+                    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "pin.invoke.val");
+                    phi->addIncoming(llvm::ConstantInt::get(i64_type, VAL_NOTHING), entry_bb);
+                    phi->addIncoming(raw_pinned, run_ok_bb);
+                    result = phi;
+                } else {
+                    llvm::Value* raw_pinned = emit_pin_call();
+                    if (!raw_pinned) { return false; }
+                    llvm::Value* ex_check = builder->CreateCall(has_ex, {xsink_arg});
+                    llvm::Value* has_exception = builder->CreateICmpNE(ex_check,
+                        llvm::ConstantInt::get(i64_type, 0));
+                    llvm::BasicBlock* run_ok_bb = llvm::BasicBlock::Create(ctx, "pin.invoke.ok", llvm_func);
+                    immediate_dominator[run_ok_bb] = builder->GetInsertBlock();
+                    llvm::BasicBlock* exception_edge = getExceptionEdgeTarget(module, llvm_func, inst,
+                        except_it->second);
+                    edge_block_map[{current_lowering_block_, inv->exception_target}] =
+                        exception_edge == except_it->second ? builder->GetInsertBlock() : exception_edge;
+                    builder->CreateCondBr(has_exception, exception_edge, run_ok_bb);
+                    builder->SetInsertPoint(run_ok_bb);
+                    result = raw_pinned;
+                }
+                values[inst->result.id] = result;
+                nanboxed_values.insert(inst->result.id);
+                trackPinResultForCleanup(result, inst->result.id, llvm_func);
+                builder->CreateBr(normal_it->second);
+                return true;
+
             } else if (!inv->operands.empty() && isBinaryInvokeOpcode(inv->invoke_opcode)
                     && inv->operands.size() >= 2) {
                 // Binary invoke: use pre-evaluated operands with qore_rt_binary_op
@@ -34793,7 +34990,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return false;
             }
             // the release of the object kept for the call can raise (endWeakReceiverCall())
-            if (result_proven_nothrow && !weak_receiver_holds.count(qore_ir_call_receiver_id(inst))) {
+            if (result_proven_nothrow && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                     qore_stderr_printf(
                         "AOT: eliding exception edge for imported pure"
@@ -38295,6 +38492,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* base_val = getVal(inst->operands[0].id, error);
             if (!base_val) { return false; }
             llvm::Value* base_boxed = boxValue(base_val, inst->operands[0].id);
+            if (auto pin_it = pin_fallback_base.find(inst->operands[0].id); pin_it != pin_fallback_base.end()) {
+                auto* orig_val = getVal(pin_it->second, error);
+                if (!orig_val) { return false; }
+                llvm::Value* orig_boxed = boxValue(orig_val, pin_it->second);
+                llvm::Value* is_pinned = builder->CreateICmpNE(base_boxed,
+                    llvm::ConstantInt::get(i64_type, VAL_NOTHING), "pin.active");
+                base_boxed = builder->CreateSelect(is_pinned, base_boxed, orig_boxed, "pin.base");
+            }
 
             auto aggregate_projection =
                 direct_inst->aot_aggregate_projection;
@@ -39483,6 +39688,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* base_val = getVal(inst->operands[0].id, error);
             if (!base_val) { return false; }
             llvm::Value* base_boxed = boxValue(base_val, inst->operands[0].id);
+            if (auto pin_it = pin_fallback_base.find(inst->operands[0].id); pin_it != pin_fallback_base.end()) {
+                auto* orig_val = getVal(pin_it->second, error);
+                if (!orig_val) { return false; }
+                llvm::Value* orig_boxed = boxValue(orig_val, pin_it->second);
+                llvm::Value* is_pinned = builder->CreateICmpNE(base_boxed,
+                    llvm::ConstantInt::get(i64_type, VAL_NOTHING), "pin.active");
+                base_boxed = builder->CreateSelect(is_pinned, base_boxed, orig_boxed, "pin.base");
+            }
 
             int nargs = static_cast<int>(inst->operands.size()) - 1;
             bool object_take_over = false;
@@ -40365,7 +40578,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return false;
             }
             // the release of the object kept for the call can raise (endWeakReceiverCall())
-            if (!call_may_throw && !weak_receiver_holds.count(qore_ir_call_receiver_id(inst))) {
+            if (!call_may_throw && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
                 builder->CreateBr(normal_it->second);
                 return true;
             }
@@ -47996,7 +48209,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
 
-        // === Pin of the member that a direct call calls (qore#8419): receiver and method name operands ===
+        // === Pin of the member that a direct call calls (qore#8419, qore#8536): receiver and method name operands ===
         case QoreIROpcode::PinMemberCallTarget: {
             if (inst->operands.size() != 2) {
                 error = "PinMemberCallTarget: expected two operands";
@@ -48004,34 +48217,58 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             auto* receiver = getVal(inst->operands[0].id, error);
             if (!receiver) { return false; }
-            if (pin_name_constants.find(inst->operands[1].id) != pin_name_constants.end()) {
-                // the method name is a constant of the call site: no string is made for each call
-                const auto* name_inst = static_cast<const QoreIRConstInstruction*>(
-                    value_definitions.at(inst->operands[1].id));
-                llvm::Value* name_const = builder->CreateGlobalString(name_inst->constant.string_value);
-                auto pin_helper = module.getOrInsertFunction("qore_rt_pin_member_call_target",
-                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
-                llvm::Value* pinned = builder->CreateCall(pin_helper,
-                    {boxValue(receiver, inst->operands[0].id), name_const, xsink_arg});
-                values[inst->result.id] = pinned;
-                nanboxed_values.insert(inst->result.id);
-                trackResultForCleanup(pinned, inst->result.id, llvm_func);
+            llvm::Value* recv_boxed = boxValue(receiver, inst->operands[0].id);
+            auto emit_pin_call = [&]() -> llvm::Value* {
+                if (pin_name_constants.find(inst->operands[1].id) != pin_name_constants.end()) {
+                    // the method name is a constant of the call site: no string is made for each call
+                    const auto* name_inst = static_cast<const QoreIRConstInstruction*>(
+                        value_definitions.at(inst->operands[1].id));
+                    llvm::Value* name_const = builder->CreateGlobalString(name_inst->constant.string_value);
+                    llvm::Value* name_len = llvm::ConstantInt::get(i64_type,
+                        name_inst->constant.string_value.size());
+                    auto pin_helper = module.getOrInsertFunction("qore_rt_pin_member_call_target_len",
+                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type, ptr_type}, false));
+                    return builder->CreateCall(pin_helper, {recv_boxed, name_const, name_len, xsink_arg});
+                }
+                auto* name = getVal(inst->operands[1].id, error);
+                if (!name) { return nullptr; }
+                llvm::Value* opcode_val = llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx),
+                    static_cast<int>(inst->opcode));
+                auto helper = module.getOrInsertFunction("qore_rt_binary_op",
+                    llvm::FunctionType::get(i64_type, {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type},
+                        false));
+                return builder->CreateCall(helper, {opcode_val, recv_boxed,
+                    boxValue(name, inst->operands[1].id), xsink_arg});
+            };
+            auto skip_it = pin_skip_cond.find(inst);
+            llvm::Value* skip_cond = skip_it != pin_skip_cond.end() ? skip_it->second : nullptr;
+            llvm::Value* pinned = nullptr;
+            if (skip_cond) {
+                llvm::BasicBlock* entry_bb = builder->GetInsertBlock();
+                llvm::BasicBlock* run_bb = llvm::BasicBlock::Create(ctx, "pin.run", llvm_func);
+                llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "pin.merge", llvm_func);
+                immediate_dominator[run_bb] = entry_bb;
+                immediate_dominator[merge_bb] = entry_bb;
+                builder->CreateCondBr(skip_cond, merge_bb, run_bb);
+                builder->SetInsertPoint(run_bb);
+                llvm::Value* raw_pinned = emit_pin_call();
+                if (!raw_pinned) { return false; }
                 emitExceptionCheck(module, llvm_func, inst);
-                return true;
+                llvm::BasicBlock* run_end_bb = builder->GetInsertBlock();
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(merge_bb);
+                llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "pin.val");
+                phi->addIncoming(llvm::ConstantInt::get(i64_type, VAL_NOTHING), entry_bb);
+                phi->addIncoming(raw_pinned, run_end_bb);
+                pinned = phi;
+            } else {
+                pinned = emit_pin_call();
+                if (!pinned) { return false; }
+                emitExceptionCheck(module, llvm_func, inst);
             }
-            auto* name = getVal(inst->operands[1].id, error);
-            if (!name) { return false; }
-            llvm::Value* opcode_val = llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx),
-                static_cast<int>(inst->opcode));
-            auto helper = module.getOrInsertFunction("qore_rt_binary_op",
-                llvm::FunctionType::get(i64_type, {llvm::Type::getInt32Ty(ctx), i64_type, i64_type, ptr_type},
-                    false));
-            llvm::Value* result = builder->CreateCall(helper, {opcode_val, boxValue(receiver, inst->operands[0].id),
-                boxValue(name, inst->operands[1].id), xsink_arg});
-            values[inst->result.id] = result;
+            values[inst->result.id] = pinned;
             nanboxed_values.insert(inst->result.id);
-            trackResultForCleanup(result, inst->result.id, llvm_func);
-            emitExceptionCheck(module, llvm_func, inst);
+            trackPinResultForCleanup(pinned, inst->result.id, llvm_func);
             return true;
         }
 
@@ -49000,6 +49237,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             int32_t slot = aot_mode ? const_cast<AOTSlotMap*>(aot_slots)->getExprSlot(call_bits) : -1;
             llvm::Value* no_check = emitCallTargetFastTest(static_cast<const QoreIRExprInstruction*>(inst),
                 call_bits, boxed, module, llvm_func);
+            if (auto pin_it = check_to_pin.find(inst); pin_it != check_to_pin.end()) {
+                // QoreCallTargetCheckCache hit proves a method of the name exists on this class in this context,
+                // so the paired PinMemberCallTarget cannot pin a member and can be skipped (qore#8536).
+                pin_skip_cond[pin_it->second] = no_check;
+            }
             // a boxed big int or colliding double is a new node, released on both paths
             auto release_boxed = [&]() {
                 if (boxed_temp) {
@@ -49222,17 +49464,29 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // or an enum value), so that the release of a scalar, as of a fused pipeline's stage value for each
             // element, costs no call; a value that is the kept value stays in its slot
             {
-                llvm::Value* tag16 = builder->CreateLShr(old_val, llvm::ConstantInt::get(i64_type, 48));
-                llvm::Value* is_pointer = builder->CreateICmpEQ(tag16, llvm::ConstantInt::get(i64_type, 0xFFFA));
-                llvm::Value* is_enum = builder->CreateICmpEQ(tag16, llvm::ConstantInt::get(i64_type, 0xFFFD));
-                llvm::Value* is_opaque = builder->CreateICmpEQ(
-                    builder->CreateLShr(old_val, llvm::ConstantInt::get(i64_type, 52)),
-                    llvm::ConstantInt::get(i64_type, 0xFFD));
-                llvm::Value* needs_ref = builder->CreateOr(builder->CreateOr(is_pointer, is_enum), is_opaque);
-                if (kept) {
-                    llvm::Value* release = inst->opcode == QoreIROpcode::ReleaseCallArgSource
-                        ? builder->CreateICmpEQ(old_val, kept) : builder->CreateICmpNE(old_val, kept);
-                    needs_ref = builder->CreateAnd(needs_ref, release);
+                auto def = value_definitions.find(value_id);
+                bool is_pin_result = !kept && def != value_definitions.end() && def->second
+                    && (def->second->opcode == QoreIROpcode::PinMemberCallTarget
+                        || (def->second->opcode == QoreIROpcode::Invoke
+                            && static_cast<const QoreIRInvokeInstruction*>(def->second)->invoke_opcode
+                                == QoreIROpcode::PinMemberCallTarget));
+                llvm::Value* needs_ref;
+                if (is_pin_result) {
+                    // a PinMemberCallTarget slot holds either VAL_NOTHING or an owned QorePinnedDirectMemberNode
+                    needs_ref = builder->CreateICmpNE(old_val, llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+                } else {
+                    llvm::Value* tag16 = builder->CreateLShr(old_val, llvm::ConstantInt::get(i64_type, 48));
+                    llvm::Value* is_pointer = builder->CreateICmpEQ(tag16, llvm::ConstantInt::get(i64_type, 0xFFFA));
+                    llvm::Value* is_enum = builder->CreateICmpEQ(tag16, llvm::ConstantInt::get(i64_type, 0xFFFD));
+                    llvm::Value* is_opaque = builder->CreateICmpEQ(
+                        builder->CreateLShr(old_val, llvm::ConstantInt::get(i64_type, 52)),
+                        llvm::ConstantInt::get(i64_type, 0xFFD));
+                    needs_ref = builder->CreateOr(builder->CreateOr(is_pointer, is_enum), is_opaque);
+                    if (kept) {
+                        llvm::Value* release = inst->opcode == QoreIROpcode::ReleaseCallArgSource
+                            ? builder->CreateICmpEQ(old_val, kept) : builder->CreateICmpNE(old_val, kept);
+                        needs_ref = builder->CreateAnd(needs_ref, release);
+                    }
                 }
                 llvm::BasicBlock* release_bb = llvm::BasicBlock::Create(ctx, "release_owned_temp", llvm_func);
                 llvm::BasicBlock* cont_bb = llvm::BasicBlock::Create(ctx, "release_owned_temp_cont", llvm_func);

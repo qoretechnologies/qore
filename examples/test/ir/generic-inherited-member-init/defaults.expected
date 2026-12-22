@@ -1,0 +1,25 @@
+obj list<softint> list<list<softint>> list<softint> 42
+GI xs list<softint> []
+GI nested list<list<softint>> []
+GI typed string "list<softint>"
+GI value integer 42
+obj list<softstring> list<list<softstring>> list<softstring> "42"
+G xs list<softstring> []
+G nested list<list<softstring>> []
+G typed string "list<softstring>"
+G value string "42"
+maker list<softint>
+raw True
+named list<int>
+retained 42
+iterator list<softstring>
+bucket list<int> list<int>
+bucket list<int> list<int>
+static True int 7 list<softint> list<softint> softint 42
+lookup True int 7 list<softint> list<softint> softint 42
+value False softint 42 list<softint> list<softint> softint 42
+shared True int 7 list<softint> list<softint> softint 42
+string True int 7 list<softstring> list<softstring> softstring "42"
+inherited False softint 42 list<softint> list<softint> softint 42
+unbound T
+shared default True

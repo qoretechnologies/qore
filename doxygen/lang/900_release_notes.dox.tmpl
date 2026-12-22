@@ -191,10 +191,10 @@
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">#9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
-    Call stacks, caller locations, caught exceptions, logging events, SQL mutation observer events and thread events
-    give sandboxed, tenant and @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other
-    %Programs as \c <builtin>:-1, keeping every frame
-    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
+    Call stacks, caller locations, caught exceptions, logging events (in an appender's formatting, as the appender sees
+    them, and no wider for sandboxed code), SQL mutation observer events and thread events give sandboxed, tenant and
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in other %Programs as \c <builtin>:-1, keeping
+    every frame (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
     A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its
@@ -4793,6 +4793,9 @@
       media types of the operation's responses in the \c Accept header instead of their default one, whose YAML
       preference made a server answer in a type that the response validation rejected
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+    - sandboxed code opens the event streams of lent clients, the host releases streams, sessions and clients that a
+      sandbox created, and the copy of a library object that acts in its destructor closes nothing of the original
+      (see @ref sandbox_lending_policy; <a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

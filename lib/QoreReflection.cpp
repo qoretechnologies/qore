@@ -357,6 +357,11 @@ const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo() const {
     return reinterpret_cast<const QoreMemberInfoBase*>(this)->getTypeInfo();
 }
 
+const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo(const QoreClass& cls, const QoreTypeInfo* receiver) const {
+    // Use only the reflected receiver, never the caller's type arguments (qore#9271).
+    return qore_substitute_type_params_if_needed(getTypeInfo(), receiver ? receiver : cls.getTypeInfo(), nullptr);
+}
+
 //! raises the exception for the default value of a member whose initialization expression needs an object (qore#8987)
 /** @param cls the class whose member list has \a mi, if known
 */
@@ -433,8 +438,15 @@ QoreValue QoreExternalMemberBase::getDefaultValue(ExceptionSink* xsink) const {
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const {
+    return getDefaultValue(cls, nullptr, nullptr, xsink);
+}
+
+QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, const QoreTypeInfo* receiver, const char* name,
+        ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
-    if (!mi->initIsCode()) {
+    const qore_class_private* decl = mi->getDeclaringClass();
+    bool generic = decl && decl->hasTypeParams() && !mi->exp.isNothing();
+    if (!generic && !mi->initIsCode()) {
         return mi->exp.refSelf();
     }
     const qore_class_private* qc = qore_class_private::get(cls);
@@ -454,7 +466,30 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, Exceptio
     if (qore_enter_member_default_program(*eval_cls, src_pgm_helper, entry, xsink)) {
         return QoreValue();
     }
-    return qore_eval_member_default(mi, eval_cls, xsink);
+    if (!generic) {
+        return qore_eval_member_default(mi, eval_cls, xsink);
+    }
+    // The expression uses the declaring class for access and the reflected class for type arguments.
+    // As in initMember(), apply the specialized input filter even to a constant initializer (qore#9271).
+    if (!receiver) {
+        receiver = cls.getTypeInfo();
+    }
+    ObjectSubstitutionHelper osh(nullptr, eval_cls);
+    QoreRtReceiverTypeInfoGuard guard(receiver);
+    QoreScopedEvalHolder val(mi->exp, true, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const QoreTypeInfo* target = mi->getTypeInfo();
+    if (qore_type_contains_type_parameter(target)) {
+        const QoreTypeInfo* concrete = getTypeInfo(cls, receiver);
+        if (!qore_type_contains_type_parameter(concrete)) {
+            val.ensureReferencedValue();
+            QoreTypeInfo::acceptInputMember(concrete, name ? name : "<member>", *val, xsink,
+                mi->getInitializerPolicy());
+        }
+    }
+    return *xsink ? QoreValue() : val.takeReferencedValue();
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const TypedHashDecl& hd, ExceptionSink* xsink) const {
