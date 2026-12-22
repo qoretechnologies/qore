@@ -27,6 +27,14 @@
 #! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
 const HangGuard = 60s;
 
+#! A timeout that must not end a wait of the test: longer than the guard, for the requests that only a disconnect or a
+#! deletion may end and for the reads of the servers that wait for the end of a connection, so that no timeout ends one
+const NoTimeout = 10m;
+
+#! The bound on a wait for the end of a connection: shorter than NoTimeout, and than the 60 seconds after which the
+#! client closes an idle connection itself
+const CloseGuard = 30s;
+
 #! Answers /slow once it is released, and anything else at once
 class SlowHandler inherits AbstractHttpRequestHandler {
     private {
@@ -111,7 +119,7 @@ class SilentServer {
 
     stop() {
         listener.close();
-        closed.waitForZero(HangGuard);
+        closed.waitForZero(CloseGuard);
     }
 
     private serve() {
@@ -121,7 +129,7 @@ class SilentServer {
             accepted.dec();
             # the data that the client sends is dropped; the read ends when the client closes the connection
             while (True) {
-                conn.recv(1, HangGuard);
+                conn.recv(1, NoTimeout);
             }
         } catch (hash<ExceptionInfo> ex) {
         }
@@ -223,7 +231,13 @@ class HeldRelay {
         }
         try {
             while (True) {
-                to.send(from.recvBinary(1, HangGuard));
+                # what is available: a byte at a time makes the handshake of a slow process (helgrind) take longer than
+                # the client's connect timeout
+                binary data = from.recvBinary(0, NoTimeout);
+                if (!data) {
+                    break;
+                }
+                to.send(data);
             }
         } catch (hash<ExceptionInfo> ex) {
         }
@@ -466,7 +480,10 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             rv.result = drive(rv.op);
         }();
         relay.go.dec();
-        assertEq(0, reached.waitForZero(HangGuard), "the poll is held in the hand-over");
+        int rc = reached.waitForZero(HangGuard);
+        # a poll that ended instead gives its error
+        assertEq(0, rc, sprintf("the poll is held in the hand-over (ended: %y, result: %y)", !rv.done.getCount(),
+            rv.result));
         return rv;
     }
 
@@ -589,11 +606,11 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 Socket conn = listener.accept(HangGuard);
                 conn.readHTTPHeader(HangGuard);
                 conn.sendHTTPResponse(302, "Found", "1.1", {"Location": "/next", "Content-Type": MimeTypeText}, "x");
-                conn.recv(1, HangGuard);
+                conn.recv(1, NoTimeout);
             } catch (hash<ExceptionInfo> ex) {
             }
         });
-        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": 30s});
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": NoTimeout});
         AbstractPollOperation op = hc.startPollSendRecv("GET", "/first");
         # armed after the first acquire
         Counter reached(1);
@@ -609,7 +626,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq("OBJECT-ALREADY-DELETED", result);
         assertFalse(op.goalReached());
         listener.close();
-        ended.waitForZero(HangGuard);
+        assertEq(0, ended.waitForZero(CloseGuard), "the connection is closed");
     }
 
     #! A server for one connection that answers its first request with a redirect to itself
@@ -623,7 +640,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 conn.readHTTPHeader(HangGuard);
                 conn.sendHTTPResponse(302, "Found", "1.1", {"Location": "/next", "Content-Type": MimeTypeText}, "x");
                 # until the client closes the connection
-                conn.recv(1, HangGuard);
+                conn.recv(1, NoTimeout);
             } catch (hash<ExceptionInfo> ex) {
             }
         });
@@ -637,7 +654,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         }
         on_exit call_function("dbg_http_hold_clear");
         hash<auto> srv = redirectServer();
-        HTTPClient hc({"url": srv.url, "timeout": 30s});
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
         AbstractPollOperation op = hc.startPollSendRecv("GET", "/first");
         Counter reached(1);
         Counter release(1);
@@ -656,7 +673,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertFalse(op.goalReached());
         assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll());
         srv.listener.close();
-        assertEq(0, srv.ended.waitForZero(HangGuard));
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
     }
 
     #! the client is deleted while the poll holds a reference to it: the poll releases the last one
@@ -666,7 +683,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         }
         on_exit call_function("dbg_http_hold_clear");
         hash<auto> srv = redirectServer();
-        HTTPClient hc({"url": srv.url, "timeout": 30s});
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
         HeldPoll poll();
         poll.op = hc.startPollSendRecv("GET", "/first");
         Counter reached(1);
@@ -678,7 +695,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq(0, reached.waitForZero(HangGuard), "the poll follows the redirect");
         delete hc;
         # closed by the deletion, not by the last release
-        assertEq(0, srv.ended.waitForZero(HangGuard), "the connection is closed");
+        assertEq(0, srv.ended.waitForZero(CloseGuard), "the connection is closed");
         poll.release.dec();
         assertEq(0, poll.done.waitForZero(HangGuard));
         assertEq("OBJECT-ALREADY-DELETED", poll.result);
@@ -741,7 +758,11 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         foreach string type in ("sendrecv", "stream", "tls", "connect") {
             SilentServer srv();
             string scheme = inlist(type, ("tls", "connect")) ? "https" : "http";
-            HTTPClient hc({"url": sprintf("%s://127.0.0.1:%d", scheme, srv.port), "timeout": 30s});
+            HTTPClient hc({
+                "url": sprintf("%s://127.0.0.1:%d", scheme, srv.port),
+                "timeout": NoTimeout,
+                "connect_timeout": NoTimeout,
+            });
             AbstractPollOperation op;
             switch (type) {
                 case "stream": op = hc.startPollSendAndStream("GET", "/x"); break;
@@ -753,7 +774,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             assertEq(1, srv.closed.getCount(), "open before the deletion: " + type);
             delete hc;
             # the operation still exists
-            assertEq(0, srv.closed.waitForZero(HangGuard), "closed by the deletion: " + type);
+            assertEq(0, srv.closed.waitForZero(CloseGuard), "closed by the deletion: " + type);
             assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, type);
             srv.stop();
         }
@@ -763,7 +784,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         foreach bool stream in (False, True) {
             RawHttp2Listener listener();
             on_exit listener.close();
-            HTTPClient hc({"url": listener.getUrl(), "timeout": 30s});
+            HTTPClient hc({"url": listener.getUrl(), "timeout": NoTimeout});
             hc.setHttp2Mode("h2c");
             AbstractPollOperation op = stream
                 ? hc.startPollSendAndStream("GET", "/x")
@@ -781,7 +802,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 try {
                     # the read ends when the client closes the connection
                     while (True) {
-                        conn.readFrame(HangGuard);
+                        conn.readFrame(NoTimeout);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                 }
@@ -789,7 +810,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             assertEq(1, closed.getCount(), "open before the deletion");
             delete hc;
             # the operation still exists
-            assertEq(0, closed.waitForZero(HangGuard), "closed by the deletion");
+            assertEq(0, closed.waitForZero(CloseGuard), "closed by the deletion");
             assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll());
             conn.close();
         }
@@ -799,8 +820,11 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         SilentServer srv();
         *AbstractPollOperation op;
         assertThrows("FAILED-CLIENT", sub () {
-            new FailedClient({"url": "https://127.0.0.1:" + srv.port, "timeout": 30s},
-                sub (AbstractPollOperation o) { op = o; });
+            new FailedClient({
+                "url": "https://127.0.0.1:" + srv.port,
+                "timeout": NoTimeout,
+                "connect_timeout": NoTimeout,
+            }, sub (AbstractPollOperation o) { op = o; });
         });
         assertTrue(exists op);
         # the operation holds a reference to the object, which is not deleted explicitly
@@ -809,7 +833,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq(0, srv.accepted.waitForZero(HangGuard), "the client connected");
         assertEq(1, srv.closed.getCount(), "the connection is open");
         remove op;
-        assertEq(0, srv.closed.waitForZero(HangGuard), "closed with the operation");
+        assertEq(0, srv.closed.waitForZero(CloseGuard), "closed with the operation");
         srv.stop();
     }
 
@@ -884,7 +908,8 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 if (shaken) {
                     shaken.dec();
                 }
-                conn.readHTTPHeader(HangGuard);
+                # ends with an exception when the client has closed the connection
+                conn.readHTTPHeader(NoTimeout);
                 result.push("request");
             } catch (hash<ExceptionInfo> ex) {
                 result.push("closed");
@@ -903,7 +928,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             Counter go(1);
             Queue received();
             hash<auto> srv = tlsServer(go, received);
-            HTTPClient hc(clients.alpn + {"url": srv.url});
+            HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
             HeldPoll poll();
             poll.op = hc.startPollSendRecv("POST", "/x", "x");
             assertEq("connecting", poll.op.getState());
@@ -923,9 +948,9 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             poll.release.dec();
             assertEq(0, poll.done.waitForZero(HangGuard));
             assertEq("SOCKET-NOT-OPEN", poll.result);
-            assertEq("closed", received.get(HangGuard), "the server receives no request");
+            assertEq("closed", received.get(CloseGuard), "the server receives no request");
             srv.listener.close();
-            assertEq(0, srv.ended.waitForZero(HangGuard));
+            assertEq(0, srv.ended.waitForZero(CloseGuard));
         }
     }
 
@@ -938,7 +963,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         # without ALPN: the connection handed over is an HTTP/1.1 one, which could take the request at once
         Queue received();
         hash<auto> srv = tlsServer(new Counter(), received);
-        HTTPClient hc(clients.alpn + {"url": srv.url});
+        HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
         # an armed "finalize" makes the start call wait for its connection
         call_function("dbg_http_hold_at", "finalize", new Counter(1), new Counter());
         Counter reached(1);
@@ -964,9 +989,9 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq(1, submitted.getCount(), "the request is not submitted");
         assertEq("SOCKET-NOT-OPEN", drive(op));
         assertFalse(op.goalReached());
-        assertEq("closed", received.get(HangGuard), "the server receives no request");
+        assertEq("closed", received.get(CloseGuard), "the server receives no request");
         srv.listener.close();
-        assertEq(0, srv.ended.waitForZero(HangGuard));
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
     }
 
     #! the poll that installs the connection acquired for a redirect finds it ready, and hands it over
@@ -984,7 +1009,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             Counter shaken(1);
             Queue received();
             hash<auto> srv = tlsServer(new Counter(), received, True, shaken);
-            HTTPClient hc(clients.alpn + {"url": srv.url});
+            HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
             Queue events();
             hc.setEventQueue(events);
             HeldPoll poll();
@@ -1012,7 +1037,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             poll.release.dec();
             assertEq(0, poll.done.waitForZero(HangGuard));
             assertEq("SOCKET-NOT-OPEN", poll.result);
-            assertEq("closed", received.get(HangGuard), "the server receives no request");
+            assertEq("closed", received.get(CloseGuard), "the server receives no request");
             # the client reports each request before it submits it
             list<string> sent = ();
             while (events.size()) {
@@ -1023,7 +1048,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             }
             assertEq(("GET /first HTTP/1.1",), sent, "only the first request is submitted");
             srv.listener.close();
-            assertEq(0, srv.ended.waitForZero(HangGuard));
+            assertEq(0, srv.ended.waitForZero(CloseGuard));
         }
         assertTrue(installed, sprintf("none of %d attempts reached the hand-over in the poll that installs the "
             "connection: the connection was never ready in time, so that hand-over was not tested", Attempts));
@@ -1094,7 +1119,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         assertEq(0, poll.done.waitForZero(HangGuard));
         assertEq("SOCKET-NOT-OPEN", poll.result, "redirect");
         srv.listener.close();
-        assertEq(0, srv.ended.waitForZero(HangGuard));
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
     }
 
     #! the operation ends with the response headers, and its connection is closed then
@@ -1107,15 +1132,15 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 Socket conn = listener.accept(HangGuard);
                 conn.readHTTPHeader(HangGuard);
                 conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nstart");
-                conn.recv(1, HangGuard);
+                conn.recv(1, NoTimeout);
             } catch (hash<ExceptionInfo> ex) {
             }
         });
-        HTTPClient hc({"url": "http://127.0.0.1:" + listener.getSocketInfo().port, "timeout": 30s});
+        HTTPClient hc({"url": "http://127.0.0.1:" + listener.getSocketInfo().port, "timeout": NoTimeout});
         AbstractPollOperation op = hc.startPollSendAndStream("GET", "/x");
         assertEq("ok", drive(op));
         # the client and the operation still exist
-        assertEq(0, closed.waitForZero(HangGuard), "the connection is closed");
+        assertEq(0, closed.waitForZero(CloseGuard), "the connection is closed");
         assertTrue(op.goalReached());
         listener.close();
     }
@@ -1279,7 +1304,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                     conn.rstStream(conn.readRequest(HangGuard), RawHttp2TestServer::RefusedStream);
                     # until the client closes the connection
                     while (True) {
-                        conn.readFrame(HangGuard);
+                        conn.readFrame(NoTimeout);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                 }
@@ -1320,7 +1345,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             assertFalse(op.goalReached());
         }
         delete hc;
-        assertEq(0, served.waitForZero(HangGuard));
+        assertEq(0, served.waitForZero(CloseGuard));
         return rv;
     }
 
