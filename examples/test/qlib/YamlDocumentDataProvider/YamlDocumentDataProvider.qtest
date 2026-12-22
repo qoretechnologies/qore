@@ -768,8 +768,11 @@ scalar value";
         # (path, the message expected, or NOTHING for "<masked>"); NOTHING for a case that the platform cannot run
         list<*list<auto>> cases = (
             (path, "^cannot open '/nodir/usr:<masked>@hostx/f\\.yaml': "),
-            reason ? NOTHING : (convert_encoding(path, "IBM037"), NOTHING),
-            (convert_encoding(path, "UTF-16LE"), NOTHING),
+            # a path in another encoding is converted to the default encoding for the file system, and the error names
+            # the converted path (qore#9474)
+            reason ? NOTHING : (convert_encoding(path, "IBM037"),
+                "^cannot open '/nodir/usr:<masked>@hostx/f\\.yaml': "),
+            (convert_encoding(path, "UTF-16LE"), "^cannot open '/nodir/usr:<masked>@hostx/f\\.yaml': "),
             ("/nodir/usr:" + secret + nul + "@hostx/f.yaml", NOTHING),
         );
         list<string> forms = (secret,);
