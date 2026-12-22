@@ -8176,12 +8176,25 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 %endif
 
     #! Runs and clears all thread-local publication batch cleanup callbacks registered for the current batch
+    /** Raises no exception: the error of a cleanup is logged (see
+        @ref DataProvider::DataProvider::registerPublicationBatchCleanup() "registerPublicationBatchCleanup()")
+    */
     private:internal static runPublicationBatchCleanups() {
         *list<code> cleanups = remove _dp_pub_batch_cleanups;
         foreach code c in (cleanups) {
             try {
                 c();
-            } catch () {
+            } catch (hash<ExceptionInfo> ex) {
+                # not raised: the other cleanups must run, and the caller must restore the state of an outer batch and
+                # keep the results of the output-type callbacks, also the exception that one of them raised.  What the
+                # cleanup did not release cannot be used by a later batch, as staged values are used only with the ID
+                # of their own batch, which is never used again
+                try {
+                    DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
+                        "Cannot clean up after an output type publication batch: %s: %s", ex.err, ex.desc);
+                } catch (hash<ExceptionInfo> log_ex) {
+                    # the logger itself failed, so there is nowhere left to report either error
+                }
             }
         }
     }

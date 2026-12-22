@@ -2363,6 +2363,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       them with the lock of their owner held, such as the type build lock of a REST schema (see
       @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - added @ref DataProvider::DataProvider::getPublicationBatchId() "DataProvider::getPublicationBatchId()" and
+      @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
+      "DataProvider::registerPublicationBatchCleanup()", with which a schema module reuses the types that it built
+      for one action in the other output-type callbacks of the same publication, and releases them when it ends
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a registration publishes its actions with the lock of the owner that their definitions name in a registration
       scope (@ref DataProvider::DataProvider::runRegistrationScope() "runRegistrationScope()",
       @ref DataProvider::DataProvider::noteRegistrationOwner() "noteRegistrationOwner()"), which every deferred

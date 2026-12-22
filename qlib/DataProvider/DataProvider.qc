@@ -1452,6 +1452,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     /** Called by schema modules that maintain thread-local batch staging state so staged objects are
         deterministically released on every exit, app switch, or callback failure (qore#6947, qore#8245).
 
+        Ignored if the calling thread has no active batch.  An exception that the callback raises is logged as an error
+        of the module and does not reach the reader of the output types; the other callbacks run in any case.
+
+        @param cleanup the callback
+
         @since DataProvider 3.30
     */
     static registerPublicationBatchCleanup(code cleanup) {

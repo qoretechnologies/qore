@@ -31,6 +31,9 @@ class Callbacks {
         #! An output supplied after the action was registered
         static hash<string, HashDataType> supplied;
 
+        #! Code that a callback runs first: app/action -> code
+        static hash<string, code> before = {};
+
         #! The thread of the last call per app/action
         static hash<string, int> tids = {};
     }
@@ -41,6 +44,9 @@ class Callbacks {
         return *AbstractDataProviderType sub () {
             ++Callbacks::calls{key};
             Callbacks::tids{key} = gettid();
+            if (*code c = Callbacks::before{key}) {
+                c();
+            }
             if (*string err = Callbacks::failing{key}) {
                 throw err, sprintf("the output type of %s cannot be built", key);
             }
@@ -123,6 +129,8 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         addTestCase("a resolved action registered again with its callback is the same action",
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
+        addTestCase("a cleanup of a publication batch that fails is logged, and the others run",
+            \batchCleanupFailureTest());
         addTestCase("metadata and options do not build a deferred output type", \metadataTest());
         addTestCase("a host function that a restricted reader calls resolves output types on the worker only for a "
             "sandboxed reader", \routedReaderTest());
@@ -284,6 +292,56 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         string expected = sprintf("[caller Program %d] [app %y] Cannot resolve action output types: "
             "ACTION-OUTPUT-TYPE-ERROR:", p.getProgramId(), app);
         assertTrue((select logger.messages, $1.startsWith(expected)).size() > 0, "the diagnostic identifies the caller");
+    }
+
+    #! the error of a cleanup is logged and not raised: the other cleanups run, and the reader gets the output types
+    #! or the error of its callback, also if the logger fails (qore#6947)
+    batchCleanupFailureTest() {
+        *LoggerInterface previous = ProviderIndexUtil::getGlobalLogger();
+        on_exit ProviderIndexUtil::setGlobalLogger(previous);
+        assertEq(0, DataProvider::getPublicationBatchId(), "no batch outside of a callback");
+        # ignored without a batch
+        bool stray;
+        DataProvider::registerPublicationBatchCleanup(sub () { stray = True; });
+
+        foreach string kind in (("ok", "callback fails", "logger fails")) {
+            RecoveryLogger logger();
+            ProviderIndexUtil::setGlobalLogger(kind == "logger fails" ? new FailingLogger() : logger);
+            string app = registerFixture(("one", "two"));
+            string key = app + "/one";
+            int ran = 0;
+            list<int> ids = ();
+            Callbacks::before{key} = sub () {
+                ids += DataProvider::getPublicationBatchId();
+                DataProvider::registerPublicationBatchCleanup(sub () { throw "TEST-CLEANUP-ERROR", "cleanup of " + app; });
+                DataProvider::registerPublicationBatchCleanup(sub () { ++ran; });
+            };
+            Callbacks::before{app + "/two"} = sub () { ids += DataProvider::getPublicationBatchId(); };
+            if (kind == "callback fails") {
+                Callbacks::failing{key} = CallbackError;
+            }
+            on_exit {
+                remove Callbacks::before{key};
+                remove Callbacks::before{app + "/two"};
+                remove Callbacks::failing{key};
+            }
+            if (kind == "callback fails") {
+                assertThrows("ACTION-OUTPUT-TYPE-ERROR", CallbackError, \DataProviderActionCatalog::getActions(), app);
+                assertNeq(ids[0], ids[1], kind + ": a failed callback ends the batch");
+            } else {
+                list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app);
+                assertEq((key, app + "/two"), (map $1.output_type.getName(), actions), kind + ": the output types");
+                assertEq(ids[0], ids[1], kind + ": one batch");
+            }
+            assertGt(0, ids[0], kind + ": the callback runs in a batch");
+            assertEq(1, ran, kind + ": the other cleanup ran once");
+            if (kind != "logger fails") {
+                assertEq(1, (select logger.messages, $1 =~ /publication batch: TEST-CLEANUP-ERROR: cleanup of /).size(),
+                    kind + ": the failure is logged once");
+            }
+        }
+        assertNothing(stray, "a cleanup registered without a batch is ignored");
+        assertEq(0, DataProvider::getPublicationBatchId(), "no batch after the callbacks");
     }
 
     scopedFailureTest() {
@@ -677,5 +735,12 @@ class RecoveryLogger inherits Qore::Logger::Logger {
 
     logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
         push messages, vsprintf(fmt, args);
+    }
+}
+
+#! A logger that cannot log
+class FailingLogger inherits RecoveryLogger {
+    logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
+        throw "TEST-LOGGER-ERROR", "the logger fails";
     }
 }
