@@ -345,10 +345,11 @@ for a deferred initialization of trusted code: the publication decides with the 
   whose message gives the `SANDBOX-REGISTRATION-ERROR` of the publication), and nothing is stored.  The types and fields
   that the information holds are frozen first (`DataProviderTypeEntry::freezeInfoTypes()`, with
   `Priv::freeze_for_shared()`, as the type itself), so that they share the immutable values that they hold
-  (`shareHeldValues()`), which the publication does not freeze, as they are not types or fields.  The factory registry
-  and the setters of the async I/O loggers still publish without the strict check: an object of another class that a
-  factory or a logger reaches is registered, not frozen (an open gap of qore#8992). The inventory class of these
-  registries is `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+  (`shareHeldValues()`), which the publication does not freeze, as they are not types or fields.  The data provider
+  factory registry (`DataProvider::registerFactory()`) and the setters of the async I/O loggers still publish without
+  the strict check or a check of the value: an object of another class that a factory or a logger reaches is
+  registered, not frozen (an open gap of qore#8992).  The inventory class of the DataProvider type cache is
+  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
 - **Atomic registration.** A refused publication, like any other failure in `setType()` or `setOrReplaceType()`,
   leaves the cache as it was (qore#8950): the cache sets the type on a new entry for the path that is not attached
   (`DataProviderTypeCache::newPathEntry()`), and only once the type is accepted does it store it on the entry that the
@@ -490,15 +491,20 @@ for a deferred initialization of trusted code: the publication decides with the 
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
 
-## The LLM, RAG, media and speech provider factories (qore#8245)
+## The LLM, RAG, media and speech provider factories (qore#8245, qore#9651)
 
 `LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),
 `MediaProviderRegistry` (image and video generator factories) and `SpeechProviderRegistry` (transcriber and speech
 synthesizer factories) hand every caller the registered factory itself.  Each `register*Factory()` method makes the
 admission check (`checkProcessWideRegistrationOf()`, unchanged), refuses a key that is taken (under the registry's
-lock, with the registry's own `*-CONFIG-ERROR`), publishes the factory with `SandboxManager::freezePublishedObjects()`
-outside of the lock, then takes the lock, checks the key again and stores the factory; the selected classes are the
-registry's abstract factory classes (`PublishedClasses`), so the factory gets the shared mark.
+lock, with the registry's own `*-CONFIG-ERROR`), publishes the factory strictly with
+`SandboxManager::freezePublishedObjects(factory, PublishedClasses, True)` outside of the lock (qore#9651), then takes
+the lock, checks the key again and stores the factory (inventory class `frozen-on-publish`); the selected classes are
+the registry's abstract factory classes (`PublishedClasses`), so the factory gets the shared mark, and any factory
+that reaches an object that is not frozen (any held object of another class, such as a `Mutex`, `Queue`, `RWLock`,
+`Counter`, or helper object) is refused with `SANDBOX-REGISTRATION-ERROR` (before any shared mark is set, unless the
+value changes while it is published, in which case the objects already marked stay shared) and nothing is stored
+(remedy: share the held object first with `SandboxManager::shareObject()`, or do not hold it).
 
 - **Stateless factories.** The factories of the standard modules have no members (each method builds what it returns),
   so freezing them changes nothing for their callers; a factory with state that its callers change through its methods
@@ -518,7 +524,8 @@ registry's abstract factory classes (`PublishedClasses`), so the factory gets th
   the module stays loaded.  The refusal names the module, its file and the remedy (install the module in a directory
   of library code, or load it first from code that is not restricted): `SandboxPublication::explainRefusal()` (module
   `SandboxPublication`), which each register method calls, unless the refusal can have another cause (a busy
-  publication, or a caller other than the module's initialization that may not register process-wide itself).  A
+  publication, a strict-publication refusal for a held non-frozen object (qore#9651), or a caller other than the
+  module's initialization that may not register process-wide itself).  A
   library module that restricted code loads first is library code and registers its factories, as does a module
   outside of library code that unrestricted code loads first (as for DataProvider: coordinator decision, option A).
 - **Lazy loads.** A getter that does not find a factory loads the module that provides it (`load_module()`), on the
@@ -534,7 +541,10 @@ registry's abstract factory classes (`PublishedClasses`), so the factory gets th
   qore#7939).
 
 `examples/test/qlib/ProcessWideRegistries/PublishedProviderFactories.qtest` tests each registry, the refusal of a
-module outside of library code that restricted code loads first and the lazy loads of every kind of reader.
+module outside of library code that restricted code loads first and the lazy loads of every kind of reader;
+`examples/test/qlib/ProcessWideRegistries/PublishedProviderFactoriesStrict.qtest` tests strict publication, refusal of
+held non-frozen objects, post-registration immutability, and the strict refusal message for out-of-library modules
+(qore#9651).
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 

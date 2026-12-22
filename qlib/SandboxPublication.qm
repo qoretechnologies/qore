@@ -27,7 +27,7 @@
 %requires reflection
 
 module SandboxPublication {
-    version = "1.0";
+    version = "1.1";
     desc = "Explains why the publication of a value to every Program was refused";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -64,6 +64,14 @@ try {
 
     @section sandboxpublication_relnotes Release Notes
 
+    @subsection sandboxpublication_v1_1 SandboxPublication v1.1
+    - @ref SandboxPublication::SandboxPublication::explainRefusal() "SandboxPublication::explainRefusal()" leaves
+      strict-publication refusals for held non-frozen objects unchanged instead of appending the out-of-library module
+      remedy (<a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>)
+    - @ref SandboxPublication::SandboxPublication::explainRefusal() "SandboxPublication::explainRefusal()" explains
+      refusals for callers restricted only by parse options (with no sandbox) and updates the remedy text to name code
+      that no sandbox governs (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+
     @subsection sandboxpublication_v1_0 SandboxPublication v1.0
     - initial release
 */
@@ -80,6 +88,9 @@ public class SandboxPublication {
         It does so only if the class can be the cause.  It returns, so that the caller rethrows the exception unchanged,
         if the class cannot be the cause or another cause is possible:
         - the publication found a lock busy (\c SANDBOX-REGISTRATION-BUSY in the exception's description)
+        - the strict publication refused a value because it reached an object that is not frozen
+          (\c "that is not frozen:" in the exception's description), where the value's class is not the cause
+          (qore#9651)
         - the value's class belongs to no module, or to a module that is library code
         - the calling code, other than the initialization of the module that declares the class, may not register
           values process-wide itself: a sandbox governs it, so that the objects that it creates also record the
@@ -105,7 +116,7 @@ try {
         @endcode
     */
     static explainRefusal(object value, string what, hash<ExceptionInfo> ex) {
-        if (ex.desc =~ /SANDBOX-REGISTRATION-BUSY/) {
+        if (ex.desc =~ /SANDBOX-REGISTRATION-BUSY/ || ex.desc =~ /that is not frozen:/) {
             return;
         }
         *string mod = Class::getClass(value).getModuleName();

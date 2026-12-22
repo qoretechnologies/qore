@@ -96,8 +96,9 @@ module QoreRagTypes {
     @subsection qoreragtypes_1_2 QoreRagTypes 1.2
     - \c QoreRagUtils::RagProviderRegistry publishes each factory strictly
       (\c SandboxManager::freezePublishedObjects() with \c strict = \c True), refusing a factory that reaches any
-      object that is not frozen (\c SANDBOX-REGISTRATION-ERROR) and storing nothing (see
-      @ref sandbox_published_objects;
+      object that is not frozen (\c SANDBOX-REGISTRATION-ERROR; any held object of another class, such as a \c Mutex,
+      \c Queue, \c RWLock, \c Counter, or helper object — share it first with \c SandboxManager::shareObject() or do
+      not hold it) and storing nothing (see @ref sandbox_published_objects;
       <a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>)
 
     @subsection qoreragtypes_1_1 QoreRagTypes 1.1
@@ -2174,15 +2175,19 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
-            its class is declared by a module that is not library code and that restricted code loaded first, which
-            the message names with the remedy (see @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
+            reaches an object of another class that is not frozen (share the held object first with
+            Qore::SandboxManager::shareObject(), or do not hold it) or because its class is declared by a module that
+            is not library code and that restricted code loaded first, which the message names with the remedy (see
+            @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
-        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
-        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
-        change, delete, copy or serialize it (qore#8245)
+        @note every caller of the registry gets the factory itself, so it is published strictly (registered
+        process-wide, frozen with Qore::SandboxManager::freezePublishedObjects() with \c strict = \c True, and checked
+        not to reach any unfrozen object of another class — share any held object first with
+        Qore::SandboxManager::shareObject()) before it is stored: restricted code cannot change, delete, copy or
+        serialize it (qore#8245, qore#9651)
     */
     static registerEmbedderFactory(AbstractEmbedderFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
@@ -2227,15 +2232,19 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
-            its class is declared by a module that is not library code and that restricted code loaded first, which
-            the message names with the remedy (see @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
+            reaches an object of another class that is not frozen (share the held object first with
+            Qore::SandboxManager::shareObject(), or do not hold it) or because its class is declared by a module that
+            is not library code and that restricted code loaded first, which the message names with the remedy (see
+            @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
-        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
-        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
-        change, delete, copy or serialize it (qore#8245)
+        @note every caller of the registry gets the factory itself, so it is published strictly (registered
+        process-wide, frozen with Qore::SandboxManager::freezePublishedObjects() with \c strict = \c True, and checked
+        not to reach any unfrozen object of another class — share any held object first with
+        Qore::SandboxManager::shareObject()) before it is stored: restricted code cannot change, delete, copy or
+        serialize it (qore#8245, qore#9651)
     */
     static registerRerankerFactory(AbstractRerankerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
@@ -2280,15 +2289,19 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
-            its class is declared by a module that is not library code and that restricted code loaded first, which
-            the message names with the remedy (see @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
+            reaches an object of another class that is not frozen (share the held object first with
+            Qore::SandboxManager::shareObject(), or do not hold it) or because its class is declared by a module that
+            is not library code and that restricted code loaded first, which the message names with the remedy (see
+            @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
-        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
-        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
-        change, delete, copy or serialize it (qore#8245)
+        @note every caller of the registry gets the factory itself, so it is published strictly (registered
+        process-wide, frozen with Qore::SandboxManager::freezePublishedObjects() with \c strict = \c True, and checked
+        not to reach any unfrozen object of another class — share any held object first with
+        Qore::SandboxManager::shareObject()) before it is stored: restricted code cannot change, delete, copy or
+        serialize it (qore#8245, qore#9651)
     */
     static registerVectorStoreFactory(AbstractVectorStoreFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
@@ -2336,15 +2349,19 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
-            its class is declared by a module that is not library code and that restricted code loaded first, which
-            the message names with the remedy (see @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
+            reaches an object of another class that is not frozen (share the held object first with
+            Qore::SandboxManager::shareObject(), or do not hold it) or because its class is declared by a module that
+            is not library code and that restricted code loaded first, which the message names with the remedy (see
+            @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
-        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
-        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
-        change, delete, copy or serialize it (qore#8245)
+        @note every caller of the registry gets the factory itself, so it is published strictly (registered
+        process-wide, frozen with Qore::SandboxManager::freezePublishedObjects() with \c strict = \c True, and checked
+        not to reach any unfrozen object of another class — share any held object first with
+        Qore::SandboxManager::shareObject()) before it is stored: restricted code cannot change, delete, copy or
+        serialize it (qore#8245, qore#9651)
     */
     static registerChunkerFactory(AbstractChunkerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
