@@ -392,12 +392,12 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     behavior but miss the faster operations. Verification with the native Windows loader is pending.
 
     An executable compiled from a single script runs the script's top-level code, just as \c qore does.
-    It calls \c main() only if the script calls it.  \c qcc rejects <tt>-e FN</tt> and <tt>--entry=FN</tt>
+    It calls \c main() only if the script calls it.  \c qcc rejects <tt>-e FN</tt> and <tt>\--entry=FN</tt>
     when building this kind of executable.
 
     An executable built from multiple sources or linked from <tt>.qo</tt> objects registers the objects,
     initializes global variables and calls a Qore entry function.  The default is \c main().  Use
-    <tt>-e FN</tt> or <tt>--entry=FN</tt> at link time to select another function.  If the function is
+    <tt>-e FN</tt> or <tt>\--entry=FN</tt> at link time to select another function.  If the function is
     missing, the executable exits with a \c NO-FUNCTION exception.  See @ref aot_artifacts for the
     restrictions on top-level statements.
 
@@ -443,7 +443,7 @@ qcc -o app build/aot/*.qo
 
     An executable built from several sources or from <tt>.qo</tt> objects registers their declarations, functions and
     global variable initializers and then calls only its entry function (\c main() unless <tt>-e FN</tt> /
-    <tt>--entry=FN</tt> names another one): the top-level statements of its sources never run.  \c qcc therefore
+    <tt>\--entry=FN</tt> names another one): the top-level statements of its sources never run.  \c qcc therefore
     refuses to link such an executable when that would silently change what the code does, with a diagnostic
     naming the object and, for each problem, either the function using a top-level local variable (which is never
     created) or the file and line of a top-level statement that executes code (an assignment, a call, a local
@@ -725,7 +725,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --time-trace[=PATH]|Emit Chrome-format LLVM timing trace
     |\c --big-fn-threshold=N|Use \c OptimizeNone for functions with at least N IR blocks, default 200
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
-    |\c -e, \c --entry=FN|Entry function for multiple sources or linked <tt>.qo</tt> objects (default \c main())
+    |\c -e, <tt>\--entry=FN</tt>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default \c main()). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |\c -r, \c --warnings-are-errors|Treat Qore parser warnings as fatal compile errors
     |\c --diag-format=json|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of <tt>qore --diag-format=json</tt> (also with the environment variable \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)

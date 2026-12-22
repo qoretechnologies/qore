@@ -1721,7 +1721,8 @@ static void print_usage(const char* prog) {
     printf("  -e, --entry=FN         Qore function the emitted C++ main() calls after\n"
            "                         registering script objects (default: main).\n"
            "                         Applies to one-shot multi-source mode and\n"
-           "                         `.qo` link mode. Rejected for a single script.\n");
+           "                         `.qo` link mode. Rejected for a single script,\n"
+           "                         a module, or -c (specify at link time).\n");
     printf("  -r, --warnings-are-errors\n"
            "                         Treat Qore parser warnings as fatal compile errors\n");
     printf("      --diag-format=json Report the parse errors and warnings of the compiled\n"
@@ -10663,6 +10664,20 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // Batch compilation and module linking can return before single-input mode detection.
+    if (entry_fn && compile_only) {
+        fprintf(stderr, "error: -e/--entry cannot be used with -c/--compile-only; "
+            "the entry is not stored in .qo files, specify it at link time\n");
+        return 1;
+    }
+    auto reject_module_entry = []() {
+        fprintf(stderr, "error: -e/--entry cannot be used with a module, which has no entry function\n");
+        return 1;
+    };
+    if (entry_fn && module_mode) {
+        return reject_module_entry();
+    }
+
     bool batch_compile_arguments = compile_only && !context_dir
         && (optind + 1 < argc);
     if (!file_prefix_maps.empty()) {
@@ -12047,7 +12062,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (entry_fn && !module_mode && !compile_only) {
+    if (entry_fn) {
+        if (module_mode) {
+            return reject_module_entry();
+        }
         fprintf(stderr, "error: -e/--entry cannot be used with a single script executable, "
             "which runs the script's top-level code\n");
         return 1;
