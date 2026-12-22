@@ -141,7 +141,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a publish returns
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     auto runPublication(code publish) {
         return publish();
@@ -161,7 +161,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a code returns
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     private static auto runWithSchemaLock(code code) {
         PublishedSchemaObject::enterSchemaLock();
@@ -177,14 +177,14 @@ public class PublishedSchemaObject inherits Qore::Serializable {
         @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()";
         qore#6947, qore#8966).  As for runWithSchemaLock(), code that a sandbox governs cannot call it
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     private static enterSchemaLock() {
         _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
     }
 
     #! Ends a record of enterSchemaLock() of the calling thread
-    /** @since DataProvider 3.30 */
+    /** @since DataProvider 3.31 */
     private static leaveSchemaLock() {
         if (_dp_schema_locks > 1) {
             --_dp_schema_locks;
@@ -1307,7 +1307,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static freezePublishedObjects(auto value) {
         try {
@@ -1328,7 +1328,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the check
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static checkPublication(auto value) {
         try {
@@ -1379,7 +1379,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         nested in it, the caller is sandboxed, or the batch holds a value of another owner): the caller publishes
         \a value itself
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
@@ -1410,7 +1410,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @param owner optional shared schema object; if given and the active batch already holds a deferred entry
         owned by a different object, returns 0
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static int getPublicationBatchId(*PublishedSchemaObject owner) {
         if (!exists _dp_pub_batch || SandboxManager::isSandboxed()) {
@@ -1435,7 +1435,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @param cleanup the callback
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static registerPublicationBatchCleanup(code cleanup) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
@@ -1449,7 +1449,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         that made it; code that a sandbox governs cannot call them (a class that sandboxed code declares cannot use the
         private methods of a class that trusted code declared), so it can neither add nor end a record of a thread
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static bool holdsSchemaLock() {
         return _dp_schema_locks > 0;
@@ -1474,7 +1474,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the value that \a code returns
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static auto runRegistrationScope(code code) {
         *bool prev_scope = _dp_reg_scope;
@@ -1496,7 +1496,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @param action the name of the action
         @param owner the shared object that the definition reaches and whose writers its publication is to exclude
 
-        @since DataProvider 3.30
+        @since DataProvider 3.31
     */
     static noteRegistrationOwner(string app, string action, PublishedSchemaObject owner) {
         if (!_dp_reg_scope || SandboxManager::isSandboxed()) {
@@ -1886,7 +1886,7 @@ class MyProvider {
             # left-nested rather than anything about the expression.
             if (exp.args.size() == 1) {
                 string rendered = renderExpressionArg(exp.args[0], emap, info.arg_info[0],
-                    DpqlSerializer::getArgumentContext(exp.exp, 0));
+                    DpqlSerializer::getOperandContext(exp.exp, 0, exp.args[0]));
                 # no symbol, no separator: a prefix operator that has nothing to prefix with must
                 # not announce itself with a space
                 str = info.symbol.val() ? sprintf("%s %s", info.symbol, rendered) : rendered;

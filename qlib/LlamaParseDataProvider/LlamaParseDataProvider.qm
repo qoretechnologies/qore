@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.30
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) LlamaParseRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -255,7 +255,7 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.30 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection LlamaParseDataProviderv1_1 LlamaParseDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

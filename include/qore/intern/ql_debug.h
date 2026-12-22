@@ -916,6 +916,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a request of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a
     //! request that makes one; qore#9509)
     ConnMgr,
+    //! HTTPClient::resetConnMgr() is about to call detachConnMgr() (with the client's lock held and before taking
+    //! conn_mgr_lock; qore#9663)
+    ResetConnMgrBeforeDetach,
+    //! a poll operation of an HTTPClient found its client connected and is about to run the code of its phase (the thread
+    //! that drives the operation, with the operation's lock held; qore#9663)
+    PollChecked,
+    //! a poll operation of an HTTPClient is about to follow a redirect, with a reference to its client (the thread that
+    //! drives the operation, with the operation's lock held; qore#9663)
+    PollRedirect,
     //! the number of hold points
     Count,
 };

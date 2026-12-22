@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -298,6 +298,12 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_7 ProviderIndexUtil v1.7
+    - the factory info of an index published without MessagePack support is read from its canonical index file;
+      @ref ProviderIndexUtil::ProviderIndexUtil::hasIndexedFactoryInfo() "ProviderIndexUtil::hasIndexedFactoryInfo()"
+      returned @ref False for such an index, so listing the factories with their info loaded every provider module
+      (<a href="https://github.com/qoretechnologies/qore/issues/9673">issue 9673</a>)
 
     @section providerindexutil_v1_6 ProviderIndexUtil v1.6
     - Added @ref ProviderIndexUtil::ProviderIndexDiagnosticReason codes for catalog metadata, request type, action

@@ -1377,9 +1377,9 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     }
 
     #! Returns @ref True if MessagePack support is available
-    /** The compact index files (the routing index and the metadata cache) and the results of index workers are
-        written with MessagePack; without it, only the canonical index file is written, and an index is built in the
-        calling process.
+    /** The metadata cache and the results of index workers are written with MessagePack; without it, an index is
+        published as its routing index and its canonical index file, which then holds the only copy of the metadata,
+        and it is built in the calling process.
 
         MessagePack support is available if the \c msgpack module was available when this module was parsed or, for
         a compiled module, compiled.
@@ -1983,8 +1983,9 @@ if (!exists actions) {
     }
 
     #! Returns the info of the given data provider factory from the index
-    /** The info is read from the metadata cache when the info of any factory is first requested, and then kept in
-        memory; no provider module is loaded.
+    /** The info is read from the metadata cache, or from the canonical index file of an index published without
+        MessagePack support (see @ref hasMessagePack()), when the info of any factory is first requested, and then kept
+        in memory; no provider module is loaded.
 
         @param factory the factory name
 
@@ -2047,8 +2048,9 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
         if (!factory_info_checked) {
             int failures = read_failures;
             # an index read from its canonical index file has its factory info already; an index read from its
-            # routing index has it in its metadata cache
-            if (metadata_cache_sha256 && !exists index.factoryinfomap) {
+            # routing index, which only then has a digest, has it in its metadata cache or, if it was published
+            # without one, in its canonical index file
+            if (index_sha256 && !exists index.factoryinfomap) {
                 index.factoryinfomap = readProcessFactoryInfo();
             }
             factory_info_checked = keepsRead(!exists index.factoryinfomap && read_failures != failures);
@@ -2056,8 +2058,11 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
         return index.factoryinfomap;
     }
 
-    #! Reads the factory info of the process's index from its metadata cache; must be called with the lock held
-    /** @return the factory info, or @ref nothing if the index does not record it; if it cannot be read from the
+    #! Reads the factory info of the process's index, read from its routing index; must be called with the lock held
+    /** The info is read from the metadata cache; if the index was published without one, as when MessagePack support
+        was not available, it is read from the canonical index file.
+
+        @return the factory info, or @ref nothing if the index does not record it; if it cannot be read from the
         metadata cache, it is read from any canonical index file, and the error is reported by
         @ref getIndexReadError()
     */
@@ -2073,7 +2078,8 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
                 return rv;
             }
         }
-        # the metadata cache cannot be read; a canonical index file published with the index holds the same info
+        # there is no metadata cache, or it cannot be read; a canonical index file published with the index holds the
+        # same info
         return readCanonicalDataProviderIndex().factoryinfomap;
     }
 

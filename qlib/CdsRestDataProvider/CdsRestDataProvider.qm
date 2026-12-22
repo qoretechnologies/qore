@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.30
+%requires(reexport) DataProvider >= 3.31
 %requires Logger >= 1.5
 %requires(reexport) CdsRestClient
 
@@ -399,7 +399,7 @@ module CdsRestDataProvider {
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.30 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection cdsrestdataprovider_v2_5 CdsRestDataProvider v2.5
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a

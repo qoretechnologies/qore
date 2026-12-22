@@ -30,7 +30,10 @@ public namespace DataProvider {
     @ref DpqlSerializer::getArgumentContext() answer in them: a value a caller cannot name is one
     they cannot act on.
 
-    @since DataProvider 3.8 (public; the values themselves are unchanged)
+    The parser reads \c ! before a whole comparison (<tt>!\@a == 1</tt> is <tt>!(\@a == 1)</tt>), so \c ! binds looser
+    than the comparison operators.
+
+    @since DataProvider 3.8 (public)
 */
 public const DPQL_PREC_PRIMARY = 0;
 #! @copydoc DPQL_PREC_PRIMARY
@@ -38,9 +41,9 @@ public const DPQL_PREC_MULTIPLICATIVE = 1;
 #! @copydoc DPQL_PREC_PRIMARY
 public const DPQL_PREC_ADDITIVE = 2;
 #! @copydoc DPQL_PREC_PRIMARY
-public const DPQL_PREC_UNARY = 3;
+public const DPQL_PREC_COMPARISON = 3;
 #! @copydoc DPQL_PREC_PRIMARY
-public const DPQL_PREC_COMPARISON = 4;
+public const DPQL_PREC_UNARY = 4;
 #! @copydoc DPQL_PREC_PRIMARY
 public const DPQL_PREC_AND = 5;
 #! @copydoc DPQL_PREC_PRIMARY
@@ -233,6 +236,10 @@ public class DpqlSerializer {
         @ref DpqlAssociativeOperators are the exception: there the grouping cannot change the
         answer, so the parentheses would state something the author did not write.
 
+        The operands of a comparison operator are additive expressions for the parser, the first one too: a
+        comparison there needs parentheses, as <tt>1 < 2 < 3</tt> is not an expression.  A comparison after \c ! does
+        not need them, but gets them, as <tt>!\@a == 1</tt> reads as if \c ! belonged to <tt>\@a</tt>.
+
         @param op the operator name
         @param argn the argument's position
 
@@ -242,7 +249,29 @@ public class DpqlSerializer {
     */
     static int getArgumentContext(string op, int argn) {
         int prec = DpqlSerializer::getOperatorPrecedence(op);
+        if (prec == DPQL_PREC_COMPARISON || prec == DPQL_PREC_UNARY) {
+            return DPQL_PREC_ADDITIVE;
+        }
         return (!argn || DpqlAssociativeOperators{op}) ? prec : prec - 1;
+    }
+
+    #! Returns the precedence context a given argument of an operator is rendered in
+    /** As @ref getArgumentContext(), but for the argument itself: \c ! directly after \c ! needs no parentheses
+        (<tt>!!\@a</tt>)
+
+        @param op the operator name
+        @param argn the argument's position
+        @param arg the argument
+
+        @return the precedence context to render the argument in
+
+        @since DataProvider 3.30
+    */
+    static int getOperandContext(string op, int argn, auto arg) {
+        if (op == DP_SEARCH_OP_NOT && arg instanceof hash<DataProviderExpression> && arg.exp == DP_SEARCH_OP_NOT) {
+            return DPQL_PREC_UNARY;
+        }
+        return DpqlSerializer::getArgumentContext(op, argn);
     }
 
     #! Returns the precedence context an element of a comma-separated argument list is rendered in
@@ -494,7 +523,7 @@ public class DpqlSerializer {
             return "!";
         }
         # serializeArg already adds parentheses based on precedence
-        return "!" + serializeArg(args[0], DPQL_PREC_UNARY);
+        return "!" + serializeArg(args[0], DpqlSerializer::getOperandContext(DP_SEARCH_OP_NOT, 0, args[0]));
     }
 
     #! Serializes the BETWEEN operator
@@ -503,7 +532,7 @@ public class DpqlSerializer {
             return "";
         }
         # the parser reads each bound as an additive expression, so a looser one is written in parentheses
-        return serializeArg(args[0], DPQL_PREC_COMPARISON) + " between " +
+        return serializeArg(args[0], DPQL_PREC_ADDITIVE) + " between " +
             serializeArgAfterWord(args[1], DPQL_PREC_ADDITIVE) + " and " +
             serializeArgAfterWord(args[2], DPQL_PREC_ADDITIVE);
     }
@@ -556,15 +585,6 @@ public class DpqlSerializer {
                     context_prec = DPQL_PREC_PRIMARY;
                     break;
 
-                case DP_SEARCH_OP_BETWEEN:
-                case DP_SEARCH_OP_IN:
-                case DP_OP_NOT_IN:
-                case DP_SEARCH_OP_REGEX:
-                case DP_OP_REGEX_MATCH:
-                case DP_OP_REGEX_NMATCH:
-                    context_prec = DPQL_PREC_COMPARISON;
-                    break;
-
                 default:
                     # any other expression whose text starts with '(' is written with its first operand first
                     context_prec = DpqlSerializer::getArgumentContext(arg.exp, 0);
@@ -576,16 +596,38 @@ public class DpqlSerializer {
     }
 
     #! Serializes the IN / NOT IN operator
+    /** The parser reads a list among the values as its elements (<tt>\@x in ((1,2), 3)</tt> has three values), so an
+        operator with a list among its values is written as a call, <tt>in(\@x, (1,2), 3)</tt>, whose arguments are read
+        as they are.  One without values is written with the empty list, <tt>\@x in (())</tt>.
+    */
     private string serializeInOp(list<auto> args, bool negated = False) {
         if (!args) {
             return "";
         }
-        string field = serializeArg(args[0], DPQL_PREC_COMPARISON);
+        for (int i = 1; i < args.size(); ++i) {
+            if (DpqlSerializer::isListValue(args[i])) {
+                list<string> call_args = map serializeArg($1, DpqlSerializer::getListElementContext($#, args.size())),
+                    args;
+                return (negated ? DP_OP_NOT_IN : DP_SEARCH_OP_IN) + "(" + call_args.join(", ") + ")";
+            }
+        }
+        string field = serializeArg(args[0], DPQL_PREC_ADDITIVE);
+        if (args.size() == 1) {
+            return field + (negated ? " not in (())" : " in (())");
+        }
         list<string> values = ();
         for (int i = 1; i < args.size(); ++i) {
             values += serializeArg(args[i], DPQL_PREC_PRIMARY);
         }
         return field + (negated ? " not in (" : " in (") + values.join(", ") + ")";
+    }
+
+    #! Returns True if an operand is a list, also one written alone (@ref DP_EXPR_VALUE)
+    private static bool isListValue(auto arg) {
+        while (arg instanceof hash<DataProviderExpression> && arg.exp == DP_EXPR_VALUE) {
+            arg = arg.args[0];
+        }
+        return arg.typeCode() == NT_LIST;
     }
 
     #! Serializes the REGEX operator
@@ -596,7 +638,7 @@ public class DpqlSerializer {
         if (args.size() < 2) {
             return "";
         }
-        string field = serializeArg(args[0], DPQL_PREC_COMPARISON);
+        string field = serializeArg(args[0], DPQL_PREC_ADDITIVE);
         string pattern = escapeRegexPattern(args[1].type() == "string" ? args[1] : string(args[1]));
 
         # Build flags from args[2] (list of flag name strings) or legacy individual int args
@@ -1023,7 +1065,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
                 return op == DP_FUNC_LIST_WILDCARD && !body.args ? "" : NOTHING;
 
             case DP_FUNC_INDEX:
-                if (body.args.size() == 2 && isAccessorArgLiteral(body.args[1])
+                if (body.args.size() == 2 && body.args[1].typeCode() == NT_INT
                         && exists (base = serializeWildcardBody(body.args[0], op))) {
                     return base + "[" + string(body.args[1]) + "]";
                 }
@@ -1118,14 +1160,29 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         return True;
     }
 
-    #! Returns True if all slice args (args[1..]) are literals or range specs
-    private bool areSliceArgsLiteral(list<auto> args) {
+    #! Returns True if the items of a slice (args[1..]) can be written between brackets
+    /** Each item must be a position or a range of positions, as the parser reads nothing else there.  One position
+        alone cannot be written so, as <tt>\@l[1]</tt> is the value at that position (@ref DP_FUNC_INDEX), not a list
+        with it.
+    */
+    private static bool areSliceArgsLiteral(list<auto> args) {
+        if (args.size() == 2 && args[1].typeCode() == NT_INT) {
+            return False;
+        }
         for (int i = 1; i < args.size(); ++i) {
-            if (!isAccessorArgLiteral(args[i])) {
+            if (args[i].typeCode() != NT_INT && !DpqlSerializer::isPositionRange(args[i])) {
                 return False;
             }
         }
         return True;
+    }
+
+    #! Returns True if a value is a range of positions with a start, an end or both
+    private static bool isPositionRange(auto arg) {
+        return arg.typeCode() == NT_HASH && !(map 1, keys arg, $1 != "start" && $1 != "end")
+            && (exists arg.start || exists arg.end)
+            && (!exists arg.start || arg.start.typeCode() == NT_INT)
+            && (!exists arg.end || arg.end.typeCode() == NT_INT);
     }
 
     #! Returns True if all key args (args[1..]) are literals
@@ -1201,7 +1258,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         }
         switch (exp.exp) {
             case DP_FUNC_INDEX:
-                if (exp.args.size() == 2 && isAccessorArgLiteral(exp.args[1])) {
+                if (exp.args.size() == 2 && exp.args[1].typeCode() == NT_INT) {
                     return base + "[" + string(exp.args[1]) + "]";
                 }
                 return;

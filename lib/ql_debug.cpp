@@ -35879,6 +35879,28 @@ static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, R
     return qore_dbg_wait_sync_releases(timeout_ms, xsink);
 }
 
+//! Debug-only: waits until the references that the async I/O threads have dropped so far are released
+/** Other than dbg_async_io_wait_sync_releases(), which waits for the synchronous operations of the calling thread, this
+    waits for the references of every operation that an I/O thread has ended, whichever thread submitted it, also of
+    those that no synchronous call waits for (the operations of an HTTP client's connection, for example); for what it
+    does not wait for, see AsyncIoControllerPriv::dbgWaitReleases() (qore#9679)
+
+    @return the number of sets of references that were not released when the call was made
+
+    @throw ASYNC-IO-RELEASE-TIMEOUT the references are not released in time (default: 30 seconds)
+*/
+static QoreValue f_dbg_async_io_wait_releases(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = params && params->size() ? get_param_value(params, 0).getAsBigInt() : 30000;
+    return AsyncIoControllerPriv::dbgWaitReleases(timeout_ms, xsink);
+}
+
+//! Debug-only: waits until a thread waits in dbg_async_io_wait_releases() for references that are not released yet;
+//! returns false on the timeout
+static QoreValue f_dbg_async_io_wait_release_waiter(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitReleaseWaiter(get_param_value(params, 0).getAsBigInt());
+}
+
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
 //! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
 static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
@@ -57996,7 +58018,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "conn-mgr": a request
     of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a request that
-    makes one; qore#9509); \c "stream-end-close": an
+    makes one; qore#9509); \c "reset-conn-mgr-before-detach": HTTPClient::resetConnMgr() is about to call
+    detachConnMgr() (with the client's lock held and before taking conn_mgr_lock; qore#9663); \c "poll-checked": a
+    poll operation of an HTTPClient found its client connected and is about to run the code of its phase, and
+    \c "poll-redirect": it is about to follow a redirect, with a reference to its client (both with the operation's lock
+    held, so its other methods wait; qore#9663); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -58221,6 +58247,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput);
     } else if (!strcmp(name->c_str(), "conn-mgr")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgr);
+    } else if (!strcmp(name->c_str(), "reset-conn-mgr-before-detach")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ResetConnMgrBeforeDetach);
+    } else if (!strcmp(name->c_str(), "poll-checked")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollChecked);
+    } else if (!strcmp(name->c_str(), "poll-redirect")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollRedirect);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -63855,6 +63887,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_release_waiter", f_dbg_async_io_wait_release_waiter, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

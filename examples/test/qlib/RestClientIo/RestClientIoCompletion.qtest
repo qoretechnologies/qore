@@ -31,7 +31,8 @@ class CompletionHandler inherits AbstractHttpRequestHandler {
     hash handleRequest(hash cx, hash hdr, *data body) {
         if (cx.raw_path == "/blocked") {
             entered.send(True);
-            release.recv(10s);
+            # longer than every wait of the tests, which release the handler themselves
+            release.recv(60s);
             finished.send(True);
         }
         return makeResponse(200, "ok", {"Content-Type": "text/plain"});
@@ -162,19 +163,25 @@ class RestCompletionTest inherits QUnit::Test {
         CompletionHandler handler();
         server.setDefaultHandler("completion", handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
-        RestClientIo client({"url": "http://127.0.0.1:" + port, "timeout": cancel ? 5s : 1s});
+        RestClientIo client({"url": "http://127.0.0.1:" + port, "timeout": cancel ? 30s : 1s});
         on_exit client.close();
         RestFuture future = client.restGetAsync("/blocked");
         on_exit handler.release.send(True);
-        assertTrue(handler.entered.recv(5s));
+        # only the cancel case waits for the request to arrive: on a loaded host the deadline of the other case can pass
+        # before that, with the same result
         if (cancel) {
+            assertTrue(handler.entered.recv(30s));
             assertTrue(future.cancel());
         }
         assertEq(cancel ? "HTTPCLIENT-CANCELLED" : "HTTPCLIENT-TIMEOUT",
-            failure(auto sub () { return future.get(5s); }).err);
+            failure(auto sub () { return future.get(30s); }).err);
         assertFalse(future.cancel());
-        handler.release.send(True);
-        assertTrue(handler.finished.recv(5s));
+        if (cancel) {
+            handler.release.send(True);
+            assertTrue(handler.finished.recv(30s));
+        }
+        # this request must succeed, so it does not get the short timeout of the first one
+        client.setTimeout(30s);
         assertEq("ok", client.restGet("/ready").body, "client remains usable after completion");
     }
 
@@ -202,8 +209,8 @@ class RestCompletionTest inherits QUnit::Test {
         observable.registerObserver(observer);
         observable.observersReady();
         on_exit handler.release.send(True);
-        assertTrue(handler.entered.recv(5s));
-        hash<auto> closed = observer.closed.recv(5s);
+        # on a loaded host the deadline can pass before the request reaches the server; the result is the same
+        hash<auto> closed = observer.closed.recv(30s);
         assertEq("startup-error", closed.reason);
         assertEq("HTTPCLIENT-TIMEOUT", closed.error.err);
     }

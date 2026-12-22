@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.30
+%requires(reexport) DataProvider >= 3.31
 
 %allow-weak-references
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -149,10 +149,16 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
-    @section swagger_2_12 Swagger v2.12
+    @section swagger_2_13 Swagger v2.13
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
       and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section swagger_2_12 Swagger v2.12
+    - @ref Swagger::SwaggerSchema::getType() "Array types" now apply the same types, formats and constraints
+      as scalar fields, including in nested arrays, so they reject invalid strings such as malformed UUIDs
+      that earlier versions accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/9676">issue 9676</a>)
 
     @section swagger_2_11 Swagger v2.11
     - @ref Swagger::TypedParameter::getExampleValue() "Examples of integer parameters" with the \c unix-time
@@ -1158,7 +1164,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
 
-        @since Swagger 2.12
+        @since Swagger 2.13
     */
     auto runPublication(code publish) {
         return AbstractRestSchemaValidator::runPublication(publish);
@@ -1662,6 +1668,37 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return typemap{id}{k} ?? (isTypeBuildActive() ? getStagedBatchValue("typemap", id + ":" + k) : NOTHING);
     }
 
+    #! Builds nested array types from the innermost item out, stopping at a recursive array reference
+    /** The Mews JToken definition is an array of itself. Use auto at a repeated item, as for a recursive
+        composition, so that each declared array level is kept without recursing through its field builder.
+        Object references use the usual data type cache, which handles recursive records.
+    */
+    private AbstractDataProviderType getArrayItemType(SchemaObject item) {
+        list<SchemaObject> arrays;
+        hash<string, bool> seen;
+        while (item.type == "array") {
+            string key = get_object_unique_hash(item);
+            if (seen{key}) {
+                break;
+            }
+            seen{key} = True;
+            push arrays, item;
+            if (!item.getItems()) {
+                # Keep the inner list with unconstrained elements when its schema omits items.
+                break;
+            }
+            item = cast<SchemaObject>(item.getItems());
+        }
+        AbstractDataProviderType t = item.type == "array" ? AbstractDataProviderTypeMap."auto"
+            : item.type == "object" ? item.getDataType(!item.nullable)
+            : item.getField("items", NOTHING).getType();
+        while (arrays) {
+            SchemaObject array = pop arrays;
+            t = new SoftListDataType(t, array.nullable).copyWithConstraints(array.getConstraintInfo());
+        }
+        return t;
+    }
+
     #! Returns the data type corresponding to the values
     private AbstractDataProviderType getTypeIntern(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required = True) {
@@ -1706,7 +1743,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 if (!arrayItems) {
                     throw "SWAGGER-SCHEMA-ERROR", sprintf("no item definition for array path %y", path);
                 }
-                return new SoftListDataType(arrayItems.getDataType(True), !required);
+                return new SoftListDataType(getArrayItemType(arrayItems), !required);
 
             case "object":
                 return new HashDataType(required ? AutoHashType : AutoHashOrNothingType);

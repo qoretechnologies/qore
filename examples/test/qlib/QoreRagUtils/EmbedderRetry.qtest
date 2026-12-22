@@ -65,6 +65,105 @@ class RetryEmbeddingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A server for one client that answers its first \a answers requests with HTTP 503 and never answers another one
+/** An unanswered request can only end by the client's own deadline, whether or not it has reached the server by then,
+    so no check depends on how fast such a request gets here.
+*/
+class SilentServer {
+    public {
+        string url;
+    }
+    private {
+        Socket listener();
+        Socket conn;
+        int answers;
+        Counter done();
+    }
+
+    constructor(int answers = 0) {
+        self.answers = answers;
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        url = "http://127.0.0.1:" + listener.getSocketInfo().port;
+        if (answers) {
+            done.inc();
+            on_error done.dec();
+            background serve();
+        }
+    }
+
+    #! Waits for the thread that sends the answers and closes the sockets
+    stop() {
+        done.waitForZero();
+        delete conn;
+        listener.close();
+    }
+
+    private serve() {
+        on_exit done.dec();
+        conn = TestConnectionCount::acceptOwn(listener, 30s);
+        for (int i = 0; i < answers; ++i) {
+            hash<auto> hdr = conn.readHTTPHeader(30s);
+            int size = (hdr."content-length" ?? 0).toInt();
+            if (size) {
+                conn.recvBinary(size, 30s);
+            }
+            conn.sendHTTPResponse(503, "Service Unavailable", "1.1", {"Content-Type": MimeTypeJson},
+                make_json({"message": "busy"}));
+        }
+    }
+}
+
+#! A retry policy with a clock that only the test moves: each wait before a retry takes \a wait_ms of the budget
+class SteppedRetryPolicy inherits RestClientIo::RestRetryPolicy {
+    public {
+        #! the time limits given to the attempts, in milliseconds
+        list<int> limits = ();
+    }
+    private {
+        int ticks = 0;
+        int wait_ms;
+    }
+
+    constructor(hash<RestClientIo::RestRetryOptions> options, int wait_ms) : RestRetryPolicy(options) {
+        self.wait_ms = wait_ms;
+    }
+
+    hash<auto> execute(code<hash<auto>(int)> request) {
+        return RestRetryPolicy::execute(hash<auto> sub (int limit_ms) {
+            limits += limit_ms;
+            return request(limit_ms);
+        });
+    }
+
+    private int retryNow() {
+        return ticks;
+    }
+
+    private retryWait(int delay_ms) {
+        ticks += wait_ms * 1000;
+    }
+}
+
+class SteppedVoyageEmbedder inherits VoyageEmbedder {
+    public {
+        #! the policy of the last request
+        *SteppedRetryPolicy policy;
+    }
+    private {
+        int wait_ms;
+    }
+
+    constructor(hash<EmbedderConfig> cfg, int wait_ms) : VoyageEmbedder(cfg) {
+        self.wait_ms = wait_ms;
+    }
+
+    private RestClientIo::RestRetryPolicy newEmbedderRetryPolicy(hash<RestClientIo::RestRetryOptions> options) {
+        policy = new SteppedRetryPolicy(options, wait_ms);
+        return policy;
+    }
+}
+
 class ThrowingModelConfigRetryPolicy inherits RestClientIo::RestRetryPolicy {
     private {
         string err;
@@ -139,14 +238,14 @@ class EmbedderRetryTest inherits QUnit::Test {
         http = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         handler = new RetryEmbeddingHandler();
         http.setDefaultHandler("retry", handler);
-        port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
     }
     globalTearDown() {
         delete http;
     }
     private hash<EmbedderConfig> config(string backend, *hash<auto> extra) {
         return cast<hash<EmbedderConfig>>(<EmbedderConfig>{
-            "backend": backend, "url": "http://localhost:" + port,
+            "backend": backend, "url": "http://127.0.0.1:" + port,
             "model": "test-embedding", "api_key": "fixture-key", "retry_max_delay": 0,
         } + (extra ?? {}));
     }
@@ -257,35 +356,33 @@ class EmbedderRetryTest inherits QUnit::Test {
     testServerDeadline() {
         handler.setScript(({"status": 429, "headers": {"Retry-After": "60"}},));
         # Voyage applies Retry-After to every embedder sharing the API key, so this case uses its own key
-        hash<ExceptionInfo> ex = failure(embedder("voyage", {"api_key": "retry-after-key"}), {"timeout": 100ms});
+        # the budget is long enough for the response to arrive on a loaded host, and shorter than the advised delay
+        hash<ExceptionInfo> ex = failure(embedder("voyage", {"api_key": "retry-after-key"}),
+            {"timeout": 20s, "attempt_timeout": 20s});
+        assertEq("EMBEDDER-RATE-LIMIT-ERROR", ex.err);
         assertEq(1, ex.arg.attempts);
         assertEq(1, handler.getRequests().size());
     }
     testTimeout() {
-        handler.setScript(({"block": True, "body": success("voyage")},));
-        Channel done(1);
-        AbstractEmbedder emb = embedder("voyage");
-        int started = clock_get_monotonic_us();
-        background sub () { done.send(failure(emb, {"timeout": 200ms})); }();
-        assertTrue(handler.entered.recv(2s));
-        on_exit handler.release.send(True);
-        hash<ExceptionInfo> ex = done.recv(2s);
+        # no retry is allowed, so the error is that of the only attempt, which can end only by its own deadline
+        SilentServer server();
+        on_exit server.stop();
+        SteppedVoyageEmbedder emb(config("voyage", {"url": server.url}), 0);
+        hash<ExceptionInfo> ex = failure(emb, {"timeout": 200ms, "max_retries": 0});
         assertEq("HTTPCLIENT-TIMEOUT", ex.err);
         assertEq(1, ex.arg.attempts);
-        assertLt(1000000, clock_get_monotonic_us() - started);
-        assertEq(1, handler.getRequests().size());
+        assertEq((200,), emb.policy.limits);
     }
     testRetryTimeout() {
-        handler.setScript(({"status": 503}, {"block": True, "body": success("voyage")}));
-        Channel done(1);
-        AbstractEmbedder emb = embedder("voyage");
-        background sub () { done.send(failure(emb, {"timeout": 200ms})); }();
-        assertTrue(handler.entered.recv(2s));
-        on_exit handler.release.send(True);
-        hash<ExceptionInfo> ex = done.recv(2s);
+        # the clock of the policy stands still during the first attempt, however long it takes, and the wait before the
+        # retry leaves exactly 200 ms of the budget; as only one retry is allowed, the error is that of the retry
+        SilentServer server(1);
+        on_exit server.stop();
+        SteppedVoyageEmbedder emb(config("voyage", {"url": server.url}), 19800);
+        hash<ExceptionInfo> ex = failure(emb, {"timeout": 20s, "attempt_timeout": 20s, "max_retries": 1});
         assertEq("HTTPCLIENT-TIMEOUT", ex.err);
         assertEq(2, ex.arg.attempts);
-        assertEq(2, handler.getRequests().size());
+        assertEq((20000, 200), emb.policy.limits, "the retry gets what the first attempt and the wait left");
     }
     testCancelHttp() {
         handler.setScript(({"block": True, "body": success("voyage")},));
@@ -306,8 +403,8 @@ class EmbedderRetryTest inherits QUnit::Test {
         assertEq(1, handler.getRequests().size());
     }
     testInvalidTimeout() {
-        RestClientIo::RestClientIo client({"url": "http://localhost:" + port, "data": "json"});
-        AwsRestClient::AwsRestClientIo aws({"url": "http://localhost:" + port,
+        RestClientIo::RestClientIo client({"url": "http://127.0.0.1:" + port, "data": "json"});
+        AwsRestClient::AwsRestClientIo aws({"url": "http://127.0.0.1:" + port,
             "aws_region": "us-east-1", "aws_service": "bedrock", "aws_keyid": "fixture",
             "aws_secret": "fixture", "aws_imds_disabled": True});
         handler.setScript(());
@@ -344,7 +441,7 @@ class EmbedderRetryTest inherits QUnit::Test {
         assertEq(requests[1], requests[2]);
     }
     testGeneric() {
-        VoyageRestClient::VoyageRestClientIo client({"url": "http://localhost:" + port, "apikey": "fixture"});
+        VoyageRestClient::VoyageRestClientIo client({"url": "http://127.0.0.1:" + port, "apikey": "fixture"});
         handler.setScript(({"status": 503}, {"body": {"result": "ok"}}));
         hash<auto> response = client.restDoRequestWithRetry("GET", "/inventory", NOTHING, NOTHING,
             new RestClientIo::RestRetryPolicy(<RestClientIo::RestRetryOptions>{"retry_max_delay": 0}));

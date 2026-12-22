@@ -502,6 +502,15 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         hash<auto> ev2 = observer.get(HangGuard);
         assertEq("OrderCreated", ev2.event_id);
         assertEq(22, ev2.data.order.id);
+
+        # Send a second message with a different id: a duplicate subscription would deliver id 22 twice
+        conn2.send(make_json({
+            "event": "order-created",
+            "order": {"id": 23, "region": "EU", "amount": 40},
+        }));
+        hash<auto> ev3 = observer.get(HangGuard);
+        assertEq("OrderCreated", ev3.event_id);
+        assertEq(23, ev3.data.order.id);
     }
 
     connectFailureTest() {
@@ -635,6 +644,13 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
             "order": {"id": 72, "region": "US", "amount": 20},
         }));
         assertEq(72, observer2.get(HangGuard).data.order.id);
+        # Send and receive a second valid message as a barrier so any EVENT_WS_ERROR raised after message 72's
+        # callbacks finish is already queued before err_observer is checked
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 73, "region": "EU", "amount": 25},
+        }));
+        assertEq(73, observer2.get(HangGuard).data.order.id);
         assertTrue(err_observer.empty(), "deleted provider callback was removed and raised no EVENT_WS_ERROR");
     }
 

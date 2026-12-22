@@ -3464,6 +3464,9 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref swaggerintro "Swagger" 2.12 accepts arrays of numbers, booleans, dates and nested arrays and applies
+      scalar format checks to their items, rejecting invalid strings that earlier versions accepted
+      (see @ref swagger_2_12)
     - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
       file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -4980,7 +4983,7 @@
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
-      DataProvider 3.30, RestSchemaValidator 2.10, OpenApi3 1.6, Swagger 2.12, AsyncApi 1.1, RestClient 2.18,
+      DataProvider 3.31, RestSchemaValidator 2.10, OpenApi3 1.6, Swagger 2.13, AsyncApi 1.1, RestClient 2.18,
       RestClientIo 1.9, RestHandler 1.11, RestSchemaActions 1.1, RestSchemaDataProvider 2.6; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
       modules with several API descriptions register one list per description, so that a first read no longer fails

@@ -9409,7 +9409,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "publication freezes stay marked as shared, but the value must not be published", what, desc.c_str());
             return;
         case 16:
-            // another refusal (3, 5, 7, 8) of the walk of a strict publication's reach after its shared marks were set
+            // another refusal (3, 5, 7, 8, 13) of the walk of a strict publication's reach after its shared marks were set
             // (qore#8992): the marks stay, unlike the refusals before them
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the check of the value after the objects "
                 "of the classes that the publication freezes were marked as shared refused it (%s); they stay marked "

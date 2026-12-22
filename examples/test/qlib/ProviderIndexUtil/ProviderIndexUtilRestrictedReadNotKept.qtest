@@ -11,6 +11,9 @@
 %requires Util
 %requires FsUtil
 %requires ../../TestInterpreter.qm
+%requires ../../ProviderIndexTestHelper.qm
+# loads the binary modules of the workers without MessagePack support
+%requires DataProvider
 
 %exec-class ProviderIndexUtilRestrictedReadNotKeptTest
 
@@ -24,14 +27,36 @@
     deployment
 */
 class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
+    private {
+        #! the directory of the binary modules of workers without MessagePack support, in the cases that run them
+        *string no_msgpack_dir;
+
+        #! whether the last worker that published an index had MessagePack support, as this process has it if msgpack is
+        #! installed
+        bool messagepack;
+    }
+
     constructor() : QUnit::Test("ProviderIndexUtilRestrictedReadNotKept", "1.0", \ARGV) {
-        addTestCase("an index read first by code restricted from external information",
+        addModeCases("an index read first by code restricted from external information",
             \restrictedFirstReadTest());
-        addTestCase("a metadata read that fails for sandboxed code is not kept", \sandboxedFailedReadTest());
-        addTestCase("the size limit of the canonical index file is read at load", \sizeLimitTest());
-        addTestCase("the canonical index file switch is read at load", \canonicalSwitchTest());
-        addTestCase("whether an index directory is configured", \hasDirTest());
+        addModeCases("a metadata read that fails for sandboxed code is not kept", \sandboxedFailedReadTest());
+        addModeCases("the size limit of the canonical index file is read at load", \sizeLimitTest());
+        addModeCases("the canonical index file switch is read at load", \canonicalSwitchTest());
+        addModeCases("whether an index directory is configured", \hasDirTest());
         set_return_value(main());
+    }
+
+    #! adds a case for workers with the modules of this process, and one for workers without the msgpack module, which
+    #! runs without MessagePack support on every host
+    private addModeCases(string name, code<nothing()> test) {
+        addTestCase(name, test);
+        addTestCase(name + ", without MessagePack support", sub () {
+            TmpDir tmp("pidx-no-msgpack-");
+            no_msgpack_dir = tmp.path + DirSep + "mods";
+            on_exit remove no_msgpack_dir;
+            ProviderIndexTestHelper::make_module_dir_without_msgpack(no_msgpack_dir);
+            test();
+        });
     }
 
     #! code restricted from external information reads a routing index without a metadata cache, and the canonical
@@ -66,11 +91,9 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
             assertEq("null", r."sandboxed summaries", kind + ": sandboxed summaries");
             assertEq("[\"create-order\"]", r."host summaries", kind + ": the host reads the action summaries");
             assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
-            if (kind == "cache") {
-                # the factory info is read from the metadata cache
-                assertEq("False", r."sandboxed factory info", kind + ": sandboxed factory info");
-                assertEq("True", r."host factory info", kind + ": the host reads the factory info");
-            }
+            # the factory info is read from the metadata cache, or from the canonical index file without one (qore#9673)
+            assertEq("False", r."sandboxed factory info", kind + ": sandboxed factory info");
+            assertEq("True", r."host factory info", kind + ": the host reads the factory info");
         }
         # the host has read the metadata of one app: the sandboxed code reads the action summaries that the process
         # has in memory, and a failed read of the rest is not kept
@@ -79,8 +102,9 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
             run(tmp.path, ("publish", kind));
             hash<string, string> r = run(tmp.path, ("read", "nocap-partial"));
             assertEq("\"create-order\"", r."host action", kind + ": the host reads the action");
-            # the canonical index file is read whole for the host; the metadata cache one app at a time
-            assertEq(kind == "cache" ? "null" : "[\"create-order\"]", r."sandboxed summaries",
+            # the canonical index file is read whole for the host; the metadata cache, which is only published with
+            # MessagePack support, one app at a time
+            assertEq(kind == "cache" && messagepack ? "null" : "[\"create-order\"]", r."sandboxed summaries",
                 kind + ": sandboxed summaries");
             assertEq("[\"create-order\"]", r."host summaries", kind + ": the host reads the action summaries");
             assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
@@ -121,15 +145,18 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
         assertEq("\"orders\"", r.host, "the default limit");
     }
 
-    #! the environment variable is read when the module is loaded
+    #! the environment variable is read when the module is loaded; without MessagePack support, the canonical index
+    #! file is the only copy of the metadata, so it is always written
     canonicalSwitchTest() {
         foreach bool set in ((False, True)) {
             TmpDir tmp("pidx-canonical-");
+            hash<string, string> r = run(tmp.path, ("write-canonical",),
+                set ? {"QORE_PROVIDER_INDEX_CANONICAL_YAML": "1"} : {});
+            string expected = set || !messagepack ? "True" : "False";
             assertEq({
-                "canonical": set ? "True" : "False",
-                "canonical after setenv": set ? "True" : "False",
-            }, run(tmp.path, ("write-canonical",), set ? {"QORE_PROVIDER_INDEX_CANONICAL_YAML": "1"} : {}),
-                sprintf("set: %y", set));
+                "canonical": expected,
+                "canonical after setenv": expected,
+            }, r, sprintf("set: %y, MessagePack support: %y", set, messagepack));
         }
     }
 
@@ -148,9 +175,13 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
     #! runs the worker with the index directory; returns its results
     private hash<string, string> run(string dir, list<string> args, hash<string, string> env = {}) {
         string worker = normalize_dir(get_script_dir() + "/restricted-read-not-kept/restricted-read-worker.q");
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        if (no_msgpack_dir) {
+            env.QORE_MODULE_DIR_ONLY = "1";
+        }
         string cmd = sprintf("%s QORE_PROVIDER_INDEX_DIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s %s 2>&1",
             (map sprintf("%s=%s", $1.key, quote($1.value)), env.pairIterator()).join(" "), quote(dir),
-            quote((normalize_dir(get_script_dir() + "/../../../../qlib"), ENV.QORE_MODULE_DIR ?? ()).join(PathSep)),
+            quote((no_msgpack_dir ? (no_msgpack_dir, qlib_dir) : (qlib_dir, ENV.QORE_MODULE_DIR ?? ())).join(PathSep)),
             quote(TestInterpreter::qore_interpreter()), quote(worker), (map quote($1), args).join(" "));
         int rc;
         string out = backquote("env -u QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES -u QORE_PROVIDER_INDEX_CANONICAL_YAML "
@@ -168,7 +199,12 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
         if (args[0] == "publish") {
             assertEq(args[1], rv.published, out);
         }
-        return rv - ("published", "warning");
+        if (args[0] == "publish" || args[0] == "write-canonical") {
+            # the worker has the MessagePack support that the case is for
+            messagepack = !no_msgpack_dir && ProviderIndexUtil::hasMessagePack();
+            assertEq(messagepack ? "True" : "False", rv.messagepack, "MessagePack support of the worker");
+        }
+        return rv - ("published", "warning", "messagepack");
     }
 
     #! quotes a value for the shell

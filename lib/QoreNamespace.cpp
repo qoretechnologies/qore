@@ -6024,24 +6024,29 @@ qore_ns_private* qore_ns_private::parseAddNamespace(QoreNamespace* nns) {
     return rv;
 }
 
-// Root declarations go directly through parseAdd* rather than parseAssimilate(). The root itself is never
-// imported. Only let a module reclaim its own inherited public declarations, once per item (qore#9251).
-static bool reinjectsRootItem(const char* module) {
-    return q_inherited_redeclaration(module, get_module_context_name()) == QoreInheritedRedeclaration::KEEP_EXPORT;
-}
-
 // only called while parsing before addition to namespace tree, no locking needed
 cnemap_t::iterator qore_ns_private::parseAddConstant(const QoreProgramLocation* loc, const char* cname,
         QoreValue value, bool cpub, const QoreTypeInfo* typeInfo, QoreParseTypeInfo* parseTypeInfo) {
     ValueHolder vh(value, 0);
 
     if (const ConstantEntry* existing = constant.findEntry(cname)) {
-        if (root && cpub && existing->isPublic() && !existing->isSystem() && !constant.isUserPublic(*existing)
-                && reinjectsRootItem(existing->getModuleName())) {
-            delete parseTypeInfo;
-            pending_const_exports.emplace_back(cname);
-            constant.setInheritedExported(cname, true);
-            markMayHaveUserExports();
+        // Root items bypass parseAssimilate(). Check inheritance on the item, as the root namespace
+        // itself is never imported (qore#9251, qore#9648).
+        if (root && cpub && existing->isPublic() && !existing->isSystem() && !constant.isUserPublic(*existing)) {
+            auto rule = q_inherited_api_redeclaration(existing->getModuleName(), get_module_context_name());
+            if (rule == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
+                // Compare after initialization just like ConstantList::assimilate().
+                pending_const_redecls.reserveOne();
+                pending_const_redecls.add(ConstantList::parseCreateEntry(loc, cname, vh.release(), typeInfo, cpub,
+                    Public, parseTypeInfo));
+            } else {
+                delete parseTypeInfo;
+                if (rule == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                    pending_const_exports.emplace_back(cname);
+                    constant.setInheritedExported(cname, true);
+                    markMayHaveUserExports();
+                }
+            }
             return constant.end();
         }
         std::string path;
@@ -6097,15 +6102,19 @@ TypedefEntry* qore_ns_private::parseAddTypedef(const QoreProgramLocation* loc, c
     auto ti = typedefMap.find(tdname);
     if (ti != typedefMap.end()) {
         TypedefEntry* existing = ti->second;
-        if (root && pub && existing->pub && !existing->isUserPublic()
-                && reinjectsRootItem(existing->getModuleName())) {
+        auto rule = root && pub && existing->pub && !existing->isUserPublic()
+            ? q_inherited_redeclaration(existing->getModuleName(), get_module_context_name())
+            : QoreInheritedRedeclaration::DUPLICATE;
+        if (rule != QoreInheritedRedeclaration::DUPLICATE) {
             // Compare the resolved types at parse initialization, as for a namespaced typedef (qore#8975).
             std::unique_ptr<TypedefEntry> entry(new TypedefEntry(loc, typeInfo, pti_holder.release(), pub));
             entry->parse_ns = this;
             pending_typedef_redecls.emplace_back(tdname, std::move(entry));
-            pending_typedef_exports.emplace_back(tdname);
-            existing->redeclared_export = true;
-            markMayHaveUserExports();
+            if (rule == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                pending_typedef_exports.emplace_back(tdname);
+                existing->redeclared_export = true;
+                markMayHaveUserExports();
+            }
             return nullptr;
         }
         std::string nspath;
@@ -6262,11 +6271,18 @@ int qore_ns_private::parseAddPendingClass(const QoreProgramLocation* loc, QoreCl
         if (const cl_rec_t* entry = classList.findEntry(oc->getName())) {
             QoreClass* c = entry->cls;
             if (root && entry->priv && !c->isSystem() && qore_class_private::isPublic(*c)
-                    && qore_class_private::isPublic(*oc) && reinjectsRootItem(c->getModuleName())) {
-                pending_class_exports.emplace_back(oc->getName());
-                classList.setExported(oc->getName(), true);
-                markMayHaveUserExports();
-                return -1;
+                    && qore_class_private::isPublic(*oc)) {
+                auto rule = q_inherited_api_redeclaration(c->getModuleName(), oc->getModuleName());
+                if (rule == QoreInheritedRedeclaration::KEEP) {
+                    return -1;
+                }
+                if (rule == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                    pending_class_exports.emplace_back(oc->getName());
+                    classList.setExported(oc->getName(), true);
+                    markMayHaveUserExports();
+                    return -1;
+                }
+                // Classes from different modules cannot be compared (qore#9159).
             }
             // see if the conflicting class in place has the injected flag set; if so, ignore the new class by
             // returning -1 without raising an exception
@@ -6399,11 +6415,18 @@ int qore_ns_private::parseAddPendingEnum(const QoreProgramLocation* loc, QoreEnu
     // An enum also creates a namespace for its members. Check the enum itself first (qore#9251).
     if (QoreEnumDecl* existing = enumList.find(enum_name)) {
         auto* ep = qore_enum_decl_private::get(*existing);
-        if (root && priv->isPublic() && ep->isPublic() && !ep->isSystem() && ep->isModuleImported()
-                && reinjectsRootItem(ep->getModuleName())) {
-            pending_enum_exports.emplace_back(enum_name);
-            ep->setModuleImported(false);
-            markMayHaveUserExports();
+        if (root && priv->isPublic() && ep->isPublic() && !ep->isSystem() && ep->isModuleImported()) {
+            auto rule = q_inherited_api_redeclaration(ep->getModuleName(), priv->getModuleName());
+            if (rule == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
+                // Keep the parsed declaration for comparison without replacing the enum or its namespace.
+                pending_enum_redecls.reserveOne();
+                priv->setNamespace(this);
+                pending_enum_redecls.add(ed.release());
+            } else if (rule == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                pending_enum_exports.emplace_back(enum_name);
+                ep->setModuleImported(false);
+                markMayHaveUserExports();
+            }
         } else {
             parse_error(*loc, "enum '%s' is already defined in namespace '%s::'", enum_name, name.c_str());
         }

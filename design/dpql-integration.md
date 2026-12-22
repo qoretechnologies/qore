@@ -39,6 +39,16 @@ expression, with these rules for the places where the tokenizer reads the text b
   is not a list (`(take (-1), @x) == 1`).
   An accessor is looked for only after a field or template reference, and a regular expression only if whitespace
   follows its operator, as the serializer writes it, so `([1,2])` and `(dir=~/a,log=~/b)` are literals.
+- `!` binds looser than the comparison operators, whose operands are additive expressions: `!` or a comparison as an
+  operand of a comparison or an arithmetic operator is written in parentheses (`(!@a) == 1`, `(@y >= 1) >= @x`).
+  `DpqlOperatorPrecedence` and `DpqlSerializer::getArgumentContext()` hold these rules for the serializer and for the
+  description of an expression.
+- `in` with a list among its values is written as a call (`in(@x, (1,2), 3)`), as the parser reads the elements of a
+  list between the parentheses of `in` as values of their own.
+- An accessor is written with brackets only if its items are positions or ranges, and `slice` with one position is a
+  call (`slice(@l, 1)`): `@l[1]` is `index`, the value at the position, not a list with it.
+- `-` and `/` are operators after a value; the last character before them tells it: a letter of any script, a digit,
+  `_`, a quote, a closing bracket, or the `>` of a binary value.
 - A group with nothing between its parentheses, `()`, is the empty list literal; it is the only text DPQL has for
   an empty list.
 - SQL `NULL` and `NOTHING` are both written as `null`, which is read back as `NOTHING`: DPQL has one null literal,

@@ -960,6 +960,10 @@ public:
     DLLLOCAL cnemap_t::iterator add(const char* name, QoreValue val, const QoreTypeInfo* typeInfo = nullptr,
             ClassAccess access = Public, const QoreProgramLocation* loc = nullptr);
 
+    //! Creates a parsed entry for insertion or deferred comparison. The caller takes the reference.
+    DLLLOCAL static ConstantEntry* parseCreateEntry(const QoreProgramLocation* loc, const char* name, QoreValue val,
+            const QoreTypeInfo* typeInfo, bool pub, ClassAccess access, QoreParseTypeInfo* parseTypeInfo);
+
     DLLLOCAL cnemap_t::iterator parseAdd(const QoreProgramLocation* loc, const char* name, QoreValue val,
             const QoreTypeInfo* typeInfo = nullptr, bool pub = false, ClassAccess access = Public,
             QoreParseTypeInfo* parseTypeInfo = nullptr);
