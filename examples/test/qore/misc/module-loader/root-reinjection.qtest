@@ -13,6 +13,12 @@
 
 %exec-class RootReinjectionTest
 
+# Public declarations inherited from code outside a module (qore#9648)
+public const RootParentK = 5;
+public class RootParentC { public { const Value = 6; } }
+public enum RootParentE : int { One = 7, }
+public typedef RootParentT = int;
+
 class RootReinjectionTest inherits QUnit::Test {
     private {
         TmpDir tmp("root-reinjection-");
@@ -39,7 +45,39 @@ class RootReinjectionTest inherits QUnit::Test {
         });
         addTestCase("reinjection checks the resolved type of a root typedef", \changedType());
         addTestCase("a second declaration of a root enum is an enum conflict", \duplicateEnum());
-        addTestCase("another module cannot reclaim a root constant", \foreignConstant());
+        addTestCase("keep inherited root constant", sub () {
+            checkParent("public const RootParentK = 9;", "RootParentK", 5);
+        });
+        addTestCase("keep inherited root class", sub () {
+            checkParent("public class RootParentC {}", "RootParentC::Value", 6);
+        });
+        addTestCase("keep inherited root enum", sub () {
+            checkParent("public enum RootParentE : int { Two = 9, }", "RootParentE::One", 7);
+        });
+        addTestCase("compare inherited root typedef", sub () {
+            checkParent("public typedef RootParentT = int;", "8", 8);
+            assertThrows("PARSE-EXCEPTION", "cannot be declared again", \inheritingProgram().parse(),
+                ("public typedef RootParentT = string;", "changed"));
+        });
+        addTestCase("compare another module's root constant", sub () {
+            checkOther("Const", "public const RootOwned = 3;", "public const RootOwned = 1 + 2;",
+                "public const RootOwned = 4;", "RootOwned", "another value");
+        });
+        addTestCase("compare another module's root enum", sub () {
+            checkOther("Enum", "public enum RootOwnedE : int { A = 3, }",
+                "public enum RootOwnedE : int { A = 1 + 2, }", "public enum RootOwnedE : int { A = 4, }",
+                "RootOwnedE::A", "other members or values");
+        });
+        addTestCase("another module's root class and typedef remain conflicts", sub () {
+            string api = "RootForeignApi";
+            load_module(writeModule(api, moduleHeader(api)
+                + "public class RootForeignC {} public typedef RootForeignT = int;\n"));
+            assertThrows("PARSE-EXCEPTION", "class 'RootForeignC' already exists", \inheritingProgram().parse(),
+                ("public class RootForeignC {}", "class"));
+            assertThrows("PARSE-EXCEPTION", "typedef 'RootForeignT' has already been defined",
+                \inheritingProgram().parse(), ("public typedef RootForeignT = int;", "typedef"));
+        });
+        addTestCase("rollback after reclaiming root items", \rollbackRoot());
         addTestCase("a private declaration cannot reclaim a public root class", \privateClass());
         set_return_value(main());
     }
@@ -79,12 +117,52 @@ class RootReinjectionTest inherits QUnit::Test {
         assertFalse(get_module_hash(){api}.reinjected);
     }
 
-    private foreignConstant() {
-        string decl = "public const RootOwned = 3;\n";
-        load_module(writeModule("RootOwner", moduleHeader("RootOwner") + decl));
-        string path = writeModule("RootOther", moduleHeader("RootOther") + decl);
-        assertThrows("PARSE-EXCEPTION", "constant 'RootOwned' has already been defined",
-            \inheritingProgram().loadApplyToUserModule(), (path, True));
+    private checkParent(string decl, string expr, int expected) {
+        Program p = inheritingProgram();
+        p.parse(decl + " auto sub value() { return " + expr + "; }", "child");
+        assertEq(expected, p.callFunction("value"));
+    }
+
+    private checkOther(string kind, string decl, string same, string changed, string expr, string error) {
+        string api = "RootOwner" + kind;
+        load_module(writeModule(api, moduleHeader(api) + decl + "\n"));
+        checkParent(same, expr, 3);
+        assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().parse(), (changed, "changed"));
+
+        string bad = "RootChanged" + kind;
+        string bad_path = writeModule(bad, moduleHeader(bad) + changed + "\n");
+        assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().loadApplyToUserModule(), (bad_path, True));
+
+        string other = "RootOther" + kind;
+        string path = writeModule(other, moduleHeader(other) + same + "\npublic namespace " + other
+            + " { public auto sub value() { return " + expr + "; } }\n");
+        inheritingProgram().loadApplyToUserModule(path, True);
+        Program user(PO_NEW_STYLE | PO_NO_USER_API);
+        user.loadModule(path);
+        user.parse("auto sub value() { return " + other + "::value(); }", "user");
+        assertEq(3, user.callFunction("value"));
+        Program check(PO_NEW_STYLE | PO_NO_USER_API);
+        check.loadModule(path);
+        assertThrows("PARSE-EXCEPTION", \check.parse(), ("auto sub readIt() { return " + expr + "; }", "probe"));
+    }
+
+    private rollbackRoot() {
+        string api = "RootRetry";
+        string src = moduleHeader(api) + "public const RetryK = 2; public class RetryC {}\n"
+            + "public typedef RetryT = int; public enum RetryE : int { A = 3, }\n";
+        string path = writeModule(api, src);
+        load_module(path);
+        Program child = inheritingProgram();
+        writeModule(api, src + "sub broken() { root_retry_missing(); }\n");
+        assertThrows("PARSE-EXCEPTION", "root_retry_missing", \child.loadApplyToUserModule(), (path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+        writeModule(api, src);
+        # A failed load consumes the Program. Retry in a fresh child of the same parent.
+        inheritingProgram().loadApplyToUserModule(path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = api + "User";
+        load_module(writeModule(user, valueUserSource(user, path, "RetryK + RetryE::A")));
+        assertEq(5, call_function(user + "::value"));
     }
 
     private privateClass() {
