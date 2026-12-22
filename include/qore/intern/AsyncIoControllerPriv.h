@@ -195,6 +195,12 @@ struct AsyncIoDeferredRelease {
     //! AsyncIoSyncRelease::dbg_controller_handle), dropped once they are released, so that
     //! dbg_async_io_wait_sync_releases() waits for their release
     std::shared_ptr<AsyncIoSyncRelease> dbg_sync_pending;
+    //! Debug builds: set when the references are handed to a callback worker, and dropped once they are released (or
+    //! discarded), so that AsyncIoControllerPriv::dbgWaitReleases() waits for their release
+    std::shared_ptr<void> dbg_pending;
+
+    //! Debug builds: counts the references as handed over for AsyncIoControllerPriv::dbgWaitReleases() (once)
+    DLLLOCAL void dbgSetPending();
 #endif
 
     //! Sets the module cleanup flags of the references from the context of the work that they belong to
@@ -3567,6 +3573,35 @@ public:
     */
     DLLLOCAL static int64_t dbgDispatchHeldOffIoThreadReleases(size_t count, int64_t timeout_ms,
         ExceptionSink* xsink);
+
+    //! Debug-only: waits until the references that the I/O threads have dropped so far are released
+    /** Called by the dbg_async_io_wait_releases() test hook.  An I/O thread hands the references of an operation that
+        ends to a callback worker (releaseOffIoThread()), whoever submitted the operation and whether or not a
+        synchronous call waits for it, so the hashes and objects that they keep can still exist when the code that
+        used the operation (an HTTP client that has been destroyed, for example) has returned.  This waits until
+        each I/O thread of the global controller has finished what it was doing, and then until every set of
+        references handed over in the process has been released, and does so again if more were handed over meanwhile
+        (qore#9679); qore_dbg_wait_sync_releases() waits only for the synchronous operations of the calling thread.
+
+        It waits only for sets of references that an I/O thread handed over.  It does not wait for an operation that
+        has not ended, nor for the other work of the callback workers, which can keep hashes too: a step of an
+        operation, an onComplete() call, the callbacks of timers and streams, and the references of an operation whose
+        result a callback worker delivers, which it releases itself; nor for an I/O thread that is stopping.  It
+        raises the timeout exception in a destructor that a release runs, as it waits for that release itself, and in
+        a forked child if the parent had sets that were not released.
+
+        @param timeout_ms the milliseconds after which \c ASYNC-IO-RELEASE-TIMEOUT is raised (negative: 30 s); the
+        wait for the I/O threads has no limit of its own, so no I/O thread may be held by a debug hook
+        @param xsink exception sink for the timeout
+
+        @return the number of sets of references that were not released when the call was made, or -1 with an
+        exception raised
+    */
+    DLLLOCAL static int64 dbgWaitReleases(int64 timeout_ms, ExceptionSink* xsink);
+
+    //! Debug-only: waits until a thread waits in dbgWaitReleases() for references that are not released yet
+    /** @return true if a thread waits, false if the time ended first */
+    DLLLOCAL static bool dbgWaitReleaseWaiter(int64 timeout_ms);
 
     //! Debug-only: dispatches the release of a reference to the given object while its Program is marked as being
     //! destroyed, on the global controller's dispatcher, as an I/O thread can in that window (issue #6464)
