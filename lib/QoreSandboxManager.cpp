@@ -8257,7 +8257,7 @@ private:
         // another thread can rely on a mark once it is set (qore#9012)
         if (publication && !QoreDetachedValueCheck::objectPassesSelfTest(obj)) {
             setPublicationFailure(obj, nullptr);
-            return false;
+            return -1;
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
         // read, such as a queue's) is done at once, so that it never stays pending (qore#7882); not with the contents

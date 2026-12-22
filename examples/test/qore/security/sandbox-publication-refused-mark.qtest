@@ -55,6 +55,7 @@ class SandboxPublicationRefusedMarkTest inherits QUnit::Test {
         addTestCase("an object of a sandboxed Program attached before the marks", \sandboxClassTest());
         addTestCase("a host object that records a sandbox, attached before the marks", \provenanceTest());
         addTestCase("a sandbox object nested in the value, holding a host object", \nestedTest());
+        addTestCase("the walk stops at the object that it refuses", \stopTest());
         addTestCase("an object registered before stays registered", \previouslyRegisteredTest());
         addTestCase("a closure of a sandbox attached before the marks", \closureTest());
         addTestCase("a method reference of a sandbox attached before the marks", \methodReferenceTest());
@@ -152,6 +153,30 @@ code sub mk_mref(object o) { return \\o.name(); }
         assertFalse(SandboxManager::isRegisteredObject(obj), "the nested sandbox object is not registered");
         assertFalse(SandboxManager::isRegisteredObject(inner), "what the sandbox object holds is not registered");
         assertFalse(SandboxManager::isSharedObject(inner));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! the walk stops at the object that the publication refuses: it does not go on to mark the rest of the value
+    stopTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk_host");
+        Holder holder();
+        # an object on each side of the holder, each with one that is marked when its side is read: whatever the order
+        # of the walk, one side is read after the holder
+        Holder inner1();
+        Holder inner2();
+        Holder side1();
+        side1.v = inner1;
+        Holder side2();
+        side2.v = inner2;
+        list<auto> l = (side1, holder, side2);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertTrue(SandboxManager::isRegisteredObject(holder), "the premise: the walk had reached the holder");
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the refused object is not registered");
+        assertFalse(SandboxManager::isRegisteredObject(inner1) && SandboxManager::isRegisteredObject(inner2),
+            "the walk stopped: it did not read both sides");
 %else
         testSkip("requires a debug build (dbg_registration_mark_hook())");
 %endif
