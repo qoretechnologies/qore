@@ -28,7 +28,7 @@ class SandboxPublicationTest inherits QUnit::Test {
             "arg": "arg",
         };
 
-        #! the code of a Program with a restricting parse option that explains a refusal itself
+        #! the code of a Program that explains a refusal itself
         const RestrictedSource = "%requires SandboxPublication
 string sub explain(object value, hash<ExceptionInfo> ex) {
     try {
@@ -45,7 +45,8 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         addTestCase("a class of no module is not explained", \noModuleTest());
         addTestCase("a busy publication is not explained", \busyTest());
         addTestCase("the class of a module outside of library code is explained", \outOfLibraryTest());
-        addTestCase("a caller that may not register process-wide is not explained", \restrictedCallerTest());
+        addTestCase("a caller that a sandbox governs is not explained, one that only parse options restrict is",
+            \restrictedCallerTest());
         set_return_value(main());
     }
 
@@ -86,10 +87,24 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         object value = newModuleObject(dir, "Q8245SpRestricted");
         # the same value is explained for this unrestricted caller
         assertRegex("^raised: ", explain(value));
-        # a caller with a restricting parse option can be the cause itself
+        # a caller that only a parse option restricts is explained as well: only a sandbox needs protection (qore#8245)
         Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         p.parse(RestrictedSource, "restricted");
-        assertEq("returned", p.callFunction("explain", value, Refusal));
+        assertRegex("^raised: ", p.callFunction("explain", value, Refusal));
+        # negative: a caller that a sandbox governs can be the cause itself, and is not explained
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(RestrictedSource, "sandboxed");
+        assertEq("returned", s.callFunction("explain", value, Refusal));
+        # negative: so can one that a trusted sandbox governs: the objects that it creates record the provenance of its
+        # sandbox
+        SandboxManager trusted();
+        trusted.setUncontrolledApiPolicy(True);
+        Program t(PO_NEW_STYLE);
+        t.setSandboxManager(trusted);
+        t.parse(RestrictedSource, "trusted-sandboxed");
+        assertEq("returned", t.callFunction("explain", value, Refusal), "a trusted sandbox");
     }
 
     #! returns "returned" or "raised: " and the description

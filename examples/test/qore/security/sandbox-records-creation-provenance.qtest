@@ -11,8 +11,9 @@
 %exec-class SandboxRecordsCreationProvenanceTest
 
 #! SandboxManager::recordsCreationProvenance() (qore#8804)
-/** It tells whether a value created now on the current thread would record a sandbox or the restrictions of the code
-    that created it, whatever their functional domain, also when the host's code runs for a restricted Program
+/** It tells whether a value created now on the current thread would record the provenance of a sandbox, also when
+    the host's code runs for a sandboxed Program.  Code that only parse options restrict, with no sandbox, records
+    nothing for this purpose: only a sandbox needs protection (qore#8245)
 */
 
 #! an object of the host
@@ -33,10 +34,14 @@ class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
     constructor() : Test("SandboxRecordsCreationProvenanceTest", "1.0") {
         addTestCase("the host's own code records nothing", \hostTest());
         addTestCase("code of an unrestricted Program records nothing", \unrestrictedTest());
-        addTestCase("code restricted with PO_NO_UNCONTROLLED_APIS records its restrictions", \uncontrolledApisTest());
-        addTestCase("code restricted in another functional domain records its restrictions", \otherDomainTest());
-        addTestCase("the host's code that a restricted Program calls records its restrictions",
+        addTestCase("code restricted with PO_NO_UNCONTROLLED_APIS and no sandbox records nothing",
+            \uncontrolledApisTest());
+        addTestCase("code restricted in another functional domain and no sandbox records nothing", \otherDomainTest());
+        addTestCase("the host's code that a restricted Program without a sandbox calls records nothing",
             \hostCodeForRestrictedTest());
+        addTestCase("code that a sandbox governs records its provenance, also with parse options",
+            \sandboxedTest());
+        addTestCase("the host's code that a sandboxed Program calls records the sandbox", \hostCodeForSandboxedTest());
         addTestCase("code that a trusted sandbox governs records it, except in callDetached()", \trustedGovernedTest());
         addTestCase("the answer matches the registration check of a value created in the same place",
             \registrationCheckTest());
@@ -53,21 +58,39 @@ class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
     }
 
     uncontrolledApisTest() {
-        assertTrue(getProgram(PO_NO_UNCONTROLLED_APIS).callFunction("check"));
+        assertFalse(getProgram(PO_NO_UNCONTROLLED_APIS).callFunction("check"));
     }
 
     otherDomainTest() {
         foreach int po in ((PO_NO_DATABASE, PO_NO_FILESYSTEM, PO_NO_NETWORK)) {
-            assertTrue(getProgram(po).callFunction("check"), sprintf("parse options 0x%x", po));
+            assertFalse(getProgram(po).callFunction("check"), sprintf("parse options 0x%x", po));
         }
     }
 
     hostCodeForRestrictedTest() {
-        assertTrue(getProgram(PO_NO_DATABASE).callFunction("check_host"), "an imported host function");
-        assertTrue(getProgram(PO_NO_DATABASE).callFunction("call", \host_records()), "a host call reference");
-        assertTrue(getProgram(PO_NO_DATABASE).callFunction("call",
+        assertFalse(getProgram(PO_NO_DATABASE).callFunction("check_host"), "an imported host function");
+        assertFalse(getProgram(PO_NO_DATABASE).callFunction("call", \host_records()), "a host call reference");
+        assertFalse(getProgram(PO_NO_DATABASE).callFunction("call",
             bool sub () { return SandboxManager::recordsCreationProvenance(); }), "a host closure");
         assertFalse(getProgram(0).callFunction("call", \host_records()), "for an unrestricted Program");
+    }
+
+    sandboxedTest() {
+        # a sandbox that refuses uncontrolled APIs (the default), with and without parse options (negative: the
+        # decisions that depend on the provenance of a sandbox still see it)
+        foreach int po in ((0, PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
+            SandboxManager sm();
+            assertTrue(getProgram(po, sm).callFunction("check"), sprintf("parse options 0x%x", po));
+        }
+    }
+
+    hostCodeForSandboxedTest() {
+        SandboxManager sm();
+        Program p = getProgram(0, sm);
+        assertTrue(p.callFunction("check_host"), "an imported host function");
+        assertTrue(p.callFunction("call", \host_records()), "a host call reference");
+        assertTrue(p.callFunction("call", bool sub () { return SandboxManager::recordsCreationProvenance(); }),
+            "a host closure");
     }
 
     trustedGovernedTest() {

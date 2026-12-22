@@ -634,10 +634,9 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertPublishedByHost(app);
     }
 
-    #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS has the worker resolve the output type
-    /** No sandbox governs it, but the type that the callback would build on its thread would record its restrictions,
-        and could not be registered for every reader (SandboxManager::isProcessWideRegistrationAllowedFor())
-        (qore#8804)
+    #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS and no sandbox resolves the output type itself
+    /** No sandbox governs it: only a sandbox needs protection, so the callback runs on the reader's own thread, as for
+        any reader, and the type that it builds is published (qore#8245)
     */
     restrictedReaderTest() {
         string app = registerFixture();
@@ -650,7 +649,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         # the published type records no restriction of the reader
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
-        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertEq(gettid(), Calls::tids{app + "/act"}[0], "the reader ran the callback: parse options alone restrict nothing "
+            "(qore#8245)");
 
         # a later read gets the published type, without calling the callback again
         rv = reader.callFunction("get_action", app);
@@ -671,7 +671,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         # the published type records no restriction of the reader
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
-        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertEq(gettid(), Calls::tids{app + "/act"}[0], "the reader ran the callback: parse options alone restrict nothing "
+            "(qore#8245)");
     }
 
     #! Checks the callback that a Program restricted with PO_NO_UNCONTROLLED_APIS and no sandbox registered
@@ -715,7 +716,7 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
             "a type that the restricted registrar registered itself is not refused for its restrictions either");
 
-        # a reader that may not publish gets the catalog worker to run it
+        # a reader that only parse options restrict runs it on its own thread too
         Program r2 = getRestrictedRegistrar();
         string app2 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
         registerApp(app2);
@@ -729,7 +730,7 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(hostOwned(DataProviderActionCatalog::getAppActionEx(app2, "act").output_type),
             "the registrar's restrictions do not refuse the type");
         assertEq(1, r2.callFunction("call_count"));
-        assertTrue(r2.callFunction("call_tids")[0] != gettid(), "the catalog worker ran the callback");
+        assertEq(gettid(), r2.callFunction("call_tids")[0], "the reader ran the callback (qore#8245)");
         assertEq((True,), r2.callFunction("call_restricted"), "the callback ran restricted in its own Program");
     }
 
@@ -783,7 +784,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertFalse(rv.callback, "the restricted reader gets no callback");
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
-        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertEq(gettid(), Calls::tids{app + "/act"}[0], "the reader ran the callback: parse options alone restrict nothing "
+            "(qore#8245)");
     }
 
     #! Checks that host code called by a restricted Program has the worker resolve the output type
@@ -815,7 +817,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertFalse(rv.callback, "the host code gets no callback");
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
-        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertEq(gettid(), Calls::tids{app + "/act"}[0], "the reader ran the callback: parse options alone restrict nothing "
+            "(qore#8245)");
 
         # host code that no restricted Program calls reads the published type
         rv = read();

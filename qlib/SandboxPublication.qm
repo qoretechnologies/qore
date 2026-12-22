@@ -45,12 +45,13 @@ module SandboxPublication {
     @ref sandbox_published_objects) explain a refusal whose cause is the class of the value, not its caller.
 
     A module that is not in a directory of library code takes the restrictions of the code that loads it first: if
-    restricted code (code with a restricting parse option such as @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO",
-    for example) loads it first, its classes are declared by restricted code, and an object of such a class cannot be
-    published to every @ref Qore::Program "Program".  The publication's refusal names only the class;
+    code that a sandbox governs and restricts loads it first, its classes are declared by restricted code, and an
+    object of such a class cannot be published to every @ref Qore::Program "Program" (code that only parse options
+    restrict, with no sandbox, is not refused: only a sandbox needs protection).  The publication's refusal names only
+    the class;
     @ref SandboxPublication::SandboxPublication::explainRefusal() "SandboxPublication::explainRefusal()" raises it
     again with the module that declares the class, the module's file and the remedy: install the module in a
-    directory of library code, or load it first from code that is not restricted.
+    directory of library code, or load it first from code that no sandbox governs.
 
     @code{.py}
 try {
@@ -81,12 +82,10 @@ public class SandboxPublication {
         - the publication found a lock busy (\c SANDBOX-REGISTRATION-BUSY in the exception's description)
         - the value's class belongs to no module, or to a module that is library code
         - the calling code, other than the initialization of the module that declares the class, may not register
-          values process-wide itself, or the objects that it creates record restrictions: it is restricted or acts
-          for restricted code, a sandbox governs it, or it is restricted from a functional domain, as code with a
-          restricting parse option and no sandbox is (see @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
-          "SandboxManager::isProcessWideRegistrationAllowed()", @ref Qore::SandboxManager::isSandboxed()
-          "SandboxManager::isSandboxed()" and @ref Qore::SandboxManager::isCallerRestricted()
-          "SandboxManager::isCallerRestricted()")
+          values process-wide itself: a sandbox governs it, so that the objects that it creates also record the
+          provenance of the sandbox (see @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
+          "SandboxManager::isProcessWideRegistrationAllowed()"); code that only parse options restrict, with no
+          sandbox, can be explained a refusal, as unrestricted code can
 
         Otherwise it raises the exception again, with the same error code and argument, and a description that adds
         the module, its file and the remedy.
@@ -113,12 +112,11 @@ try {
         if (!mod) {
             return;
         }
-        # the caller's own restrictions can be the cause, unless it is the initialization of the module, whose
-        # restrictions are those of its classes: also those of a caller that a restricting parse option restricts
-        # without a sandbox, which may register process-wide, but whose objects record its restrictions
+        # the caller's own sandbox can be the cause, unless it is the initialization of the module, whose restrictions
+        # are those of its classes; a caller that only a restricting parse option restricts, with no sandbox, is
+        # not a cause (only a sandbox needs protection; qore#8245)
         *string context_mod = get_module_context_name();
-        if (context_mod != mod && (!SandboxManager::isProcessWideRegistrationAllowed()
-                || SandboxManager::isSandboxed() || SandboxManager::isCallerRestricted(-1))) {
+        if (context_mod != mod && !SandboxManager::isProcessWideRegistrationAllowed()) {
             return;
         }
         *string path;
