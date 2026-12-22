@@ -26,6 +26,11 @@
 
 #include "ProtobufHelper.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
 using google::protobuf::Message;
 using google::protobuf::Descriptor;
 using google::protobuf::FieldDescriptor;
@@ -63,6 +68,407 @@ public:
 private:
     bool ok = false;
 };
+
+struct FieldContext {
+    const Descriptor* msg_desc;
+    const FieldDescriptor* field;
+    const FieldDescriptor* val_field;
+    int64_t elem_index = -1;
+    bool is_map_value = false;
+
+    std::string fieldName() const {
+        if (field->is_extension()) {
+            return ProtobufHelper::extensionKey(field);
+        }
+        return std::string(field->name());
+    }
+
+    std::string describe() const {
+        std::string msg_name(msg_desc->full_name());
+        std::string fname = fieldName();
+        std::string tname(val_field->type_name());
+        if (is_map_value) {
+            return std::string("map field '") + fname + "' (" + tname
+                + " value) in message type '" + msg_name + "'";
+        }
+        if (elem_index >= 0) {
+            return std::string("repeated ") + tname + " field '" + fname
+                + "' element " + std::to_string(elem_index) + " in message type '" + msg_name + "'";
+        }
+        return tname + " field '" + fname
+            + "' in message type '" + msg_name + "'";
+    }
+};
+
+// Resolves weak/opaque references (with a strong reference held by caller's ValueHolder) and unwraps Qore enums
+// to their underlying scalar value.
+static QoreValue unwrapValue(QoreValue raw_val, ValueHolder& holder, ExceptionSink* xsink) {
+    holder = raw_val.resolveIndirectRef();
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreValue v = *holder;
+    if (v.isEnum()) {
+        return v.getEnumMember()->getValue();
+    }
+    return v;
+}
+
+static bool convertToSignedInt(QoreValue raw_val, int64_t min_val, int64_t max_val, int64_t& out,
+        const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    switch (v.getType()) {
+        case NT_INT: {
+            int64_t iv = v.getAsBigInt();
+            if (iv < min_val || iv > max_val) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = iv;
+            return true;
+        }
+        case NT_FLOAT: {
+            double d = v.getAsFloat();
+            if (!std::isfinite(d)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert non-finite value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (std::trunc(d) != d) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert fractional value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (min_val == std::numeric_limits<int64_t>::min()
+                    && max_val == std::numeric_limits<int64_t>::max()) {
+                // 2^63 == 9223372036854775808.0 is exact in IEEE 754 double; >= 2^63 overflows int64_t
+                if (d < -9223372036854775808.0 || d >= 9223372036854775808.0) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                    return false;
+                }
+            } else if (d < static_cast<double>(min_val) || d > static_cast<double>(max_val)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = static_cast<int64_t>(d);
+            return true;
+        }
+        case NT_NUMBER: {
+            const QoreNumberNode* num = v.get<const QoreNumberNode>();
+            if (!num->ordinary()) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert non-finite value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (num->lessThan(static_cast<int64>(min_val)) || num->greaterThan(static_cast<int64>(max_val))) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            int64 iv = num->getAsBigInt();
+            if (!num->equals(iv)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert fractional value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = static_cast<int64_t>(iv);
+            return true;
+        }
+        default:
+            xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                "cannot convert value of type '%s' for %s",
+                raw_val.getFullTypeName(), ctx.describe().c_str());
+            return false;
+    }
+}
+
+static bool convertToUnsignedInt(QoreValue raw_val, uint64_t max_val, uint64_t& out,
+        const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    switch (v.getType()) {
+        case NT_INT: {
+            int64_t iv = v.getAsBigInt();
+            if (iv < 0 || static_cast<uint64_t>(iv) > max_val) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = static_cast<uint64_t>(iv);
+            return true;
+        }
+        case NT_FLOAT: {
+            double d = v.getAsFloat();
+            if (!std::isfinite(d)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert non-finite value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (std::trunc(d) != d) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert fractional value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (max_val == std::numeric_limits<uint64_t>::max()) {
+                // 2^64 == 18446744073709551616.0 is exact in IEEE 754 double; >= 2^64 overflows uint64_t
+                if (d < 0.0 || d >= 18446744073709551616.0) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                    return false;
+                }
+            } else if (d < 0.0 || d > static_cast<double>(max_val)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = static_cast<uint64_t>(d);
+            return true;
+        }
+        case NT_NUMBER: {
+            const QoreNumberNode* num = v.get<const QoreNumberNode>();
+            if (!num->ordinary()) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert non-finite value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (num->sign() < 0) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            if (!num->greaterThan(static_cast<int64>(std::numeric_limits<int64_t>::max()))) {
+                int64 iv = num->getAsBigInt();
+                if (!num->equals(iv)) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "cannot convert fractional value of type '%s' for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                    return false;
+                }
+                if (static_cast<uint64_t>(iv) > max_val) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                    return false;
+                }
+                out = static_cast<uint64_t>(iv);
+                return true;
+            }
+            if (max_val <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            // Value > INT64_MAX: subtract 2^63 in arbitrary precision and check remainder in [0, INT64_MAX]
+            SimpleRefHolder<QoreNumberNode> two63(new QoreNumberNode("9223372036854775808"));
+            SimpleRefHolder<QoreNumberNode> rem(num->doMinus(**two63));
+            if (rem->greaterThan(static_cast<int64>(std::numeric_limits<int64_t>::max()))) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            int64 lo = rem->getAsBigInt();
+            if (!rem->equals(lo)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert fractional value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = static_cast<uint64_t>(lo) + (UINT64_C(1) << 63);
+            return true;
+        }
+        default:
+            xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                "cannot convert value of type '%s' for %s",
+                raw_val.getFullTypeName(), ctx.describe().c_str());
+            return false;
+    }
+}
+
+static bool convertToDouble(QoreValue raw_val, double& out, const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    switch (v.getType()) {
+        case NT_FLOAT:
+            out = v.getAsFloat();
+            return true;
+        case NT_INT:
+            out = static_cast<double>(v.getAsBigInt());
+            return true;
+        case NT_NUMBER: {
+            const QoreNumberNode* num = v.get<const QoreNumberNode>();
+            double d = num->getAsFloat();
+            if (num->ordinary() && !std::isfinite(d)) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "value of type '%s' is out of range for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            out = d;
+            return true;
+        }
+        default:
+            xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                "cannot convert value of type '%s' for %s",
+                raw_val.getFullTypeName(), ctx.describe().c_str());
+            return false;
+    }
+}
+
+static bool convertToFloat(QoreValue raw_val, float& out, const FieldContext& ctx, ExceptionSink* xsink) {
+    double d;
+    if (!convertToDouble(raw_val, d, ctx, xsink)) {
+        return false;
+    }
+    float f = static_cast<float>(d);
+    if (std::isfinite(d) && !std::isfinite(f)) {
+        xsink->raiseException("PROTOBUF-TYPE-ERROR",
+            "value of type '%s' is out of range for %s",
+            raw_val.getFullTypeName(), ctx.describe().c_str());
+        return false;
+    }
+    out = f;
+    return true;
+}
+
+static bool convertToBool(QoreValue raw_val, bool& out, const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    if (v.getType() != NT_BOOLEAN) {
+        xsink->raiseException("PROTOBUF-TYPE-ERROR",
+            "cannot convert value of type '%s' for %s",
+            raw_val.getFullTypeName(), ctx.describe().c_str());
+        return false;
+    }
+    out = v.getAsBool();
+    return true;
+}
+
+static bool convertToString(QoreValue raw_val, std::string& out, const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    if (v.getType() != NT_STRING) {
+        xsink->raiseException("PROTOBUF-TYPE-ERROR",
+            "cannot convert value of type '%s' for %s",
+            raw_val.getFullTypeName(), ctx.describe().c_str());
+        return false;
+    }
+    // a protobuf string is UTF-8 text (handles both QoreStringNode and inline short strings)
+    QoreStringValueHelper str(v, QCS_UTF8, xsink);
+    if (*xsink) {
+        return false;
+    }
+    out.assign(str->c_str(), str->size());
+    return true;
+}
+
+static bool convertToBytes(QoreValue raw_val, std::string& out, const FieldContext& ctx, ExceptionSink* xsink) {
+    ValueHolder holder(xsink);
+    QoreValue v = unwrapValue(raw_val, holder, xsink);
+    if (*xsink) {
+        return false;
+    }
+
+    if (v.getType() != NT_BINARY) {
+        xsink->raiseException("PROTOBUF-TYPE-ERROR",
+            "cannot convert value of type '%s' for %s",
+            raw_val.getFullTypeName(), ctx.describe().c_str());
+        return false;
+    }
+    const BinaryNode* bin = v.get<const BinaryNode>();
+    out.assign(static_cast<const char*>(bin->getPtr()), bin->size());
+    return true;
+}
+
+static bool parseStrictSignedKey(const char* key, int64_t min_val, int64_t max_val, int64_t& out) {
+    size_t len = std::strlen(key);
+    if (!len) {
+        return false;
+    }
+    const char* start = key;
+    const char* end = key + len;
+    if (*start == '+') {
+        ++start;
+        if (start == end || *start < '0' || *start > '9') {
+            return false;
+        }
+    }
+    int64_t val = 0;
+    auto res = std::from_chars(start, end, val);
+    if (res.ec != std::errc() || res.ptr != end) {
+        return false;
+    }
+    if (val < min_val || val > max_val) {
+        return false;
+    }
+    out = val;
+    return true;
+}
+
+static bool parseStrictUnsignedKey(const char* key, uint64_t max_val, uint64_t& out) {
+    size_t len = std::strlen(key);
+    if (!len) {
+        return false;
+    }
+    const char* start = key;
+    const char* end = key + len;
+    if (*start == '+') {
+        ++start;
+        if (start == end || *start < '0' || *start > '9') {
+            return false;
+        }
+    }
+    uint64_t val = 0;
+    auto res = std::from_chars(start, end, val);
+    if (res.ec != std::errc() || res.ptr != end) {
+        return false;
+    }
+    if (val > max_val) {
+        return false;
+    }
+    out = val;
+    return true;
+}
 }
 
 // returns the value of a string field as a UTF-8 string; raises INVALID-ENCODING if it is not valid UTF-8
@@ -211,25 +617,34 @@ bool ProtobufHelper::hashToMessage(const QoreHashNode* hash, Message* msg, Excep
         QoreValue val = hi.get();
 
         if (field->is_map()) {
-            const QoreHashNode* map_hash = val.get<QoreHashNode>();
-            if (!map_hash) {
+            ValueHolder held(val.resolveIndirectRef(), xsink);
+            if (*xsink) {
+                return false;
+            }
+            if (held->getType() != NT_HASH) {
                 xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                    "expected hash for map field '%s', got %s", key,
+                    "expected hash for map field '%s' in message type '%s', got type '%s'",
+                    std::string(field->name()).c_str(), std::string(desc->full_name()).c_str(),
                     val.getFullTypeName());
                 return false;
             }
-            if (!setMapFieldFromHash(msg, field, ref, map_hash, xsink)) {
+            if (!setMapFieldFromHash(msg, field, ref, held->get<const QoreHashNode>(), xsink)) {
                 return false;
             }
         } else if (field->is_repeated()) {
-            const QoreListNode* list = val.get<QoreListNode>();
-            if (!list) {
+            ValueHolder held(val.resolveIndirectRef(), xsink);
+            if (*xsink) {
+                return false;
+            }
+            if (held->getType() != NT_LIST) {
+                std::string fname = field->is_extension() ? extensionKey(field) : std::string(field->name());
                 xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                    "expected list for repeated field '%s', got %s", key,
+                    "expected list for repeated field '%s' in message type '%s', got type '%s'",
+                    fname.c_str(), std::string(desc->full_name()).c_str(),
                     val.getFullTypeName());
                 return false;
             }
-            if (!setRepeatedFieldFromList(msg, field, ref, list, xsink)) {
+            if (!setRepeatedFieldFromList(msg, field, ref, held->get<const QoreListNode>(), xsink)) {
                 return false;
             }
         } else {
@@ -347,138 +762,239 @@ QoreValue ProtobufHelper::repeatedElementToQore(const Message& msg,
 }
 
 bool ProtobufHelper::setFieldFromQore(Message* msg, const FieldDescriptor* field,
-        const Reflection* ref, QoreValue val, ExceptionSink* xsink) {
+        const Reflection* ref, QoreValue val, ExceptionSink* xsink,
+        const Descriptor* owner_desc, const FieldDescriptor* map_field) {
+    FieldContext ctx;
+    if (map_field) {
+        ctx.msg_desc = owner_desc;
+        ctx.field = map_field;
+        ctx.val_field = field;
+        ctx.is_map_value = true;
+    } else {
+        ctx.msg_desc = msg->GetDescriptor();
+        ctx.field = field;
+        ctx.val_field = field;
+    }
+
     switch (field->cpp_type()) {
-        case FieldDescriptor::CPPTYPE_INT32:
-            ref->SetInt32(msg, field, (int32_t)val.getAsBigInt());
-            return true;
-        case FieldDescriptor::CPPTYPE_INT64:
-            ref->SetInt64(msg, field, val.getAsBigInt());
-            return true;
-        case FieldDescriptor::CPPTYPE_UINT32:
-            ref->SetUInt32(msg, field, (uint32_t)val.getAsBigInt());
-            return true;
-        case FieldDescriptor::CPPTYPE_UINT64:
-            ref->SetUInt64(msg, field, (uint64_t)val.getAsBigInt());
-            return true;
-        case FieldDescriptor::CPPTYPE_DOUBLE:
-            ref->SetDouble(msg, field, val.getAsFloat());
-            return true;
-        case FieldDescriptor::CPPTYPE_FLOAT:
-            ref->SetFloat(msg, field, (float)val.getAsFloat());
-            return true;
-        case FieldDescriptor::CPPTYPE_BOOL:
-            ref->SetBool(msg, field, val.getAsBool());
-            return true;
-        case FieldDescriptor::CPPTYPE_STRING: {
-            if (field->type() == FieldDescriptor::TYPE_BYTES) {
-                const BinaryNode* bin = val.get<BinaryNode>();
-                if (bin) {
-                    ref->SetString(msg, field,
-                        std::string(static_cast<const char*>(bin->getPtr()), bin->size()));
-                } else {
-                    ref->SetString(msg, field, std::string());
-                }
-            } else {
-                // a protobuf string is UTF-8 text
-                QoreStringValueHelper str(val, QCS_UTF8, xsink);
-                if (*xsink) {
-                    return false;
-                }
-                ref->SetString(msg, field, std::string(str->c_str(), str->size()));
+        case FieldDescriptor::CPPTYPE_INT32: {
+            int64_t iv;
+            if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
+                    std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                return false;
             }
+            ref->SetInt32(msg, field, static_cast<int32_t>(iv));
             return true;
         }
-        case FieldDescriptor::CPPTYPE_ENUM:
-            ref->SetEnumValue(msg, field, (int)val.getAsBigInt());
+        case FieldDescriptor::CPPTYPE_INT64: {
+            int64_t iv;
+            if (!convertToSignedInt(val, std::numeric_limits<int64_t>::min(),
+                    std::numeric_limits<int64_t>::max(), iv, ctx, xsink)) {
+                return false;
+            }
+            ref->SetInt64(msg, field, iv);
             return true;
-        case FieldDescriptor::CPPTYPE_MESSAGE: {
-            const QoreHashNode* sub_hash = val.get<QoreHashNode>();
-            if (!sub_hash) {
-                if (val.isNothing() || val.isNull()) {
-                    return true;
+        }
+        case FieldDescriptor::CPPTYPE_UINT32: {
+            uint64_t uv;
+            if (!convertToUnsignedInt(val, std::numeric_limits<uint32_t>::max(), uv, ctx, xsink)) {
+                return false;
+            }
+            ref->SetUInt32(msg, field, static_cast<uint32_t>(uv));
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_UINT64: {
+            uint64_t uv;
+            if (!convertToUnsignedInt(val, std::numeric_limits<uint64_t>::max(), uv, ctx, xsink)) {
+                return false;
+            }
+            ref->SetUInt64(msg, field, uv);
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_DOUBLE: {
+            double d;
+            if (!convertToDouble(val, d, ctx, xsink)) {
+                return false;
+            }
+            ref->SetDouble(msg, field, d);
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_FLOAT: {
+            float f;
+            if (!convertToFloat(val, f, ctx, xsink)) {
+                return false;
+            }
+            ref->SetFloat(msg, field, f);
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_BOOL: {
+            bool b;
+            if (!convertToBool(val, b, ctx, xsink)) {
+                return false;
+            }
+            ref->SetBool(msg, field, b);
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_STRING: {
+            std::string s;
+            if (field->type() == FieldDescriptor::TYPE_BYTES) {
+                if (!convertToBytes(val, s, ctx, xsink)) {
+                    return false;
                 }
+            } else {
+                if (!convertToString(val, s, ctx, xsink)) {
+                    return false;
+                }
+            }
+            ref->SetString(msg, field, std::move(s));
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_ENUM: {
+            int64_t iv;
+            if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
+                    std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                return false;
+            }
+            ref->SetEnumValue(msg, field, static_cast<int>(iv));
+            return true;
+        }
+        case FieldDescriptor::CPPTYPE_MESSAGE: {
+            ValueHolder held(val.resolveIndirectRef(), xsink);
+            if (*xsink) {
+                return false;
+            }
+            if (!ctx.is_map_value && (held->isNothing() || held->isNull())) {
+                return true;
+            }
+            if (held->getType() != NT_HASH) {
                 xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                    "expected hash for message field '%s', got %s",
-                    std::string(field->name()).c_str(), val.getFullTypeName());
+                    "expected hash for %s, got type '%s'",
+                    ctx.describe().c_str(), val.getFullTypeName());
                 return false;
             }
             Message* sub = ref->MutableMessage(msg, field);
-            return hashToMessage(sub_hash, sub, xsink);
+            return hashToMessage(held->get<const QoreHashNode>(), sub, xsink);
         }
         default:
             xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                "unsupported field type for field '%s'", std::string(field->name()).c_str());
+                "unsupported field type for %s", ctx.describe().c_str());
             return false;
     }
 }
 
 bool ProtobufHelper::setRepeatedFieldFromList(Message* msg, const FieldDescriptor* field,
         const Reflection* ref, const QoreListNode* list, ExceptionSink* xsink) {
+    FieldContext ctx;
+    ctx.msg_desc = msg->GetDescriptor();
+    ctx.field = field;
+    ctx.val_field = field;
+
     for (size_t i = 0; i < list->size(); ++i) {
+        ctx.elem_index = static_cast<int64_t>(i);
         QoreValue val = list->retrieveEntry(i);
 
         switch (field->cpp_type()) {
-            case FieldDescriptor::CPPTYPE_INT32:
-                ref->AddInt32(msg, field, (int32_t)val.getAsBigInt());
-                break;
-            case FieldDescriptor::CPPTYPE_INT64:
-                ref->AddInt64(msg, field, val.getAsBigInt());
-                break;
-            case FieldDescriptor::CPPTYPE_UINT32:
-                ref->AddUInt32(msg, field, (uint32_t)val.getAsBigInt());
-                break;
-            case FieldDescriptor::CPPTYPE_UINT64:
-                ref->AddUInt64(msg, field, (uint64_t)val.getAsBigInt());
-                break;
-            case FieldDescriptor::CPPTYPE_DOUBLE:
-                ref->AddDouble(msg, field, val.getAsFloat());
-                break;
-            case FieldDescriptor::CPPTYPE_FLOAT:
-                ref->AddFloat(msg, field, (float)val.getAsFloat());
-                break;
-            case FieldDescriptor::CPPTYPE_BOOL:
-                ref->AddBool(msg, field, val.getAsBool());
-                break;
-            case FieldDescriptor::CPPTYPE_STRING: {
-                if (field->type() == FieldDescriptor::TYPE_BYTES) {
-                    const BinaryNode* bin = val.get<BinaryNode>();
-                    if (bin) {
-                        ref->AddString(msg, field,
-                            std::string(static_cast<const char*>(bin->getPtr()), bin->size()));
-                    } else {
-                        ref->AddString(msg, field, std::string());
-                    }
-                } else {
-                    // a protobuf string is UTF-8 text
-                    QoreStringValueHelper str(val, QCS_UTF8, xsink);
-                    if (*xsink) {
-                        return false;
-                    }
-                    ref->AddString(msg, field, std::string(str->c_str(), str->size()));
+            case FieldDescriptor::CPPTYPE_INT32: {
+                int64_t iv;
+                if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
+                        std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                    return false;
                 }
+                ref->AddInt32(msg, field, static_cast<int32_t>(iv));
                 break;
             }
-            case FieldDescriptor::CPPTYPE_ENUM:
-                ref->AddEnumValue(msg, field, (int)val.getAsBigInt());
+            case FieldDescriptor::CPPTYPE_INT64: {
+                int64_t iv;
+                if (!convertToSignedInt(val, std::numeric_limits<int64_t>::min(),
+                        std::numeric_limits<int64_t>::max(), iv, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddInt64(msg, field, iv);
                 break;
+            }
+            case FieldDescriptor::CPPTYPE_UINT32: {
+                uint64_t uv;
+                if (!convertToUnsignedInt(val, std::numeric_limits<uint32_t>::max(), uv, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddUInt32(msg, field, static_cast<uint32_t>(uv));
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_UINT64: {
+                uint64_t uv;
+                if (!convertToUnsignedInt(val, std::numeric_limits<uint64_t>::max(), uv, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddUInt64(msg, field, uv);
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_DOUBLE: {
+                double d;
+                if (!convertToDouble(val, d, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddDouble(msg, field, d);
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_FLOAT: {
+                float f;
+                if (!convertToFloat(val, f, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddFloat(msg, field, f);
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_BOOL: {
+                bool b;
+                if (!convertToBool(val, b, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddBool(msg, field, b);
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_STRING: {
+                std::string s;
+                if (field->type() == FieldDescriptor::TYPE_BYTES) {
+                    if (!convertToBytes(val, s, ctx, xsink)) {
+                        return false;
+                    }
+                } else {
+                    if (!convertToString(val, s, ctx, xsink)) {
+                        return false;
+                    }
+                }
+                ref->AddString(msg, field, std::move(s));
+                break;
+            }
+            case FieldDescriptor::CPPTYPE_ENUM: {
+                int64_t iv;
+                if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
+                        std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                    return false;
+                }
+                ref->AddEnumValue(msg, field, static_cast<int>(iv));
+                break;
+            }
             case FieldDescriptor::CPPTYPE_MESSAGE: {
-                const QoreHashNode* sub_hash = val.get<QoreHashNode>();
-                if (!sub_hash) {
+                ValueHolder held(val.resolveIndirectRef(), xsink);
+                if (*xsink) {
+                    return false;
+                }
+                if (held->getType() != NT_HASH) {
                     xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                        "expected hash for repeated message field '%s' element %d, got %s",
-                        std::string(field->name()).c_str(), (int)i, val.getFullTypeName());
+                        "expected hash for %s, got type '%s'",
+                        ctx.describe().c_str(), val.getFullTypeName());
                     return false;
                 }
                 Message* sub = ref->AddMessage(msg, field);
-                if (!hashToMessage(sub_hash, sub, xsink)) {
+                if (!hashToMessage(held->get<const QoreHashNode>(), sub, xsink)) {
                     return false;
                 }
                 break;
             }
             default:
                 xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                    "unsupported repeated field type for field '%s'", std::string(field->name()).c_str());
+                    "unsupported repeated field type for %s", ctx.describe().c_str());
                 return false;
         }
     }
@@ -584,52 +1100,117 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
         return false;
     }
 
+    const Descriptor* owner_desc = msg->GetDescriptor();
     ConstHashIterator hi(hash);
     while (hi.next()) {
-        Message* entry = ref->AddMessage(msg, field);
-        const Reflection* entry_ref = entry->GetReflection();
-
-        // Set key
+        // Parse and validate key before adding the map entry
         const char* key = hi.getKey();
+        std::string key_utf8;
+        int64_t key_i64 = 0;
+        uint64_t key_u64 = 0;
+        bool key_bool = false;
+
         switch (key_field->cpp_type()) {
             case FieldDescriptor::CPPTYPE_STRING: {
                 // a hash key is in the default encoding, a protobuf string key is UTF-8 text; with a UTF-8 default
                 // encoding, the key is used as it is
                 if (QCS_DEFAULT == QCS_UTF8) {
-                    entry_ref->SetString(entry, key_field, std::string(key));
-                    break;
+                    key_utf8.assign(key);
+                } else {
+                    QoreString key_str(key, QCS_DEFAULT);
+                    TempEncodingHelper utf8_key(key_str, QCS_UTF8, xsink);
+                    if (!utf8_key) {
+                        return false;
+                    }
+                    key_utf8.assign(utf8_key->c_str(), utf8_key->size());
                 }
-                QoreString key_str(key, QCS_DEFAULT);
-                TempEncodingHelper utf8_key(key_str, QCS_UTF8, xsink);
-                if (!utf8_key) {
-                    return false;
-                }
-                entry_ref->SetString(entry, key_field, std::string(utf8_key->c_str(), utf8_key->size()));
                 break;
             }
             case FieldDescriptor::CPPTYPE_INT32:
-                entry_ref->SetInt32(entry, key_field, atoi(key));
+                if (!parseStrictSignedKey(key, std::numeric_limits<int32_t>::min(),
+                        std::numeric_limits<int32_t>::max(), key_i64)) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
+                        std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
+                        std::string(owner_desc->full_name()).c_str());
+                    return false;
+                }
                 break;
             case FieldDescriptor::CPPTYPE_INT64:
-                entry_ref->SetInt64(entry, key_field, atoll(key));
+                if (!parseStrictSignedKey(key, std::numeric_limits<int64_t>::min(),
+                        std::numeric_limits<int64_t>::max(), key_i64)) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
+                        std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
+                        std::string(owner_desc->full_name()).c_str());
+                    return false;
+                }
                 break;
             case FieldDescriptor::CPPTYPE_UINT32:
-                entry_ref->SetUInt32(entry, key_field, (uint32_t)atoll(key));
+                if (!parseStrictUnsignedKey(key, std::numeric_limits<uint32_t>::max(), key_u64)) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
+                        std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
+                        std::string(owner_desc->full_name()).c_str());
+                    return false;
+                }
                 break;
             case FieldDescriptor::CPPTYPE_UINT64:
-                entry_ref->SetUInt64(entry, key_field, (uint64_t)atoll(key));
+                if (!parseStrictUnsignedKey(key, std::numeric_limits<uint64_t>::max(), key_u64)) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
+                        std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
+                        std::string(owner_desc->full_name()).c_str());
+                    return false;
+                }
                 break;
             case FieldDescriptor::CPPTYPE_BOOL:
-                entry_ref->SetBool(entry, key_field, strcmp(key, "true") == 0);
+                if (std::strcmp(key, "true") == 0) {
+                    key_bool = true;
+                } else if (std::strcmp(key, "false") == 0) {
+                    key_bool = false;
+                } else {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "invalid bool map key (type 'string', expected 'true' or 'false') for map field '%s' "
+                        "in message type '%s'",
+                        std::string(field->name()).c_str(), std::string(owner_desc->full_name()).c_str());
+                    return false;
+                }
                 break;
             default:
                 xsink->raiseException("PROTOBUF-TYPE-ERROR",
-                    "unsupported map key type for field '%s'", std::string(field->name()).c_str());
+                    "unsupported map key type for map field '%s' in message type '%s'",
+                    std::string(field->name()).c_str(), std::string(owner_desc->full_name()).c_str());
                 return false;
         }
 
-        // Set value
-        if (!setFieldFromQore(entry, value_field, entry_ref, hi.get(), xsink)) {
+        Message* entry = ref->AddMessage(msg, field);
+        const Reflection* entry_ref = entry->GetReflection();
+        switch (key_field->cpp_type()) {
+            case FieldDescriptor::CPPTYPE_STRING:
+                entry_ref->SetString(entry, key_field, std::move(key_utf8));
+                break;
+            case FieldDescriptor::CPPTYPE_INT32:
+                entry_ref->SetInt32(entry, key_field, static_cast<int32_t>(key_i64));
+                break;
+            case FieldDescriptor::CPPTYPE_INT64:
+                entry_ref->SetInt64(entry, key_field, key_i64);
+                break;
+            case FieldDescriptor::CPPTYPE_UINT32:
+                entry_ref->SetUInt32(entry, key_field, static_cast<uint32_t>(key_u64));
+                break;
+            case FieldDescriptor::CPPTYPE_UINT64:
+                entry_ref->SetUInt64(entry, key_field, key_u64);
+                break;
+            case FieldDescriptor::CPPTYPE_BOOL:
+                entry_ref->SetBool(entry, key_field, key_bool);
+                break;
+            default:
+                break;
+        }
+
+        // Set value (naming the enclosing message and map field on type errors)
+        if (!setFieldFromQore(entry, value_field, entry_ref, hi.get(), xsink, owner_desc, field)) {
             return false;
         }
     }

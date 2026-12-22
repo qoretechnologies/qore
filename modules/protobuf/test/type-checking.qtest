@@ -1,0 +1,598 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# ProtobufSchema::encode() and ProtobufSchema::toJson() refuse values that cannot be converted to the field's
+# protobuf type without loss (qore#9658).
+#
+# Rules tested here:
+# - Integer and enum fields accept int, and finite integral float/number within the field's exact integer range
+#   (including uint64 values up to 2^64-1 via number); non-numeric and numeric strings, bool, fractional or
+#   non-finite float/number, out-of-range values, binary, hash, list, date, object, nothing and null are refused.
+# - Double and float fields accept float, int and number (finite values overflowing float/double range are refused;
+#   NaN and +/-Inf are preserved); strings, bool, binary, hash, list, date, object, nothing and null are refused.
+# - Bool fields accept only bool (no bool <-> int or string coercion).
+# - String fields accept only string (converted to UTF-8; ENCODING-CONVERSION-ERROR preserved on invalid encoding).
+# - Bytes fields accept only binary.
+# - Message fields accept hash (and nothing/null for an unset singular message field).
+# - Repeated fields accept list with each element validated by the same rules (repeated message elements must be hash).
+# - Map fields accept hash with each value validated by the same rules and each non-string key parsed strictly from
+#   the hash key string (exact decimal in range for integer keys; exact "true" or "false" for bool keys).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires protobuf
+
+enum QIntEnum : int {
+    QIE_ONE = 1,
+}
+
+enum QStrEnum : string {
+    QSE_A = "alpha",
+}
+
+%exec-class ProtobufTypeCheckingTest
+
+class ProtobufTypeCheckingTest inherits QUnit::Test {
+    public {
+        const Proto = "syntax = \"proto3\";\n"
+            "package test;\n"
+            "enum Color {\n"
+            "  COLOR_UNSPECIFIED = 0;\n"
+            "  COLOR_RED = 1;\n"
+            "  COLOR_BLUE = 2;\n"
+            "}\n"
+            "message Inner {\n"
+            "  int64 cents = 1;\n"
+            "  string label = 2;\n"
+            "}\n"
+            "message AllScalars {\n"
+            "  int32 f_int32 = 1;\n"
+            "  sint32 f_sint32 = 2;\n"
+            "  sfixed32 f_sfixed32 = 3;\n"
+            "  int64 f_int64 = 4;\n"
+            "  sint64 f_sint64 = 5;\n"
+            "  sfixed64 f_sfixed64 = 6;\n"
+            "  uint32 f_uint32 = 7;\n"
+            "  fixed32 f_fixed32 = 8;\n"
+            "  uint64 f_uint64 = 9;\n"
+            "  fixed64 f_fixed64 = 10;\n"
+            "  double f_double = 11;\n"
+            "  float f_float = 12;\n"
+            "  bool f_bool = 13;\n"
+            "  string f_string = 14;\n"
+            "  bytes f_bytes = 15;\n"
+            "  Color f_enum = 16;\n"
+            "  Inner f_msg = 17;\n"
+            "  oneof choice {\n"
+            "    int32 o_int = 18;\n"
+            "    string o_str = 19;\n"
+            "  }\n"
+            "}\n"
+            "message AllRepeated {\n"
+            "  repeated int32 r_int32 = 1;\n"
+            "  repeated int64 r_int64 = 2;\n"
+            "  repeated uint32 r_uint32 = 3;\n"
+            "  repeated uint64 r_uint64 = 4;\n"
+            "  repeated double r_double = 5;\n"
+            "  repeated float r_float = 6;\n"
+            "  repeated bool r_bool = 7;\n"
+            "  repeated string r_string = 8;\n"
+            "  repeated bytes r_bytes = 9;\n"
+            "  repeated Color r_enum = 10;\n"
+            "  repeated Inner r_msg = 11;\n"
+            "}\n"
+            "message AllMaps {\n"
+            "  map<string, int32> m_str_int32 = 1;\n"
+            "  map<string, int64> m_str_int64 = 2;\n"
+            "  map<string, uint32> m_str_uint32 = 3;\n"
+            "  map<string, uint64> m_str_uint64 = 4;\n"
+            "  map<string, double> m_str_double = 5;\n"
+            "  map<string, float> m_str_float = 6;\n"
+            "  map<string, bool> m_str_bool = 7;\n"
+            "  map<string, string> m_str_string = 8;\n"
+            "  map<string, bytes> m_str_bytes = 9;\n"
+            "  map<string, Color> m_str_enum = 10;\n"
+            "  map<string, Inner> m_str_msg = 11;\n"
+            "  map<int32, string> m_int32_key = 12;\n"
+            "  map<int64, string> m_int64_key = 13;\n"
+            "  map<uint32, string> m_uint32_key = 14;\n"
+            "  map<uint64, string> m_uint64_key = 15;\n"
+            "  map<bool, string> m_bool_key = 16;\n"
+            "  map<sint32, string> m_sint32_key = 17;\n"
+            "  map<sfixed64, string> m_sfixed64_key = 18;\n"
+            "  map<fixed32, string> m_fixed32_key = 19;\n"
+            "  map<fixed64, string> m_fixed64_key = 20;\n"
+            "}\n";
+
+        const ProtoExt = "syntax = \"proto2\";\n"
+            "package ext;\n"
+            "message Base {\n"
+            "  optional string name = 1;\n"
+            "  extensions 100 to 199;\n"
+            "}\n"
+            "extend Base {\n"
+            "  optional int32 ext_i32 = 100;\n"
+            "  repeated string ext_strs = 101;\n"
+            "}\n";
+    }
+
+    private {
+        ProtobufSchema schema;
+        ProtobufSchema ext_schema;
+    }
+
+    constructor() : QUnit::Test("ProtobufTypeCheckingTest", "1.0", \ARGV) {
+        schema = ProtobufSchema::fromContent(Proto, "types.proto");
+        ext_schema = ProtobufSchema::fromContent(ProtoExt, "ext.proto");
+
+        addTestCase("issue #9658 repro cases", \reproCasesTest());
+        addTestCase("valid scalar conversions", \validScalarsTest());
+        addTestCase("invalid integer and enum fields", \invalidIntegerAndEnumTest());
+        addTestCase("invalid floating-point fields", \invalidFloatDoubleTest());
+        addTestCase("invalid bool, string and bytes fields", \invalidBoolStringBytesTest());
+        addTestCase("repeated fields", \repeatedFieldsTest());
+        addTestCase("map fields (keys and values)", \mapFieldsTest());
+        addTestCase("nested message, oneof, camelCase and extensions", \nestedAndExtensionsTest());
+        addTestCase("toJson applies identical type checks", \toJsonTypeChecksTest());
+        addTestCase("encoding error preserved for string fields", \encodingErrorPreservedTest());
+
+        set_return_value(main());
+    }
+
+    #! asserts PROTOBUF-TYPE-ERROR with exact err code and message/field/value-type named in desc
+    private assertTypeError(ProtobufSchema s, string msg_type, hash<auto> payload,
+            string expected_msg, string expected_field, string expected_val_type, string label,
+            bool use_to_json = False) {
+        bool threw = False;
+        try {
+            if (use_to_json) {
+                s.toJson(msg_type, payload);
+            } else {
+                s.encode(msg_type, payload);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("PROTOBUF-TYPE-ERROR", ex.err, sprintf("%s: exact error code", label));
+            assertTrue(ex.desc.find(expected_msg) >= 0,
+                sprintf("%s: desc %y names message %y", label, ex.desc, expected_msg));
+            assertTrue(ex.desc.find(expected_field) >= 0,
+                sprintf("%s: desc %y names field %y", label, ex.desc, expected_field));
+            assertTrue(ex.desc.find(expected_val_type) >= 0,
+                sprintf("%s: desc %y names value type %y", label, ex.desc, expected_val_type));
+        }
+        assertTrue(threw, sprintf("%s: expected PROTOBUF-TYPE-ERROR", label));
+    }
+
+    reproCasesTest() {
+        ProtobufSchema s = ProtobufSchema::fromContent(
+            "syntax = \"proto3\"; message P { string item = 1; int64 cents = 2; bool ok = 3; }", "p.proto");
+        list<hash<auto>> bad_cents = (
+            {"v": "free",     "t": "string"},
+            {"v": "12",       "t": "string"},
+            {"v": 1.5,        "t": "float"},
+            {"v": True,       "t": "bool"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": (1, 2),     "t": "list"},
+        );
+        foreach hash<auto> c in (bad_cents) {
+            assertTypeError(s, "P", {"cents": c.v}, "P", "cents", c.t, sprintf("repro cents=%y", c.v));
+        }
+        assertTypeError(s, "P", {"item": 1}, "P", "item", "integer", "repro item=1");
+        assertThrows("PROTOBUF-FIELD-ERROR", \s.encode(), ("P", {"nope": 1}));
+    }
+
+    validScalarsTest() {
+        # Exact native values + lossless numeric conversions (integral float/number -> int, int/number -> float/double)
+        hash<auto> h = {
+            "f_int32": -2147483648,
+            "f_sint32": 2147483647.0,
+            "f_sfixed32": -42n,
+            "f_int64": -9223372036854775807 - 1,
+            "f_sint64": 1000.0,
+            "f_sfixed64": 9223372036854775807n,
+            "f_uint32": 4294967295,
+            "f_fixed32": 4294967295.0,
+            "f_uint64": 9223372036854775807,
+            "f_fixed64": 42n,
+            "f_double": 123,
+            "f_float": 2.5n,
+            "f_bool": True,
+            "f_string": "ok",
+            "f_bytes": <deadbeef>,
+            "f_enum": 2.0,
+            "f_msg": NOTHING,
+        };
+        hash<auto> d = schema.decode("test.AllScalars", schema.encode("test.AllScalars", h));
+        assertEq(-2147483648, d.f_int32);
+        assertEq(2147483647, d.f_sint32);
+        assertEq(-42, d.f_sfixed32);
+        assertEq(-9223372036854775807 - 1, d.f_int64);
+        assertEq(1000, d.f_sint64);
+        assertEq(9223372036854775807, d.f_sfixed64);
+        assertEq(4294967295, d.f_uint32);
+        assertEq(4294967295, d.f_fixed32);
+        assertEq(9223372036854775807, d.f_uint64);
+        assertEq(42, d.f_fixed64);
+        assertEq(123.0, d.f_double);
+        assertEq(2.5, d.f_float);
+        assertEq(True, d.f_bool);
+        assertEq("ok", d.f_string);
+        assertEq(<deadbeef>, d.f_bytes);
+        assertEq(2, d.f_enum);
+        assertEq(NOTHING, d.f_msg);
+
+        # uint64 / fixed64 above INT64_MAX via exact number (up to UINT64_MAX = 2^64 - 1)
+        binary u64_bin = schema.encode("test.AllScalars", {
+            "f_uint64": 18446744073709551615n,
+            "f_fixed64": 9223372036854775808n,
+        });
+        assertTrue(u64_bin.size() > 0);
+        # Proto3 JSON prints uint64 as decimal string, confirming exact unsigned bit pattern
+        string u64_json = schema.toJson("test.AllScalars", {
+            "f_uint64": 18446744073709551615n,
+            "f_fixed64": 9223372036854775808n,
+        });
+        assertRegex("\"fUint64\":\"18446744073709551615\"", u64_json);
+        assertRegex("\"fFixed64\":\"9223372036854775808\"", u64_json);
+
+        # IEEE 754 special values preserved for double and float
+        hash<auto> sp = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": @inf@,
+            "f_float": -@inf@,
+        }));
+        assertEq(@inf@, sp.f_double);
+        assertEq(-@inf@, sp.f_float);
+        hash<auto> nan_d = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": @nan@,
+            "f_float": @nan@,
+        }));
+        assertTrue(nan_d.f_double.nanp());
+        assertTrue(nan_d.f_float.nanp());
+
+        # NULL also leaves singular message field unset
+        hash<auto> null_msg = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {"f_msg": NULL}));
+        assertEq(NOTHING, null_msg.f_msg);
+
+        # Negative zero float/number and Qore enums unwrap cleanly to their underlying scalar types
+        hash<auto> extra = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_uint32": -0.0,
+            "f_uint64": -0n,
+            "f_int32": QIntEnum::QIE_ONE,
+            "f_enum": QIntEnum::QIE_ONE,
+            "f_string": QStrEnum::QSE_A,
+        }));
+        assertEq(0, extra.f_uint32);
+        assertEq(0, extra.f_uint64);
+        assertEq(1, extra.f_int32);
+        assertEq(1, extra.f_enum);
+        assertEq("alpha", extra.f_string);
+    }
+
+    invalidIntegerAndEnumTest() {
+        # Common wrong-type matrix for every integer + enum field
+        list<hash<auto>> common_bad = (
+            {"v": "free",     "t": "string"},
+            {"v": "12",       "t": "string"},
+            {"v": "",         "t": "string"},
+            {"v": 1.5,        "t": "float"},
+            {"v": -0.25,      "t": "float"},
+            {"v": @nan@,      "t": "float"},
+            {"v": @inf@,      "t": "float"},
+            {"v": -@inf@,     "t": "float"},
+            {"v": 1.5n,       "t": "number"},
+            {"v": @nan@n,     "t": "number"},
+            {"v": @inf@n,     "t": "number"},
+            {"v": True,       "t": "bool"},
+            {"v": False,      "t": "bool"},
+            {"v": <01>,       "t": "binary"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": (1, 2),     "t": "list"},
+            {"v": 2026-01-01, "t": "date"},
+            {"v": NOTHING,    "t": "nothing"},
+            {"v": NULL,       "t": "NULL"},
+        );
+
+        list<string> int_fields = (
+            "f_int32", "f_sint32", "f_sfixed32",
+            "f_int64", "f_sint64", "f_sfixed64",
+            "f_uint32", "f_fixed32",
+            "f_uint64", "f_fixed64",
+            "f_enum",
+        );
+
+        foreach string fname in (int_fields) {
+            foreach hash<auto> c in (common_bad) {
+                assertTypeError(schema, "test.AllScalars", {fname: c.v},
+                    "test.AllScalars", fname, c.t, sprintf("%s=%y", fname, c.v));
+            }
+        }
+
+        # Signed 32-bit range boundaries (int32, sint32, sfixed32, enum)
+        foreach string fname in (("f_int32", "f_sint32", "f_sfixed32", "f_enum")) {
+            assertTypeError(schema, "test.AllScalars", {fname: 2147483648}, "test.AllScalars", fname, "integer", fname + " > INT32_MAX");
+            assertTypeError(schema, "test.AllScalars", {fname: -2147483649}, "test.AllScalars", fname, "integer", fname + " < INT32_MIN");
+            assertTypeError(schema, "test.AllScalars", {fname: 2147483648.0}, "test.AllScalars", fname, "float", fname + " float > INT32_MAX");
+            assertTypeError(schema, "test.AllScalars", {fname: -2147483649.0}, "test.AllScalars", fname, "float", fname + " float < INT32_MIN");
+            assertTypeError(schema, "test.AllScalars", {fname: 2147483648n}, "test.AllScalars", fname, "number", fname + " number > INT32_MAX");
+        }
+
+        # Signed 64-bit range boundaries (int64, sint64, sfixed64)
+        foreach string fname in (("f_int64", "f_sint64", "f_sfixed64")) {
+            # (double)INT64_MAX rounds up to 2^63 = 9223372036854775808.0 which overflows int64_t
+            assertTypeError(schema, "test.AllScalars", {fname: 9223372036854775808.0}, "test.AllScalars", fname, "float", fname + " 2^63 float");
+            assertTypeError(schema, "test.AllScalars", {fname: -1e20}, "test.AllScalars", fname, "float", fname + " -1e20 float");
+            assertTypeError(schema, "test.AllScalars", {fname: 9223372036854775808n}, "test.AllScalars", fname, "number", fname + " > INT64_MAX number");
+            assertTypeError(schema, "test.AllScalars", {fname: -9223372036854775809n}, "test.AllScalars", fname, "number", fname + " < INT64_MIN number");
+        }
+
+        # Unsigned 32-bit range boundaries (uint32, fixed32)
+        foreach string fname in (("f_uint32", "f_fixed32")) {
+            assertTypeError(schema, "test.AllScalars", {fname: -1}, "test.AllScalars", fname, "integer", fname + " negative int");
+            assertTypeError(schema, "test.AllScalars", {fname: 4294967296}, "test.AllScalars", fname, "integer", fname + " > UINT32_MAX");
+            assertTypeError(schema, "test.AllScalars", {fname: -1.0}, "test.AllScalars", fname, "float", fname + " negative float");
+            assertTypeError(schema, "test.AllScalars", {fname: 4294967296.0}, "test.AllScalars", fname, "float", fname + " float > UINT32_MAX");
+            assertTypeError(schema, "test.AllScalars", {fname: -1n}, "test.AllScalars", fname, "number", fname + " negative number");
+            assertTypeError(schema, "test.AllScalars", {fname: 4294967296n}, "test.AllScalars", fname, "number", fname + " number > UINT32_MAX");
+        }
+
+        # Unsigned 64-bit range boundaries (uint64, fixed64)
+        foreach string fname in (("f_uint64", "f_fixed64")) {
+            assertTypeError(schema, "test.AllScalars", {fname: -1}, "test.AllScalars", fname, "integer", fname + " negative int");
+            assertTypeError(schema, "test.AllScalars", {fname: -1.0}, "test.AllScalars", fname, "float", fname + " negative float");
+            assertTypeError(schema, "test.AllScalars", {fname: 18446744073709551616.0}, "test.AllScalars", fname, "float", fname + " 2^64 float");
+            assertTypeError(schema, "test.AllScalars", {fname: -1n}, "test.AllScalars", fname, "number", fname + " negative number");
+            assertTypeError(schema, "test.AllScalars", {fname: 18446744073709551616n}, "test.AllScalars", fname, "number", fname + " 2^64 number");
+            assertTypeError(schema, "test.AllScalars", {fname: 9223372036854775808.5n}, "test.AllScalars", fname, "number", fname + " fractional > INT64_MAX number");
+        }
+    }
+
+    invalidFloatDoubleTest() {
+        list<hash<auto>> bad_fp = (
+            {"v": "free",     "t": "string"},
+            {"v": "3.14",     "t": "string"},
+            {"v": "",         "t": "string"},
+            {"v": True,       "t": "bool"},
+            {"v": False,      "t": "bool"},
+            {"v": <01>,       "t": "binary"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": (1.0,),     "t": "list"},
+            {"v": 2026-01-01, "t": "date"},
+            {"v": NOTHING,    "t": "nothing"},
+            {"v": NULL,       "t": "NULL"},
+        );
+        foreach string fname in (("f_double", "f_float")) {
+            foreach hash<auto> c in (bad_fp) {
+                assertTypeError(schema, "test.AllScalars", {fname: c.v},
+                    "test.AllScalars", fname, c.t, sprintf("%s=%y", fname, c.v));
+            }
+        }
+        # Finite values overflowing float (32-bit) or double (64-bit) range
+        assertTypeError(schema, "test.AllScalars", {"f_float": 1e39}, "test.AllScalars", "f_float", "float", "f_float double overflow +");
+        assertTypeError(schema, "test.AllScalars", {"f_float": -1e39}, "test.AllScalars", "f_float", "float", "f_float double overflow -");
+        assertTypeError(schema, "test.AllScalars", {"f_float": 1e39n}, "test.AllScalars", "f_float", "number", "f_float number overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_double": 1e400n}, "test.AllScalars", "f_double", "number", "f_double number overflow");
+    }
+
+    invalidBoolStringBytesTest() {
+        # bool: accepts ONLY bool
+        list<hash<auto>> bad_bool = (
+            {"v": 0,          "t": "integer"},
+            {"v": 1,          "t": "integer"},
+            {"v": 1.0,        "t": "float"},
+            {"v": 1n,         "t": "number"},
+            {"v": "true",     "t": "string"},
+            {"v": "false",    "t": "string"},
+            {"v": "1",        "t": "string"},
+            {"v": "",         "t": "string"},
+            {"v": <01>,       "t": "binary"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": (True,),    "t": "list"},
+            {"v": NOTHING,    "t": "nothing"},
+            {"v": NULL,       "t": "NULL"},
+        );
+        foreach hash<auto> c in (bad_bool) {
+            assertTypeError(schema, "test.AllScalars", {"f_bool": c.v},
+                "test.AllScalars", "f_bool", c.t, sprintf("f_bool=%y", c.v));
+        }
+
+        # string: accepts ONLY string
+        list<hash<auto>> bad_str = (
+            {"v": 1,          "t": "integer"},
+            {"v": 1.5,        "t": "float"},
+            {"v": 1n,         "t": "number"},
+            {"v": True,       "t": "bool"},
+            {"v": False,      "t": "bool"},
+            {"v": <6162>,     "t": "binary"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": ("a",),     "t": "list"},
+            {"v": 2026-01-01, "t": "date"},
+            {"v": NOTHING,    "t": "nothing"},
+            {"v": NULL,       "t": "NULL"},
+        );
+        foreach hash<auto> c in (bad_str) {
+            assertTypeError(schema, "test.AllScalars", {"f_string": c.v},
+                "test.AllScalars", "f_string", c.t, sprintf("f_string=%y", c.v));
+        }
+
+        # bytes: accepts ONLY binary
+        list<hash<auto>> bad_bytes = (
+            {"v": "abc",      "t": "string"},
+            {"v": "",         "t": "string"},
+            {"v": 1,          "t": "integer"},
+            {"v": 1.5,        "t": "float"},
+            {"v": True,       "t": "bool"},
+            {"v": {"a": 1},   "t": "hash"},
+            {"v": (<01>,),    "t": "list"},
+            {"v": NOTHING,    "t": "nothing"},
+            {"v": NULL,       "t": "NULL"},
+        );
+        foreach hash<auto> c in (bad_bytes) {
+            assertTypeError(schema, "test.AllScalars", {"f_bytes": c.v},
+                "test.AllScalars", "f_bytes", c.t, sprintf("f_bytes=%y", c.v));
+        }
+
+        # Object, closure and mismatched Qore enum rejected on scalar fields
+        Mutex mtx();
+        code fn = sub () {};
+        assertTypeError(schema, "test.AllScalars", {"f_int64": mtx}, "test.AllScalars", "f_int64", "Mutex", "f_int64 object");
+        assertTypeError(schema, "test.AllScalars", {"f_int64": fn}, "test.AllScalars", "f_int64", "closure", "f_int64 closure");
+        assertTypeError(schema, "test.AllScalars", {"f_int32": QStrEnum::QSE_A}, "test.AllScalars", "f_int32", "QStrEnum", "f_int32 str enum");
+        assertTypeError(schema, "test.AllScalars", {"f_string": QIntEnum::QIE_ONE}, "test.AllScalars", "f_string", "QIntEnum", "f_string int enum");
+        assertTypeError(schema, "test.AllScalars", {"f_string": mtx}, "test.AllScalars", "f_string", "Mutex", "f_string object");
+    }
+
+    repeatedFieldsTest() {
+        # Non-list for repeated field
+        assertTypeError(schema, "test.AllRepeated", {"r_int32": 42}, "test.AllRepeated", "r_int32", "integer", "non-list repeated");
+        assertTypeError(schema, "test.AllRepeated", {"r_string": "abc"}, "test.AllRepeated", "r_string", "string", "non-list repeated string");
+
+        # Valid repeated fields including lossless integral float and int->double
+        hash<auto> d = schema.decode("test.AllRepeated", schema.encode("test.AllRepeated", {
+            "r_int32": (1, 2.0, 3n),
+            "r_int64": (-1, 0, 42.0),
+            "r_uint32": (0, 4294967295),
+            "r_uint64": (0, 100n),
+            "r_double": (1, 2.5, 3n),
+            "r_float": (1, 2.5),
+            "r_bool": (True, False),
+            "r_string": ("a", "b"),
+            "r_bytes": (<01>, <02>),
+            "r_enum": (0, 1, 2.0),
+            "r_msg": ({"cents": 10, "label": "x"},),
+        }));
+        assertEq((1, 2, 3), d.r_int32);
+        assertEq((True, False), d.r_bool);
+        assertEq((<01>, <02>), d.r_bytes);
+        assertEq(10, d.r_msg[0].cents);
+
+        # Invalid elements across every repeated field type
+        assertTypeError(schema, "test.AllRepeated", {"r_int32": (1, "free")}, "test.AllRepeated", "r_int32", "string", "r_int32 string");
+        assertTypeError(schema, "test.AllRepeated", {"r_int32": (1, 2147483648)}, "test.AllRepeated", "r_int32", "integer", "r_int32 overflow");
+        assertTypeError(schema, "test.AllRepeated", {"r_int64": (1, 1.5)}, "test.AllRepeated", "r_int64", "float", "r_int64 fractional");
+        assertTypeError(schema, "test.AllRepeated", {"r_uint32": (1, -1)}, "test.AllRepeated", "r_uint32", "integer", "r_uint32 negative");
+        assertTypeError(schema, "test.AllRepeated", {"r_uint64": (1, True)}, "test.AllRepeated", "r_uint64", "bool", "r_uint64 bool");
+        assertTypeError(schema, "test.AllRepeated", {"r_double": (1.0, "2.0")}, "test.AllRepeated", "r_double", "string", "r_double string");
+        assertTypeError(schema, "test.AllRepeated", {"r_float": (1.0, 1e39)}, "test.AllRepeated", "r_float", "float", "r_float overflow");
+        assertTypeError(schema, "test.AllRepeated", {"r_bool": (True, 1)}, "test.AllRepeated", "r_bool", "integer", "r_bool int");
+        assertTypeError(schema, "test.AllRepeated", {"r_string": ("a", 1)}, "test.AllRepeated", "r_string", "integer", "r_string int");
+        assertTypeError(schema, "test.AllRepeated", {"r_bytes": (<01>, "bad")}, "test.AllRepeated", "r_bytes", "string", "r_bytes string");
+        assertTypeError(schema, "test.AllRepeated", {"r_enum": (0, "COLOR_RED")}, "test.AllRepeated", "r_enum", "string", "r_enum string");
+        assertTypeError(schema, "test.AllRepeated", {"r_msg": ({"cents": 1}, "bad")}, "test.AllRepeated", "r_msg", "string", "r_msg non-hash");
+        assertTypeError(schema, "test.AllRepeated", {"r_msg": (NOTHING,)}, "test.AllRepeated", "r_msg", "nothing", "r_msg nothing");
+        assertTypeError(schema, "test.AllRepeated", {"r_msg": ({"cents": "bad"},)}, "test.Inner", "cents", "string", "r_msg nested field");
+    }
+
+    mapFieldsTest() {
+        # Non-hash for map field
+        assertTypeError(schema, "test.AllMaps", {"m_str_int32": (1, 2)}, "test.AllMaps", "m_str_int32", "list", "non-hash map");
+
+        # Valid map keys and values across all supported protobuf map key/value types
+        hash<auto> d = schema.decode("test.AllMaps", schema.encode("test.AllMaps", {
+            "m_str_int32": {"a": 1, "b": 2.0},
+            "m_str_int64": {"a": -9223372036854775807 - 1},
+            "m_str_uint32": {"a": 4294967295},
+            "m_str_uint64": {"a": 100n},
+            "m_str_double": {"a": 1},
+            "m_str_float": {"a": 2.5},
+            "m_str_bool": {"a": True, "b": False},
+            "m_str_string": {"a": "val"},
+            "m_str_bytes": {"a": <cafe>},
+            "m_str_enum": {"a": 1},
+            "m_str_msg": {"a": {"cents": 5, "label": "ok"}},
+            "m_int32_key": {"-2147483648": "min", "2147483647": "max"},
+            "m_int64_key": {"-9223372036854775808": "min", "9223372036854775807": "max"},
+            "m_uint32_key": {"0": "zero", "4294967295": "max"},
+            "m_uint64_key": {"0": "zero", "18446744073709551615": "max"},
+            "m_bool_key": {"true": "yes", "false": "no"},
+            "m_sint32_key": {"-5": "neg"},
+            "m_sfixed64_key": {"42": "pos"},
+            "m_fixed32_key": {"7": "seven"},
+            "m_fixed64_key": {"9": "nine"},
+        }));
+        assertEq("min", d.m_int32_key."-2147483648");
+        assertEq("max", d.m_int64_key."9223372036854775807");
+        assertEq("yes", d.m_bool_key."true");
+        assertEq("no", d.m_bool_key."false");
+        assertEq(<cafe>, d.m_str_bytes.a);
+        assertEq(5, d.m_str_msg.a.cents);
+
+        # Invalid map values across every map value type (names enclosing message test.AllMaps and map field!)
+        assertTypeError(schema, "test.AllMaps", {"m_str_int32": {"k": "12"}}, "test.AllMaps", "m_str_int32", "string", "map int32 val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_int64": {"k": 1.5}}, "test.AllMaps", "m_str_int64", "float", "map int64 val fractional");
+        assertTypeError(schema, "test.AllMaps", {"m_str_uint32": {"k": -1}}, "test.AllMaps", "m_str_uint32", "integer", "map uint32 val negative");
+        assertTypeError(schema, "test.AllMaps", {"m_str_uint64": {"k": True}}, "test.AllMaps", "m_str_uint64", "bool", "map uint64 val bool");
+        assertTypeError(schema, "test.AllMaps", {"m_str_double": {"k": "1.5"}}, "test.AllMaps", "m_str_double", "string", "map double val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_float": {"k": 1e39}}, "test.AllMaps", "m_str_float", "float", "map float val overflow");
+        assertTypeError(schema, "test.AllMaps", {"m_str_bool": {"k": 1}}, "test.AllMaps", "m_str_bool", "integer", "map bool val int");
+        assertTypeError(schema, "test.AllMaps", {"m_str_string": {"k": 1}}, "test.AllMaps", "m_str_string", "integer", "map string val int");
+        assertTypeError(schema, "test.AllMaps", {"m_str_bytes": {"k": "raw"}}, "test.AllMaps", "m_str_bytes", "string", "map bytes val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_enum": {"k": "RED"}}, "test.AllMaps", "m_str_enum", "string", "map enum val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": "not-hash"}}, "test.AllMaps", "m_str_msg", "string", "map msg val non-hash");
+        assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": NOTHING}}, "test.AllMaps", "m_str_msg", "nothing", "map msg val nothing");
+        assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": NULL}}, "test.AllMaps", "m_str_msg", "NULL", "map msg val NULL");
+        assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": {"cents": "bad"}}}, "test.Inner", "cents", "string", "map msg nested val");
+
+        # Invalid map keys: non-numeric, empty, whitespace, trailing junk, negative unsigned, out-of-range, bad bool
+        foreach string k in (("", "abc", "12abc", " 1", "1 ", "-", "+", "1.0", "2147483648", "-2147483649")) {
+            assertTypeError(schema, "test.AllMaps", {"m_int32_key": {k: "v"}}, "test.AllMaps", "m_int32_key", "string", sprintf("m_int32_key=%y", k));
+        }
+        foreach string k in (("", "abc", "9223372036854775808", "-9223372036854775809")) {
+            assertTypeError(schema, "test.AllMaps", {"m_int64_key": {k: "v"}}, "test.AllMaps", "m_int64_key", "string", sprintf("m_int64_key=%y", k));
+        }
+        foreach string k in (("", "abc", "-1", "-0", "4294967296", "12x")) {
+            assertTypeError(schema, "test.AllMaps", {"m_uint32_key": {k: "v"}}, "test.AllMaps", "m_uint32_key", "string", sprintf("m_uint32_key=%y", k));
+        }
+        foreach string k in (("", "abc", "-1", "18446744073709551616", " 0")) {
+            assertTypeError(schema, "test.AllMaps", {"m_uint64_key": {k: "v"}}, "test.AllMaps", "m_uint64_key", "string", sprintf("m_uint64_key=%y", k));
+        }
+        foreach string k in (("", "1", "0", "True", "False", "TRUE", "yes", "maybe", " true")) {
+            assertTypeError(schema, "test.AllMaps", {"m_bool_key": {k: "v"}}, "test.AllMaps", "m_bool_key", "string", sprintf("m_bool_key=%y", k));
+        }
+    }
+
+    nestedAndExtensionsTest() {
+        # Nested message field type error names nested message & field
+        assertTypeError(schema, "test.AllScalars", {"f_msg": "not-a-hash"}, "test.AllScalars", "f_msg", "string", "f_msg non-hash");
+        assertTypeError(schema, "test.AllScalars", {"f_msg": {"cents": "free"}}, "test.Inner", "cents", "string", "nested Inner.cents");
+        assertTypeError(schema, "test.AllScalars", {"f_msg": {"label": 99}}, "test.Inner", "label", "integer", "nested Inner.label");
+
+        # Oneof fields and camelCase key resolution
+        assertTypeError(schema, "test.AllScalars", {"o_int": "12"}, "test.AllScalars", "o_int", "string", "oneof o_int");
+        assertTypeError(schema, "test.AllScalars", {"o_str": 12}, "test.AllScalars", "o_str", "integer", "oneof o_str");
+        assertTypeError(schema, "test.AllScalars", {"fInt64": "bad"}, "test.AllScalars", "f_int64", "string", "camelCase fInt64");
+
+        # Proto2 extension fields (scalar and repeated)
+        assertTypeError(ext_schema, "ext.Base", {"[ext.ext_i32]": "bad"}, "ext.Base", "ext.ext_i32", "string", "ext scalar bad");
+        assertTypeError(ext_schema, "ext.Base", {"[ext.ext_strs]": ("ok", 42)}, "ext.Base", "ext.ext_strs", "integer", "ext repeated bad");
+        hash<auto> ed = ext_schema.decode("ext.Base", ext_schema.encode("ext.Base", {
+            "name": "base",
+            "[ext.ext_i32]": 7,
+            "[ext.ext_strs]": ("a", "b"),
+        }));
+        assertEq(7, ed."[ext.ext_i32]");
+        assertEq(("a", "b"), ed."[ext.ext_strs]");
+    }
+
+    toJsonTypeChecksTest() {
+        # ProtobufSchema::toJson() shares ProtobufHelper::hashToMessage() and enforces identical rules
+        assertTypeError(schema, "test.AllScalars", {"f_int64": "free"}, "test.AllScalars", "f_int64", "string", "toJson int64 string", True);
+        assertTypeError(schema, "test.AllScalars", {"f_int64": 1.5}, "test.AllScalars", "f_int64", "float", "toJson int64 frac", True);
+        assertTypeError(schema, "test.AllScalars", {"f_string": 1}, "test.AllScalars", "f_string", "integer", "toJson string int", True);
+        assertTypeError(schema, "test.AllScalars", {"f_bool": 1}, "test.AllScalars", "f_bool", "integer", "toJson bool int", True);
+        assertTypeError(schema, "test.AllScalars", {"f_bytes": "abc"}, "test.AllScalars", "f_bytes", "string", "toJson bytes string", True);
+        assertTypeError(schema, "test.AllRepeated", {"r_int32": (1, True)}, "test.AllRepeated", "r_int32", "bool", "toJson repeated bool", True);
+        assertTypeError(schema, "test.AllMaps", {"m_int32_key": {"bad": "v"}}, "test.AllMaps", "m_int32_key", "string", "toJson map bad key", True);
+        assertTypeError(schema, "test.AllMaps", {"m_str_int32": {"k": 1.5}}, "test.AllMaps", "m_str_int32", "float", "toJson map bad val", True);
+    }
+
+    encodingErrorPreservedTest() {
+        # A genuine string with invalid encoding must still raise ENCODING-CONVERSION-ERROR, never PROTOBUF-TYPE-ERROR
+        string bad = binary_to_string(<82>, "SHIFT_JIS");
+        assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllScalars", {"f_string": bad}));
+        assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllRepeated", {"r_string": ("ok", bad)}));
+        assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllMaps", {"m_str_string": {"k": bad}}));
+    }
+}
