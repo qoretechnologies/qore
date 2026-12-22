@@ -3082,7 +3082,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       which a REST, server-sent event or WebSocket client or a REST connection calls for each of its users (its schema
       validator, token signer, client assertion provider, first connection callback, AsyncAPI validator, sleeper or
       clock) are only for the code that owns the object, as are the methods that replace the client, connection or
-      transport of a REST schema, Google, Empathic Building, Unstructured, AsyncAPI or WebSocket data provider.  A
+      transport of a REST schema, Google, Empathic Building, Unstructured, AsyncAPI, FTP poller or WebSocket data
+      provider, or of an FTP poller.  A
       borrower uses a validator of its own in a copy (see
       @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"); a copy of a client,
       also one for another URL, signs its token requests with the client's token signer.  Hosts must therefore lend each
