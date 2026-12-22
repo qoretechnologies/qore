@@ -202,6 +202,22 @@ protected:
     //! records the effective parse options of the context creating the reference value
     DLLLOCAL void captureCreatorParseOptions();
 
+    //! records what a builtin method that a call of the reference runs creates the objects that it returns for
+    //! (QoreCallRefCreatorOptions::creator_pgm, \c creator_self), as a closure holds it (qore#9565)
+    /** Called last in the constructor of a reference to a method of an object, after captureCreatorParseOptions();
+        cannot fail
+
+        @param pgm the Program that creates the reference, or nullptr: nothing is recorded then
+        @param self the object of the Qore code that creates the reference, or nullptr if it has none; never the object
+        of a builtin method that makes the reference for that code
+        @param bound the object that the reference is bound to, which the reference holds with a weak reference already:
+        no other is taken for the same object or for its Program, which the object holds
+    */
+    DLLLOCAL void captureCreatorView(QoreProgram* pgm, QoreObject* self, const QoreObject* bound);
+
+    //! releases what captureCreatorView() recorded; called with the same \a bound before that object is released
+    DLLLOCAL void releaseCreatorView(const QoreObject* bound);
+
     //! marks the reference as one that carries the record of a lent Program call (see carriesLentCall())
     DLLLOCAL void setCarriesLentCall() {
         context_check = CCC_CARRIED;
@@ -1314,6 +1330,11 @@ public:
     DLLLOCAL RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
             const QoreMethod* n_method, const qore_class_private* ctx);
 
+    //! creates the reference in builtin code for the Qore code that called it, whose object is \a creator_self, or
+    //! nullptr if it has none (qore#9565)
+    DLLLOCAL RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
+            const QoreMethod* n_method, const qore_class_private* ctx, QoreObject* creator_self);
+
     DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
@@ -1395,8 +1416,9 @@ private:
     //! the flags of \c pgm_ref
     static constexpr uintptr_t PGM_FLAGS = PGM_CREATOR | PGM_LENT_CTX;
 
-    //! sets up the Program of the reference; \a creator is the Program of the code that creates it
-    DLLLOCAL void init(QoreProgram* creator);
+    //! sets up the Program of the reference; \a creator is the Program of the code that creates it, \a creator_self the
+    //! object of that code or nullptr (qore#9565)
+    DLLLOCAL void init(QoreProgram* creator, QoreObject* creator_self);
 
     //! makes a call of a reference with flags in \c pgm_ref with \a f, given the Program of the call: one created
     //! for a builtin method of an object of another Program (PGM_CREATOR), or by code with a class context

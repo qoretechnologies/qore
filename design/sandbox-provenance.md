@@ -538,6 +538,212 @@ as before. The serialization of a receiver leaves out its one frame the same way
 reads (`qore_object_private::callerReadsNonPublicMembers()`) and the shared-object rule (`checkSharedOwnerChange()`)
 keep the full walk. Tests: examples/test/qore/security/sandbox-owner-receiver-caller.qtest.
 
+## The objects that a builtin method returns are its caller's (qore#9565)
+
+A builtin method runs with its receiver as the current object and under the receiver's provenance frame, so an object
+that it creates records the provenance of the code that created the receiver, and `qore_creator_is_sandbox_owner()`
+gives it that code's owner. That is right for an object that the receiver keeps as its own (a member, a temporary
+operation of a blocking call, the queue of a constructor: qore#6842), and wrong for one that the method returns: an
+object that trusted code got from a method of a tenant's object was governed by the tenant's sandbox
+(`isGovernedObject()`) and could be deleted by it, and a tenant owned what another tenant got from its objects.
+
+Such a creation is made with `qore_new_caller_object(receiver, ...)` or in a `QoreReceiverCallerCreationScope(receiver)`
+(include/qore/intern/QoreSandboxProvenance.h), the scope that the factories of the SQL classes took for qore#9040 (see
+design/datasource-mutation-observer.md): while it is active, `qore_capture_sandbox_provenance()` captures the calling
+code without the frames that the call of the method applied for its receiver (`qore_receiver_caller_context()`) and
+`qore_creator_is_sandbox_owner()` decides the owner by the object of the calling code (`runtime_get_caller_object()`,
+`qore_creation_caller_created()`).
+
+Only the frames of that one call are left out (`QoreProvenanceFrameSkip::forCreation()`): the innermost ones that are
+marked as those of a builtin's call at the innermost stack location. If a Qore method of the receiver calls the builtin
+method (a class that inherits `Dir` calls `openFile()` on itself), that method is the calling code. Its call applied the
+receiver's frame, and the call of the builtin method applies none, as the innermost frame has the receiver's context
+already; the frame counts, so the new object is governed and owned as one that the method creates with `new`, whoever
+called the method. The same holds for code that the receiver's method calls (a function, a closure or call reference
+that it was given): it runs under the frame. The owner checks (qore#8570, above) keep their wider rule, which leaves
+out every frame applied for the checked object: they ask who may change the object, and its own code changes it for the
+code that called it. The declarations of the SQL mutation
+observers (`qore_capture_receiver_caller_sandbox()`) follow the owner checks. A builtin method that calls a builtin
+method of the same object through `QoreObject::evalMethod()` would be the calling code of the second one; no method in
+lib does this for a method that creates an object for its caller.
+
+A builtin variant that a user class inherits beside an overload of its own is called through a method of the user
+class, which differs from the call of a builtin method in two ways that the scope undoes, so that the result does not
+depend on the class of the receiver:
+- the receiver's frame is not marked as a builtin method's, as the variant is not known when it is applied:
+  `qore_mark_builtin_variant_receiver_frame()` marks it once it is, for the creation scope only
+- the call enters the Program of the user class (`qore_get_method_pgm_context()`), which is then the current Program
+  although none of its code runs in the call. The scope switches the thread back to the Program that made the call (the
+  current Program, its thread data and the chain of Program contexts, not the counts and handlers of the entry) and
+  returns to the Program entered when it ends. The capture, the owner decision and the new object's own Program then
+  all take the calling code's, and the Programs further down the stack count as they do for `new`. It switches only if
+  the innermost stack location is that of a builtin's call that entered the current Program; Qore code that the builtin
+  calls back has a location of its own, and a method of the user class that calls the variant on its own object enters
+  no Program: that method is the calling code. The runtime parse options stay those of the call. Not entering the
+  Program of the user class for a builtin variant at all would change its functional-domain checks as well
+
+The call Program context is that of the calling code in every scope: the scope sets it to the current Program, as the
+call of the method had replaced it with the Program of the receiver (`CodeContextHelperBase::init()`). The context that
+a skipped frame recorded (`ReceiverProvenance::caller_call_program_context`) is not enough: a receiver without
+provenance, such as one that the code of a Program created before the Program got its sandbox, has no frame. It counts
+only where no Program is current.
+
+### Call references
+
+A call reference to a method of an object creates for the code that created the reference, as a closure does, whoever
+calls it. A closure's code runs in the Program of its creator and with its creator's object, so a builtin method that it
+calls is called from there. A reference has no code of its own: a method of a builtin class runs in the creator's
+Program (the `pgm_ctx` of `qore_method_private::eval()`), but a method of a class with an overload of its own runs in
+the Program of the class, and the object is that whose method calls the reference. So the reference records what a
+closure does and the scope makes that code the calling code:
+- `QoreCallRefCreatorOptions::creator_pgm` and `creator_self` are the Program and the object of the code that creates
+  the reference, both held with weak references (`ResolvedCallReferenceNodeIntern::captureCreatorView()`), which are
+  not taken again for the Program and the object that the reference is bound to. The two classes of references to
+  methods record them (`RunTimeResolvedMethodReferenceNode`, and `RunTimeObjectMethodReferenceNode` for an inherited
+  method); a function or a static method has no receiver, and so no scope
+- a builtin method that makes a reference for its caller (`<object>::getCallReference()`) records the object of the
+  Qore code that called it, not its own, and none if a builtin function makes the call (`call_object_method()`): no code
+  owns the object then (fails closed). `Program::getCallReference()` makes only references to functions and static
+  methods
+- a call of a builtin through the reference hands the record to the scope (`CodeEvaluationHelper::
+  getReferenceCreator()`, in storage that the call does not use any more, so frames keep their size, and a call that no
+  reference makes pays one test)
+- the scope makes the creator's Program current with the caller's behind it, if the call does not run in it already. It
+  is not entered, as an entry could run Qore code or be refused: `ProgramThreadCountContextHelper::setCreationRecord()`
+  fills in a record on the chain of Program contexts, so that each walk of the calling code passes from the creator's
+  Program to the caller's as after an entry, with no thread count, call budget, entry handler or thread initialization.
+  The thread's local data is that of the Program only if the thread is in it, otherwise null, as for
+  `QoreProgramContextHelper`; no Qore code runs in a scope. The frame of the reference comes before the switch, as for a
+  closure, and the frames that the call applied for its receiver after it
+- `qore_creator_is_sandbox_owner()` takes `creator_self` as the object of the calling code
+
+The Program is not torn down while the scope exists (`qore_program_private::tryHoldForCreation()`, the hold of a batch
+JIT compile), so whether it exists is decided once for every lookup. If it was deleted, a closure cannot be called, nor
+a reference to a method of a builtin class. A reference to a method of a class with an overload can, as before
+(`QoreCreationReference::lost`): the caller's Program stays current, but no code owns the object, whether or not the
+caller is sandboxed. If a sandbox ever governed the deleted Program (its flag is permanent), the object is governed also
+where no manager is found, and if it records any provenance, its owner is the one that matches no sandboxed caller
+(`qore_creation_receiver_lost()`). A Program that is sandboxed and has no manager is treated in the same way.
+
+The target is what `new` in the creating code creates. The table holds for direct calls, closures and references, for
+every class of the receiver and whoever created it; T is trusted code, A and B are tenants (with A and B exchanged as
+well). The receivers, creators and callers that the test covers are in
+examples/test/qore/security/caller-creation/caller-creation-references.qtest.
+
+|!Call|!Calling code or creator|!Caller|!Governed|!Owner
+|direct|T|-|no|none
+|direct|A|-|yes|A
+|closure or reference|T|T|no|none
+|closure or reference|T|A|yes|none
+|closure or reference|A|T, A or B|yes|A
+|closure or reference|A|B or T, in a method of B's object|yes|A and B
+|closure or reference|T, in a method of A's object|T or A|yes|A
+|closure or reference|T, in a method of A's object|B, also in a method of its object|yes|none
+|reference, overload|T, deleted|T|no|none
+|reference, overload|T, deleted|A|yes|none
+|reference, overload|A, deleted|T, A or B|yes|unknown
+
+If the call is made in a method of an object of another tenant, both tenants own what sandboxed code creates, also with
+`new`: the owner takes the provenance of the new object, which has the sandbox of the creating code and those of the
+provenance frames on the stack. A tenant whose function calls the reference has no frame, and does not own the object.
+
+The code of a Program that compiled a closure which runs in another Program (qore#7202) is entered again when the
+closure is called; a reference records only the Program that ran.
+
+The capture applies the scope to every creation while it is active, so a scope covers only the creation of the returned
+object, never code that can run Qore code (a callback, a constructor of a user class, an acquire that waits for another
+thread's code). A scope costs a thread-local read and a few stores on each side and the type of the innermost stack
+location, and for a call through a reference whose creator's Program is not current the lock of that Program, up to
+three times (the hold, the thread's data, the release): no allocation, and in a process without sandboxes the capture
+returns before it reads the scope. The scopes are at the sites that return what they create: the
+`startPoll*()` operations of
+`Socket`, `HTTPClient` (with the `EventNotifier` that the operation waits on, which the operation returns as the
+`socket` to poll: the client's connection signals its private data, `QoreEventNotifier`, and holds the object only to
+keep the descriptor open, so it needs no right over it), `ReadOnlyFile` and the
+accepted `Socket` of an accept (`socket_exec_accept()`, and `SocketPollOperationBase::getOutput()` and
+`DelegatingPollOperation::getOutput()` around `SocketAcceptPollOperation::getOutput()`, for an accept operation or a
+chain of delegating operations, nested to any depth, whose native inner operations lead to one:
+`qore_poll_output_creator_for_caller()` follows the chain by the exact type of each level, a vtable load and a
+`type_info` comparison (both classes are `final`), as a flag in the public `SocketPollOperationBase` would change its
+layout and so the module API; a delegating operation whose inner operation is implemented in Qore ends the chain, as
+its `getOutput()` is a method call), `Dir::openFile()`/`openDir()`, `File::getTerminalAttributes()`, the `ParseOptions`,
+`Program` (also `getSandboxManager()`),
+`ProgramControl`, `Breakpoint` and `DebugProgram` getters, the iterators, futures and readers of `Regex`, `Channel`,
+`Promise` and `InputStreamLineIterator`, `HostAttestation::capture()`, `SandboxManager::leaseNetworkFixture()`, the
+columnar results of the SQL classes and `ColumnarResult`, `HTTPClient::getHttpConfig()` (its trust store), and
+`Socket::getServerAlias()` (the socket compares objects with its alias, but holds no reference to it, and returns it
+once; see below). A result
+set that a driver returns (`Datasource::getSQLStatementObjectForResultSet()`) is created for the caller of the method of
+the current object (`runtime_get_stack_object()`), the datasource, pool or statement whose operation the driver runs.
+
+A new object can share changeable state with an existing one, usually the receiver, whose owner can then still change
+the state of the new object. Each scoped definition has a decision about this in the inventory (its `state` line):
+
+- `shared-source`: the new object takes the provenance and the owner of the source object if a sandbox governs that one,
+  whoever calls the method, and otherwise is the calling code's (`qore_object_private::setSharedStateProvenance()`,
+  called after the creation in the scope; it copies as `setCopyProvenance()` does). The checks of a process-wide
+  registration (qore#6948) read what an object recorded, so they decide for both objects alike. These are the alias of
+  `Socket::getServerAlias()` and the reader of `InputStreamLineIterator::getStreamReader()`. The provenance decides only
+  about ownership, registration and the policy that the object's methods run under, which is that of the source object:
+  code that no sandbox governs uses, passes on and closes such an object as before.
+- `shared-checked`: the shared state knows the objects that share it, and each change is checked against all of them, so
+  the new object is the calling code's. The state of a `Promise` records the `Promise` and its `Future`; a mutation
+  context records its datasources and pools; the Program of an `Expression` is that of the object.
+- `shared-held`: the new object holds the object whose state it shares in a member, so a registration that reaches the
+  new object reads the other one with it, judges its provenance and values, and registers both or neither; a later
+  change through either is the change of a registered object, with the gaps that the rule of the poll operations has
+  (qore#9746, and qore#9742 for the queues and streams of the socket's QUIC sessions; see
+  design/module-sandboxing-audit-guide.md). These are the poll operations of `Socket`, whose member `"sock"` is the
+  socket (qore#9732), except for the two that are refused, and the new object is the calling code's.
+- `shared-refused`: no registration accepts the object, as its class declares no value rule (statements, channel
+  iterators, file operations, `ProgramControl` and `Breakpoint`), or as the rule refuses the C++ operation that it holds
+  (the poll operations of `HTTPClient`, and those of `Socket::startPollHttp2ClientMultiplex()` and
+  `Socket::startPollQuicConnect()`).
+- `shared-plain`: the state holds no Qore values, so a change cannot store code or an object.
+- `own`: the object shares nothing, or only what never changes.
+
+With `Promise::getFuture()`, the registration of a `Future` follows its caller: the `Future` that code that no sandbox
+governs gets from a tenant's `Promise` is accepted, and every later store is checked; the `Future` that a tenant gets
+from the host's `Promise` is the tenant's, and its registration is refused (fails closed), as for an object that the
+tenant creates with `new`.
+
+An object that the receiver keeps and also hands out keeps the receiver's provenance, which the reference documentation
+of the method notes: the remote certificate of `Socket::getRemoteCertificate()` (created where the handshake runs), the
+accepted `Socket` of an `FtpPortAcceptPollOperation` (`FtpPortAcceptPollOperationPriv::handleAcceptComplete()`) and of
+an `HttpAcceptPollOperationBase` (`HttpAcceptPollOperationPriv::handleAcceptComplete()` collects it
+from its inner accept operation in a step of the operation and keeps it; `getOutput()` returns it as `"sock"`), the
+output of a `PollPipeline` step (`qore_poll_pipeline_ops::extractOutputImpl()`; `PollPipeline::getOutput()`), and the
+streams of `StreamPipe`.
+Creations that a scope cannot cover yet are listed as pending: those of the binary modules, which cannot use the
+library's internal scope (qore#9646), and those on the I/O controller thread or another thread that drives an operation
+(the accepted `Socket` of a TLS accept) or that run Qore code while the object is created
+(`AbstractDatasource::newDatasource()`/`newPool()`, `Program::deserialize()`, the reflection constructors and copies;
+qore#9647).
+
+examples/test/runner/test_caller_creation_sites.py scans include, lib and modules/*/src for every creation of an object
+(`new QoreObject(`, also with a placement or nothrow `new`, `qore_new_caller_object(`, and a construction or copy
+through a class) and follows the definitions that hand one out: each call of a helper, of a caller-scoped definition or
+of any other listed definition that returns what it creates (directly, or in a variable or holder that it returns;
+except a scoped or process one, and a builtin method, function or pseudo-method of a qpp file) counts as a creation of
+its caller, matched by name, through an object only of a related class (an undeclared object, or another expression,
+counts). It checks each definition against examples/test/runner/caller-creation-sites.txt, where it is listed by name
+(no whole-file entries; `-` is the code of a file outside its definitions) as scoped, internal, internal-shared,
+no-receiver (functions, static methods, pseudo-methods, constructors, the engine), other-thread, process, helper,
+caller-scoped or pending, with its number of creations and, for a scoped one, the number of them outside a creation
+scope (a scope covers the creations after it to the end of its block; each overload counts), and a `state` line for each
+scoped one, which the check compares with the code (the call of `setSharedStateProvenance()`, and the value rule of the
+class): a new creation, a new
+caller of a definition that hands one out, or a creation of a scoped definition that leaves its scope, fails the check
+until it is decided; a scoped definition must have a scope, no other definition may have one, a scope must cover a
+creation, and neither a scope nor `qore_new_caller_object()` may have a null receiver. Tests:
+examples/test/qore/security/caller-creation/ (a family test of each group of methods; the kept objects are checked with
+inverted expectations; caller-creation-self-call.qtest has the methods that call a builtin method on their own object,
+and the builtin variants beside an overload of a class of trusted code and of the tenant's;
+caller-creation-references.qtest has every receiver, creator and caller of the references and closures);
+caller-creation-shared-state.qtest has the objects that share state, with the registration checks;
+caller-creation-compiled.qtest runs a program that creates and calls such references in each execution mode and compiled
+with qcc.
+
 ## Whether an object itself was created under a sandbox (qore#9328)
 
 `SandboxManager::isGovernedObject()` and its C++ counterpart `qore_object_is_sandbox_governed()`

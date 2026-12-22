@@ -11,6 +11,7 @@
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QoreColumnarResultPrivate.h"
 #include "qore/intern/QC_Serializable.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <cstring>
 
@@ -397,7 +398,10 @@ ColumnarResult active = result.filter(result.getColumn("status_id") == 1);
     @throw COLUMNAR-RESULT-ERROR if the mask type or length is invalid
 */
 ColumnarResult ColumnarResult::filter(auto mask) [flags=RET_VALUE_ONLY] {
-    return qore_columnar_result_to_object(result->filter(mask, xsink), xsink);
+    QoreColumnarResult* columnar = result->filter(mask, xsink);
+    // the object is created for the code that calls this method, after the result (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
+    return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Returns rows selected by explicit zero-based indices in the given order
@@ -419,7 +423,10 @@ ColumnarResult ColumnarResult::filter(auto mask) [flags=RET_VALUE_ONLY] {
     @since %Qore 3.0
 */
 ColumnarResult ColumnarResult::take(list<int> indices) [flags=RET_VALUE_ONLY] {
-    return qore_columnar_result_to_object(result->take(indices, xsink), xsink);
+    QoreColumnarResult* columnar = result->take(indices, xsink);
+    // the object is created for the code that calls this method, after the result (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
+    return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Returns a contiguous row slice as a new ColumnarResult
@@ -443,8 +450,10 @@ ColumnarResult ColumnarResult::slice(int offset, int count) [flags=RET_VALUE_ONL
             "slice offset " QLLD " and count " QLLD " must be non-negative", offset, count);
         return QoreValue();
     }
-    return qore_columnar_result_to_object(result->slice(static_cast<size_t>(offset), static_cast<size_t>(count),
-        xsink), xsink);
+    QoreColumnarResult* columnar = result->slice(static_cast<size_t>(offset), static_cast<size_t>(count), xsink);
+    // the object is created for the code that calls this method, after the result (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
+    return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Combines two boolean row masks and returns a dense boolean mask

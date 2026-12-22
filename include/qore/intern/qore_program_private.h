@@ -809,6 +809,16 @@ enum QoreProgramRecordSite {
 */
 DLLLOCAL bool qore_get_default_exec_mode(qore_exec_mode_t& mode);
 
+//! The result of qore_program_private::tryHoldForCreation() (qore#9565)
+enum class QoreProgramCreationHold : unsigned char {
+    //! the Program was deleted
+    Deleted,
+    //! a hold was taken
+    Held,
+    //! the thread keeps the Program from being torn down, or tears it down itself
+    NotNeeded,
+};
+
 class qore_program_private_base {
     friend class QoreProgramAccessHelper;
 
@@ -5283,7 +5293,29 @@ public:
         return true;
     }
 
-    //! Releases a hold taken with tryHoldForCompile()
+    //! Keeps the Program's teardown from releasing its sandboxes while an object is created for its code without
+    //! entering it (QoreReceiverCallerCreationScope; qore#9565)
+    /** A hold as tryHoldForCompile() takes it: the holder runs no Qore code and does not start the Program's teardown.
+        Not refused, and not needed, in the thread that tears the Program down, whose code can still run, nor in a
+        thread that the teardown waits for already, as it is in the Program.
+
+        @return \c Held if the hold was taken (released with releaseCompileHold()), \c NotNeeded, or \c Deleted if a
+        call could not enter the Program any more
+    */
+    DLLLOCAL QoreProgramCreationHold tryHoldForCreation() {
+        int tid = q_gettid();
+        AutoLocker al(plock);
+        if (moduleClosedIntern() || !canEnterIntern(tid)) {
+            return QoreProgramCreationHold::Deleted;
+        }
+        if (ptid) {
+            return QoreProgramCreationHold::NotNeeded;
+        }
+        ++compile_holds;
+        return QoreProgramCreationHold::Held;
+    }
+
+    //! Releases a hold taken with tryHoldForCompile() or tryHoldForCreation()
     DLLLOCAL void releaseCompileHold() {
         AutoLocker al(plock);
         assert(compile_holds);

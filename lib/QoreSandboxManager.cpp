@@ -1988,8 +1988,8 @@ void QoreSandboxNetworkLease::deref() {
     }
 }
 
-QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreHashNode* fixture, int64 timeout_ms,
-        ExceptionSink* xsink) {
+QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSandboxManager* sm,
+        const QoreHashNode* fixture, int64 timeout_ms, ExceptionSink* xsink) {
     static const char* what = "SandboxManager::leaseNetworkFixture()";
     if (qore_sandbox_network_lease_check_caller(what, xsink)) {
         return nullptr;
@@ -2095,7 +2095,7 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
         return nullptr;
     }
     try {
-        return new QoreObject(QC_SANDBOXNETWORKLEASE, getProgram(), lease);
+        return qore_new_caller_object(receiver, QC_SANDBOXNETWORKLEASE, getProgram(), lease);
     } catch (std::bad_alloc&) {
         // revokes the lease and releases the manager
         lease->deref(xsink);

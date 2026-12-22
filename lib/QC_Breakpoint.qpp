@@ -36,6 +36,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/AbstractStatement.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 // Raises SANDBOX-ISOLATION-ERROR and returns -1 if the Program that the breakpoint is assigned to is refused by
 // the isolation of the thread's trusted build (qore#6958)
@@ -280,7 +281,10 @@ ProgramControl Breakpoint::getProgram() [flags=RET_VALUE_ONLY; dom=DEBUGGER] {
    if (qore_sandbox_check_program_isolation(*pgm, xsink, "accessing a Program")) {
       return QoreValue();
    }
-   return new QoreObject(QC_PROGRAMCONTROL, getProgram(), pgm.release());
+   QoreObject* rv = qore_new_caller_object(self, QC_PROGRAMCONTROL, getProgram(), *pgm);
+   // the object's now
+   pgm.release();
+   return rv;
 }
 
 //! Assign breakpoint to a statement.

@@ -36,6 +36,7 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/QoreFuture.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #ifdef DEBUG
 DLLLOCAL extern constinit thread_local ResolvedCallReferenceNode* qore_dbg_promise_store_hook;
@@ -245,9 +246,11 @@ Future<T> Promise::getFuture() {
     }
     const QoreParameterizedClassTypeInfo* promise_type
         = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo());
-    QoreObject* rv = promise_type && promise_type->getArgCount()
-        ? qore_new_future_impl_object(getProgram(), future, promise_type->getTypeArgs())
-        : qore_new_future_impl_object(getProgram(), future);
+    // the future is created for the code that calls this method (qore#9565)
     // the stores of the Promise are checked against the Future too: qore_new_future_impl_object() records it (qore#6948)
-    return rv;
+    QoreReceiverCallerCreationScope creation_scope(self);
+    if (promise_type && promise_type->getArgCount()) {
+        return qore_new_future_impl_object(getProgram(), future, promise_type->getTypeArgs());
+    }
+    return qore_new_future_impl_object(getProgram(), future);
 }

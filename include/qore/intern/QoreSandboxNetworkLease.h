@@ -149,14 +149,16 @@ private:
 };
 
 //! Grants a network fixture lease on a manager for Qore code (SandboxManager::leaseNetworkFixture())
-/** @param sm the manager
+/** @param receiver the SandboxManager object whose method is called: the lease object is created for the code that
+    calls the method (qore#9565)
+    @param sm the manager
     @param fixture the fixture: \c address, \c port and \c proto must all be given (see SandboxNetworkFixture)
     @param timeout_ms the lifetime of the lease in milliseconds; must be positive
 
     @return the SandboxNetworkLease object, or nullptr if an exception was raised
 */
-DLLLOCAL QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreHashNode* fixture,
-        int64 timeout_ms, ExceptionSink* xsink);
+DLLLOCAL QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSandboxManager* sm,
+        const QoreHashNode* fixture, int64 timeout_ms, ExceptionSink* xsink);
 
 //! Raises an exception and returns -1 if the calling code may not create or use a network fixture lease (qore#8854)
 /** Sandboxed code, and code whose functional domains are restricted, can never create, inspect or use a lease, not

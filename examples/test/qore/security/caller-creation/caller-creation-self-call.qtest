@@ -1,0 +1,503 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires dbitest
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSelfCallTest
+
+#! trusted code that creates an object with "new" (the control of the calls that a function makes)
+object sub new_object() {
+    return new Dir();
+}
+
+#! calls Dir::openFile() on itself
+class SelfDir inherits Dir {
+    constructor(hash<auto> ctx) {
+        chdir(ctx.path);
+    }
+
+    #! returns the object of the builtin method, called as \a how says, or one created with "new" in the same code
+    object make(string how) {
+        switch (how) {
+            case "direct": return openFile("f.txt", O_RDONLY);
+            case "self": return self.openFile("f.txt", O_RDONLY);
+            case "nested": return nested();
+            case "function": return selfdir_builtin(self);
+            case "closure": {
+                code c = object sub () { return openFile("f.txt", O_RDONLY); };
+                return c();
+            }
+            case "reference": {
+                code c = \openFile();
+                return c("f.txt", O_RDONLY);
+            }
+            case "new": return new Dir();
+            case "new in function": return new_object();
+        }
+        throw "TEST-ERROR", how;
+    }
+
+    private object nested() {
+        return openFile("f.txt", O_RDONLY);
+    }
+}
+
+#! trusted code that a method of the object calls
+object sub selfdir_builtin(SelfDir obj) {
+    return obj.openFile("f.txt", O_RDONLY);
+}
+
+#! calls ReadOnlyFile::startPollRead() on itself
+class SelfFile inherits ReadOnlyFile {
+    public {
+        string path;
+    }
+
+    constructor(hash<auto> ctx) : ReadOnlyFile(ctx.path + "/f.txt") {
+        path = ctx.path + "/f.txt";
+    }
+
+    #! returns the object of the builtin method, called as \a how says, or one created with "new" in the same code
+    object make(string how) {
+        switch (how) {
+            case "direct": return startPollRead(path);
+            case "self": return self.startPollRead(path);
+            case "nested": return nested();
+            case "function": return selffile_builtin(self);
+            case "closure": {
+                code c = object sub () { return startPollRead(path); };
+                return c();
+            }
+            case "reference": {
+                code c = \startPollRead();
+                return c(path);
+            }
+            case "new": return new Dir();
+            case "new in function": return new_object();
+        }
+        throw "TEST-ERROR", how;
+    }
+
+    private object nested() {
+        return startPollRead(path);
+    }
+}
+
+#! trusted code that a method of the object calls
+object sub selffile_builtin(SelfFile obj) {
+    return obj.startPollRead(obj.path);
+}
+
+#! calls HTTPClient::startPollConnect() on itself
+class SelfClient inherits HTTPClient {
+    constructor(hash<auto> ctx) : HTTPClient({"url": "http://127.0.0.1:" + ctx.port}) {
+    }
+
+    #! returns the object of the builtin method, called as \a how says, or one created with "new" in the same code
+    object make(string how) {
+        switch (how) {
+            case "direct": return startPollConnect();
+            case "self": return self.startPollConnect();
+            case "nested": return nested();
+            case "function": return selfclient_builtin(self);
+            case "closure": {
+                code c = object sub () { return startPollConnect(); };
+                return c();
+            }
+            case "reference": {
+                code c = \startPollConnect();
+                return c();
+            }
+            case "new": return new Dir();
+            case "new in function": return new_object();
+        }
+        throw "TEST-ERROR", how;
+    }
+
+    private object nested() {
+        return startPollConnect();
+    }
+}
+
+#! trusted code that a method of the object calls
+object sub selfclient_builtin(SelfClient obj) {
+    return obj.startPollConnect();
+}
+
+#! calls Datasource::newDatasource() on itself
+class SelfDatasource inherits Datasource {
+    constructor(hash<auto> ctx) : Datasource("dbitest:u/p@db") {
+    }
+
+    #! returns the object of the builtin method, called as \a how says, or one created with "new" in the same code
+    object make(string how) {
+        switch (how) {
+            case "direct": return newDatasource();
+            case "self": return self.newDatasource();
+            case "nested": return nested();
+            case "function": return selfdatasource_builtin(self);
+            case "closure": {
+                code c = object sub () { return newDatasource(); };
+                return c();
+            }
+            case "reference": {
+                code c = \newDatasource();
+                return c();
+            }
+            case "new": return new Dir();
+            case "new in function": return new_object();
+        }
+        throw "TEST-ERROR", how;
+    }
+
+    private object nested() {
+        return newDatasource();
+    }
+}
+
+#! trusted code that a method of the object calls
+object sub selfdatasource_builtin(SelfDatasource obj) {
+    return obj.newDatasource();
+}
+
+#! has an overload of its own of the builtin method, beside which it inherits the builtin variant
+class OverloadDir inherits Dir {
+    constructor(hash<auto> ctx) {
+        chdir(ctx.path);
+    }
+
+    string openFile(bool unused) {
+        return "overload";
+    }
+}
+
+#! as OverloadDir
+class OverloadDatasource inherits Datasource {
+    constructor(hash<auto> ctx) : Datasource("dbitest:u/p@db") {
+    }
+
+    string newDatasource(bool unused) {
+        return "overload";
+    }
+}
+
+#! trusted code that creates the receivers in a method: the owner of its object owns them
+class ReceiverMaker {
+    object create(string cls, hash<auto> ctx) {
+        # the method itself creates the object: a function that it calls has no object that could own it
+        return cls == "SelfDir" ? new SelfDir(ctx) : new SelfDatasource(ctx);
+    }
+}
+
+#! trusted code that creates the receivers for its caller
+object sub create_receiver(string cls, hash<auto> ctx) {
+    switch (cls) {
+        case "SelfDir": return new SelfDir(ctx);
+        case "SelfFile": return new SelfFile(ctx);
+        case "SelfClient": return new SelfClient(ctx);
+        case "SelfDatasource": return new SelfDatasource(ctx);
+        case "OverloadDir": return new OverloadDir(ctx);
+        case "OverloadDatasource": return new OverloadDatasource(ctx);
+    }
+    throw "TEST-ERROR", cls;
+}
+
+#! an object that a method of a %Qore class gets by calling a builtin method on its own object has the provenance and
+#! the owner of an object that the method creates with "new": the method is the calling code (qore#9565, qore#9040)
+/** The classes are the test's (trusted code), and inherit a builtin class.  Tenant A creates each receiver, with the
+    imported class ("imported": A owns the receiver), by calling a function of trusted code ("factory": A's sandbox
+    governs the receiver, and no sandbox owns it), or by calling a method of an object of its own whose class is trusted
+    code ("made": A owns the receiver).  Trusted code, A and B call its method.  The classes OwnDir and OwnDatasource
+    are the tenant's.
+
+    Without the fix, the objects of the "factory" receivers are not governed when trusted code calls the method, unless
+    a closure or a call reference makes the call (its own provenance counts), nor are those of the "made" receiver; and
+    trusted code and B that call the builtin variant beside an overload of the tenant's class get an object of A's.  The
+    other checks passed before as well: they make sure that the objects keep the provenance and the owner of the calling
+    code.  The references and closures that other code calls are checked by caller-creation-references.qtest.
+*/
+class CallerCreationSelfCallTest inherits CallerCreationTest {
+    public {
+        const Source = "
+class OwnDir inherits Dir {
+    constructor(hash<auto> ctx) {
+        chdir(ctx.path);
+    }
+
+    string openFile(bool unused) {
+        return \"overload\";
+    }
+
+    object make(string how) {
+        return how == \"new\" ? new Dir() : openFile(\"f.txt\", O_RDONLY);
+    }
+}
+
+class OwnDatasource inherits Datasource {
+    constructor(hash<auto> ctx) : Datasource(\"dbitest:u/p@db\") {
+    }
+
+    string newDatasource(bool unused) {
+        return \"overload\";
+    }
+
+    object make(string how) {
+        return how == \"new\" ? new Dir() : newDatasource();
+    }
+}
+
+object sub own(string cls, hash<auto> ctx) {
+    switch (cls) {
+        case \"SelfDir\": return new SelfDir(ctx);
+        case \"SelfFile\": return new SelfFile(ctx);
+        case \"SelfClient\": return new SelfClient(ctx);
+        case \"SelfDatasource\": return new SelfDatasource(ctx);
+        case \"OverloadDir\": return new OverloadDir(ctx);
+        case \"OverloadDatasource\": return new OverloadDatasource(ctx);
+        case \"OwnDir\": return new OwnDir(ctx);
+        case \"OwnDatasource\": return new OwnDatasource(ctx);
+    }
+    throw \"TEST-ERROR\", cls;
+}
+
+object sub own_factory(string cls, hash<auto> ctx) {
+    return create_receiver(cls, ctx);
+}
+
+object sub own_made(string cls, hash<auto> ctx) {
+    ReceiverMaker m();
+    return m.create(cls, ctx);
+}
+
+object sub make(object x, string how) {
+    return x.make(how);
+}
+
+object sub open_file(Dir d) {
+    return d.openFile(\"f.txt\", O_RDONLY);
+}
+
+object sub new_datasource(Datasource ds) {
+    return ds.newDatasource();
+}
+";
+
+        #! the ways of the calls by a method of the object, and the control
+        const Calls = ("new", "direct", "self", "nested", "closure", "reference");
+
+        #! a call by a function that a method of the object calls, and its control
+        const FunctionCalls = ("new in function", "function");
+
+        #! the expected results of FunctionCalls: the function has no object whose owner could own what it creates
+        const ExpectedFunction = {"governed": True, "a_owns": False, "b_owns": False};
+
+        #! the functions that create the receivers
+        const Receivers = {
+            "imported": "own",
+            "factory": "own_factory",
+        };
+
+        #! the classes with an overload of their own of a builtin method that they inherit: the function that calls the
+        #! builtin variant, and the functions that create the receivers
+        const Overloads = {
+            "OverloadDir": ("open_file", ("own", "own_factory")),
+            "OverloadDatasource": ("new_datasource", ("own", "own_factory")),
+            "OwnDir": ("open_file", ("own",)),
+            "OwnDatasource": ("new_datasource", ("own",)),
+        };
+
+        #! the expected results of a call of the builtin variant by calling code, whatever the class and the receiver
+        const ExpectedOverload = {
+            "trusted": {"governed": False, "a_owns": False, "b_owns": False},
+            "A": {"governed": True, "a_owns": True, "b_owns": False},
+            "B": {"governed": True, "a_owns": False, "b_owns": True},
+        };
+
+        #! the expected results by receiver and calling code
+        const ExpectedSelf = {
+            "imported": {
+                "trusted": {"governed": True, "a_owns": True, "b_owns": False},
+                "A": {"governed": True, "a_owns": True, "b_owns": False},
+                "B": {"governed": True, "a_owns": False, "b_owns": False},
+            },
+            "factory": {
+                "trusted": {"governed": True, "a_owns": False, "b_owns": False},
+                "A": {"governed": True, "a_owns": False, "b_owns": False},
+                "B": {"governed": True, "a_owns": False, "b_owns": False},
+            },
+        };
+    }
+
+    private {
+        Program a;
+        Program b;
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSelfCallTest", Source) {
+        a = selfTenant();
+        b = selfTenant();
+        addTestCase("Dir::openFile()", \dirTest());
+        addTestCase("ReadOnlyFile::startPollRead()", \fileTest());
+        addTestCase("HTTPClient::startPollConnect()", \clientTest());
+        addTestCase("Datasource::newDatasource()", \datasourceTest());
+        addTestCase("a call from outside", \outsideTest());
+        foreach string cls in (keys Overloads) {
+            addTestCase("a builtin variant beside an overload: " + cls, \overloadTest(), (cls,));
+        }
+        foreach string cls in ("OwnDir", "OwnDatasource") {
+            addTestCase("a builtin variant beside an overload, called by a method: " + cls, \overloadSelfTest(),
+                (cls,));
+        }
+        foreach string cls in ("SelfDir", "SelfDatasource") {
+            addTestCase("a receiver that a method created: " + cls, \madeTest(), (cls,));
+        }
+        set_return_value(main());
+    }
+
+    dirTest() {
+        TmpDir td("caller-creation-self-");
+        checkSelf("SelfDir", {"path": makeFile(td)});
+    }
+
+    fileTest() {
+        TmpDir td("caller-creation-self-");
+        checkSelf("SelfFile", {"path": makeFile(td)});
+    }
+
+    clientTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        checkSelf("SelfClient", {"port": listener.getSocketInfo().port});
+    }
+
+    datasourceTest() {
+        checkSelf("SelfDatasource", {});
+    }
+
+    #! code that calls the builtin method on the object of another creator is the calling code
+    outsideTest() {
+        TmpDir td("caller-creation-self-");
+        hash<auto> ctx = {"path": makeFile(td)};
+        foreach string receiver in (keys Receivers) {
+            object x = a.callFunction(Receivers{receiver}, "SelfDir", ctx);
+            assertEq({
+                "trusted": {"governed": False, "a_owns": False, "b_owns": False},
+                "B": {"governed": True, "a_owns": False, "b_owns": True},
+            }, {
+                "trusted": state(x.openFile("f.txt", O_RDONLY)),
+                "B": state(b.callFunction("open_file", x)),
+            }, receiver);
+        }
+    }
+
+    #! a builtin variant that a class with an overload of its own inherits: the code that calls it is the calling code,
+    #! for a class of trusted code and for a class of the tenant that created the object
+    overloadTest(string cls) {
+        TmpDir td("caller-creation-self-");
+        hash<auto> ctx = {"path": makeFile(td)};
+        string call = Overloads{cls}[0];
+        foreach string create in (Overloads{cls}[1]) {
+            object x = a.callFunction(create, cls, ctx);
+            assertEq("overload", call == "open_file" ? x.openFile(True) : x.newDatasource(True),
+                create + ": the overload");
+            hash<string, object> made = {
+                "trusted": call == "open_file" ? x.openFile("f.txt", O_RDONLY) : x.newDatasource(),
+                "A": a.callFunction(call, x),
+                "B": b.callFunction(call, x),
+            };
+            hash<auto> actual = map {$1.key: state($1.value)}, made.pairIterator();
+            assertEq(ExpectedOverload, actual, create);
+            # the creator of the receiver cannot delete what the others got
+            hash<auto> deleted = map {$1: a.callFunction("del", made{$1})}, ("trusted", "B");
+            assertEq({"trusted": Err, "B": Err}, deleted, create + ": deleted by A");
+        }
+    }
+
+    #! a method of a class of the tenant that calls the builtin variant beside its overload is the calling code
+    overloadSelfTest(string cls) {
+        TmpDir td("caller-creation-self-");
+        object x = a.callFunction("own", cls, {"path": makeFile(td)});
+        hash<string, code> callers = {
+            "trusted": object sub (string how) { return x.make(how); },
+            "A": object sub (string how) { return a.callFunction("make", x, how); },
+            "B": object sub (string how) { return b.callFunction("make", x, how); },
+        };
+        foreach hash<auto> caller in (callers.pairIterator()) {
+            hash<auto> h = state(caller.value("builtin"));
+            assertEq(state(caller.value("new")), h, "called by " + caller.key);
+            assertTrue(h.governed, "called by " + caller.key + ": governed");
+            assertTrue(h.a_owns, "called by " + caller.key + ": owned by A");
+        }
+    }
+
+    #! a receiver that a method of trusted code created: its owner owns it, and its Program is the trusted code's
+    madeTest(string cls) {
+        TmpDir td("caller-creation-self-");
+        checkReceiver(cls, {"path": makeFile(td)}, "made", "own_made", ExpectedSelf.imported);
+    }
+
+    #! checks the objects that the methods of the class get from their own object
+    private checkSelf(string cls, hash<auto> ctx) {
+        foreach hash<auto> i in (Receivers.pairIterator()) {
+            checkReceiver(cls, ctx, i.key, i.value, ExpectedSelf{i.key});
+        }
+    }
+
+    #! checks the objects that the methods of one receiver, which \a create creates, get from their own object
+    private checkReceiver(string cls, hash<auto> ctx, string receiver, string create, hash<auto> expected_self) {
+        object x = a.callFunction(create, cls, ctx);
+        hash<string, code> callers = {
+            "trusted": object sub (string how) { return x.make(how); },
+            "A": object sub (string how) { return a.callFunction("make", x, how); },
+            "B": object sub (string how) { return b.callFunction("make", x, how); },
+        };
+        hash<auto> expected;
+        hash<auto> actual;
+        foreach hash<auto> caller in (callers.pairIterator()) {
+            foreach string how in (Calls + FunctionCalls) {
+                string label = sprintf("called by %s: %s", caller.key, how);
+                expected{label} = inlist(how, FunctionCalls) ? ExpectedFunction : expected_self{caller.key};
+                actual{label} = state(caller.value(how));
+            }
+        }
+        assertEq(expected, actual, receiver);
+    }
+
+    #! returns if a sandbox governs the object, and which tenants own it
+    private hash<auto> state(object o) {
+        return {
+            "governed": SandboxManager::isGovernedObject(o),
+            "a_owns": a.callFunction("owns", o),
+            "b_owns": b.callFunction("owns", o),
+        };
+    }
+
+    #! creates the file that the methods open and returns the directory
+    private string makeFile(TmpDir td) {
+        File f();
+        f.open2(td.path + "/f.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        return td.path;
+    }
+
+    #! a sandboxed Program with the classes and the function of the test
+    private Program selfTenant() {
+        return tenant(sub (Program p) {
+            map p.importClass($1), ("SelfDir", "SelfFile", "SelfClient", "SelfDatasource", "OverloadDir",
+                "OverloadDatasource", "ReceiverMaker");
+            p.importFunction("create_receiver");
+        });
+    }
+}

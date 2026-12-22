@@ -2214,7 +2214,11 @@ public:
         bool serializing = false;
         //! true if the frame was applied by the call of a builtin method (see qore_caller_no_host_dirs(); qore#7039)
         bool builtin_method = false;
-        //! the stack location of the call of the builtin method that applied the frame, or nullptr (qore#8570)
+        //! true if the frame was applied by the call of a builtin variant that a method of a user class inherits (an
+        //! overload of the builtin method): only the creation of an object for the calling code looks at it (qore#9565)
+        bool builtin_variant = false;
+        //! the stack location of the call of the builtin method or variant that applied the frame, or nullptr
+        //! (qore#8570)
         const QoreStackLocation* call_loc = nullptr;
         //! for a frame of a builtin method's call: the call Program context of the code that made the call, which the
         //! call replaces with its receiver's Program while the builtin's own code runs (CodeContextHelperBase); the
@@ -2235,9 +2239,12 @@ public:
     //! (qore_receiver_caller_context()); fails closed
     const QoreSandboxProvenanceHelper* receiver_elision_lost = nullptr;
     //! the receiver of a builtin method that creates an object for its caller (QoreReceiverCallerCreationScope), or
-    //! nullptr: the frames that do not count for its owner checks do not count for the provenance and the owner of
-    //! the object either (qore#9040)
+    //! nullptr: the frames that the call of the method applied for it do not count for the provenance and the owner of
+    //! the object (qore#9040, qore#9565)
     const QoreObject* creation_receiver = nullptr;
+    //! the creator of the call reference that the method is called through, which the object is created for, or nullptr
+    //! if the method is not called through one; only with creation_receiver (qore#9565)
+    const QoreCreationReference* creation_reference = nullptr;
 
     //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
     struct CapabilityScope {
@@ -11945,7 +11952,10 @@ static QoreSandboxManager* find_thread_sandbox_stack_ref_intern(qore_program_id_
     for its caller, as for qore_caller_no_host_dirs(), qore#7039) while the builtin's own code runs (the innermost
     stack location is its call's: Qore code that it calls back is not its code).  A frame under which code of another
     object runs (a call whose receiver had the frame's context already, such as a copy of the object, applies none)
-    counts.  Allocates nothing
+    counts.  Or, for the creation of an object that a builtin method returns (QoreReceiverCallerCreationScope;
+    qore#9565), only the frames that the call of that method applied for its receiver: the code of the receiver's own
+    Qore methods is the calling code when it calls the method, so the frame that it runs under counts, as it does for
+    an object that the same code creates with new.  Allocates nothing
 */
 namespace {
 class QoreProvenanceFrameSkip {
@@ -11958,22 +11968,32 @@ public:
     //! frames that the calls of builtin methods applied for their receivers (qore#9040)
     QoreProvenanceFrameSkip(const ThreadData* td, const QoreObject* obj) : td(td), obj(obj) {
         assert(td);
-        // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
-        // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
-        builtin_bottom = td->sandbox_provenance;
-        // only while the builtin's own code runs: its call's location is the innermost one
-        const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
-        for (size_t i = td->receiver_provenance.size(); builtin_bottom && i; --i) {
-            const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
-            if (rp.frame != builtin_bottom || !rp.builtin_method || !rp.call_loc || rp.call_loc != loc) {
-                break;
-            }
-            builtin_bottom = builtin_bottom->getPrevious();
-            // the call made its receiver's Program the call Program context while its code runs: the calling code's
-            // own counts, recorded by the outermost of these frames, which the call applied first (qore#9040)
-            call_pgm = rp.caller_call_program_context;
-            call_pgm_set = true;
+        skipBuiltinCall(false);
+    }
+
+    //! skips the frames that the innermost call, that of a builtin method that creates an object for its caller,
+    //! applied for its receiver, and no other (qore#9565)
+    /** None is skipped if the call applied none, as the innermost frame had the receiver's context already (a method of
+        the receiver made the call, or code that it called): the code that runs under that frame is the calling code.
+        callProgramContext() is that of the calling code in any case (QoreReceiverCallerCreationScope)
+    */
+    static QoreProvenanceFrameSkip forCreation(const ThreadData* td) {
+        assert(td);
+        QoreProvenanceFrameSkip rv(static_cast<const QoreSandboxProvenanceHelper*>(nullptr));
+        rv.td = td;
+        rv.skipBuiltinCall(true);
+        // the scope of the creation set the thread's for the calling code, whatever the call recorded: it counts,
+        // unless no Program is current, where the context that the call recorded says more
+        if (td->current_pgm) {
+            rv.call_pgm = td->call_program_context;
+            rv.call_pgm_set = true;
         }
+        return rv;
+    }
+
+    //! the innermost frame that is not one of the innermost frames of builtin method calls, or nullptr
+    const QoreSandboxProvenanceHelper* innermostCounted() const {
+        return builtin_bottom;
     }
 
     //! the call Program context of the calling code, which counts in place of the thread's, or nullptr if the
@@ -12032,11 +12052,35 @@ public:
     }
 
 private:
+    //! skips the innermost frames that builtin method calls applied for their receivers
+    /** @param creation true to skip also the frame of a call of a builtin variant that a method of a user class
+        inherits (qore#9565)
+    */
+    void skipBuiltinCall(bool creation) {
+        // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
+        // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
+        builtin_bottom = td->sandbox_provenance;
+        // only while the builtin's own code runs: its call's location is the innermost one
+        const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
+        for (size_t i = td->receiver_provenance.size(); builtin_bottom && i; --i) {
+            const ThreadData::ReceiverProvenance& rp = td->receiver_provenance[i - 1];
+            if (rp.frame != builtin_bottom || !(rp.builtin_method || (creation && rp.builtin_variant)) || !rp.call_loc
+                    || rp.call_loc != loc) {
+                break;
+            }
+            builtin_bottom = builtin_bottom->getPrevious();
+            // the call made its receiver's Program the call Program context while its code runs: the calling code's
+            // own counts, recorded by the outermost of these frames, which the call applied first (qore#9040)
+            call_pgm = rp.caller_call_program_context;
+            call_pgm_set = true;
+        }
+    }
+
     //! the one frame that does not count, or nullptr
     const QoreSandboxProvenanceHelper* frame = nullptr;
-    //! the thread whose frames are looked at for the owner checks of \a obj, or nullptr
+    //! the thread whose frames are looked at for the owner checks of \a obj or for a creation, or nullptr
     const ThreadData* td = nullptr;
-    //! the object of the owner checks
+    //! the object of the owner checks, or nullptr
     const QoreObject* obj = nullptr;
     //! the frames above it (the innermost ones) were applied by the calls of builtin methods for their receivers
     const QoreSandboxProvenanceHelper* builtin_bottom = nullptr;
@@ -18296,6 +18340,11 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
 */
 static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(ThreadData* td,
         QoreProgram* const* caller_call_pgm = nullptr) {
+    // the code that created the call reference that a builtin method is called through, which the method creates the
+    // object for: its Program is not on the stack once it was deleted (qore#9565)
+    if (td->creation_reference && td->creation_reference->lost && td->creation_reference->sandboxed) {
+        return true;
+    }
     const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
         || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
     // the code compiled in another Program than the one it runs in, where it counts, and such code of a sandboxed
@@ -18324,7 +18373,7 @@ static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(Th
     return !mib && qore_program_private::isSandboxed(caller_call_pgm ? *caller_call_pgm : td->call_program_context);
 }
 
-static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty,
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool creation, bool lost_empty,
     std::optional<QoreProgram*>* caller_call_pgm = nullptr);
 
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
@@ -18434,16 +18483,18 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
         return nullptr;
     }
     // an object that a builtin method creates for its caller (QoreReceiverCallerCreationScope): the provenance of the
-    // calling code, without the frames of the receiver, whose creator is not the creator of the new object (qore#9040);
-    // if the frames of the receiver cannot be told from the others (a record of an elided frame is missing), every
-    // frame counts: the provenance keeps every sandbox that governs the thread, so that each still governs the object,
-    // and the object is given an owner that matches no sandboxed caller (see qore_creation_receiver_lost())
+    // calling code, without the frames that the call of the method applied for its receiver, whose creator is not the
+    // creator of the new object (qore#9040); the frame of a Qore method of the receiver that calls the builtin method
+    // counts, as that method is the calling code (qore#9565); if the frames of the receiver cannot be told from the
+    // others (a record of an elided frame is missing), every frame counts: the provenance keeps every sandbox that
+    // governs the thread, so that each still governs the object, and the object is given an owner that matches no
+    // sandboxed caller (see qore_creation_receiver_lost())
     const QoreObject* creation_receiver = qore_creation_receiver();
     std::unique_ptr<QoreSandboxContext> ctx;
     // the call Program context of the calling code, if the receiver's replaced the thread's (see above)
     std::optional<QoreProgram*> caller_call_pgm;
     if (creation_receiver) {
-        ctx.reset(qore_receiver_caller_context(creation_receiver, false, &caller_call_pgm));
+        ctx.reset(qore_receiver_caller_context(creation_receiver, true, false, &caller_call_pgm));
         // the manager found above was only that of the receiver's frames: the calling code records nothing, as for
         // any creation of code that no sandbox governs, also the code of a sandboxed Program that no manager governs
         // (qore#9581)
@@ -19076,7 +19127,14 @@ static bool qore_host_code_sandboxed_app_id_intern(qore_program_id_t& app_id, co
     provenance names the code that created it, not the code that calls it, so it must not be taken for the calling
     code's sandbox.
 
+    For the creation of an object that a builtin method returns (\a creation), only the frames that the call of that
+    method applied do not count (QoreProvenanceFrameSkip::forCreation()): where the receiver's own Qore method calls the
+    builtin method, that method is the calling code, and the new object is governed as one that it creates with new
+    (qore#9565).  The owner checks keep the wider rule: they ask who may change the receiver, which its own code does
+    for the code that called it (qore#8570).
+
     @param receiver the receiver whose frames do not count, or nullptr
+    @param creation true for the creation of an object that a builtin method of \a receiver returns
     @param lost_empty if a record of an elided frame is missing, so that the frames of the receiver cannot be told
     from the others: true for a context with no manager, which matches no sandboxed code (for the context of a
     declaration, which describes the code that it governs), false for every frame to count (for a context that is
@@ -19089,8 +19147,9 @@ static bool qore_host_code_sandboxed_app_id_intern(qore_program_id_t& app_id, co
 
     @throw std::bad_alloc
 */
-static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty,
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool creation, bool lost_empty,
         std::optional<QoreProgram*>* caller_call_pgm) {
+    assert(!creation || receiver);
     std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
     ThreadData* td = thread_data.get();
     // no frame was applied for a receiver: the context of the current code (a frame whose record could not be made
@@ -19103,7 +19162,8 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
     ReferenceHolder<QoreSandboxManager> provenance(nullptr, nullptr);
     ReferenceHolder<QoreSandboxManager> provenance_policy(nullptr, nullptr);
     if (!td->receiver_elision_lost) {
-        QoreProvenanceFrameSkip skip(td, receiver);
+        const QoreProvenanceFrameSkip skip = creation ? QoreProvenanceFrameSkip::forCreation(td)
+            : QoreProvenanceFrameSkip(td, receiver);
         if (caller_call_pgm && skip.callProgramContext()) {
             *caller_call_pgm = *skip.callProgramContext();
         }
@@ -19183,7 +19243,23 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
 }
 
 QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver) {
-    return qore_receiver_caller_context(&receiver, true);
+    return qore_receiver_caller_context(&receiver, false, true);
+}
+
+void ProgramThreadCountContextHelper::setCreationRecord(const ThreadData* td,
+        const QoreSandboxProvenanceHelper* provenance) {
+    // what the lookups of the calling code read; restore stays false, so that the destructor does nothing
+    assert(!restore && !entry_frame.isActive() && !exit_work);
+    old_pgm = td->current_pgm;
+    old_tlpd = td->tlpd;
+    old_ctx = td->current_pgm_ctx;
+    old_provenance = provenance;
+    // no lookup was made in the context yet (see sandboxChainClear())
+    sandbox_clear_pgm = nullptr;
+    sandbox_clear_gen = 0;
+    // no frame of local variables is looked up while the record exists (getContextFrame()), as no Qore code runs
+    old_frameCount = old_tlpd ? old_tlpd->lvstack.getFrameCount() : -1;
+    save_frameCount = -1;
 }
 
 QoreReceiverCallerCreationScope::QoreReceiverCallerCreationScope(const QoreObject* receiver) {
@@ -19191,10 +19267,136 @@ QoreReceiverCallerCreationScope::QoreReceiverCallerCreationScope(const QoreObjec
     assert(td);
     old = td->creation_receiver;
     td->creation_receiver = receiver;
+    old_reference = td->creation_reference;
+    td->creation_reference = nullptr;
+    old_call_pgm = td->call_program_context;
+    if (!receiver) {
+        return;
+    }
+    switchToCreator(td);
+    // the calling code runs with the call Program context of its own Program; the call of the method replaced it with
+    // that of its receiver (CodeContextHelperBase), which is not the calling code's.  With no current Program, the
+    // context that the call recorded counts, if any (see QoreProvenanceFrameSkip::forCreation())
+    if (td->current_pgm) {
+        td->call_program_context = td->current_pgm;
+    }
+}
+
+void QoreReceiverCallerCreationScope::switchToCreator(ThreadData* td) {
+    // the innermost call, that of the builtin method
+    const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
+    if (!loc || loc->getCallType() != CT_BUILTIN) {
+        return;
+    }
+    const CodeEvaluationHelper* call = dynamic_cast<const CodeEvaluationHelper*>(loc);
+    if (!call) {
+        return;
+    }
+    // the creator of the call reference that the call is made through: its object decides the owner
+    QoreProgram* creator_pgm = nullptr;
+    if (const QoreCallRefCreatorOptions* creator = call->getReferenceCreator()) {
+        creator_pgm = creator->creator_pgm;
+        assert(creator_pgm);
+        // never cleared once set, and readable while the reference holds the Program, also after its deletion
+        const bool sandboxed = qore_program_is_sandboxed(creator_pgm);
+        // the code of a sandboxed Program that has no manager (any more) is like that of a deleted one
+        reference = {creator->creator_self,
+            sandboxed && !qore_program_private::get(*creator_pgm)->hasSandboxManager(), sandboxed};
+        td->creation_reference = &reference;
+        // the call runs in its Program already
+        if (creator_pgm == td->current_pgm) {
+            return;
+        }
+    }
+    // if the call entered a Program, it is that of the user class that inherits the variant called, whose code does not
+    // run in the call: the code that made the call is the calling code
+    ProgramThreadCountContextHelper* ctx = td->current_pgm_ctx;
+    if (ctx && static_cast<const ProgramThreadCountContextHelper*>(call) == ctx) {
+        // no method that creates an object in a scope switches the Program itself (QoreProgramContextHelper); such a
+        // switch would stay in effect
+        const size_t saves = td->programContextSaveCount();
+        if (saves && td->programContextSave(saves - 1).ctx == ctx) {
+            assert(false);
+            return;
+        }
+        entered_ctx = ctx;
+        entered_pgm = td->current_pgm;
+        entered_tlpd = td->tlpd;
+        // the thread stays in the Program entered, which its call leaves, and runs no Qore code of the calling Program
+        // here: only the data that names the running code is switched, without the entry's side effects
+        // (set_thread_current_pgm()); the calling Program is held by the call that runs in it
+        td->current_pgm = ctx->getOldProgram();
+        td->tlpd = ctx->getOldThreadData();
+        td->current_pgm_ctx = const_cast<ProgramThreadCountContextHelper*>(ctx->getOldContext());
+        sync_runtime_config_program(td);
+    }
+    if (creator_pgm && creator_pgm != td->current_pgm && !enterCreator(td, creator_pgm)) {
+        reference.lost = true;
+    }
+}
+
+bool QoreReceiverCallerCreationScope::enterCreator(ThreadData* td, QoreProgram* pgm) {
+    // decided once: the Program is not torn down, and so keeps its sandboxes, until the scope ends
+    switch (qore_program_private::get(*pgm)->tryHoldForCreation()) {
+        case QoreProgramCreationHold::Deleted:
+            return false;
+        case QoreProgramCreationHold::Held:
+            held_pgm = pgm;
+#ifdef DEBUG
+            // a test deletes the Program while it is held (dbg_hold_program_entry())
+            if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+                hook(pgm);
+            }
+#endif
+            break;
+        case QoreProgramCreationHold::NotNeeded:
+            break;
+    }
+    static_assert(sizeof(ProgramThreadCountContextHelper) <= sizeof(record_storage)
+        && alignof(ProgramThreadCountContextHelper) <= alignof(uint64_t), "the context record does not fit");
+    record = new (record_storage) ProgramThreadCountContextHelper;
+    // the frames that the call applied for its receiver come after the entry of a closure's Program, the frame of the
+    // reference before it
+    record->setCreationRecord(td, QoreProvenanceFrameSkip::forCreation(td).innermostCounted());
+    // the thread's data in the Program only if it is in it: none is created (see QoreProgramContextHelper)
+    ThreadLocalProgramData* tlpd = get_program_context_tlpd(td, pgm, false);
+    td->current_pgm = pgm;
+    td->tlpd = tlpd;
+    td->current_pgm_ctx = record;
+    sync_runtime_config_program(td);
+    return true;
 }
 
 QoreReceiverCallerCreationScope::~QoreReceiverCallerCreationScope() {
-    thread_data.get()->creation_receiver = old;
+    ThreadData* td = thread_data.get();
+    td->call_program_context = old_call_pgm;
+    if (record) {
+        assert(td->current_pgm_ctx == record);
+        td->current_pgm = record->getOldProgram();
+        td->tlpd = record->getOldThreadData();
+        td->current_pgm_ctx = const_cast<ProgramThreadCountContextHelper*>(record->getOldContext());
+        record->~ProgramThreadCountContextHelper();
+        sync_runtime_config_program(td);
+    }
+    if (entered_ctx) {
+        assert(td->current_pgm_ctx == entered_ctx->getOldContext());
+        assert(td->current_pgm == entered_ctx->getOldProgram());
+        td->current_pgm = entered_pgm;
+        td->tlpd = entered_tlpd;
+        td->current_pgm_ctx = entered_ctx;
+        sync_runtime_config_program(td);
+    }
+    td->creation_receiver = old;
+    td->creation_reference = old_reference;
+    // last: the teardown of the Program can go on from here
+    if (held_pgm) {
+        qore_program_private::get(*held_pgm)->releaseCompileHold();
+    }
+}
+
+const QoreCreationReference* qore_creation_reference() {
+    ThreadData* td = thread_data.get();
+    return td ? td->creation_reference : nullptr;
 }
 
 const QoreObject* qore_creation_receiver() {
@@ -19204,10 +19406,12 @@ const QoreObject* qore_creation_receiver() {
 
 bool qore_creation_receiver_lost() {
     ThreadData* td = thread_data.get();
-    return td && td->creation_receiver && td->receiver_elision_lost;
+    return td && td->creation_receiver && (td->receiver_elision_lost
+        || (td->creation_reference && td->creation_reference->lost && td->creation_reference->sandboxed));
 }
 
-//! qore_sandbox_current_code_created() and qore_receiver_caller_created(): \a current is the context of the code
+//! qore_sandbox_current_code_created(), qore_receiver_caller_created() and qore_creation_caller_created(): \a
+//! current_ctx is the context of the code
 static bool qore_sandbox_code_created_intern(QoreSandboxContext* current_ctx, const QoreSandboxContext* creation,
         bool owned) {
     try {
@@ -19259,7 +19463,21 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
 bool qore_receiver_caller_created(const QoreSandboxContext* creation, const QoreObject* receiver) {
     QoreSandboxContext* current;
     try {
-        current = qore_receiver_caller_context(receiver, false);
+        current = qore_receiver_caller_context(receiver, false, false);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return false;
+    }
+    return qore_sandbox_code_created_intern(current, creation, true);
+}
+
+bool qore_creation_caller_created(const QoreSandboxContext* creation) {
+    const QoreObject* receiver = qore_creation_receiver();
+    assert(receiver);
+    QoreSandboxContext* current;
+    try {
+        // as qore_capture_sandbox_provenance() captures the calling code for the new object
+        current = qore_receiver_caller_context(receiver, true, false);
     } catch (std::bad_alloc&) {
         // the sandboxes cannot be compared: fails closed
         return false;
@@ -19816,6 +20034,28 @@ void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame, 
         td->receiver_provenance.back().call_loc = call_loc;
         // marked before the call enters its receiver's Program (CodeContextHelperBase): the calling code's
         td->receiver_provenance.back().caller_call_program_context = td->call_program_context;
+    }
+}
+
+void qore_mark_builtin_variant_receiver_frame(const QoreSandboxProvenanceHelper& frame,
+        const QoreStackLocation* call_loc) {
+    // only a frame that the call applied: none if the innermost frame had the same context
+    if (!frame.getContext()) {
+        return;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td || td->receiver_provenance.empty()) {
+        return;
+    }
+    // (the record is not the last one after the frame of a builtin origin, whose call is one of a builtin method)
+    ThreadData::ReceiverProvenance& rp = td->receiver_provenance.back();
+    if (rp.frame == &frame && !rp.builtin_method) {
+        rp.builtin_variant = true;
+        rp.call_loc = call_loc;
+        // the calling code's Program: the builtin's code has not entered its receiver's Program yet
+        // (CodeContextHelperBase), and a call that entered the Program of the user class made the calling code's
+        // Program the call Program context (CodeEvaluationHelper::initImplTd())
+        rp.caller_call_program_context = td->call_program_context;
     }
 }
 

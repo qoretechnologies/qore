@@ -35,6 +35,7 @@
 #include "qore/intern/QC_SQLStatement.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 extern QoreClass* QC_ABSTRACTDATASOURCE;
 
@@ -760,7 +761,10 @@ buffer<int64> ids = result.getColumn("id");
     @since %Qore 3.0
  */
 ColumnarResult SQLStatement::fetchColumnar(softint rows = -1) [flags=NAMED_ARGS] {
-   return qore_columnar_result_to_object(stmt->fetchColumnar((int)rows, xsink), xsink);
+   QoreColumnarResult* columnar = stmt->fetchColumnar((int)rows, xsink);
+   // the object is created for the code that calls this method, after the result (qore#9565)
+   QoreReceiverCallerCreationScope creation_scope(self);
+   return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Describes columns in the statement result.

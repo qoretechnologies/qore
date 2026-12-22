@@ -589,6 +589,12 @@ public:
     DLLLOCAL explicit qore_http_client_object_ops(const QoreHttpClientObject& r) : b(const_cast<QoreHttpClientObject*>(&r)) {
     }
 
+    //! Returns the configuration, with a trust store object created for the code that calls a method of \a receiver
+    DLLLOCAL static QoreHashNode* getConfigImpl(const QoreHttpClientObject* b, const QoreObject* receiver);
+    DLLLOCAL QoreHashNode* getConfig(const QoreObject* receiver) const {
+        return getConfigImpl(b, receiver);
+    }
+
     //! Returns the standard HTTP reason phrase for a status code.
     /** @since %Qore 3.0
     */

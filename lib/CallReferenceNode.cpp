@@ -907,6 +907,35 @@ void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     attest_unclean_origin = qore_capture_call_reference_origin(this, getOriginCodeProgram());
 }
 
+void ResolvedCallReferenceNodeIntern::captureCreatorView(QoreProgram* pgm, QoreObject* self,
+        const QoreObject* bound) {
+    assert(has_creator_po && !creator.creator_pgm && !creator.creator_self);
+    if (!pgm) {
+        return;
+    }
+    creator.creator_pgm = pgm;
+    if (pgm != qore_object_private::get(*bound)->pgm) {
+        pgm->depRef();
+    }
+    if (self) {
+        creator.creator_self = self;
+        if (self != bound) {
+            self->tRef();
+        }
+    }
+}
+
+void ResolvedCallReferenceNodeIntern::releaseCreatorView(const QoreObject* bound) {
+    if (creator.creator_self && creator.creator_self != bound) {
+        creator.creator_self->tDeref();
+    }
+    if (creator.creator_pgm && creator.creator_pgm != qore_object_private::get(*bound)->pgm) {
+        creator.creator_pgm->depDeref();
+    }
+    creator.creator_self = nullptr;
+    creator.creator_pgm = nullptr;
+}
+
 // the predicate of the call paths that apply nothing of the reference's creator (qore#5578): a rule that makes the
 // generic call path apply more of the creator's context, or of the calling code's, to the callee (such as the fixes of
 // qore#7678, functions reached through a lent Program, and qore#7302, the immediate calling code) must be added here
@@ -1564,16 +1593,22 @@ RunTimeResolvedMethodReferenceNode::RunTimeResolvedMethodReferenceNode(const Qor
     QoreProgram* creator;
     // the Program and the class context of the creating code with one thread-local lookup
     runtime_get_program_and_class(creator, qc);
-    init(creator);
+    init(creator, runtime_get_stack_object());
 }
 
 RunTimeResolvedMethodReferenceNode::RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc,
         QoreObject* n_obj, const QoreMethod* n_method, const qore_class_private* ctx)
         : ResolvedCallReferenceNodeIntern(loc), obj(n_obj), method(n_method), qc(ctx) {
-    init(::getProgram());
+    init(::getProgram(), runtime_get_stack_object());
 }
 
-void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator) {
+RunTimeResolvedMethodReferenceNode::RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc,
+        QoreObject* n_obj, const QoreMethod* n_method, const qore_class_private* ctx, QoreObject* creator_self)
+        : ResolvedCallReferenceNodeIntern(loc), obj(n_obj), method(n_method), qc(ctx) {
+    init(::getProgram(), creator_self);
+}
+
+void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator, QoreObject* creator_self) {
     // the restrictions that a call of the reference is checked against: those of the creating context (#5803)
     captureCreatorParseOptions();
     printd(5, "RunTimeResolvedMethodReferenceNode::RunTimeResolvedMethodReferenceNode() this: %p obj: %p\n", this, obj);
@@ -1587,6 +1622,8 @@ void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator) {
         qc = qore_no_class_ctx();
     }
     obj->tRef();
+    // the code that a builtin method called through the reference creates objects for (qore#9565)
+    captureCreatorView(creator, creator_self, obj);
     QoreProgram* opgm = qore_object_private::get(*obj)->pgm;
     // created in the object's own Program, the usual case, or a user method: the reference runs there, as before,
     // and needs no reference of its own to the Program (the object holds one)
@@ -1635,6 +1672,7 @@ RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
     if (qc != qore_no_class_ctx()) {
         const_cast<qore_class_private*>(qc)->deref(false, false, false);
     }
+    releaseCreatorView(obj);
     obj->tDeref();
 }
 
@@ -2023,6 +2061,8 @@ RunTimeObjectMethodReferenceNode::RunTimeObjectMethodReferenceNode(const QorePro
         pgm_ref |= PGM_WEAK_REF;
     }
     obj->tRef();
+    // the code that a builtin method called through the reference creates objects for (qore#9565)
+    captureCreatorView(creator, runtime_get_stack_object(), obj);
 }
 
 RunTimeObjectMethodReferenceNode::~RunTimeObjectMethodReferenceNode() {
@@ -2036,6 +2076,7 @@ RunTimeObjectMethodReferenceNode::~RunTimeObjectMethodReferenceNode() {
     if (qc) {
         const_cast<qore_class_private*>(qc)->deref(false, false, false);
     }
+    releaseCreatorView(obj);
     obj->tDeref();
 }
 

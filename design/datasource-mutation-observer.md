@@ -88,7 +88,9 @@ only: the call of a method of the original applies the original's provenance fra
 code that created the original, so these factories (and the datasources, pools and snapshots of
 `DatasourceCreatorSnapshot` and `DatasourceCreatorProof`) create the object in a
 `QoreReceiverCallerCreationScope`, in which `qore_capture_sandbox_provenance()` captures the calling
-code without the receiver's frames (`qore_receiver_caller_context()`, also for the Program IDs that
+code without the frames that the call applied for the receiver (`qore_receiver_caller_context()`; a Qore
+method of the receiver that calls the factory is the calling code and its frame counts, qore#9565, see
+[sandbox-provenance.md](sandbox-provenance.md); also for the Program IDs that
 a cancellation scope matches) and `qore_creator_is_sandbox_owner()` decides the owner by the calling
 code's object instead of the receiver; otherwise a tenant that created the original would co-own
 what another tenant or the host makes from it, and could replace that object's observer.  The

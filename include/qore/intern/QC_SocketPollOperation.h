@@ -804,6 +804,7 @@ protected:
     }
 };
 
+// final: qore_poll_output_creator_for_caller() compares the exact type of an operation with this class (qore#9565)
 class SocketAcceptPollOperation final : public SocketAcceptPollSocketOperationBase, public QoreLastAttemptPollOperation,
         public QorePollOperationValues {
 public:

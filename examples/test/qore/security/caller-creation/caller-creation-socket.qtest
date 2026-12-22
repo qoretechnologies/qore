@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSocketTest
+
+#! the Socket of Socket::accept() and of the output of an accept operation (also through nested
+#! DelegatingPollOperations), the operations of the Socket::startPoll*() methods and the pinned certificate of
+#! Socket::getSslPinnedCertificate() are the caller's (qore#9565); the alias of Socket::getServerAlias() is the socket's
+#! if a sandbox governs that (see also caller-creation-shared-state.qtest); the
+#! certificate of Socket::getRemoteCertificate(), which the socket keeps, is the socket's
+class CallerCreationSocketTest inherits CallerCreationTest {
+    public {
+        const Source = "
+#! the sockets of the accept operations, which they need until they are driven
+list<auto> keep;
+
+Socket sub own_listener(hash<auto> ctx) {
+    Socket s();
+    s.bindINET(\"127.0.0.1\", 0);
+    s.listen();
+    return s;
+}
+
+#! a socket that is connected to the listener of the test
+Socket sub own_connected(hash<auto> ctx) {
+    Socket s();
+    s.connect(\"127.0.0.1:\" + ctx.port, 10s);
+    return s;
+}
+
+#! an accept operation of a listener that a connection waits for
+object sub own_accept_op(hash<auto> ctx) {
+    Socket s = own_listener(ctx);
+    Socket c();
+    c.connect(\"127.0.0.1:\" + s.getSocketInfo().port, 10s);
+    keep += (s, c);
+    return s.startPollAccept();
+}
+
+object sub accept(Socket s, hash<auto> ctx) {
+    Socket c();
+    c.connect(\"127.0.0.1:\" + s.getSocketInfo().port, 10s);
+    *Socket rv = s.accept(10s);
+    if (!rv) {
+        throw \"ACCEPT-ERROR\", \"no connection accepted\";
+    }
+    return rv;
+}
+
+object sub start_poll_accept(Socket s, hash<auto> ctx) {
+    return s.startPollAccept();
+}
+
+object sub start_poll_send(Socket s, hash<auto> ctx) {
+    return s.startPollSend(\"x\");
+}
+
+#! an accept operation in a DelegatingPollOperation
+object sub own_delegating_accept_op(hash<auto> ctx) {
+    return new DelegatingPollOperation(own_accept_op(ctx));
+}
+
+#! an accept operation in a DelegatingPollOperation in a DelegatingPollOperation
+object sub own_nested_accept_op(hash<auto> ctx) {
+    return new DelegatingPollOperation(new DelegatingPollOperation(own_accept_op(ctx)));
+}
+
+#! an accept operation in three nested DelegatingPollOperation objects
+object sub own_nested3_accept_op(hash<auto> ctx) {
+    return new DelegatingPollOperation(own_nested_accept_op(ctx));
+}
+
+#! a Qore subclass of DelegatingPollOperation
+class OwnDelegatingPollOperation inherits DelegatingPollOperation {
+    constructor(object op) : DelegatingPollOperation(op) {
+    }
+}
+
+#! an accept operation in a Qore subclass of DelegatingPollOperation, in a DelegatingPollOperation
+object sub own_subclass_nested_accept_op(hash<auto> ctx) {
+    return new DelegatingPollOperation(new OwnDelegatingPollOperation(own_accept_op(ctx)));
+}
+
+#! a socket with a pinned certificate
+Socket sub own_pinned(hash<auto> ctx) {
+    Socket s();
+    s.setSslPinnedCertificate(ctx.cert.getDER());
+    return s;
+}
+
+#! a socket that has made a TLS connection to the TLS listener of the test, capturing its certificate
+Socket sub own_tls_connected(hash<auto> ctx) {
+    Socket s();
+    s.setSslTrustStore(new SSLTrustStore(ctx.cert));
+    s.captureRemoteCertificates();
+    s.connectSSL(\"127.0.0.1:\" + ctx.tls_port, 10s);
+    keep += s;
+    return s;
+}
+
+object sub pinned_certificate(Socket s, hash<auto> ctx) {
+    return s.getSslPinnedCertificate();
+}
+
+object sub remote_certificate(Socket s, hash<auto> ctx) {
+    return s.getRemoteCertificate();
+}
+
+#! marks the socket as a server's connection socket and returns its alias
+object sub server_alias(Socket s, hash<auto> ctx) {
+    s.setServerOwned();
+    return s.getServerAlias();
+}
+
+#! drives the operation and returns its output
+object sub accept_output(object op, hash<auto> ctx) {
+    while (!op.goalReached()) {
+        *hash<SocketPollInfo> pi = op.continuePoll();
+        if (pi) {
+            Socket::poll((pi,), 10000);
+        }
+    }
+    return op.getOutput();
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSocketTest", Source) {
+        addTestCase("Socket", \socketTest());
+        set_return_value(main());
+    }
+
+    socketTest() {
+        # the listener that the connected sockets of the cases connect to; their connections wait in its backlog
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen(100);
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "127.0.0.1"}, "ip": ("127.0.0.1",),
+        });
+        # the TLS listener of the remote certificate case: one connection for each direction
+        Socket tls_listener();
+        tls_listener.setCertificate(cert);
+        tls_listener.setPrivateKey(key);
+        tls_listener.bindINET("127.0.0.1", 0);
+        tls_listener.listen(10);
+        list<Socket> accepted;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            for (int i = 0; i < 3; ++i) {
+                try {
+                    *Socket c = tls_listener.acceptSSL(10s);
+                    if (!c) {
+                        break;
+                    }
+                    accepted += c;
+                } catch (hash<ExceptionInfo> ex) {
+                    # a failed handshake fails its case, which reports its own error; a closed listener ends the
+                    # thread
+                    if (!tls_listener.isOpen()) {
+                        break;
+                    }
+                }
+            }
+        }();
+        on_exit {
+            # a direction that failed before it connected leaves the thread waiting for its connection
+            tls_listener.shutdown();
+            tls_listener.close();
+            done.waitForZero();
+        }
+        check({
+            "Socket::accept()": ("own_listener", "accept"),
+            "Socket::startPollAccept()": ("own_listener", "start_poll_accept"),
+            "Socket::startPollSend()": ("own_connected", "start_poll_send"),
+            "SocketPollOperationBase::getOutput() of an accept": ("own_accept_op", "accept_output"),
+            "DelegatingPollOperation::getOutput() of an accept": ("own_delegating_accept_op", "accept_output"),
+            "DelegatingPollOperation::getOutput() of an accept, nested twice": ("own_nested_accept_op",
+                "accept_output"),
+            "DelegatingPollOperation::getOutput() of an accept, nested three times": ("own_nested3_accept_op",
+                "accept_output"),
+            "DelegatingPollOperation::getOutput() of an accept in a Qore subclass": ("own_subclass_nested_accept_op",
+                "accept_output"),
+            "Socket::getSslPinnedCertificate()": ("own_pinned", "pinned_certificate"),
+            # the certificate is created where the handshake runs (the I/O thread), which no sandbox governs, and kept
+            # by the socket: it is no caller's
+            "Socket::getRemoteCertificate()": ("own_tls_connected", "remote_certificate", {"expected": {
+                "trusted on A's": {"governed": False, "a_owns": False},
+                "B on A's": {"b_owns": False, "a_owns": False},
+                "A on trusted's": {"governed": False, "a_owns": False, "b_owns": False},
+            }}),
+            # only code that no sandbox governs can mark a socket and get its alias
+            "Socket::getServerAlias()": ("own_connected", "server_alias", {
+                "directions": ("trusted on A's",), "shared_state": True,
+            }),
+        }, {"port": listener.getSocketInfo().port, "tls_port": tls_listener.getSocketInfo().port, "cert": cert});
+    }
+}

@@ -34,6 +34,7 @@
 #include "qore/intern/QoreObjectIterator.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QorePseudoMethods.h"
+#include "qore/intern/qore_thread_intern.h"
 
 extern QoreClass* QC_OBJECTITERATOR;
 extern QoreClass* QC_OBJECTKEYITERATOR;
@@ -408,5 +409,6 @@ string <object>::uniqueHash() [const;flags=CONSTANT] {
     @since %Qore 0.9.4
  */
 code <object>::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return get_call_reference_by_name(obj, identifier, xsink);
+    // the object of the code that calls the pseudo-method, which has no object of its own (qore#9565)
+    return get_call_reference_by_name(obj, identifier, runtime_get_caller_object(), xsink);
 }

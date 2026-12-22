@@ -3330,7 +3330,31 @@ QoreHashNode* Datasource::getEventQueueHash(Queue*& q, int event_code) const {
 }
 
 QoreObject* Datasource::getSQLStatementObjectForResultSet(void* stmt_private_data) {
-    return new QoreObject(QC_SQLSTATEMENT, getProgram(), new QoreSQLStatement(this, stmt_private_data, priv->dsh, STMT_EXECED));
+    // the statement is the result of an operation that a driver returns to the code that called a method of the
+    // datasource, pool or statement object (the current object while the driver runs): it is created for that code
+    // (qore#9565); the driver calls this function only in an operation of that object
+    //
+    // the function takes the driver's data, also when it throws: if an allocation fails, the data is closed with the
+    // driver before the exception leaves the function, so that the driver does not free it again; only if the
+    // allocation of the carrier statement below fails too is the data leaked
+    QoreSQLStatement* stmt;
+    try {
+        stmt = new QoreSQLStatement(this, stmt_private_data, priv->dsh, STMT_EXECED);
+    } catch (...) {
+        // no statement holds the data: it is closed with a statement that only carries it to the driver
+        SQLStatement carrier(this, stmt_private_data);
+        ExceptionSink xsink;
+        qore_dbi_private::get(*getDriver())->stmt_close(&carrier, &xsink);
+        throw;
+    }
+    try {
+        return qore_new_caller_object(runtime_get_stack_object(), QC_SQLSTATEMENT, getProgram(), stmt);
+    } catch (...) {
+        // the object was not created: the statement, which closes the driver's data, is released here
+        ExceptionSink xsink;
+        stmt->deref(&xsink);
+        throw;
+    }
 }
 
 void Datasource::setMutationObserver(ResolvedCallReferenceNode* observer, int64 event_mask, QoreValue arg,

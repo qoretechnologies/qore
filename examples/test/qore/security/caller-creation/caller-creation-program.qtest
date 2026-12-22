@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationProgramTest
+
+#! the objects of the methods of ParseOptions and Program are the caller's (qore#9565); see caller-creation-debug.qtest
+#! for the methods of the DEBUGGER functional domain
+class CallerCreationProgramTest inherits CallerCreationTest {
+    public {
+        const Source = "
+ParseOptions sub own_parse_options(hash<auto> ctx) {
+    return new ParseOptions(\"no-top-level\");
+}
+
+Program sub own_program(hash<auto> ctx) {
+    return new Program(PO_NEW_STYLE);
+}
+
+object sub merge(ParseOptions po, hash<auto> ctx) {
+    return po.merge(\"no-global-vars\");
+}
+
+object sub mask(ParseOptions po, hash<auto> ctx) {
+    return po.mask(PO_NO_TOP_LEVEL_STATEMENTS);
+}
+
+object sub invert(ParseOptions po, hash<auto> ctx) {
+    return po.invert();
+}
+
+object sub full_parse_options(Program p, hash<auto> ctx) {
+    return p.getFullParseOptions();
+}
+
+object sub expression(Program p, hash<auto> ctx) {
+    return p.getExpression(\"1 + 1\", \"expr\");
+}
+
+object sub time_zone(Program p, hash<auto> ctx) {
+    return p.getTimeZone();
+}
+
+object sub sandbox_manager(Program p, hash<auto> ctx) {
+    return p.getSandboxManager();
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationProgramTest", Source) {
+        addTestCase("ParseOptions and Program", \programTest());
+        set_return_value(main());
+    }
+
+    programTest() {
+        check({
+            "ParseOptions::merge()": ("own_parse_options", "merge"),
+            "ParseOptions::mask()": ("own_parse_options", "mask"),
+            "ParseOptions::invert()": ("own_parse_options", "invert"),
+            "Program::getFullParseOptions()": ("own_program", "full_parse_options"),
+            "Program::getTimeZone()": ("own_program", "time_zone", {"undeletable": True}),
+            "Program::getExpression()": ("own_program", "expression"),
+            # only trusted code can set a manager on a tenant's Program: the test sets one on each receiver; code
+            # cannot delete a SandboxManager object (SYSTEM-OBJECT-ERROR)
+            "Program::getSandboxManager()": ("own_program", "sandbox_manager", {
+                "undeletable": True,
+                "prepare": sub (Program p) { p.setSandboxManager(new SandboxManager()); },
+            }),
+        });
+    }
+}

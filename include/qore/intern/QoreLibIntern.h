@@ -4884,11 +4884,19 @@ DLLLOCAL void qore_delete_app_registry();
 
 DLLLOCAL const QoreTypeInfo* qore_get_type_from_string_intern(const char* str);
 
-DLLLOCAL QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink);
+//! makes a call reference from a name
+/** @param self the object that a method is looked up in, or nullptr
+    @param identifier the name
+    @param code_obj the object of the Qore code that called the builtin that makes the reference (not the builtin's own
+    object), or nullptr if it has none: see QoreCallRefCreatorOptions::creator_self (qore#9565)
+    @param xsink for an exception
+*/
+DLLLOCAL QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, QoreObject* code_obj,
+        ExceptionSink* xsink);
 //! get_call_reference_intern() for a builtin that makes the reference from a name (get_call_reference(),
 //! <object>::getCallReference()): a reference made in a lent Program call carries its record (qore#8690)
 DLLLOCAL QoreValue get_call_reference_by_name(QoreObject* self, const QoreStringNode* identifier,
-        ExceptionSink* xsink);
+        QoreObject* code_obj, ExceptionSink* xsink);
 class QoreCarriedLentCall;
 //! makes \a rv, a call reference, carry \a rec, if set; returns \a rv, or nothing with an exception raised if it
 //! cannot carry it (fails closed; qore#8690)

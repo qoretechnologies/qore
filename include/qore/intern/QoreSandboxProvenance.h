@@ -6,15 +6,23 @@
 
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
+#include <qore/qore_thread.h>
 #include <atomic>
+#include <cassert>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class AbstractQoreNode;
 class ResolvedCallReferenceNode;
 class QoreObject;
 class QoreProgram;
+class QoreClass;
+class ProgramThreadCountContextHelper;
+struct ThreadLocalProgramData;
+class ThreadData;
 class ExceptionSink;
 class QoreSandboxContext;
 struct QoreProgramCreationRecord;
@@ -382,13 +390,41 @@ DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creati
     @throw std::bad_alloc
 */
 DLLLOCAL QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver);
+//! The code that created the call reference that a builtin method is called through (qore#9565)
+struct QoreCreationReference {
+    //! the object of that code, or nullptr if it has none
+    const QoreObject* self;
+    //! true if the sandboxes of the Program of that code are not known: it was deleted, or it is sandboxed and no
+    //! manager is left; no code owns the object that is created then
+    bool lost;
+    //! true if that Program is, or was, sandboxed: with \c lost, a sandbox governs the object that is created
+    bool sandboxed;
+};
 //! While it exists, the objects that the current thread creates are created for the code that calls a method of
 //! \a receiver (qore#9040)
 /** For a builtin method that creates an object for its caller from its receiver (Datasource::newDatasource(), for
-    example): the provenance of the new object is captured as qore_capture_receiver_caller_sandbox() captures it, and
-    its owner is decided for the calling code and its object (not the receiver, whose creator did not create the new
-    object), so that the creator of the receiver gains no right over what other code creates from it.  Only around the
-    creation of the object that the method returns.
+    example): the new object is governed and owned as one that the calling code creates with \c new.  If a Qore method
+    of \a receiver makes the call, that method is the calling code (qore#9565).
+
+    - The provenance is captured without the frames that the call of the method applied for \a receiver, and only these.
+      The owner is decided for the calling code and its object, not for \a receiver, so that the creator of the receiver
+      gains no right over what other code creates from it.
+    - The current Program (getProgram()) is that of the calling code.  If the call entered the Program of a user class
+      (a builtin variant that the class inherits beside an overload of its own), the thread is switched back to the
+      Program that made the call.
+    - The call Program context is the current Program as well: the call of the method had replaced it with the Program
+      of the receiver.
+    - A call reference creates for the code that created it, as a closure does, whoever calls it: the Program of that
+      code is current, with that of the caller behind it, and its object decides the owner.  A reference holds both as a
+      closure does (QoreCallRefCreatorOptions::creator_pgm, \c creator_self).  Unlike a closure, a reference to a method
+      of a class with an overload can be called once its creator's Program was deleted, as it runs in the Program of the
+      class: no code owns the object then, and a sandbox governs it if one ever governed the deleted Program.
+
+    A Program that is made current here is not entered (ProgramThreadCountContextHelper::setCreationRecord()): no Qore
+    code may run in the scope, and the thread's local data in the Program can be missing.  The Program is kept from
+    being torn down while the scope exists, so that every lookup made here finds its sandboxes, or none does.
+
+    Nothing is changed with no \a receiver.  Only around the creation of the object that the method returns.
 */
 class QoreReceiverCallerCreationScope {
 public:
@@ -398,15 +434,67 @@ public:
     QoreReceiverCallerCreationScope& operator=(const QoreReceiverCallerCreationScope&) = delete;
 
 private:
-    //! the receiver of the enclosing scope, or nullptr
+    //! the receiver and the reference of the enclosing scope, or nullptr
     const QoreObject* old;
+    const QoreCreationReference* old_reference;
+    //! the call Program context that is restored
+    QoreProgram* old_call_pgm;
+    //! see QoreCreationReference; set only for a call through a reference
+    QoreCreationReference reference;
+    //! the context of the Program that the call entered, which is current again after the scope, or nullptr if the
+    //! thread was not switched back to the Program that made the call
+    ProgramThreadCountContextHelper* entered_ctx = nullptr;
+    //! the Program that the call entered and the thread's data there; set, and read, only if \a entered_ctx is
+    QoreProgram* entered_pgm;
+    ThreadLocalProgramData* entered_tlpd;
+    //! the Program of the reference's creator while its teardown is held, or nullptr
+    QoreProgram* held_pgm = nullptr;
+    //! the context record of the reference's creator, constructed in \a record_storage, or nullptr
+    ProgramThreadCountContextHelper* record = nullptr;
+    //! (its class is complete only in qore_thread_intern.h, which this header does not include; the size is checked
+    //! where it is constructed)
+    alignas(uint64_t) unsigned char record_storage[128];
+
+    //! switches the thread to the code that the object is created for
+    DLLLOCAL void switchToCreator(ThreadData* td);
+    //! makes the Program of the creator of the call reference current, with the thread's current one behind it
+    /** @return false if the Program was deleted: nothing is changed
+    */
+    DLLLOCAL bool enterCreator(ThreadData* td, QoreProgram* pgm);
 };
+//! Creates an object that a builtin method of \a receiver returns to its caller (qore#9565)
+/** The object is created in a QoreReceiverCallerCreationScope that covers only its construction: its provenance and
+    its owner are those of the code that calls the method, not those of the code that created \a receiver.  An object
+    that the receiver keeps for itself is created with <tt>new QoreObject</tt> instead (qore#6842); see
+    design/sandbox-provenance.md and examples/test/runner/caller-creation-sites.txt.
+
+    @param receiver the object whose builtin method creates the object (\c self in a qpp method)
+    @param cls the class of the object
+    @param pgm the Program of the object: the current one (getProgram()), in place of which the object gets the Program
+    of the code that it is created for if that is another one (see QoreReceiverCallerCreationScope), or nullptr
+    @param args the further arguments of the QoreObject constructor
+
+    @throw std::bad_alloc
+*/
+template <typename T = QoreObject, typename... Args>
+DLLLOCAL T* qore_new_caller_object(const QoreObject* receiver, const QoreClass* cls, QoreProgram* pgm,
+        Args&&... args) {
+    assert(!pgm || pgm == getProgram());
+    QoreReceiverCallerCreationScope creation_scope(receiver);
+    return new T(cls, pgm ? getProgram() : nullptr, std::forward<Args>(args)...);
+}
 //! Returns the receiver of the current QoreReceiverCallerCreationScope, or nullptr (qore#9040)
 DLLLOCAL const QoreObject* qore_creation_receiver();
-//! Returns true in a QoreReceiverCallerCreationScope whose receiver's frames cannot be told from the others, as a
-//! record of an elided frame is missing: the object that is created there records the provenance of every frame and
-//! takes qore_sandbox_unrecorded_owner() as its owner, which matches no sandboxed caller (qore#9040)
+//! Returns true in a QoreReceiverCallerCreationScope where the owner of the object cannot be decided
+/** Its receiver's frames cannot be told from the others, as a record of an elided frame is missing (qore#9040), and the
+    object that is created there records the provenance of every frame; or the method is called through a call reference
+    of sandboxed code whose sandboxes are not known (QoreCreationReference::lost; qore#9565).  The object takes
+    qore_sandbox_unrecorded_owner() as its owner, which matches no sandboxed caller, if it records any provenance.
+*/
 DLLLOCAL bool qore_creation_receiver_lost();
+//! Returns the creator of the call reference that the builtin method of the current QoreReceiverCallerCreationScope is
+//! called through, or nullptr if it is not called through one (qore#9565)
+DLLLOCAL const QoreCreationReference* qore_creation_reference();
 //! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls a method
 //! of \a receiver (qore#9040)
 /** The managers of the current code are looked up as qore_capture_receiver_caller_sandbox() does: without the frames
@@ -414,6 +502,13 @@ DLLLOCAL bool qore_creation_receiver_lost();
     every frame if they cannot be told apart (fails closed)
 */
 DLLLOCAL bool qore_receiver_caller_created(const QoreSandboxContext* creation, const QoreObject* receiver);
+//! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls the builtin
+//! method that creates an object in the current QoreReceiverCallerCreationScope (qore#9565)
+/** The managers of the calling code are looked up as for the provenance of the new object: without the frames that the
+    call of the method applied for its receiver, and with every frame if they cannot be told apart (fails closed).  Only
+    called in a scope.
+*/
+DLLLOCAL bool qore_creation_caller_created(const QoreSandboxContext* creation);
 //! How the creation of an object relates to the sandboxes of a publisher (qore#8574; see
 //! QoreSandboxCreatorMatcher::match())
 enum class QoreSandboxCreatorRelation : unsigned char {

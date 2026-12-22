@@ -1500,7 +1500,10 @@ File Dir::openFile(string filename, int flags = O_RDONLY, int mode = 0666, *stri
    qore_qf_private::get(**f)->setCwdBase(cwd_base);
 
    // create the QoreObject and set the File object as private data of the class tagged with the CID_FILE class ID
-   return new QoreObject(QC_FILE, getProgram(), f.release());
+   QoreObject* rv = qore_new_caller_object(self, QC_FILE, getProgram(), *f);
+   // the object's now
+   f.release();
+   return rv;
 }
 
 //! Get a Dir object as an subdir entry of the current directory
@@ -1535,7 +1538,10 @@ Dir Dir::openDir(string subdir, *string encoding) [flags=NAMED_ARGS] {
    ReferenceHolder<Dir> dc(new Dir(xsink, qe, path.c_str()), xsink);
    dc->setCwdBase(cwd_base);
    // create the qoreObject and set the Dir object as private data of the class tagged with the CID_DIR class ID
-   return new QoreObject(QC_DIR, getProgram(), dc.release());
+   QoreObject* rv = qore_new_caller_object(self, QC_DIR, getProgram(), *dc);
+   // the object's now
+   dc.release();
+   return rv;
 }
 
 //! Remove the file with the given name in the Dir object's directory
