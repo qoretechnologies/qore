@@ -24,6 +24,7 @@ class TokenHandler inherits AbstractHttpRequestHandler {
         Mutex lck();
         list<auto> requests = ();
         string token_path;
+        int refusals = 0;
     }
 
     constructor(string path) {
@@ -32,7 +33,8 @@ class TokenHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         bool token = hdr.path.equalPartial(token_path);
-        if (token) {
+        bool refused = hdr.path == "refused-once" && !refusals++;
+        if (token || hdr.path == "refused-once") {
             AutoLock al(lck);
             push requests, {
                 "path": hdr.path,
@@ -42,7 +44,7 @@ class TokenHandler inherits AbstractHttpRequestHandler {
             };
         }
         return <HttpHandlerResponseInfo>{
-            "code": 200,
+            "code": refused ? 401 : 200,
             "body": token ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}' : '{"a":1}',
             "hdr": {"Content-Type": "application/json"},
         };
@@ -68,6 +70,16 @@ class Signer {
     }
 }
 
+#! A client whose token is old enough to be replaced after a 401 response
+class OldTokenClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    setOldToken() {
+        token_timestamp = now_us() - 1h;
+    }
+}
+
 class TokenSignerUrlTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -86,6 +98,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
         addTestCase("RestClientIo, polling", \ioPollingTest());
         addTestCase("a changed option counts", \changedOptionTest());
         addTestCase("doSignedRequest() without a signature", \signedRequestTest());
+        addTestCase("doSignedRequest() retried without a signature", \signedRetryTest());
         addTestCase("URL of a token request", \urlTest());
         set_return_value(main());
     }
@@ -221,6 +234,26 @@ class TokenSignerUrlTest inherits QUnit::Test {
             assertEq(signature, sent.signature);
             assertEq(exists signature, sent.signed);
         }
+    }
+
+    #! a retried request that the signer leaves unsigned does not have the signature of the first request
+    signedRetryTest() {
+        OldTokenClient client(Creds + {
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_alt_token_url": "/token",
+            "oauth2_auto_refresh": True,
+            "token": "t0",
+            "oauth2_grant_type": "client_credentials",
+        });
+        client.setOldToken();
+        handler.take();
+        int calls = 0;
+        client.doSignedRequest(Header, *string sub (hash<auto> req) { return calls++ ? NOTHING : "sig"; }, "GET",
+            "/refused-once");
+        assertEq(2, calls);
+        list<auto> sent = map $1, handler.take(), $1.path == "refused-once";
+        assertEq(("sig", NOTHING), (map $1.signature, sent));
+        assertEq((True, False), (map $1.signed, sent));
     }
 
     urlTest() {
