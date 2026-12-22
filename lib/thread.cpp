@@ -11599,7 +11599,7 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             QoreSandboxManager* creator_ptr;
             QoreSandboxManager* pending_ptr;
             qore_program_private::get(*code_pgm)->getSandboxManagerRefs(own_ptr, creator_ptr, policy, nullptr,
-                &pending_ptr);
+                &pending_ptr, true);
             ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
@@ -11629,7 +11629,7 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             QoreSandboxManager* creator_ptr;
             QoreSandboxManager* pending_ptr;
             qore_program_private::get(*entry)->getSandboxManagerRefs(own_ptr, creator_ptr, policy, nullptr,
-                &pending_ptr);
+                &pending_ptr, true);
             ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
@@ -11687,7 +11687,8 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             QoreSandboxManager* own_ptr;
             QoreSandboxManager* creator_ptr;
             QoreSandboxManager* pending_ptr;
-            qore_program_private::get(*p)->getSandboxManagerRefs(own_ptr, creator_ptr, policy, nullptr, &pending_ptr);
+            qore_program_private::get(*p)->getSandboxManagerRefs(own_ptr, creator_ptr, policy, nullptr,
+                &pending_ptr, true);
             ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
             ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
@@ -11745,14 +11746,14 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             return false;
         }
         qore_program_private* pp = qore_program_private::get(*p);
-        if (pp->hasSandboxManager()) {
+        if (pp->hasSandboxManager() || pp->hasContextSandboxManager()) {
             visited_any = true;
         }
         QoreSandboxManager* own_ptr;
         QoreSandboxManager* creator_ptr;
         QoreSandboxManager* pending_ptr;
         bool own_additive;
-        pp->getSandboxManagerRefs(own_ptr, creator_ptr, policy, &own_additive, &pending_ptr);
+        pp->getSandboxManagerRefs(own_ptr, creator_ptr, policy, &own_additive, &pending_ptr, true);
         ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
         ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
         // the sandbox of the code that added pending code to the Program, in the thread that parses and commits it,
