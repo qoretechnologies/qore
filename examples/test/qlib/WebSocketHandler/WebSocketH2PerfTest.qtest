@@ -543,6 +543,8 @@ class WebSocketH2PerfTest inherits QUnit::Test {
         int high_water_mark = 50;
 
         Mutex stats_m();
+        Condition echo();
+        Counter first_echo(1);
         int total_sent = 0;
         int total_received = 0;
         Counter senders_done(num_senders);
@@ -553,7 +555,10 @@ class WebSocketH2PerfTest inherits QUnit::Test {
             }
             stats_m.lock();
             on_exit stats_m.unlock();
-            ++total_received;
+            if (++total_received == 1) {
+                first_echo.dec();
+            }
+            echo.signal();
         };
 
         WebSocketClient wsc = createH2Client(cb);
@@ -574,14 +579,16 @@ class WebSocketH2PerfTest inherits QUnit::Test {
                 int my_sent = 0;
                 while (clock_get_monotonic_us() < deadline) {
                     # Backpressure: wait if too far ahead of receiver
-                    while (clock_get_monotonic_us() < deadline) {
+                    {
                         stats_m.lock();
-                        int outstanding = total_sent - total_received;
-                        stats_m.unlock();
-                        if (outstanding < high_water_mark) {
-                            break;
+                        on_exit stats_m.unlock();
+                        while (total_sent - total_received >= high_water_mark) {
+                            int remaining = deadline - clock_get_monotonic_us();
+                            if (remaining <= 0) {
+                                break;
+                            }
+                            echo.wait(stats_m, (remaining + 999) / 1000);
                         }
-                        sleep(5ms);
                     }
                     if (clock_get_monotonic_us() >= deadline) {
                         break;
@@ -601,18 +608,7 @@ class WebSocketH2PerfTest inherits QUnit::Test {
         }
 
         senders_done.waitForZero(seconds(duration_secs + 30));
-
-        # Actively wait for echoes to arrive (up to 30s to handle valgrind/slow environments)
-        int echo_deadline = clock_get_monotonic_us() + 30000000;
-        while (clock_get_monotonic_us() < echo_deadline) {
-            stats_m.lock();
-            int rcvd = total_received;
-            stats_m.unlock();
-            if (rcvd > 0) {
-                break;
-            }
-            sleep(100ms);
-        }
+        first_echo.waitForZero(30s);
 
         assertTrue(total_sent > 0, sprintf("messages should have been sent (got %d)", total_sent));
         if (total_received == 0) {
@@ -660,6 +656,7 @@ class WebSocketH2PerfTest inherits QUnit::Test {
 
         Mutex m();
         int received = 0;
+        Counter flooded(1);
         bool had_exception = False;
 
         code cb = sub (*data msg) {
@@ -668,7 +665,9 @@ class WebSocketH2PerfTest inherits QUnit::Test {
             }
             m.lock();
             on_exit m.unlock();
-            ++received;
+            if (++received == flood_count) {
+                flooded.dec();
+            }
         };
 
         hash<auto> opts = {
@@ -701,18 +700,7 @@ class WebSocketH2PerfTest inherits QUnit::Test {
 
             assertTrue(wsc.isHttp2(), "WebSocket should connect over HTTP/2");
 
-            # Wait for the flood to complete (up to 10s), polling the receive
-            # counter instead of a fixed sleep to finish faster in most cases
-            int deadline = clock_get_monotonic_us() + 10000000;
-            while (clock_get_monotonic_us() < deadline) {
-                m.lock();
-                int r = received;
-                m.unlock();
-                if (r >= flood_count) {
-                    break;
-                }
-                sleep(100ms);
-            }
+            flooded.waitForZero(10s);
         } catch (hash<ExceptionInfo> ex) {
             caught_ex = ex;
         }
@@ -825,13 +813,13 @@ class WebSocketH2PerfTest inherits QUnit::Test {
             });
 
             bool exception_caught = False;
-            int received = 0;
+            Counter echoed(1);
 
             code cb = sub (*data msg) {
                 if (!exists msg) {
                     return;
                 }
-                ++received;
+                echoed.dec();
             };
 
             try {
@@ -848,7 +836,7 @@ class WebSocketH2PerfTest inherits QUnit::Test {
 
                 # Send a message to confirm connection is active
                 wsc.send("pre-stop-test");
-                sleep(500ms);
+                assertEq(0, echoed.waitForZero(10s), "received the echo before stopping");
 
                 # Stop the listener - this triggers server-side sendClose() which may fail
                 # Before fix: unhandled exception crash; After fix: caught and logged

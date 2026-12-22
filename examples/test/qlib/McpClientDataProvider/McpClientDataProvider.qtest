@@ -591,18 +591,15 @@ class McpEventObserver inherits Observer {
     }
 
     waitForEvent(string event_id) {
-        int start = clock_get_monotonic_us();
-        while (True) {
-            m.lock();
-            bool ready = (events{event_id} && events{event_id}.size() > 0);
-            m.unlock();
-            if (ready) {
-                return;
-            }
-            if ((microseconds(clock_get_monotonic_us() - start)) > 5s) {
+        int deadline = clock_get_monotonic_us() + 5000000;
+        m.lock();
+        on_exit m.unlock();
+        while (!events{event_id} || !events{event_id}.size()) {
+            int remaining = deadline - clock_get_monotonic_us();
+            if (remaining <= 0) {
                 throw "ERROR", sprintf("timeout waiting for event %s", event_id);
             }
-            sleep(100ms);
+            cond.wait(m, (remaining + 999) / 1000);
         }
     }
 

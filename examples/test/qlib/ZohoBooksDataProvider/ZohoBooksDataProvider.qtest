@@ -1493,7 +1493,7 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
                 }
 
                 # Small delay to allow API to fully process the created invoice
-                sleep(500ms);
+                usleep(500ms);
 
                 # Test get invoice and verify created fields
                 AbstractDataProvider getInvoiceProvider = prov.getChildProvider("get-invoice");

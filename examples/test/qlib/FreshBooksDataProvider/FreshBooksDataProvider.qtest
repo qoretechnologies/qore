@@ -1158,7 +1158,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Search for the client via the clients collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider clientsProvider = prov.getChildProvider("clients");
             list<hash<auto>> clients = map $1, clientsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testClientId});
@@ -1190,7 +1190,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted by re-fetching
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyClients = map $1, clientsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testClientId});
             assertTrue(verifyClients.size() > 0, "Should find the updated client");
@@ -1252,7 +1252,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Get the expense via the expenses collection provider to verify persistence
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider expensesProvider = prov.getChildProvider("expenses");
             list<hash<auto>> expenses = map $1, expensesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testExpenseId});
@@ -1282,7 +1282,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyExpenses = map $1, expensesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testExpenseId});
             assertTrue(verifyExpenses.size() > 0, "Should find the updated expense");
@@ -1307,7 +1307,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 6: Verify deletion - expense should now have vis_state = 1
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> deletedExpenses = map $1, expensesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testExpenseId});
             if (deletedExpenses.size() > 0) {
@@ -1359,7 +1359,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Search for the item via the items collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider itemsProvider = prov.getChildProvider("items");
             list<hash<auto>> items = map $1, itemsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testItemId});
@@ -1390,7 +1390,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyItems = map $1, itemsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testItemId});
             assertTrue(verifyItems.size() > 0, "Should find the updated item");
@@ -1440,7 +1440,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Search for the service via the services collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider servicesProvider = prov.getChildProvider("services");
             list<hash<auto>> services = map $1, servicesProvider.searchRecords(
                 NOTHING, {"business_id": businessId});
@@ -1473,7 +1473,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyServices = map $1, servicesProvider.searchRecords(
                 NOTHING, {"business_id": businessId});
             bool foundUpdated = False;
@@ -1501,7 +1501,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 6: Verify deletion - service should have vis_state = 1
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> deletedServices = map $1, servicesProvider.searchRecords(
                 NOTHING, {"business_id": businessId, "id": testServiceId});
             if (deletedServices.size() > 0) {
@@ -1559,7 +1559,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Search for the invoice via the invoices collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider invoicesProvider = prov.getChildProvider("invoices");
             list<hash<auto>> invoices = map $1, invoicesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testInvoiceId});
@@ -1596,7 +1596,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted - data integrity check
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyInvoices = map $1, invoicesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testInvoiceId});
             assertTrue(verifyInvoices.size() > 0, "Should find the updated invoice");
@@ -1651,7 +1651,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Search for the estimate via the estimates collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider estimatesProvider = prov.getChildProvider("estimates");
             list<hash<auto>> estimates = map $1, estimatesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testEstimateId});
@@ -1682,7 +1682,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyEstimates = map $1, estimatesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testEstimateId});
             assertTrue(verifyEstimates.size() > 0, "Should find the updated estimate");
@@ -1707,7 +1707,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 6: Verify deletion - estimate should have vis_state = 1
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> deletedEstimates = map $1, estimatesProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testEstimateId});
             if (deletedEstimates.size() > 0) {
@@ -1761,7 +1761,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 2: Verify creation via payments collection provider
-            sleep(500ms);
+            usleep(500ms);
             AbstractDataProvider paymentsProvider = prov.getChildProvider("payments");
             list<hash<auto>> payments = map $1, paymentsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testPaymentId});
@@ -1789,7 +1789,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 4: Verify update persisted
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> verifyPayments = map $1, paymentsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testPaymentId});
             assertTrue(verifyPayments.size() > 0, "Should find the updated payment");
@@ -1814,7 +1814,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             }
 
             # Step 6: Verify deletion - payment should have vis_state = 1
-            sleep(500ms);
+            usleep(500ms);
             list<hash<auto>> deletedPayments = map $1, paymentsProvider.searchRecords(
                 NOTHING, {"account_id": accountId, "id": testPaymentId});
             if (deletedPayments.size() > 0) {

@@ -371,7 +371,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
             if (wait_ms < 100 || wait_ms > 60000) {
                 wait_ms = 5000;
             }
-            sleep(wait_ms * 1ms);
+            usleep(wait_ms * 1ms);
             return True;
         }
         return False;

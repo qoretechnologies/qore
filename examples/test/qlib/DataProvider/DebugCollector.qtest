@@ -40,7 +40,7 @@ class TestDebugDataProvider inherits AbstractDataProvider {
     #! Simulates an operation and collects debug info
     simulateOperation(string operation, *string error) {
         date start_time = now_us();
-        sleep(1ms);  # Small delay to get measurable duration
+        usleep(1ms);  # Small delay to get measurable duration
 
         hash<DataProviderDebugInfo> debug_info = <DataProviderDebugInfo>{
             "operation": operation,
