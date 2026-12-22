@@ -1,0 +1,299 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - runs all checks in child qore processes with canary env vars across ast, ir, jit and tiered
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires Logger
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class OpenApiSwaggerExtRefEnvSubstitutionTest
+
+#! Serves OpenAPI 3 and Swagger test schemas on a local loopback listener
+class SpecHttpHandler inherits AbstractHttpRequestHandler {
+    private {
+        hash<string, string> specs;
+    }
+
+    constructor(hash<string, string> specs) {
+        self.specs = specs;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "/";
+        if (!path.equalPartial("/")) {
+            path = "/" + path;
+        }
+        *string content = specs{path};
+        if (exists content) {
+            return makeResponse(200, content, {"Content-Type": "application/json"});
+        }
+        return makeResponse(404, "not found");
+    }
+}
+
+#! Tests that OpenApi3 and Swagger check external-reference file access before environment-variable substitution
+#! and base-path resolution, and never echo substituted environment values or def_path in refusals (qore#9580)
+class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
+    private {
+        const CanaryVar = "Q9580_CANARY_SECRET";
+        const CanaryVal = "q9580_secret_canary_value_9x7";
+        const FileCanaryVar = "Q9580_FILE_CANARY_DIR";
+        const FileCanarySub = "canary_sub_dir_9580";
+        const OkDirVar = "Q9580_OK_DIR";
+        const DefPathCanary = "q9580_def_path_secret_dir";
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        TmpDir tmp;
+        string canary_dir;
+        string def_path_dir;
+        *HttpServer http;
+        string http_base;
+        string qore_bin;
+        string worker_path;
+        hash<string, hash<auto>> mode_results;
+    }
+
+    constructor() : QUnit::Test("OpenApiSwaggerExtRefEnvSubstitutionTest", "1.0", \ARGV) {
+        tmp = new TmpDir("qore-9580-extref-");
+        canary_dir = tmp.path + DirSep + FileCanarySub;
+        mkdir(canary_dir);
+        def_path_dir = tmp.path + DirSep + DefPathCanary;
+        mkdir(def_path_dir);
+
+        writeText(tmp.path + DirSep + "ext.json", make_json({
+            "Thing": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+            },
+        }));
+        writeText(canary_dir + DirSep + "spec-openapi3.json",
+            makeOpenApi3Spec("$" + CanaryVar + "/ext.json#/Thing"));
+        writeText(canary_dir + DirSep + "spec-swagger.json",
+            makeSwaggerSpec("$" + CanaryVar + "/ext.json#/Thing"));
+        writeText(tmp.path + DirSep + "spec-openapi3-ok.json",
+            makeOpenApi3Spec("$" + OkDirVar + "/ext.json#/Thing"));
+        writeText(tmp.path + DirSep + "spec-swagger-ok.json",
+            makeSwaggerSpec("$" + OkDirVar + "/ext.json#/Thing"));
+
+        hash<string, string> specs = {
+            "/openapi3-canary.json": makeOpenApi3Spec("$" + CanaryVar + "/ext.json#/Thing"),
+            "/swagger-canary.json": makeSwaggerSpec("$" + CanaryVar + "/ext.json#/Thing"),
+            "/openapi3-ok.json": makeOpenApi3Spec("$" + OkDirVar + "/ext.json#/Thing"),
+            "/swagger-ok.json": makeSwaggerSpec("$" + OkDirVar + "/ext.json#/Thing"),
+        };
+        http = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test-9580", LoggerLevel::getLevelError()),
+        });
+        http.setDefaultHandler("specs", new SpecHttpHandler(specs));
+        int port = http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        http_base = sprintf("http://127.0.0.1:%d", port);
+
+        qore_bin = TestInterpreter::qore_interpreter();
+        worker_path = get_script_dir() + DirSep + "openapi-swagger-extref-worker.qr";
+
+        addTestCase("unrestricted canary env var and def_path are not echoed in refusal",
+            \unrestrictedCanaryNotEchoedTest());
+        addTestCase("restricted caller refused before substitution on file:// and fromFile",
+            \restrictedFileRouteTest());
+        addTestCase("restricted caller refused before substitution on http:// route", \restrictedHttpRouteTest());
+        addTestCase("positive control: unrestricted caller resolves env and def_path references",
+            \positiveControlTest());
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        if (http) {
+            http.stop();
+            delete http;
+        }
+    }
+
+    private static writeText(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    private static string makeOpenApi3Spec(string ref) {
+        return make_json({
+            "openapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {
+                "/x": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": ref},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    private static string makeSwaggerSpec(string ref) {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {
+                "/x": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "schema": {"$ref": ref},
+                            },
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private hash<auto> getModeResults(string mode) {
+        if (exists mode_results{mode}) {
+            return mode_results{mode};
+        }
+        string cmd = sprintf(
+            "%s=%s %s=%s %s=%s Q9580_DEF_PATH_DIR=%s Q9580_HTTP_BASE=%s %s -b --enable-debug --exec-mode=%s %s",
+            CanaryVar, shellQuote(CanaryVal),
+            FileCanaryVar, shellQuote(canary_dir),
+            OkDirVar, shellQuote(tmp.path),
+            shellQuote(def_path_dir),
+            shellQuote(http_base),
+            shellQuote(qore_bin),
+            mode,
+            shellQuote(worker_path));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        ExecModeHarness::check_loader_warnings(r);
+        ExecModeHarness::check_native(r);
+        assertEq(0, r.rc, sprintf("worker (%s) exited cleanly; stderr=%y stdout=%y", mode, r.stderr, r.stdout));
+        assertEq("", r.stderr, sprintf("worker (%s) produced no stderr warnings", mode));
+        hash<auto> parsed = parse_json(trim(r.stdout));
+        assertTrue(parsed.env_canary_present, mode + ": precondition canary env var visible to modules");
+        assertTrue(parsed.env_file_canary_present, mode + ": precondition file canary env var visible to modules");
+        assertTrue(parsed.env_ok_dir_present, mode + ": precondition ok dir env var visible to modules");
+        mode_results{mode} = parsed;
+        return parsed;
+    }
+
+    private checkRefusal(hash<auto> res, string expected_raw_ref, string forbidden_secret, string label) {
+        assertFalse(res.ok, label + ": must be refused");
+        assertEq("PERMISSION-DENIED", res.err, label + ": exact error code");
+        string desc = string(res.desc);
+        assertTrue(desc.find(expected_raw_ref) >= 0,
+            sprintf("%s: refusal must name unsubstituted reference %y; got: %y", label, expected_raw_ref, desc));
+        assertEq(-1, desc.find(forbidden_secret),
+            sprintf("%s: refusal must not echo substituted value %y; got: %y", label, forbidden_secret, desc));
+    }
+
+    private unrestrictedCanaryNotEchoedTest() {
+        assertTrue(is_file(tmp.path + DirSep + "ext.json"), "precondition: external file exists");
+        string raw_ref = "$" + CanaryVar + "/ext.json";
+        string disc_raw = "$" + CanaryVar + "/cat.json";
+
+        foreach string mode in (ExecModes) {
+            hash<auto> r = getModeResults(mode);
+            foreach string kind in (("openapi3", "swagger")) {
+                hash<auto> res1 = r{"nofs_from_string_" + kind};
+                checkRefusal(res1, raw_ref, CanaryVal, sprintf("%s %s nofs fromString", mode, kind));
+                assertEq(-1, string(res1.desc).find(DefPathCanary),
+                    sprintf("%s %s nofs fromString: must not echo def_path; got: %y", mode, kind, res1.desc));
+
+                hash<auto> res2 = r{"host_on_restricted_" + kind};
+                checkRefusal(res2, raw_ref, CanaryVal, sprintf("%s %s unrestricted host on restricted schema",
+                    mode, kind));
+                assertEq(-1, string(res2.desc).find(DefPathCanary),
+                    sprintf("%s %s unrestricted host on restricted schema: must not echo def_path; got: %y",
+                        mode, kind, res2.desc));
+            }
+
+            hash<auto> res3 = r.host_on_untrusted_deser_openapi3;
+            checkRefusal(res3, disc_raw, CanaryVal, mode + " openapi3 untrusted deserialized schema");
+            assertEq(-1, string(res3.desc).find(DefPathCanary),
+                sprintf("%s openapi3 untrusted deserialized schema: must not echo def_path; got: %y",
+                    mode, res3.desc));
+        }
+    }
+
+    private restrictedFileRouteTest() {
+        assertTrue(is_file(canary_dir + DirSep + "spec-openapi3.json"), "precondition: openapi3 file exists");
+        assertTrue(is_file(canary_dir + DirSep + "spec-swagger.json"), "precondition: swagger file exists");
+
+        foreach string mode in (ExecModes) {
+            hash<auto> r = getModeResults(mode);
+            foreach string prof in (("nofs", "nofs_noext")) {
+                foreach string kind in (("openapi3", "swagger")) {
+                    hash<auto> url_res = r{sprintf("%s_file_url_%s", prof, kind)};
+                    assertFalse(url_res.ok, sprintf("%s %s %s file:// must be refused", mode, prof, kind));
+                    assertEq("PERMISSION-DENIED", url_res.err,
+                        sprintf("%s %s %s file:// exact error code", mode, prof, kind));
+                    assertEq(-1, string(url_res.desc).find(FileCanarySub),
+                        sprintf("%s %s %s file:// must not echo substituted path; got: %y",
+                            mode, prof, kind, url_res.desc));
+
+                    hash<auto> file_res = r{sprintf("%s_from_file_%s", prof, kind)};
+                    assertFalse(file_res.ok, sprintf("%s %s %s fromFile must be refused", mode, prof, kind));
+                    assertEq("PERMISSION-DENIED", file_res.err,
+                        sprintf("%s %s %s fromFile exact error code", mode, prof, kind));
+                    assertEq(-1, string(file_res.desc).find(FileCanarySub),
+                        sprintf("%s %s %s fromFile must not echo substituted path; got: %y",
+                            mode, prof, kind, file_res.desc));
+                }
+            }
+        }
+    }
+
+    private restrictedHttpRouteTest() {
+        string raw_ref = "$" + CanaryVar + "/ext.json";
+        foreach string mode in (ExecModes) {
+            hash<auto> r = getModeResults(mode);
+            assertTrue(r.http_ok_openapi3.ok, sprintf("%s precondition: unrestricted http openapi3 loads: %y",
+                mode, r.http_ok_openapi3));
+            assertTrue(r.http_ok_swagger.ok, sprintf("%s precondition: unrestricted http swagger loads: %y",
+                mode, r.http_ok_swagger));
+
+            foreach string prof in (("nofs", "nofs_noext")) {
+                foreach string kind in (("openapi3", "swagger")) {
+                    hash<auto> res = r{sprintf("%s_http_%s", prof, kind)};
+                    checkRefusal(res, raw_ref, CanaryVal, sprintf("%s %s %s http://", mode, prof, kind));
+                }
+            }
+        }
+    }
+
+    private positiveControlTest() {
+        assertTrue(is_file(tmp.path + DirSep + "ext.json"), "precondition: ext.json exists");
+        foreach string mode in (ExecModes) {
+            hash<auto> r = getModeResults(mode);
+            foreach string key in (("pos_env_openapi3", "pos_env_swagger", "pos_defpath_openapi3",
+                    "pos_defpath_swagger", "pos_fileurl_openapi3", "pos_fileurl_swagger")) {
+                assertTrue(r{key}.ok, sprintf("%s positive control %s: %y", mode, key, r{key}));
+            }
+        }
+    }
+}

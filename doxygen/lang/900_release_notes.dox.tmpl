@@ -4165,8 +4165,12 @@
         object of a class that declares \c uniqueHash() cannot take the cached type of another (see
         @ref swagger_2_8 and @ref restschemavalidator_2_7;
         <a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+      - external reference resolution in @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" checks
+        file-access permission before environment-variable substitution and base-path resolution so refusals report
+        only the unsubstituted reference (see @ref swagger_2_10 and @ref openapi3_1_5;
+        <a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
       - see @ref restschemavalidator_2_7, @ref restschemavalidator_2_6, @ref restschemavalidator_2_5,
-        @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
+        @ref swagger_2_10, @ref swagger_2_9, @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
 
     - @ref salesforcerestclientintro "SalesforceRestClient" module
       - the org identity is available to other APIs, such as the Pub/Sub API
