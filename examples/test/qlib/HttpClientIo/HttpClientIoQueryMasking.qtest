@@ -588,16 +588,15 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         }
     }
 
-    #! the errors for a proxy URL that cannot be used give it with its password and its sensitive query values
-    #! masked (qore#9001)
+    #! the errors for a proxy URL that cannot be used return fixed text without echoing the proxy URL (qore#9001,
+    #! qore#9707)
     proxyUrlMasked() {
         string q = "?token=" + Token + "&page=2";
         # a proxy URL without a host, and one with a scheme that is not HTTP
         list<list<string>> cases = (
-            ("http://user:" + Sig + "@/" + q, "proxy URL \"http://user:<masked>@/\\?token=<masked>&page=2\" has no "
-                "host"),
-            ("ftp://user:" + Sig + "@127.0.0.1/" + q, "proxy URL \"ftp://user:<masked>@127.0.0.1/\\?token=<masked>&"
-                "page=2\" has unsupported scheme \"ftp\""),
+            ("http://user:" + Sig + "@/" + q, "^the proxy URL has no host$"),
+            ("ftp://user:" + Sig + "@127.0.0.1/" + q,
+                "^the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"$"),
         );
         foreach list<string> c in (cases) {
             hash<ExceptionInfo> ex = getException(sub () {

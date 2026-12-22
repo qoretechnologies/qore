@@ -429,9 +429,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
-    @section wsc_v2_11 v2.11
+    @section wsc_v2_12 v2.12
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
       building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
+
+    @section wsc_v2_11 v2.11
     - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
       provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
@@ -7106,8 +7108,14 @@ ws.setEventQueue();
                 && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
         }
-        if (exists http_opts.proxy && (http_opts.proxy.typeCode() != NT_STRING || http_opts.proxy.val())) {
-            mgr_opts.proxy_url = http_opts.proxy;
+        if (exists http_opts.proxy) {
+            if (http_opts.proxy.typeCode() != NT_STRING) {
+                throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                    http_opts.proxy.type());
+            }
+            if (http_opts.proxy.val()) {
+                mgr_opts.proxy_url = http_opts.proxy;
+            }
         }
         if (http_opts.connect_timeout) {
             mgr_opts.connect_timeout = http_opts.connect_timeout;

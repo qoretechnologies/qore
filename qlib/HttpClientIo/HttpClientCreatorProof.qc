@@ -123,8 +123,14 @@ public final class HttpClientCreatorProof {
     private:internal constructor(bool ca_locations, hash<string, bool> origins, *hash<auto> opts) {
         self.ca_locations = ca_locations;
         self.origins = origins;
-        if (opts.proxy.val()) {
-            proxy = HttpClientCreatorProof::getProxyKey(opts.proxy);
+        if (exists opts.proxy) {
+            if (opts.proxy.typeCode() != NT_STRING) {
+                throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                    opts.proxy.type());
+            }
+            if (opts.proxy.val()) {
+                proxy = HttpClientCreatorProof::getProxyKey(opts.proxy);
+            }
         }
         ca_file = opts.ssl_ca_file;
         ca_path = opts.ssl_ca_path;

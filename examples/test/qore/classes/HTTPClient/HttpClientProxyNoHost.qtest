@@ -338,9 +338,10 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
             bool caught = False;
             try {
                 UrlDownloader::UrlDownloader dl(<UrlDownloader::UrlDownloadOptions>{"proxy": "0"});
-                dl.downloadToString(target_url + "/");
+                dl.download(target_url + "/");
             } catch (hash<ExceptionInfo> ex) {
                 caught = True;
+                assertNeq("METHOD-DOES-NOT-EXIST", ex.err, "UrlDownloader proxy '0' failed for proxy, not missing method");
             }
             assertTrue(caught, "UrlDownloader does not ignore proxy '0'");
         }
@@ -403,6 +404,19 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
                     cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(raw));
                 mgr.closeAll();
             }, NOTHING, sprintf("HttpClientConnectionManager rejects non-string proxy_url type %s", tname));
+
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "option 'proxy' must be a string", sub () {
+                RestClientIo::RestClientIo rcio({"url": target_url, "proxy": bad});
+                rcio.restGet("/");
+            }, NOTHING, sprintf("RestClientIo rejects non-string proxy type %s naming option", tname));
+
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "option 'proxy' must be a string", sub () {
+                WebSocketClient::WebSocketClient wsc(sub (*data msg) {}, {
+                    "url": "ws://127.0.0.1:" + port,
+                    "proxy": bad,
+                });
+                wsc.connect();
+            }, NOTHING, sprintf("WebSocketClient rejects non-string proxy type %s naming option", tname));
         }
         assertEq(before, getAcceptCount(), "no direct connection made for non-string proxy options");
     }
