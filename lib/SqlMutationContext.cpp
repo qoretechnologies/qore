@@ -233,8 +233,16 @@ bool SqlMutationContext::addGuardLocked(QoreObject* guard, bool own, std::vector
 }
 
 bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guard) const {
-    // the references of the deleted objects that the contexts drop, released after their locks
-    std::vector<QoreObject*> dead;
+    // the references of the deleted objects that the contexts drop, released after their locks, also when an
+    // exception (std::bad_alloc) ends the walk
+    struct DeadObjects {
+        std::vector<QoreObject*> objs;
+        ~DeadObjects() {
+            for (QoreObject* o : objs) {
+                o->tDeref();
+            }
+        }
+    } dead;
     bool rc = true;
     // the chain of inherited contexts is walked in a loop: it can be of any length (qore#9040)
     for (const SqlMutationContext* c = this; c; c = c->inherited) {
@@ -242,7 +250,7 @@ bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guar
         AutoLocker al(c->m);
         // the object is recorded before the values are read, with the lock held: a change that is made after the
         // read is checked against it (SqlMutationGuardedChange)
-        if (guard && !c->addGuardLocked(guard, c == this, dead)) {
+        if (guard && !c->addGuardLocked(guard, c == this, dead.objs)) {
             rc = false;
             break;
         }
@@ -252,9 +260,6 @@ bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guar
         if (c->observer_arg) {
             rv.push(c->observer_arg.refSelf(), nullptr);
         }
-    }
-    for (QoreObject* o : dead) {
-        o->tDeref();
     }
     return rc;
 }
