@@ -1010,7 +1010,9 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
                     connection_id, url_info.host ?? "<unknown>", url_info.port ?? 0,
                     ready ? "after it became ready" : "before the request could use it"), err;
             }
-            throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
+            throw "HTTPCLIENT-CONNECT-ERROR",
+                ready ? sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown")
+                    : sprintf("%s: %s", err.err, err.desc ?? "unknown"),
                 err;
         }
         # a connection that the server started to close (GOAWAY) takes no new stream (RFC 9113 section 6.8, RFC 9114

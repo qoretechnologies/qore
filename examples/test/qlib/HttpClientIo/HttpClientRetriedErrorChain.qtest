@@ -53,8 +53,8 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! a port that refuses connections (RefusedTcpPort): every API retries the refused connection once, and its
-    #! error names the error of the first attempt
+    #! a port that refuses connections (RefusedTcpPort): refused connects are not retried immediately, carry no
+    #! "connection closed:" prefix, and do not nest repeated errors (qore#9656)
     testRefusedConnection() {
         RefusedTcpPort target();
         on_exit target.close();
@@ -67,12 +67,14 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
             });
             on_exit mgr.closeAll();
             hash<ExceptionInfo> err = getError(mgr, api, url);
-            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the last attempt");
-            assertRegex("Connection refused", err.desc, api + ": the description of the last attempt");
-            checkChained(api, err, ("HTTPCLIENT-CONNECT-ERROR", "SOCKET-CONNECT-ERROR"), "Connection refused");
-            # the argument of the error of the last attempt is kept
-            assertEq("SOCKET-CONNECT-ERROR", err.arg.err ?? err.arg.arg.err,
-                api + ": the argument of the last attempt's error is kept");
+            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the attempt");
+            assertRegex("^SOCKET-CONNECT-ERROR: .*Connection refused", err.desc,
+                api + ": description names connect failure without 'connection closed:' prefix: " + err.desc);
+            assertEq(-1, err.desc.find(AttemptBefore), api + ": refused connect not retried: " + err.desc);
+            assertFalse(err.arg.typeCode() == NT_HASH && exists err.arg.last_attempt_error,
+                api + ": no last_attempt_error for non-retried refused connect");
+            assertEq("SOCKET-CONNECT-ERROR", err.arg.err,
+                api + ": the argument of the attempt's error is kept");
         }
     }
 
@@ -127,7 +129,9 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
             on_exit mgr.closeAll();
             hash<ExceptionInfo> err = getError(mgr, api, url);
             assertEq("SOCKET-CLOSED", err.err, api + ": the error of the last attempt");
-            checkChained(api, err, "SOCKET-CLOSED", "remote end closed the connection");
+            # identical consecutive errors are not nested (qore#9656)
+            assertEq(0, countAttemptsBefore(err.desc), api + ": identical SOCKET-CLOSED not repeated: " + err.desc);
+            assertEq(0, chainDepth(err), api + ": identical SOCKET-CLOSED not nested in arg");
             sent += 2;
             m.lock();
             on_exit m.unlock();
@@ -135,38 +139,21 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         }
     }
 
-    #! a request that is sent three times names the errors of both earlier attempts, the first one innermost, so that
-    #! the first cause is not lost when a retry fails like the attempt before it
+    #! a request that fails with three distinct errors across retries names both earlier attempts, the first one
+    #! innermost, so that the first cause is not lost (qore#9114, qore#9656)
     testRetriedTwice() {
-        RefusedTcpPort target();
-        on_exit target.close();
-        string url = sprintf("http://127.0.0.1:%d", target.port);
-
-        foreach string api in (Apis) {
-            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-                "max_request_retries": 2,
-                "request_timeout": 20000,
-            });
-            on_exit mgr.closeAll();
-            hash<ExceptionInfo> err = getError(mgr, api, url);
-            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the last attempt");
-            # the description names both earlier attempts
-            list<string> parts = err.desc.split(AttemptBefore);
-            assertEq(3, parts.size(), api + ": the description names two earlier attempts: " + err.desc);
-            # the argument nests them: the attempt before the last one, then the first attempt in its argument
-            assertEq(Type::Hash, err.arg.last_attempt_error.type(), api + ": last_attempt_error");
-            assertEq(Type::Hash, err.arg.last_attempt_error.arg.last_attempt_error.type(),
-                api + ": the error of the first attempt is nested");
-            assertRegex("Connection refused", err.arg.last_attempt_error.arg.last_attempt_error.desc,
-                api + ": the error of the first attempt");
-            assertFalse(exists err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error,
-                api + ": no attempt before the first");
-            # the two earlier attempts failed with the same error: each is named once, in the description and in
-            # the argument
-            assertEq(2, chainDepth(err), api + ": the argument nests exactly two earlier attempts");
-            assertEq(err.arg.last_attempt_error.err, err.arg.last_attempt_error.arg.last_attempt_error.err,
-                api + ": the earlier attempts failed with the same error");
-        }
+        hash<ExceptionInfo> e1 = <ExceptionInfo>{"err": "HTTP3-PEER-CLOSE", "desc": "first close", "arg": {"step": 1}};
+        hash<ExceptionInfo> e2 = <ExceptionInfo>{"err": "SOCKET-CLOSED", "desc": "second close", "arg": {"step": 2}};
+        hash<ExceptionInfo> e3 = <ExceptionInfo>{"err": "HTTPCLIENT-TIMEOUT", "desc": "third timeout", "arg": {"step": 3}};
+        hash<ExceptionInfo> h = HttpClientConnectionManager::withRetriedError(e2, e1);
+        hash<ExceptionInfo> err = HttpClientConnectionManager::withRetriedError(e3, h);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err);
+        list<string> parts = err.desc.split(AttemptBefore);
+        assertEq(3, parts.size(), "the description names two distinct earlier attempts: " + err.desc);
+        assertEq("SOCKET-CLOSED", err.arg.last_attempt_error.err);
+        assertEq("HTTP3-PEER-CLOSE", err.arg.last_attempt_error.arg.last_attempt_error.err);
+        assertFalse(exists err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error);
+        assertEq(2, chainDepth(err));
     }
 
     #! an error that names attempts of its own (a timeout of a connection whose connects were retried) keeps them,
@@ -238,13 +225,15 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         hash<ExceptionInfo> err = getError(mgr, "request", url);
         assertEq("HTTPCLIENT-CONNECT-ERROR", err.err);
+        # chain a distinct earlier error onto the connect error and verify rethrowError() preserves it
+        hash<ExceptionInfo> chained = HttpClientConnectionManager::withRetriedError(err,
+            <ExceptionInfo>{"err": "SOCKET-CLOSED", "desc": "remote end closed the connection"});
         try {
-            HttpClientIoPollOperation::rethrowError(err);
+            HttpClientIoPollOperation::rethrowError(chained);
             assertTrue(False, "rethrowError() raises");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("SOCKET-CONNECT-ERROR", ex.err, "the error of the connection is raised");
-            checkChained("rethrowError()", ex, ("HTTPCLIENT-CONNECT-ERROR", "SOCKET-CONNECT-ERROR"),
-                "Connection refused");
+            checkChained("rethrowError()", ex, "SOCKET-CLOSED", "remote end closed the connection");
         }
 
         # an error that names no earlier attempt is reported as before
@@ -276,33 +265,32 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
             assertEq("first", err.arg.last_attempt_error.desc, path);
             assertEq("http://127.0.0.1:1", err.arg.url, path + ": the origin is kept");
 
-            # two earlier attempts with the same error, as the operation records them
-            hash<ExceptionInfo> same = <ExceptionInfo>{"err": "SAME", "desc": "same"};
-            err = getConnectingTimeout(path, HttpClientConnectionManager::withRetriedError(same, same));
+            # two distinct earlier attempts, as the operation records them
+            hash<ExceptionInfo> first = <ExceptionInfo>{"err": "FIRST", "desc": "first"};
+            hash<ExceptionInfo> second = <ExceptionInfo>{"err": "SECOND", "desc": "second"};
+            err = getConnectingTimeout(path, HttpClientConnectionManager::withRetriedError(second, first));
             assertEq(2, countAttemptsBefore(err.desc), path + ": two earlier attempts are named: " + err.desc);
             assertEq(2, chainDepth(err), path + ": the argument nests two earlier attempts");
-            assertEq("SAME", err.arg.last_attempt_error.err, path);
-            assertEq("SAME", err.arg.last_attempt_error.arg.last_attempt_error.err, path);
+            assertEq("SECOND", err.arg.last_attempt_error.err, path);
+            assertEq("FIRST", err.arg.last_attempt_error.arg.last_attempt_error.err, path);
             assertEq("http://127.0.0.1:1", err.arg.url, path + ": the origin is kept");
         }
     }
 
-    #! errors that are equal are each named once, however many attempts failed with them
+    #! equal consecutive errors are not nested, while a distinct earlier error is preserved (qore#9656)
     testEqualErrors() {
         hash<ExceptionInfo> e = <ExceptionInfo>{"err": "SOCKET-CLOSED", "desc": "closed", "arg": {"n": 1}};
         *hash<ExceptionInfo> history;
         for (int i = 1; i <= 3; ++i) {
             history = HttpClientConnectionManager::withRetriedError(e, history);
-            assertEq(i - 1, countAttemptsBefore(history.desc), sprintf("%d: the attempts before", i));
-            assertEq(i - 1, chainDepth(history), sprintf("%d: the depth of the argument", i));
+            assertEq(0, countAttemptsBefore(history.desc), sprintf("%d: identical errors not repeated", i));
+            assertEq(0, chainDepth(history), sprintf("%d: identical errors not nested", i));
         }
         hash<ExceptionInfo> err = HttpClientConnectionManager::withRetriedError(e, history);
-        assertEq("closed", err.desc.substr(0, err.desc.find(AttemptBefore)), "the description of the last attempt");
-        assertEq(3, countAttemptsBefore(err.desc), "three earlier attempts: " + err.desc);
-        assertEq(3, chainDepth(err), "the argument nests three earlier attempts");
+        assertEq("closed", err.desc, "identical error description stays unchained");
+        assertEq(0, countAttemptsBefore(err.desc), "no duplicate attempts before: " + err.desc);
+        assertEq(0, chainDepth(err), "no duplicate nesting in arg");
         assertEq(1, err.arg.n, "the argument of the last attempt is kept");
-        assertEq({"n": 1}, err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error.arg,
-            "the argument of the first attempt is kept");
     }
 
     #! a request whose reused pooled connection times out (\c io_timeout) is sent again on a new connection; the error

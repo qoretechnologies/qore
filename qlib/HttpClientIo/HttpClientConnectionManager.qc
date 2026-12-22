@@ -4387,6 +4387,12 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         return sprintf("%s; the attempt before failed with %s: %s", desc, retried_error.err, retried_error.desc);
     }
 
+    #! Strips any chained "; the attempt before failed with ..." suffix to compare the head attempt's own description
+    private static string stripAttemptChain(string desc) {
+        int i = desc.find("; the attempt before failed with ");
+        return i >= 0 ? desc.substr(0, i) : desc;
+    }
+
     #! Returns an error of an attempt with the error of the attempt that was retried before it
     /** The error of the attempt that was retried names the cause that the request was sent again for: the
         description of \a ex gets <tt>"; the attempt before failed with <err>: <desc>"</tt>
@@ -4405,6 +4411,22 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, *hash<ExceptionInfo> retried_error) {
         if (!retried_error) {
             return ex;
+        }
+        # Do not nest identical consecutive errors of repeated attempts; keep distinct earlier attempts (qore#9656)
+        string ex_base = stripAttemptChain(ex.desc);
+        while (retried_error && ex.err == retried_error.err
+                && ex_base == stripAttemptChain(retried_error.desc)) {
+            if (retried_error.arg.typeCode() == NT_HASH
+                    && retried_error.arg.last_attempt_error.typeCode() == NT_HASH) {
+                hash<auto> earlier = retried_error.arg.last_attempt_error;
+                retried_error = <ExceptionInfo>{
+                    "err": earlier.err,
+                    "desc": earlier.desc,
+                    "arg": earlier.arg,
+                };
+            } else {
+                return ex;
+            }
         }
         hash<ExceptionInfo> rv = ex;
         rv.desc = getRetriedTimeoutDesc(ex.desc, retried_error);
@@ -9364,6 +9386,11 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private bool canRetryRequest(string method, *HttpClientStreamHandle stream,
             *hash<ExceptionInfo> ex) {
+        # A refused TCP connect (ECONNREFUSED) is not retried immediately: nothing can have changed between
+        # back-to-back attempts (qore#9656)
+        if (ex && http_is_refused_connect_error(ex)) {
+            return False;
+        }
         *string err = ex.err;
         return isConnectionOnlyFailure(stream) || isIdempotentMethod(method)
             || isUnprocessedOnReusedConnection(err, stream)
