@@ -396,6 +396,8 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             \testH3BigWriteStalled());
         addTestCase("HTTP/3 a direct write's progress is the data written (S3)",
             \testH3BigWriteProgress());
+        addTestCase("HTTP/3 a direct write that is mostly written is reset when the client stops taking it",
+            \testH3BigWriteMostlyWritten());
         addTestCase("HTTP/3 WebSocket message to a client whose packets are lost is reset (S2)",
             \testH3WebSocketDirectSendBound());
         set_return_value(main());
@@ -1176,6 +1178,42 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         hash<auto> r = endH3BigWrite(h, p.stream, got);
         assertNothing(r.err, "the response was not reset");
         assertEq(H3BigWrite, r.got, "the client received the whole write");
+    }
+
+    #! a direct write of which more than half is written, while the client's credit holds the rest back, still waits:
+    #! each byte written is counted once, and the stall bound resets the stream when the client stops reading
+    #! (qore#9650)
+    testH3BigWriteMostlyWritten() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_stall_timeout)");
+        }
+        DirectSendHandler h();
+        call_function("dbg_quic_stall_timeout", H3ReadStallMs);
+        on_exit call_function("dbg_quic_stall_timeout", 0);
+        hash<auto> srv = startServer(h, 0);
+        on_exit srv.server.stop();
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3BigWrite(h, srv.port, mgr);
+        int written = waitH3Written(p, 0);
+        # the client takes more than half of the write: the server has written at least what it received
+        int got = 0;
+        while (got <= H3BigWrite / 2) {
+            got += readH3(p.stream, H3ReadStep);
+            written = waitH3Written(p, got + H3ReadStep);
+        }
+        assertLt(H3BigWrite, written, sprintf("the client's credit holds the rest of the write back (received %d "
+            "bytes)", got));
+        # the client takes nothing more: the data that is not written keeps the body waiting, and its stream is reset
+        # after the stall timeout
+        passTime(3 * H3ReadStallMs);
+        hash<auto> r = endH3BigWrite(h, p.stream, got);
+        assertRegex("RESET|CANCEL|CLOSED", r.err ?? "no error",
+            sprintf("the response was reset for its client (read %d bytes)", r.got));
+        assertLt(H3BigWrite, r.got, "the client did not receive the whole write");
     }
 
     #! S2: a WebSocket message over HTTP/3 to a client whose packets are lost is reset within the window while the
