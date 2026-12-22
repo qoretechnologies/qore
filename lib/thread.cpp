@@ -3718,7 +3718,18 @@ size_t qore_type_epoch_hold_count() {
 }
 #endif
 
+#ifdef DEBUG
+static std::atomic<int64_t> qore_dbg_full_thread_scans{0};
+
+int64_t qore_dbg_type_retirement_full_scans() {
+    return qore_dbg_full_thread_scans.load(std::memory_order_relaxed);
+}
+#endif
+
 uint64_t qore_type_retirement_scan(uint64_t below, std::vector<QoreTypeRetirementThread>* threads) {
+#ifdef DEBUG
+    qore_dbg_full_thread_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
     // the holds of work handed to threads without an epoch count as threads (see QoreTypeEpochHold)
     uint64_t min_epoch = qore_type_epoch_hold_min();
     if (threads && below && min_epoch && min_epoch < below) {
@@ -3737,6 +3748,45 @@ uint64_t qore_type_retirement_scan(uint64_t below, std::vector<QoreTypeRetiremen
         return false;
     });
     return min_epoch;
+}
+
+QoreTypeRetirementMin qore_type_retirement_scan_min() {
+#ifdef DEBUG
+    qore_dbg_full_thread_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+    QoreTypeRetirementMin rv;
+    // the holds of work handed to threads without an epoch count as threads (see QoreTypeEpochHold)
+    uint64_t hold_min = qore_type_epoch_hold_min();
+    if (hold_min) {
+        rv.epoch = hold_min;
+        rv.witness_tid = -1;
+    }
+    thread_list.anyThreadData([&](ThreadData* td) -> bool {
+        uint64_t e = td->type_epoch.load(std::memory_order_seq_cst);
+        if (e && (!rv.epoch || e < rv.epoch)) {
+            rv.epoch = e;
+            rv.witness_tid = td->tid;
+        }
+        return false;
+    });
+    return rv;
+}
+
+bool qore_type_retirement_witness_holds(const QoreTypeRetirementMin& witness) {
+    if (!witness.epoch) {
+        return false;
+    }
+    if (witness.witness_tid == -1) {
+        uint64_t h = qore_type_epoch_hold_min();
+        return h && h <= witness.epoch;
+    }
+    if (witness.witness_tid >= 0) {
+        return thread_list.threadDataAt(witness.witness_tid, [&](ThreadData* td) -> bool {
+            uint64_t e = td->type_epoch.load(std::memory_order_seq_cst);
+            return e && e <= witness.epoch;
+        });
+    }
+    return false;
 }
 
 void ThreadEntry::allocate(tid_node* tn, int stat) {

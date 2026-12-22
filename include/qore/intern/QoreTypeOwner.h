@@ -851,6 +851,12 @@ struct QoreTypeRetirementInfo {
     //! the number of scans started (qore_type_retirement_free()); a scan whose number is a multiple of
     //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result (qore#8923)
     int64_t retirement_scans = 0;
+#ifdef DEBUG
+    //! the number of full thread scans performed by qore_type_retirement_scan*() (qore#9410)
+    int64_t full_thread_scans = 0;
+    //! the number of scans answered by the O(1) epoch-witness fast path without a full thread scan (qore#9410)
+    int64_t witness_cache_hits = 0;
+#endif
 };
 
 //! Returns the bookkeeping of the retired declarations and derived types; the threads are scanned after the items are

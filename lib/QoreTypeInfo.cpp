@@ -1704,11 +1704,22 @@ static void type_owner_keep(QoreTypeOwner* keeper, QoreTypeOwner* n) {
     n->type_owner_forever_named = true;
 }
 
-//! Generation of retired_type_owners and negative cache for qore_free_retired_cycles(), guarded by ctl (qore#8923)
+//! Generation of retired_type_owners and negative/witness caches, guarded by ctl (qore#8923, qore#9410)
 static uint64_t retired_type_owners_gen = 0;
 static uint64_t cycle_search_neg_gen = 0;
-static uint64_t cycle_search_neg_min_epoch = 0;
+static QoreTypeRetirementMin cycle_search_neg_min;
 static bool cycle_search_neg_valid = false;
+//! Cached epoch-blocking witness for qore_free_derived_type_groups(), guarded by ctl (qore#9410)
+static uint64_t derived_group_block_gen = 0;
+static QoreTypeRetirementMin derived_group_block_min;
+static bool derived_group_block_valid = false;
+//! Cached epoch-blocking witness for non-cyclic declarations in qore_free_retired_type_owners(), guarded by ctl (qore#9410)
+static uint64_t non_cyclic_block_gen = 0;
+static QoreTypeRetirementMin non_cyclic_block_min;
+static bool non_cyclic_block_valid = false;
+#ifdef DEBUG
+static std::atomic<int64_t> qore_dbg_witness_cache_hits{0};
+#endif
 //! The scans that check the blockers of the negative result (type_owner_neg_blockers_unchanged()): one in this many,
 //! and every scan that drains all (the two scans of dbg_type_retirement_free(); qore#8923)
 static constexpr uint64_t QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE = 16;
@@ -1738,8 +1749,13 @@ static std::atomic<int64_t> cycle_search_neg_blocker_invalidations{0};
 static inline void type_owner_cycle_cache_invalidate() {
     ++retired_type_owners_gen;
     cycle_search_neg_valid = false;
+    cycle_search_neg_min = QoreTypeRetirementMin{};
     // never deallocates: no stale pointer is kept
     cycle_search_neg_blockers.clear();
+    derived_group_block_valid = false;
+    derived_group_block_min = QoreTypeRetirementMin{};
+    non_cyclic_block_valid = false;
+    non_cyclic_block_min = QoreTypeRetirementMin{};
 }
 
 //! Returns true if every derived type that was referenced when the negative result of the cycle search was cached is
@@ -4774,10 +4790,14 @@ static size_t qore_free_derived_type_groups() {
     std::vector<const QoreTypeInfo*> immortal;
     // true if a group has a snapshot that phase 2 can free
     bool have_snaps = false;
+    uint64_t start_gen = 0;
+    uint64_t min_snap_epoch = 0;
+    QoreTypeRetirementMin cached_derived_min;
     try {
         // the snapshots of phase 1 are made before anything is changed, so that a failed allocation changes nothing
         std::vector<std::pair<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>>> fresh;
         AutoLocker al(ctl);
+        start_gen = retired_type_owners_gen;
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         for (QoreTypeOwner* o : retired_type_owners) {
             if (!type_owner_derived_group_ready(o)) {
@@ -4787,6 +4807,10 @@ static size_t qore_free_derived_type_groups() {
                     && now - o->type_owner_derived_snap->taken <= QORE_DERIVED_GROUP_MAX_WINDOW) {
                 // examined by phase 2
                 have_snaps = true;
+                uint64_t req = std::max(o->type_owner_derived_snap->epoch, o->type_owner_retire_epoch);
+                if (req && (!min_snap_epoch || req < min_snap_epoch)) {
+                    min_snap_epoch = req;
+                }
                 continue;
             }
             std::unique_ptr<QoreDerivedGroupSnapshot> snap(new QoreDerivedGroupSnapshot {
@@ -4842,8 +4866,16 @@ static size_t qore_free_derived_type_groups() {
                 f.first->type_owner_derived_bumped = true;
                 f.second->epoch = epoch;
                 f.first->type_owner_derived_snap = std::move(f.second);
+                uint64_t req = std::max(epoch, f.first->type_owner_retire_epoch);
+                if (req && (!min_snap_epoch || req < min_snap_epoch)) {
+                    min_snap_epoch = req;
+                }
             }
             have_snaps = true;
+        } else if (have_snaps && immortal.empty() && min_snap_epoch
+                && derived_group_block_valid && derived_group_block_gen == start_gen
+                && derived_group_block_min.epoch && derived_group_block_min.epoch < min_snap_epoch) {
+            cached_derived_min = derived_group_block_min;
         }
     } catch (std::bad_alloc&) {
         // nothing was changed but immortal flags, which only keep types: a later scan takes the snapshots
@@ -4886,12 +4918,28 @@ static size_t qore_free_derived_type_groups() {
     if (!have_snaps) {
         return 0;
     }
+    if (cached_derived_min.epoch) {
+        if (qore_type_retirement_witness_holds(cached_derived_min)) {
+#ifdef DEBUG
+            qore_dbg_witness_cache_hits.fetch_add(1, std::memory_order_relaxed);
+#endif
+            return 0;
+        }
+        AutoLocker al(ctl);
+        if (derived_group_block_valid && derived_group_block_gen == start_gen
+                && derived_group_block_min.epoch == cached_derived_min.epoch
+                && derived_group_block_min.witness_tid == cached_derived_min.witness_tid) {
+            derived_group_block_valid = false;
+            derived_group_block_min = QoreTypeRetirementMin{};
+        }
+    }
     // the epochs are read after the snapshots were published with the bump of the retire epoch; scans run in several
     // threads at once, so a snapshot that another thread takes after the threads were read is not covered by them:
     // its bump is newer than the retire epoch read here before them, and only the snapshots whose bump is at or
     // below it are freed (a thread that the scan did not see entered Qore code after that bump, with its epoch)
     uint64_t scan_epoch = qore_type_retire_epoch.load(std::memory_order_seq_cst);
-    uint64_t min_epoch = qore_type_retirement_scan(0, nullptr);
+    QoreTypeRetirementMin scan_min = qore_type_retirement_scan_min();
+    uint64_t min_epoch = scan_min.epoch;
 #ifdef DEBUG
     qore_dbg_type_scan_hold_point(min_epoch);
 #endif
@@ -4973,6 +5021,12 @@ static size_t qore_free_derived_type_groups() {
             return 0;
         }
         if (to_free.empty()) {
+            if (scan_min.epoch && min_snap_epoch && scan_min.epoch < min_snap_epoch
+                    && retired_type_owners_gen == start_gen) {
+                derived_group_block_gen = start_gen;
+                derived_group_block_min = scan_min;
+                derived_group_block_valid = true;
+            }
             return 0;
         }
         // the generic caches drop the entries made for the derived types (issue #5765: a specialization keyed by a
@@ -5297,7 +5351,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
     DbgOwnerRefInjectionCall inject_call;
 #endif
     uint64_t start_gen = 0;
-    uint64_t cached_neg_min_epoch = 0;
+    QoreTypeRetirementMin cached_neg_min;
     {
         AutoLocker al(ctl);
         start_gen = retired_type_owners_gen;
@@ -5311,22 +5365,25 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
             }
         }
         if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen) {
-            if (!cycle_search_neg_min_epoch) {
+            if (!cycle_search_neg_min.epoch) {
                 cycle_search_neg_hits.fetch_add(1, std::memory_order_relaxed);
                 return 0;
             }
-            cached_neg_min_epoch = cycle_search_neg_min_epoch;
+            cached_neg_min = cycle_search_neg_min;
         }
     }
-    if (cached_neg_min_epoch) {
-        uint64_t cur_min = qore_type_retirement_scan(0, nullptr);
-        if (cur_min == cached_neg_min_epoch) {
+    if (cached_neg_min.epoch) {
+        if (qore_type_retirement_witness_holds(cached_neg_min)) {
             cycle_search_neg_hits.fetch_add(1, std::memory_order_relaxed);
+#ifdef DEBUG
+            qore_dbg_witness_cache_hits.fetch_add(1, std::memory_order_relaxed);
+#endif
             return 0;
         }
         AutoLocker al(ctl);
         if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen
-                && cycle_search_neg_min_epoch == cached_neg_min_epoch) {
+                && cycle_search_neg_min.epoch == cached_neg_min.epoch
+                && cycle_search_neg_min.witness_tid == cached_neg_min.witness_tid) {
             type_owner_cycle_cache_invalidate();
         }
     }
@@ -5420,7 +5477,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
 #endif
             } else {
                 cycle_search_neg_gen = start_gen;
-                cycle_search_neg_min_epoch = 0;
+                cycle_search_neg_min = QoreTypeRetirementMin{};
                 cycle_search_neg_blockers.swap(blockers);
                 cycle_search_neg_valid = true;
 #ifdef DEBUG
@@ -5461,7 +5518,8 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         return 0;
     }
     uint64_t scan_epoch = qore_type_retire_epoch.load(std::memory_order_seq_cst);
-    uint64_t min_epoch = qore_type_retirement_scan(0, nullptr);
+    QoreTypeRetirementMin scan_min = qore_type_retirement_scan_min();
+    uint64_t min_epoch = scan_min.epoch;
 #ifdef DEBUG
     qore_dbg_type_scan_hold_point(min_epoch);
 #endif
@@ -5552,7 +5610,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                     // no type can be freed since phase 1 without a change of the generation: the blockers that phase
                     // 1 read are all valid
                     cycle_search_neg_gen = start_gen;
-                    cycle_search_neg_min_epoch = min_epoch;
+                    cycle_search_neg_min = scan_min;
                     cycle_search_neg_blockers.swap(blockers);
                     cycle_search_neg_valid = true;
 #ifdef DEBUG
@@ -5642,8 +5700,12 @@ size_t qore_type_retirement_free(bool drain_all) {
             std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
             bool has_kept = false;
             bool has_unswept_groups = false;
+            uint64_t start_gen = 0;
+            uint64_t min_cand_epoch = 0;
+            QoreTypeRetirementMin cached_non_cyclic_min;
             {
                 AutoLocker al(ctl);
+                start_gen = retired_type_owners_gen;
                 for (QoreTypeOwnerGroup* g : type_owner_groups) {
                     if (!g->live || g->holds_since_sweep) {
                         has_unswept_groups = true;
@@ -5663,7 +5725,15 @@ size_t qore_type_retirement_free(bool drain_all) {
                     qore_dbg_retirement_alloc(QRAP_FREE_CANDIDATE);
 #endif
                     candidates.emplace_back(o, o->type_owner_retire_epoch);
+                    if (!min_cand_epoch || o->type_owner_retire_epoch < min_cand_epoch) {
+                        min_cand_epoch = o->type_owner_retire_epoch;
                     }
+                    }
+                }
+                if (!candidates.empty() && min_cand_epoch && non_cyclic_block_valid
+                        && non_cyclic_block_gen == start_gen
+                        && non_cyclic_block_min.epoch && non_cyclic_block_min.epoch < min_cand_epoch) {
+                    cached_non_cyclic_min = non_cyclic_block_min;
                 }
                 type_owner_clear_retirement_pending_if_idle();
             }
@@ -5680,13 +5750,39 @@ size_t qore_type_retirement_free(bool drain_all) {
                 }
                 break;
             }
+            if (cached_non_cyclic_min.epoch) {
+                if (qore_type_retirement_witness_holds(cached_non_cyclic_min)) {
+#ifdef DEBUG
+                    qore_dbg_witness_cache_hits.fetch_add(1, std::memory_order_relaxed);
+#endif
+                    if (has_unswept_groups && qore_drain_unswept_groups(drain_all, scan)) {
+                        continue;
+                    }
+                    if (has_kept) {
+                        size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                        if (cyc) {
+                            freed += cyc;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                AutoLocker al(ctl);
+                if (non_cyclic_block_valid && non_cyclic_block_gen == start_gen
+                        && non_cyclic_block_min.epoch == cached_non_cyclic_min.epoch
+                        && non_cyclic_block_min.witness_tid == cached_non_cyclic_min.witness_tid) {
+                    non_cyclic_block_valid = false;
+                    non_cyclic_block_min = QoreTypeRetirementMin{};
+                }
+            }
 #ifdef DEBUG
             if (qore_type_dbg_retirement_hold(QTRH_FREE_CANDIDATES)) {
                 dbg_held_free = true;
             }
             qore_dbg_retirement_alloc(QRAP_FREE_SCAN);
 #endif
-            uint64_t min_epoch = qore_type_retirement_scan(0, nullptr);
+            QoreTypeRetirementMin scan_min = qore_type_retirement_scan_min();
+            uint64_t min_epoch = scan_min.epoch;
             std::vector<QoreTypeOwner*> to_free;
             // reserved before anything is changed: a declaration taken off retired_type_owners is always freed
 #ifdef DEBUG
@@ -5790,6 +5886,12 @@ size_t qore_type_retirement_free(bool drain_all) {
                     o->type_owner_retirement_ref = false;
                     type_owner_release_keeps(o);
                     to_free.push_back(o);
+                }
+                if (to_free.empty() && scan_min.epoch && min_cand_epoch && scan_min.epoch < min_cand_epoch
+                        && retired_type_owners_gen == start_gen) {
+                    non_cyclic_block_gen = start_gen;
+                    non_cyclic_block_min = scan_min;
+                    non_cyclic_block_valid = true;
                 }
                 type_owner_clear_retirement_pending_if_idle();
             }
@@ -5916,6 +6018,10 @@ void qore_type_retirement_info(QoreTypeRetirementInfo& info) {
     info.neg_cycle_cache_hits = cycle_search_neg_hits.load(std::memory_order_relaxed);
     info.neg_cycle_cache_blocker_invalidations = cycle_search_neg_blocker_invalidations.load(std::memory_order_relaxed);
     info.retirement_scans = static_cast<int64_t>(qore_type_drain_scan_seq.load(std::memory_order_relaxed));
+#ifdef DEBUG
+    info.full_thread_scans = qore_dbg_type_retirement_full_scans();
+    info.witness_cache_hits = qore_dbg_witness_cache_hits.load(std::memory_order_relaxed);
+#endif
     // the threads are scanned after the items are read: a thread that entered Qore code since then published an epoch
     // after theirs, which cannot read them (see qore_type_retire_epoch)
     info.min_active_epoch = qore_type_retirement_scan(0, nullptr);

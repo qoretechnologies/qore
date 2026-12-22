@@ -7084,7 +7084,29 @@ struct QoreTypeRetirementThread {
 
     @return the lowest epoch of the threads that run Qore code, or 0 if none does
 */
+//! Result of a type-retirement epoch scan: the minimum active epoch and a witness that held it (qore#9410)
+struct QoreTypeRetirementMin {
+    //! minimum active epoch across explicit holds and threads, or 0 if none is active
+    uint64_t epoch = 0;
+    //! witness that held \a epoch: -1 for an explicit QoreTypeEpochHold, >= 0 for a TID, -2 for none
+    int witness_tid = -2;
+};
+
 DLLLOCAL uint64_t qore_type_retirement_scan(uint64_t below, std::vector<QoreTypeRetirementThread>* threads);
+
+//! Scans explicit holds and active threads for the minimum active type epoch and records a witness (qore#9410)
+DLLLOCAL QoreTypeRetirementMin qore_type_retirement_scan_min();
+
+//! Returns true if \a witness still holds an active type epoch <= \a witness.epoch (O(1) fast check; qore#9410)
+/** Handles explicit holds (witness_tid == -1), thread exit (thread_data == nullptr), and TID reuse
+    (a reused TID with a newer epoch > witness.epoch returns false; one with 0 < epoch <= witness.epoch still blocks).
+*/
+DLLLOCAL bool qore_type_retirement_witness_holds(const QoreTypeRetirementMin& witness);
+
+#ifdef DEBUG
+//! Returns the total number of full thread scans performed by qore_type_retirement_scan*() (qore#9410)
+DLLLOCAL int64_t qore_dbg_type_retirement_full_scans();
+#endif
 
 //! Publishes the current epoch of type retirement in a thread's slot (see qore_type_retire_epoch; issue #6419)
 /** The epoch is read again after it is published: a scan that read the slot before the store is ordered before the
