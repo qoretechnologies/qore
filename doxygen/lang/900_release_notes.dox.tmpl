@@ -668,6 +668,11 @@
     @ref oracle_timestamp_migration for the privileges, restrictions and recovery
     (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>).
 
+    @par The info_callback of a SqlUtil Schema Alignment Must Not Change the Schema
+    On PostgreSQL, a schema alignment does not see what an \c info_callback changes in the database until the next call of
+    the \c sql_callback, as it reads the catalog for all objects at once (see @ref sqlutil_align_catalog;
+    <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>).
+
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their
     datasource instead of its credentials; a registered deserializer gets an empty string for such data, and a
@@ -4391,6 +4396,9 @@
         @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
         (filegroups), returning @ref nothing on databases without tablespaces
         (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - aligning a schema on PostgreSQL reads the catalog for all the objects of the description at once, so that a
+        schema that is up to date takes a few dozen statements whatever the number of its tables (see
+        @ref sqlutil_align_catalog; <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
       - code whose sandbox refuses SQL text gives SQL fragments only in a structured form, gets copies of a table's
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;

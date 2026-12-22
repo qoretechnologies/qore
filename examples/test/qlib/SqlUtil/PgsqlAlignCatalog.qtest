@@ -1,0 +1,833 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%exec-class PgsqlAlignCatalogTest
+
+#! A datasource that records every statement sent through it
+class RecordingDatasource inherits Datasource {
+    public {
+        #! the statements sent since the last reset()
+        list<string> sql = ();
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    reset() {
+        sql = ();
+    }
+
+    auto select(string str, ...) {
+        sql += str;
+        return Datasource::vselect(str, argv);
+    }
+
+    auto vselect(string str, *softlist<auto> args) {
+        sql += str;
+        return Datasource::vselect(str, args);
+    }
+
+    auto selectRow(string str, ...) {
+        sql += str;
+        return Datasource::vselectRow(str, argv);
+    }
+
+    auto vselectRow(string str, *softlist<auto> args) {
+        sql += str;
+        return Datasource::vselectRow(str, args);
+    }
+
+    auto selectRows(string str, ...) {
+        sql += str;
+        return Datasource::vselectRows(str, argv);
+    }
+
+    auto vselectRows(string str, *softlist<auto> args) {
+        sql += str;
+        return Datasource::vselectRows(str, args);
+    }
+
+    auto exec(string str, ...) {
+        sql += str;
+        return Datasource::vexec(str, argv);
+    }
+
+    auto vexec(string str, *softlist<auto> args) {
+        sql += str;
+        return Datasource::vexec(str, args);
+    }
+
+    auto execRaw(string str) {
+        sql += str;
+        return Datasource::execRaw(str);
+    }
+}
+
+#! A datasource that supports only select() and selectRow() for queries
+class SelectOnlyDatasource inherits Datasource {
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto select(string str, ...) {
+        return Datasource::vselect(str, argv);
+    }
+
+    auto selectRow(string str, ...) {
+        return Datasource::vselectRow(str, argv);
+    }
+
+    auto vselect(string str, *softlist<auto> args) {
+        throw "UNSUPPORTED", "vselect()";
+    }
+
+    auto vselectRow(string str, *softlist<auto> args) {
+        throw "UNSUPPORTED", "vselectRow()";
+    }
+}
+
+#! The driver without the catalog reader: each object is read alone, which gives the expected results
+class SingleReadDatabase inherits PgsqlDatabase {
+    constructor(AbstractDatasource ds) : PgsqlDatabase(ds) {
+    }
+
+    private *AbstractAlignCatalog getAlignCatalogImpl(hash<auto> schema_hash) {
+        return;
+    }
+}
+
+#! A schema alignment reads the catalog for all the objects of the description at once (qore#9714)
+/** Each case aligns with and without the catalog reader and compares the SQL, its order and the errors
+*/
+class PgsqlAlignCatalogTest inherits QUnit::Test {
+    constructor() : Test("PgsqlAlignCatalogTest", "1.0", \ARGV) {
+        addTestCase("the number of catalog reads does not depend on the number of tables", \countReads());
+        addTestCase("every kind of object gives the same SQL with and without the reader", \sameSql());
+        addTestCase("an alignment that runs its SQL gives the same SQL and database, with fewer reads", \runSql());
+        addTestCase("changes that an sql_callback makes on its own are seen", \callbackChanges());
+        addTestCase("an exception in an sql_callback leaves no reader and drops what was read", \callbackError());
+        addTestCase("the code of the callbacks reads the catalog itself", \callbackReads());
+        addTestCase("a table that is rolled back is created again", \rollback());
+        addTestCase("errors in a description are the same with and without the reader", \sameErrors());
+        addTestCase("a name that is not valid fails only when the alignment comes to it", \invalidNames());
+        addTestCase("a schema that the role cannot use does not fail the reads of other objects", \schemaPrivilege());
+        addTestCase("an aggregate in the functions fails only when the alignment comes to it", \aggregates());
+        addTestCase("a name that the database's encoding does not have fails only for its object", \databaseEncoding());
+        addTestCase("a datasource whose select() and selectRow() are overridden is read with them", \selectOnly());
+        addTestCase("a statement in which no object is found is not repeated", \allReadAlone());
+        addTestCase("the reader adds at most the read of the default schema to a small description", \smallCounts());
+        addTestCase("a list of more names than one statement takes is read in parts", \manyNames());
+        addTestCase("an object that is not in the description is read alone", \otherObjects());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    #! Returns a recording datasource whose objects are created in the run's own schema
+    private RecordingDatasource datasource() {
+%ifdef NO_PGSQL
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        {
+            Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+            try {
+                ds.open();
+            } catch (hash<ExceptionInfo> ex) {
+                TestRun::failOrSkipConnect("no DB connection", ex);
+            }
+            ds.close();
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlAlignCatalog");
+        RecordingDatasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        ds.open();
+        if (ds.getServerVersion() < 110000) {
+            testSkip("the test's triggers and partitions need PostgreSQL 11");
+        }
+        return ds;
+    }
+
+    #! Returns the statements that read all objects at once
+    private static list<string> bulkReads(RecordingDatasource ds) {
+        return map $1, ds.sql, $1.find("qore_key_pos") >= 0;
+    }
+
+    #! Returns the SQL of an alignment as a list of strings
+    private static list<string> align(AbstractDatabase db, hash<auto> desc, *hash<auto> opt) {
+        list<string> rv = ();
+        foreach auto e in (db.getAlignSql(desc, opt)) {
+            if (e.typeCode() == NT_LIST) {
+                map rv += $1, e;
+            } else {
+                rv += e;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the options that run the SQL of an alignment
+    private static hash<auto> execOptions(AbstractDatasource ds) {
+        return {"sql_callback": sub (string sql) { ds.execRaw(sql); }, "sql_callback_executed": True};
+    }
+
+    #! Aligns with and without the reader without running the SQL, checks that both give the same, and returns it
+    private list<string> compare(RecordingDatasource ds, hash<auto> desc, string label) {
+        ds.reset();
+        list<string> expected = align(new SingleReadDatabase(ds), desc);
+        int single = ds.sql.size();
+        assertEq((), bulkReads(ds), label + ": the reference has no reader");
+        ds.reset();
+        assertEq(expected, align(new PgsqlDatabase(ds), desc), label + ": the same SQL in the same order");
+        assertGt(0, bulkReads(ds).size(), label + ": the reader was used");
+        assertLe(single, ds.sql.size(), label + ": no more statements than without the reader");
+        return expected;
+    }
+
+    #! Returns the descriptions of \a n tables, each with a foreign constraint, index, check, trigger and comment
+    private static hash<auto> tables(string prefix, int n) {
+        hash<auto> rv = {};
+        for (int i = 0; i < n; ++i) {
+            string name = sprintf("%s%d", prefix, i);
+            rv{name} = {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "code": {"native_type": "varchar", "size": 20, "notnull": True, "comment": "the code"},
+                    "parent_id": {"native_type": "integer"},
+                    "qty": {"native_type": "numeric", "size": 10, "scale": 2, "default_value": 0},
+                },
+                "primary_key": {"name": "pk_" + name, "columns": ("id",)},
+                "indexes": {"ix_" + name: {"columns": ("parent_id", "code")}},
+                "unique_constraints": {"uk_" + name: {"columns": ("code",)}},
+                "functions": {"tf_" + name + "()":
+                    "returns trigger language plpgsql as $function$ begin return new; end $function$"},
+                "triggers": {"tr_" + name: sprintf("before update of qty, code on %s for each row execute function "
+                    "tf_%s()", name, name)},
+            };
+            if (i) {
+                rv{name}.foreign_constraints = {"fk_" + name: {"columns": ("parent_id",),
+                    "table": sprintf("%s%d", prefix, i - 1), "target_columns": ("id",)}};
+            }
+        }
+        return rv;
+    }
+
+    countReads() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        PgsqlDatabase db(ds);
+        hash<string, int> reads;
+        # not more tables: each takes about ten locks in the transaction, and all the connections of the server share the
+        # table of locks
+        foreach int n in ((1, 10, 40)) {
+            hash<auto> desc = {"tables": tables("cnt" + n + "_", n)};
+            align(db, desc, execOptions(ds));
+            ds.reset();
+            assertEq((), align(db, desc), sprintf("%d tables are up to date", n));
+            reads{n} = ds.sql.size();
+            # the default schema is read once
+            assertEq(1, (map $1, ds.sql, $1 =~ /current_schema\(\)/).size());
+        }
+        assertEq(reads."10", reads."40", "10 and 40 tables take the same number of statements");
+        assertLe(30, reads."40");
+        # one table is read as before
+        ds.reset();
+        align(new SingleReadDatabase(ds), {"tables": tables("cnt1_", 1)});
+        assertLe(ds.sql.size(), reads."1");
+    }
+
+    #! Creates what the description of sameSql() describes, with differences, and returns the description
+    private static hash<auto> createObjects(RecordingDatasource ds) {
+        string schema = PgsqlRunSchema::getName();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        foreach string sql in ((
+            # the same name in two schemas, with other columns, keys and triggers
+            "create table two (id integer not null, a integer, constraint pk_two primary key (id))",
+            "create table " + other + ".two (id integer not null, b text, constraint pk_two_o primary key (id), "
+                "constraint ck_two check (id > 0))",
+            "create index ix_two_o on " + other + ".two (b)",
+            # names that need quotes
+            "create table \"My Table\" (\"Id\" integer not null, \"a b\" text, constraint \"Pk My\" primary key "
+                "(\"Id\"))",
+            "create index \"Ix My\" on \"My Table\" (\"a b\")",
+            "comment on table \"My Table\" is 'a \"quoted\" table'",
+            # a partitioned table, whose trigger is cloned to its partitions
+            "create table prt (id integer not null, c1 integer, c2 integer) partition by range (id)",
+            "create table prt_1 partition of prt for values from (0) to (10)",
+            "create table prt_2 partition of prt for values from (10) to (20)",
+            "create function prt_tf() returns trigger language plpgsql as $function$ begin return new; end "
+                "$function$",
+            "create trigger prt_tr after update of c2, c1 on prt for each row execute function prt_tf()",
+            # a permanent table that a temporary table of the connection hides
+            "create table hidden (id integer not null)",
+            "create temporary table hidden (id integer not null, t text)",
+            # tables with several keys, and a table without any
+            "create table ref1 (a integer not null, b integer not null, c integer, constraint pk_ref1 primary key "
+                "(b, a), constraint uk_ref1 unique (c), constraint ck_ref1 check (c > 1))",
+            "create table ref2 (x integer, y integer, constraint fk_ref2 foreign key (y, x) references ref1 (b, a) "
+                "on delete cascade)",
+            "create table small_table (id integer not null)",
+            "create sequence sq_a start with 5 increment by 2",
+            "create sequence " + other + ".sq_a start with 7",
+            "create type ty_a as (a integer, b text)",
+            "create view vw_a as select id from two",
+            "comment on view vw_a is 'a view'",
+            # overloaded functions, and a function without arguments
+            "create function fn_a(a integer) returns integer language sql as $function$ select 1 $function$",
+            "create function fn_a(a text) returns integer language sql as $function$ select 2 $function$",
+            "create function fn_none() returns integer language sql as $function$ select 3 $function$",
+            "create procedure pr_a(a integer) language sql as $procedure$ select 4 $procedure$",
+        )) {
+            ds.execRaw(sql);
+        }
+        hash<auto> id = {"id": {"native_type": "integer", "notnull": True}};
+        return {
+            "tables": {
+                other + ".two": {
+                    "columns": id + {"b": {"native_type": "text"}},
+                    "primary_key": {"name": "pk_two_o", "columns": ("id",)},
+                    "indexes": {"ix_two_o": {"columns": ("b",)}},
+                },
+                "two": {
+                    "columns": id + {"a": {"native_type": "integer"}},
+                    "primary_key": {"name": "pk_two", "columns": ("id",)},
+                },
+                "\"My Table\"": {
+                    "columns": {
+                        "Id": {"native_type": "integer", "notnull": True},
+                        "a b": {"native_type": "text"},
+                    },
+                    "primary_key": {"name": "Pk My", "columns": ("Id",)},
+                    "indexes": {"Ix My": {"columns": ("a b",)}},
+                },
+                "prt": {
+                    "columns": id + {"c1": {"native_type": "integer"}, "c2": {"native_type": "integer"}},
+                    "partition_strategy": {"method": "range", "columns": ("id",)},
+                    "partitions": {
+                        "prt_1": {"bound_from": 0, "bound_to": 10},
+                        "prt_2": {"bound_from": 10, "bound_to": 20},
+                    },
+                    "functions": {"prt_tf()":
+                        "returns trigger language plpgsql as $function$ begin return new; end $function$"},
+                    "triggers": {"prt_tr": "after update of c2, c1 on prt for each row execute function prt_tf()"},
+                },
+                "hidden": {"columns": id + {"t": {"native_type": "text"}}},
+                schema + ".ref1": {
+                    "columns": {
+                        "a": {"native_type": "integer", "notnull": True},
+                        "b": {"native_type": "integer", "notnull": True},
+                        "c": {"native_type": "integer"},
+                    },
+                    "primary_key": {"name": "pk_ref1", "columns": ("b", "a")},
+                    "unique_constraints": {"uk_ref1": {"columns": ("c",)}},
+                },
+                "ref2": {
+                    "columns": {"x": {"native_type": "integer"}, "y": {"native_type": "integer"}},
+                    "foreign_constraints": {"fk_ref2": {"columns": ("y", "x"), "table": schema + ".ref1",
+                        "target_columns": ("b", "a")}},
+                },
+                "small_table": {"columns": id + {"more": {"native_type": "text"}}},
+                "missing_1": {"columns": id},
+                "\"Missing 2\"": {"columns": id},
+            },
+            "sequences": {"sq_a": {"start": 5, "increment": 3}, other + ".sq_a": {"start": 7}, "sq_missing": {}},
+            "views": {"vw_a": "select id from two", "vw_missing": "select a from two"},
+            "functions": {
+                "fn_a(a integer)": "returns integer language sql as $function$ select 1 $function$",
+                "fn_a(a text)": "returns integer language sql as $function$ select 22 $function$",
+                "fn_none()": "returns integer language sql as $function$ select 3 $function$",
+                "fn_missing()": "returns integer language sql as $function$ select 5 $function$",
+            },
+            "procedures": {
+                "pr_a(a integer)": "language sql as $procedure$ select 4 $procedure$",
+                "pr_missing()": "language sql as $procedure$ select 5 $procedure$",
+            },
+            # the options of the driver are part of the description
+            "driver": {"pgsql": {"types": {"ty_a": "a integer, b text", "ty_missing": "a integer"}}},
+        };
+    }
+
+    sameSql() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> desc = createObjects(ds);
+        list<string> sql = compare(ds, desc, "objects with differences");
+        # the differences were found, and only in the objects that have them
+        string all = foldl $1 + "\n" + $2, sql;
+        assertRegex("create table missing_1", all);
+        assertRegex("create table \"Missing 2\"", all);
+        assertRegex("alter table [^ ]*small_table add", all);
+        assertRegex("sq_missing", all);
+        assertRegex("fn_missing", all);
+        assertRegex("ty_missing", all);
+        assertRegex("vw_missing", all);
+        assertNRegex("fn_none", all);
+        assertNRegex("prt_1|ix_two_o|Ix My", all);
+
+        # the same objects in a database that has none of them
+        ds.rollback();
+        ds.execRaw("create schema " + PgsqlRunSchema::getAuxName("other"));
+        compare(ds, desc, "missing objects");
+    }
+
+    runSql() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> tdesc = tables("run_", 20);
+        hash<auto> changed = tdesc;
+        foreach string name in (keys changed) {
+            changed{name}.columns.extra = {"native_type": "integer"};
+            changed{name}.triggers{"tr_" + name} =~ s/of qty, code/of extra/;
+            if ($# % 3 == 0) {
+                changed{name}.indexes{"ix_" + name}.columns = ("code",);
+            }
+        }
+        list<list<string>> results = ();
+        list<list<string>> after = ();
+        list<int> reads = ();
+        foreach bool single in ((True, False)) {
+            PgsqlDatabase db = single ? new SingleReadDatabase(ds) : new PgsqlDatabase(ds);
+            list<string> sql = align(db, {"tables": tdesc}, execOptions(ds));
+            ds.reset();
+            list<string> change_sql = align(db, {"tables": changed}, execOptions(ds));
+            reads += ds.sql.size() - change_sql.size();
+            push results, sql + change_sql;
+            push after, align(new SingleReadDatabase(ds), {"tables": changed});
+            ds.rollback();
+        }
+        assertEq(results[0], results[1], "the same SQL when it is run");
+        assertEq(((), ()), after, "the database is as described");
+        assertLt(reads[0] / 2, reads[1], sprintf("reads without and with the reader: %y", reads));
+    }
+
+    callbackChanges() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> desc = {"sequences": {"cb_1": {}, "cb_2": {}, "cb_3": {}, "cb_4": {}, "cb_5": {}}};
+        list<list<string>> results = ();
+        foreach bool single in ((True, False)) {
+            PgsqlDatabase db = single ? new SingleReadDatabase(ds) : new PgsqlDatabase(ds);
+            push results, align(db, desc, {"sql_callback": sub (string sql) {
+                ds.execRaw(sql);
+                # another object of the description, which was read as missing before
+                if (sql =~ /cb_1/) {
+                    ds.execRaw("create sequence cb_4");
+                }
+            }});
+            ds.rollback();
+        }
+        assertEq(results[0], results[1]);
+        assertEq((), (map $1, results[1], $1 =~ /cb_4/), "the sequence that the callback created is not created again");
+        assertEq(4, results[1].size());
+    }
+
+    callbackError() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> desc = {"sequences": {"ce_1": {}, "ce_2": {}, "ce_3": {}}};
+        PgsqlDatabase db(ds);
+        assertThrows("CALLBACK-TEST", "stopped", sub () {
+            db.getAlignSql(desc, {"sql_callback": sub (string sql) {
+                ds.execRaw(sql);
+                throw "CALLBACK-TEST", "stopped";
+            }});
+        });
+        assertNothing(sqlutil_get_align_catalog(ds), "no reader after an error");
+
+        ds.rollback();
+
+        # an error_callback runs without the reader, and what was read before is dropped after it
+        int errors = 0;
+        string msg;
+        try {
+            align(db, desc, {
+                "sql_callback": sub (string sql) { throw "CALLBACK-TEST", sql; },
+                "error_callback": sub (int ac, string type, string name, *string table, *string new_name,
+                        *string info, *string sql, *hash<auto> ex) {
+                    ++errors;
+                    assertNothing(sqlutil_get_align_catalog(ds), "no reader in an error_callback");
+                },
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            msg = ex.desc;
+        }
+        assertEq(1, errors);
+        assertRegex("ce_1", msg);
+        assertNothing(sqlutil_get_align_catalog(ds));
+        ds.execRaw("create sequence ce_1");
+        assertEq(2, align(db, desc).size(), "the next call reads the catalog again");
+    }
+
+    callbackReads() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> desc = {"tables": tables("cr_", 3)};
+        PgsqlDatabase db(ds);
+        align(db, desc, execOptions(ds));
+        desc.tables.cr_1.columns.extra = {"native_type": "integer"};
+
+        hash<string, int> calls = {"info": 0, "sql": 0};
+        code check = sub (string cb) {
+            ++calls{cb};
+            assertNothing(sqlutil_get_align_catalog(ds), cb + ": no reader in the callback");
+            int bulk = bulkReads(ds).size();
+            assertTrue((new PgsqlTable(ds, "cr_0")).checkExistence());
+            assertEq(bulk, bulkReads(ds).size(), cb + ": the callback reads one object");
+        };
+        align(db, desc, {
+            "info_callback": sub (string str, ...) { check("info"); },
+            "sql_callback": sub (string sql) { check("sql"); },
+        });
+        assertGt(0, calls.info);
+        assertGt(0, calls.sql);
+
+        # an alignment on the same and on another connection in a callback
+        RecordingDatasource ds2 = datasource();
+        on_exit ds2.rollback();
+        bool done = False;
+        assertEq(1, align(db, desc, {"sql_callback": sub (string sql) {
+            done = True;
+            assertEq(1, align(new PgsqlDatabase(ds), desc).size());
+            # the tables are not committed
+            assertGt(1, align(new PgsqlDatabase(ds2), desc).size());
+        }}).size());
+        assertTrue(done);
+    }
+
+    rollback() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> desc = {"tables": tables("rb_", 3)};
+        PgsqlDatabase db(ds);
+        list<string> sql = align(db, desc, execOptions(ds));
+        assertEq((), align(db, desc));
+        ds.rollback();
+        assertEq(sql, align(db, desc), "nothing is kept from one call to the next");
+    }
+
+    sameErrors() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> id = {"columns": {"id": {"native_type": "integer"}}};
+        foreach hash<auto> desc in ((
+            {"tables": {"er_1": id, "er_2": 1}},
+            {"tables": {"er_1": id, "er_2": id}, "table_map": {"er_0": 1}},
+            {"tables": {"er_1": id, "er_2": id + {"foreign_constraints": {"fk_er": {"columns": ("id",),
+                "table": "er_1", "target_columns": ("id",)}}}}},
+            {"tables": {"er_1": id, "er_2": id + {"foreign_constraints": "x"}}},
+            {"sequences": {"er_1": 1, "er_2": {}}},
+            {"functions": {"er_1(": "x", "er_2()": "y"}},
+            {"types": {"er_1": 1, "er_2": "a integer"}},
+            {"unknown": {}},
+            # a table without columns in the database
+            {"tables": {"er_1": id, "er_none": id}},
+        )) {
+            list<string> errors = ();
+            ds.execRaw("create table er_none ()");
+            foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                try {
+                    list<string> sql = align(db, desc);
+                    errors += sprintf("no error: %y", sql);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the message can have the name of the class
+                    errors += ex.err + ": " + replace(ex.desc, "SingleReadDatabase", "PgsqlDatabase");
+                }
+            }
+            ds.rollback();
+            assertEq(errors[0], errors[1], sprintf("description %d", $#));
+            # a foreign constraint that references no unique key is left to the server
+            if ($# != 2) {
+                assertNRegex("^no error", errors[0], sprintf("description %d is refused", $#));
+            }
+        }
+    }
+
+    #! Returns the SQL that an alignment passes to an sql_callback, followed by its error
+    private static list<string> alignUntilError(AbstractDatabase db, hash<auto> desc) {
+        list<string> rv = ();
+        try {
+            db.getAlignSql(desc, {"sql_callback": sub (string sql) { rv += sql; }});
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err + ": " + replace(ex.desc, "SingleReadDatabase", "PgsqlDatabase");
+        }
+        return rv;
+    }
+
+    invalidNames() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> id = {"columns": {"id": {"native_type": "integer"}}};
+        string invalid = binary_to_string(<ff41>, "UTF-8");
+        ds.execRaw("create table in_1 (id integer)");
+        # the names before the invalid one are aligned, and an old name of a rename map that is not used is no error
+        foreach hash<auto> i in ((
+            {"min": 1, "desc": {"tables": {"in_1": id, "in_2": id}, "table_map": {"": "in_3"}}},
+            {"min": 1, "desc": {"tables": {"in_1": id, "in_2": id, "": id}}},
+            {"min": 1, "desc": {"tables": {"in_1": id, "in_2": id, "\"\"": id}}},
+            {"min": 1, "desc": {"tables": {"in_1": id, "in_2": id, "\"\".x": id}}},
+            {"min": 2, "desc": {"sequences": {"in_s1": {}, "in_s2": {}, "": {}}}},
+            {"min": 2, "desc": {"sequences": {"in_s1": {}, invalid: {}}}},
+            {"min": 1, "desc": {"sequences": {"in_s1": {}, "in_s2": {}}, "sequence_map": {"in_s3": invalid}}},
+            {"min": 1, "desc": {"views": {"in_v1": "select 1 as a", "in_v2": "select 1 as a"},
+                "view_map": {"in_v3": invalid}}},
+        )) {
+            list<string> expected = alignUntilError(new SingleReadDatabase(ds), i.desc);
+            assertEq(expected, alignUntilError(new PgsqlDatabase(ds), i.desc), sprintf("description %d", $#));
+            assertTrue(expected.size() >= i.min, sprintf("description %d: %y", $#, expected));
+        }
+    }
+
+    schemaPrivilege() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        if (!ds.selectRow("select rolsuper from pg_catalog.pg_roles where rolname = current_user").rolsuper) {
+            testSkip("only a superuser can create and take the role of this test");
+        }
+        string schema = PgsqlRunSchema::getName();
+        string priv = PgsqlRunSchema::getAuxName("priv");
+        string role = PgsqlRunSchema::getAuxName("role");
+        hash<auto> desc = {"tables": tables("sp_", 3)};
+        # the role and the schemas exist only in this transaction
+        ds.execRaw("create role " + role);
+        ds.execRaw("grant all on schema " + schema + " to " + role);
+        ds.execRaw("create schema " + priv);
+        ds.execRaw("create table " + priv + ".there (id integer not null, constraint pk_there primary key (id))");
+        # a table that the role can read in a schema that it cannot use, with a sequence that is read as a regclass
+        ds.execRaw("create table " + priv + ".ser (id serial not null)");
+        ds.execRaw("grant select on " + priv + ".ser to " + role);
+        ds.execRaw("set local role " + role);
+        align(new PgsqlDatabase(ds), desc, execOptions(ds));
+        # to_regclass() raises an error for such a schema
+        ds.execRaw("savepoint sp_check");
+        string msg = "";
+        try {
+            ds.select("select pg_catalog.to_regclass(%v::text)", priv + ".missing");
+        } catch (hash<ExceptionInfo> ex) {
+            msg = ex.desc;
+        }
+        ds.execRaw("rollback to savepoint sp_check");
+        assertRegex("permission denied", msg);
+
+        desc.tables.sp_1.columns.extra = {"native_type": "integer"};
+        desc.tables{priv + ".missing"} = {"columns": {"id": {"native_type": "integer"}}};
+        desc.table_map = {priv + ".old": "sp_0"};
+        list<string> sql = compare(ds, desc, "a table to create in a schema without USAGE");
+        assertEq(2, sql.size(), sprintf("%y", sql));
+
+        # the server reads a schema that is not quoted in lower case, here one that the role cannot use
+        ds.execRaw("reset role");
+        ds.execRaw("create schema \"" + priv.upr() + "\"");
+        ds.execRaw("grant all on schema \"" + priv.upr() + "\" to " + role);
+        ds.execRaw("set local role " + role);
+        hash<auto> udesc = desc;
+        udesc.tables{priv.upr() + ".missing"} = remove udesc.tables{priv + ".missing"};
+        sql = compare(ds, udesc, "a schema that is not quoted in upper case");
+        assertEq(2, sql.size(), sprintf("%y", sql));
+
+        # reading a table that exists there is the same error
+        foreach string name in (("there", "ser")) {
+            hash<auto> tdesc = desc;
+            tdesc.tables{priv + "." + name} = {"columns": {"id": {"native_type": "integer", "notnull": True}}};
+            list<list<string>> results = ();
+            foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                ds.execRaw("savepoint sp_there");
+                push results, alignUntilError(db, tdesc);
+                ds.execRaw("rollback to savepoint sp_there");
+            }
+            assertEq(results[0], results[1], name);
+            assertRegex("^[A-Z:-]*ERROR", results[0].last(), name);
+        }
+    }
+
+    aggregates() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        ds.execRaw("create aggregate ag_a(integer) (sfunc = int4pl, stype = integer, initcond = '0')");
+        string src = "returns integer language sql as $function$ select 1 $function$";
+        hash<auto> desc = {"functions": {"ag_1(a integer)": src, "ag_2(a integer)": src, "ag_a(integer)": src}};
+        ds.execRaw("savepoint ag_run");
+        list<string> expected = alignUntilError(new SingleReadDatabase(ds), desc);
+        ds.execRaw("rollback to savepoint ag_run");
+        assertEq(3, expected.size(), sprintf("%y", expected));
+        assertRegex("is an aggregate function", expected.last());
+        assertEq(expected, alignUntilError(new PgsqlDatabase(ds), desc));
+    }
+
+    databaseEncoding() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        # LATIN1 has the characters of the second name, but not those of the third
+        hash<auto> desc = {"sequences": {"en_1": {}, "\"übung\"": {}, "\"日本\"": {}}};
+        if (ds.selectRow("select pg_catalog.getdatabaseencoding() as e").e == "UTF8") {
+            ds.execRaw("create sequence \"日本\"");
+            assertEq(2, compare(ds, desc, "names in UTF-8").size());
+        }
+
+        string name = PgsqlRunSchema::getAuxName("latin1");
+        Datasource admin(ENV.QORE_DB_CONNSTR_PGSQL);
+        admin.setAutoCommit(True);
+        try {
+            admin.execRaw("create database " + name + " encoding 'LATIN1' lc_collate 'C' lc_ctype 'C' template "
+                "template0");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("cannot create a database: " + ex.desc);
+        }
+        on_exit admin.execRaw("drop database " + name);
+        RecordingDatasource lds(ENV.QORE_DB_CONNSTR_PGSQL);
+        lds.setDBName(name);
+        lds.setDBCharset("UTF8");
+        lds.open();
+        on_exit lds.close();
+        list<string> expected = alignUntilError(new SingleReadDatabase(lds), desc);
+        lds.rollback();
+        assertEq(3, expected.size(), sprintf("%y", expected));
+        assertRegex("^create sequence", expected[1]);
+        assertRegex("has no equivalent in encoding", expected[2]);
+        assertEq(expected, alignUntilError(new PgsqlDatabase(lds), desc));
+        lds.rollback();
+    }
+
+    selectOnly() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        SelectOnlyDatasource sds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit sds.rollback();
+        hash<auto> desc = {"tables": tables("so_", 3)};
+        align(new PgsqlDatabase(sds), desc, execOptions(sds));
+        assertEq((), align(new PgsqlDatabase(sds), desc));
+        desc.tables.so_1.columns.extra = {"native_type": "integer"};
+        assertEq(1, align(new PgsqlDatabase(sds), desc).size());
+    }
+
+    #! No object can be read with the others: the statement for all of them is not repeated for each one
+    allReadAlone() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 20;
+        string missing = PgsqlRunSchema::getAuxName("missing");
+        string func = "returns integer language sql as $function$ select 1 $function$";
+        hash<auto> table = {"columns": {"id": {"native_type": "integer"}}};
+        foreach hash<auto> desc in ((
+            {"tables": map {missing + ".t" + $1: table}, xrange(1, Count + 1)},
+            {"sequences": map {missing + ".s" + $1: {}}, xrange(1, Count + 1)},
+            {"views": map {missing + ".v" + $1: "select 1 as a"}, xrange(1, Count + 1)},
+            {"functions": map {missing + ".f" + $1 + "()": func}, xrange(1, Count + 1)},
+            {"types": map {missing + ".y" + $1: "a integer"}, xrange(1, Count + 1)},
+        )) {
+            list<int> counts = ();
+            list<list<string>> results = ();
+            foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                ds.reset();
+                push results, align(db, desc);
+                counts += ds.sql.size();
+            }
+            string label = sprintf("%s: statements: %y", desc.firstKey(), counts);
+            assertEq(results[0], results[1], label);
+            assertTrue(results[0].size() >= Count, label);
+            assertTrue(counts[0] >= Count - 1, label);
+            # at most one statement for each query of the kind of object
+            assertTrue(counts[1] <= counts[0] + 5, label);
+        }
+    }
+
+    smallCounts() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        string schema = PgsqlRunSchema::getName();
+        ds.execRaw("create sequence sc_1");
+        ds.execRaw("create type ty_1 as (a integer)");
+        ds.execRaw("create function sc_f(a integer) returns integer language sql as $function$ select 1 $function$");
+        ds.execRaw("create function sc_f(a text) returns integer language sql as $function$ select 1 $function$");
+        foreach hash<auto> desc in ((
+            {"sequence_map": {schema + ".sc_0": "sc_9"}},
+            {"type_map": {schema + ".ty_0": "ty_9"}},
+            {"sequences": {schema + ".sc_1": {}, schema + ".sc_2": {}}},
+            {"sequences": {schema + ".sc_1": {}, "sc_2": {}}},
+            {"sequences": {"sc_1": {"increment": 2}, schema + ".sc_2": {}, schema + ".sc_3": {}}},
+            {"types": {schema + ".ty_1": "a integer", "ty_2": "a integer"}},
+            {"tables": tables("sc_t", 2)},
+            {"functions": {
+                "sc_f()": "returns integer language sql as $function$ select 1 $function$",
+                "sc_f(a integer)": "returns integer language sql as $function$ select 1 $function$",
+            }},
+        )) {
+            foreach bool run in ((False, True)) {
+                list<int> counts = ();
+                list<list<string>> results = ();
+                foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                    ds.execRaw("savepoint sc_run");
+                    ds.reset();
+                    push results, align(db, desc, run ? execOptions(ds) : NOTHING);
+                    counts += ds.sql.size();
+                    ds.execRaw("rollback to savepoint sc_run");
+                }
+                string label = sprintf("description %d, SQL run: %y, statements: %y", $#, run, counts);
+                assertEq(results[0], results[1], label);
+                assertTrue(counts[1] <= counts[0] + 1, label);
+            }
+        }
+    }
+
+    manyNames() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 2100;
+        # only the first and the last sequence of each part exist: a lock for each of so many sequences would leave too few
+        # for the other connections of the server
+        list<int> existing = (1, 1000, 1001, 2000, 2001, Count);
+        map ds.execRaw(sprintf("create sequence many_%d start with %d", $1, $1)), existing;
+        hash<auto> desc = {"sequences": map {"many_" + $1: {"start": $1}}, xrange(1, Count + 1)};
+        desc.sequences.many_1000.increment = 2;
+        desc.sequences.many_1001.increment = 3;
+        desc.sequences.many_2100.increment = 4;
+        ds.reset();
+        list<string> sql = align(new PgsqlDatabase(ds), desc);
+        assertEq(Count - existing.size() + 3, sql.size());
+        list<string> alter_sql = select sql, $1 !~ /create sequence/;
+        assertEq(3, alter_sql.size(), sprintf("%y", alter_sql));
+        assertRegex("many_1000 .*2", alter_sql[0]);
+        assertRegex("many_1001 .*3", alter_sql[1]);
+        assertRegex("many_2100 .*4", alter_sql[2]);
+        assertEq((), (map $1, sql, $1 =~ /create sequence [^ ]*many_(1|2000|2001)\b/));
+        assertEq(3, bulkReads(ds).size(), "1000 names in each statement");
+    }
+
+    otherObjects() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        ds.execRaw("create table oo_other (id integer not null, constraint pk_oo_other primary key (id))");
+        hash<auto> desc = {"tables": tables("oo_", 2)};
+        # a table that references oo_1 and is not in the description
+        align(new PgsqlDatabase(ds), desc, execOptions(ds));
+        ds.execRaw("create table oo_ref (id integer, constraint fk_oo_ref foreign key (id) references oo_1 (id))");
+        # a rename: the old name is only in the map
+        ds.execRaw("alter table oo_0 rename to oo_old");
+        desc.table_map = {"oo_old": "oo_0"};
+        list<string> sql = compare(ds, desc, "a rename");
+        assertRegex("rename to oo_0", sql[0]);
+        # the table objects of the call read the catalog themselves afterwards
+        Tables cache();
+        (new PgsqlDatabase(ds)).getAlignSql(desc, NOTHING, cache);
+        ds.execRaw("alter table oo_1 add later integer");
+        assertTrue((new PgsqlTable(ds, "oo_1")).describe().hasKey("later"));
+    }
+}
