@@ -1,0 +1,334 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+
+%exec-class TokenSignerDoorsTest
+
+#! Code that can use a client or a connection with a token signer cannot see its signatures (qore#9741)
+/** Sandboxed code gets a lent client or connection, makes the token requests in each way and collects everything that
+    the client, the connection and their operations give it.  The server notes the signature of each request, so that a
+    case in which no signature was made fails.
+*/
+
+const Header = "X-Sig";
+#! a signature with characters that the encodings change
+const Signature = "SIGNED+1/x=y9?";
+
+const BorrowerCode = "%modern
+%requires RestClient
+%requires RestClientIo
+%requires Logger
+%requires reflection
+
+class Seen {
+    public {
+        static list<string> seen = ();
+        static hash<auto!> opened = {};
+    }
+}
+
+sub note(string door, auto value) {
+    push Seen::seen, sprintf('%s: %s %y', door, value.typeCode() == NT_BINARY ? value.toHex() : '', value);
+    Seen::opened{door} = (Seen::opened{door} ?? 0) + 1;
+}
+
+sub tryDoor(string door, code get) {
+    try {
+        note(door, get());
+    } catch (hash<ExceptionInfo> ex) {
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            note(door + ' error', e.err + ': ' + e.desc);
+            note(door + ' error', e.arg);
+        }
+        note(door + ' error', ex);
+    }
+}
+
+sub drain(Queue q, string door) {
+    while (q.size()) {
+        note(door, q.get());
+    }
+}
+
+# the code that the borrower can give to the client
+class Appender inherits Logger::LoggerAppenderWithLayout {
+    constructor() : LoggerAppenderWithLayout('b', new Logger::LoggerLayoutPattern('%m')) {
+        open();
+    }
+    processEventImpl(int type, auto params) {
+        note('log', sprintf('%s %y', params.toString(), params));
+    }
+}
+
+Logger::Logger sub newLogger() {
+    Logger::Logger rv('b', Logger::LoggerLevel::getLevelAll());
+    rv.addAppender(new Appender());
+    return rv;
+}
+
+# the members of an object and of the objects in them, as reflection gives them
+sub reflect(string door, object obj, int depth = 0) {
+    list<object> members = ();
+    tryDoor(door + ' reflection', sub () {
+        foreach object cls in (Reflection::Class::getClass(obj).getClassHierarchy()) {
+            members += cls.getMembers();
+        }
+    });
+    foreach object m in (members) {
+        tryDoor(door + ' reflection', auto sub () {
+            auto v = cast<Reflection::NormalMember>(m).getValue(obj);
+            if (v.typeCode() == NT_OBJECT && depth < 4) {
+                reflect(door, v, depth + 1);
+            }
+            return v;
+        });
+    }
+}
+
+sub hold(string door, object op) {
+    Queue q();
+    note(door + ' op', op.className());
+    int n = 0;
+    while (*hash<auto> info = op.continuePoll()) {
+        if (++n > 1000) {
+            throw 'TOO-MANY-POLLS';
+        }
+        note(door + ' poll', info - 'socket');
+        note(door + ' poll', info.socket.className());
+        foreach string m in (('setEventQueue', 'setWarningQueue', 'getInfo', 'getPeerInfo', 'getSocketInfo')) {
+            list<auto> args = m == 'setEventQueue' ? (q, 'a', True) : (m == 'setWarningQueue' ? (1, 1, q, 'w') : ());
+            tryDoor(door + ' socket ' + m, sub () {
+                note(door + ' socket ' + m, call_object_method_args(info.socket, m, args));
+            });
+        }
+        if (n == 1) {
+            reflect(door, op);
+        }
+        Socket::poll((info,), 10s);
+    }
+    drain(q, door + ' socket events');
+    tryDoor(door + ' output', auto sub () { return op.getOutput(); });
+    tryDoor(door + ' members', auto sub () { return map $1, op.pairIterator(); });
+}
+
+hash<auto> sub go(object obj, bool io, string way) {
+    Seen::seen = ();
+    Seen::opened = {};
+    Queue q();
+    Queue wq();
+    object rc = obj;
+    if (obj.hasCallableMethod('getAsync')) {
+        tryDoor('conn options', auto sub () { return obj.getOptions(); });
+        tryDoor('conn info', auto sub () { return obj.getInfo(True); });
+        tryDoor('conn logger', auto sub () { obj.setLogger(newLogger()); });
+        rc = io ? obj.getAsync(False) : obj.get(False);
+    }
+    tryDoor('event queue', auto sub () { rc.setEventQueue(q, 'a', True); });
+    tryDoor('warning queue', auto sub () { rc.setWarningQueue(1, 1, wq, 'w'); });
+    tryDoor('logger', auto sub () { rc.setLogger(newLogger()); });
+    tryDoor('sensitive', auto sub () { return rc.getSensitiveHeaders(); });
+    switch (way) {
+        case 'token':
+            tryDoor('token', auto sub () { return rc.getNewToken(); });
+            break;
+        case 'token-poll':
+            tryDoor('start', sub () {
+                object op = io ? rc.startOAuth2PollRefreshToken().poll : rc.startOAuth2PollSendRecv();
+                hold('token', op);
+            });
+            break;
+        case 'request':
+            tryDoor('request', auto sub () {
+                hash<auto> info;
+                on_exit note('request info', info);
+                return io ? rc.restDoRequest('GET', '/refused')
+                    : rc.doRequest('GET', '/refused', NOTHING, \\info);
+            });
+            break;
+        case 'request-poll':
+            tryDoor('start', sub () {
+                hold('request', rc.startPollRequestTarget('GET', <RestRequestTarget>{'path': '/refused'}));
+            });
+            break;
+        case 'copy':
+            tryDoor('copy', auto sub () {
+                object copy = rc.copyWithUrl(rc.getSafeUrl());
+                tryDoor('copy events', auto sub () { copy.setEventQueue(q, 'c', True); });
+                return copy.getNewToken();
+            });
+            break;
+        case 'ping':
+            tryDoor('start', sub () { hold('ping', obj.startPollConnect()); });
+            break;
+    }
+    foreach string m in (('getDefaultHeaders', 'getConstructorOptions', 'getOptions', 'getInfo', 'getConfig',
+            'getTokenInfo', 'getUsageInfo', 'getLastInfo', 'getStats')) {
+        if (rc.hasCallableMethod(m)) {
+            tryDoor('client ' + m, auto sub () { return call_object_method(rc, m); });
+        }
+    }
+    reflect('client', rc);
+    tryDoor('client members', auto sub () { return map $1, rc.pairIterator(); });
+    drain(q, 'events');
+    drain(wq, 'warnings');
+    return {'seen': Seen::seen, 'opened': Seen::opened};
+}
+";
+
+#! Answers the token requests: with a token, with the signature in the token response, or with an error
+class DoorHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<auto> signatures = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string sig = hdr."x-sig";
+        hash<auto> json = {"Content-Type": "application/json", "X-Echo": sig ?? "none"};
+        if (hdr.path !~ /^token/) {
+            return <HttpHandlerResponseInfo>{"code": 401, "body": "{}", "hdr": json};
+        }
+        {
+            AutoLock al(lck);
+            push signatures, sig;
+        }
+        hash<auto> resp = {
+            "access_token": "t1", "token_type": "bearer", "expires_in": 3600, "refresh_token": "refresh-1",
+        };
+        if (hdr.path == "token/ok") {
+            return <HttpHandlerResponseInfo>{"code": 200, "body": make_json(resp), "hdr": json};
+        }
+        hash<auto> echo = {
+            "plain": sig, "base64": sig.toBase64(), "url": encode_uri_request(sig), "hex": binary(sig).toHex(), sig: 1,
+        };
+        return <HttpHandlerResponseInfo>{
+            "code": hdr.path == "token/echo-ok" ? 200 : 400,
+            "body": make_json(resp + echo),
+            "hdr": json,
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit signatures = ();
+        return signatures;
+    }
+}
+
+#! A client class of trusted code
+class SubClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+}
+
+#! A client class of trusted code
+class SubClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+}
+
+class TokenSignerDoorsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        DoorHandler handler();
+        string url;
+        Program borrower;
+        const Creds = {
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret-1", "oauth2_token_url": "/unused",
+            "token": "t0", "oauth2_grant_type": "client_credentials", "oauth2_refresh_token": "refresh-1",
+            "oauth2_auto_refresh": True, "ping_method": "GET", "ping_path": "/refused",
+        };
+    }
+
+    constructor() : QUnit::Test("TokenSignerDoorsTest", "1.0", \ARGV) {
+        foreach string path in (("/token/ok", "/token/echo-ok", "/token/echo")) {
+            foreach string way in (("token", "token-poll", "request", "request-poll", "copy")) {
+                foreach bool io in ((False, True)) {
+                    foreach string kind in (("client", "subclass", "connection")) {
+                        # sandboxed code cannot create an object of a class of the host's Program
+                        if (way == "copy" && kind == "subclass") {
+                            continue;
+                        }
+                        addTestCase(sprintf("%s %s %s %s", io ? "RestClientIo" : "RestClient", kind, way, path),
+                            \doorTest(), (path, way, io, kind));
+                    }
+                }
+            }
+            addTestCase("connection ping " + path, \doorTest(), (path, "ping", False, "connection"));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+        }).port;
+        borrower = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+    }
+
+    globalTearDown() {
+        delete borrower;
+        delete server;
+    }
+
+    private object lend(string path, bool io, string kind) {
+        code signer = *string sub (hash<auto> req) { return Signature; };
+        hash<auto> opts = Creds + {"oauth2_alt_token_url": path};
+        if (io) {
+            # an expired token: the client gets a new one before it makes a request
+            opts.oauth2_token_expiry = 2020-01-01Z;
+        }
+        if (kind == "connection") {
+            return new RestConnection({"name": "lent", "url": url, "opts": opts},
+                {"alt_token_signer": signer, "alt_token_signer_header": Header});
+        }
+        opts.url = url;
+        AbstractRestClient rv;
+        if (kind == "client") {
+            rv = io ? new RestClientIo(opts) : new RestClient(opts, True);
+        } else {
+            rv = io ? new SubClientIo(opts) : new SubClient(opts);
+        }
+        rv.setAltTokenSigner(signer, Header);
+        return rv;
+    }
+
+    doorTest(string path, string way, bool io, string kind) {
+        object obj = lend(path, io, kind);
+        handler.take();
+        hash<auto> r = borrower.callFunction("go", obj, io, way);
+        list<auto> got = handler.take();
+        # the server got a signature: the case shows something
+        assertGe(1, got.size(), sprintf("token requests: %y",
+            (map $1.substr(0, 300), r.seen, $1 =~ /^(request|start|copy) error: /)));
+        assertEq((Signature,), keys (map {$1: True}, got), "signatures");
+        assertGe(5, r.opened.size(), "doors");
+        assertGe(1, r.opened."client reflection error" ?? 0 + r.opened."client reflection" ?? 0, "reflection");
+        # every form of the signature
+        foreach string form in ((Signature, Signature.toBase64(), encode_uri_request(Signature),
+                encode_url(Signature, True),
+                binary(Signature).toHex(), "SIGNED")) {
+            assertEq((), (map $1.substr(0, 1500), r.seen, $1.lwr().find(form.lwr()) >= 0), "form " + form);
+        }
+    }
+}

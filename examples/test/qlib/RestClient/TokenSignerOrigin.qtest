@@ -1,0 +1,244 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+
+%exec-class TokenSignerOriginTest
+
+#! A token signer signs only for the origin of the token URL when it was set (qore#9741)
+
+const Header = "X-Sig";
+
+#! Answers every request, redirects the path "moved" to another server, and notes the token requests
+class OriginHandler inherits AbstractHttpRequestHandler {
+    public {
+        string redirect_to = "";
+    }
+
+    private {
+        Mutex lck();
+        list<auto> requests = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(lck);
+            push requests, {"path": hdr.path, "host": hdr.host, "signature": hdr."x-sig"};
+        }
+        if (hdr.path == "moved") {
+            return <HttpHandlerResponseInfo>{"code": 307, "body": "", "hdr": {"Location": redirect_to}};
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": '{"access_token":"t1","token_type":"bearer","expires_in":3600}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+class TokenSignerOriginTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        OriginHandler handler();
+        string own;
+        string other;
+        #! the number of calls of the signer
+        int calls = 0;
+        const Creds = {
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret", "oauth2_token_url": "/unused",
+            # with a token, the client does not log in before it has the signer
+            "token": "t0", "oauth2_grant_type": "client_credentials",
+        };
+        #! the token requests of the clients
+        const Ways = ("rc", "rc-poll", "io", "io-poll");
+    }
+
+    constructor() : QUnit::Test("TokenSignerOriginTest", "1.0", \ARGV) {
+        foreach string way in (Ways) {
+            # RestClientIo has no method to change its URL
+            if (way !~ /^io/) {
+                addTestCase(way + ": setURL()", \setUrlTest(), way);
+            }
+            addTestCase(way + ": copies for another URL", \copyTest(), way);
+            addTestCase(way + ": a redirect", \redirectTest(), way);
+            addTestCase(way + ": the clients of a connection", \connectionTest(), way);
+        }
+        addTestCase("the origin of a token URL", \originTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        own = "http://127.0.0.1:" + server.addListener(opts).port;
+        other = "http://127.0.0.1:" + server.addListener(opts).port;
+        handler.redirect_to = other + "/token";
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private *string sign(hash<auto> req) {
+        ++calls;
+        return "sig";
+    }
+
+    private object getClient(string way, string alt) {
+        hash<auto> opts = Creds + {"url": own + "/api", "oauth2_alt_token_url": alt};
+        object rv = way =~ /^io/ ? new RestClientIo(opts) : new RestClient(opts, True);
+        rv.setAltTokenSigner(\sign(), Header);
+        return rv;
+    }
+
+    #! makes the token request of the client
+    private request(string way, object client) {
+        *AbstractPollOperation op;
+        switch (way) {
+            case "rc-poll":
+                op = client.startOAuth2PollSendRecv();
+                break;
+            case "io-poll":
+                op = client.startOAuth2PollRefreshToken().poll;
+                break;
+            default:
+                client.getNewToken();
+                return;
+        }
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    }
+
+    #! the token request is signed and sent to the given server
+    private checkSigned(string way, object client, string origin, string label) {
+        handler.take();
+        calls = 0;
+        request(way, client);
+        assertEq(1, calls, label + ": calls");
+        list<auto> sent = handler.take();
+        assertEq(("sig",), (map $1.signature, sent), label + ": signature");
+        assertEq(origin, "http://" + sent[0].host, label + ": server");
+    }
+
+    #! the token request is refused before the signer is called and before anything is sent
+    private checkRefused(string way, object client, string label) {
+        handler.take();
+        calls = 0;
+        assertThrows("OAUTH2-SIGNER-SETTINGS-ERROR", "sets the signer again", \request(), (way, client), label);
+        assertEq(0, calls, label + ": calls");
+        assertEq((), handler.take(), label + ": requests");
+    }
+
+    setUrlTest(string way) {
+        # the origin of a token path is the one of the client's URL
+        object client = getClient(way, "/token");
+        checkSigned(way, client, own, "before");
+        client.setURL(own + "/other-path");
+        checkSigned(way, client, own, "another path");
+        client.setURL(other);
+        checkRefused(way, client, "another server");
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(way, client, other, "signer set again");
+        client.setURL(own);
+        checkRefused(way, client, "the first server again");
+
+        # a full token URL does not depend on the client's URL
+        client = getClient(way, own + "/token");
+        client.setURL(other);
+        checkSigned(way, client, own, "full token URL");
+
+        # without the signer the request is made
+        client = getClient(way, "/token");
+        client.setURL(other);
+        client.clearAltTokenSigner();
+        handler.take();
+        request(way, client);
+        assertEq((NOTHING,), (map $1.signature, handler.take()), "signer removed");
+    }
+
+    copyTest(string way) {
+        foreach string method in (("copyWithUrl", "copyForOtherOrigin")) {
+            object client = getClient(way, "/token");
+            if (!client.hasCallableMethod(method)) {
+                assertEq("copyForOtherOrigin", method);
+                continue;
+            }
+            checkRefused(way, call_object_method(client, method, other), method + ": token path");
+            client = getClient(way, own + "/token");
+            checkSigned(way, call_object_method(client, method, other), own, method + ": full token URL");
+        }
+    }
+
+    redirectTest(string way) {
+        object client = getClient(way, "/moved");
+        handler.take();
+        calls = 0;
+        try {
+            request(way, client);
+        } catch (hash<ExceptionInfo> ex) {
+            # the redirect is an error or an answer without a token
+        }
+        assertEq(1, calls);
+        assertEq(("moved",), (map $1.path, handler.take()));
+    }
+
+    connectionTest(string way) {
+        bool io = way =~ /^io/;
+        foreach string alt in (("/token", own + "/token")) {
+            bool path = alt == "/token";
+            foreach bool attr in ((True, False)) {
+                string label = sprintf("%y attribute: %y", alt, attr);
+                RestConnection conn({
+                    "name": "c", "url": own + "/api", "opts": Creds + {"oauth2_alt_token_url": alt},
+                }, attr ? {"alt_token_signer": \sign(), "alt_token_signer_header": Header} : NOTHING);
+                if (!attr) {
+                    conn.setAltTokenSigner(\sign(), Header);
+                }
+                object client = io ? conn.getAsync(False) : conn.get(False);
+                checkSigned(way, client, own, label);
+                if (!io) {
+                    client.setURL(other);
+                    if (path) {
+                        checkRefused(way, client, label + ", client with another URL");
+                    } else {
+                        checkSigned(way, client, own, label + ", client with another URL");
+                    }
+                }
+                # the connection itself gets another URL: its later clients have the origin of the signer
+                conn.real_opts.url = other;
+                conn.real_url = other;
+                client = io ? conn.getAsync(False) : conn.get(False);
+                if (path) {
+                    checkRefused(way, client, label + ", connection with another URL");
+                    conn.setAltTokenSigner(\sign(), Header);
+                    checkSigned(way, io ? conn.getAsync(False) : conn.get(False), other, label + ", set again");
+                } else {
+                    checkSigned(way, client, own, label + ", connection with another URL");
+                }
+            }
+        }
+    }
+
+    originTest() {
+        assertEq("http://c:1", RestClient::getTokenSignerOrigin("http://u:p@c:1/x", "/t"));
+        assertEq("https://h", RestClient::getTokenSignerOrigin("http://c:1/x", "https://u:p@h:443/t"));
+        assertEq(NOTHING, RestClient::getTokenSignerOrigin("http://c:1/x", NOTHING));
+    }
+}
