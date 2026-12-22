@@ -113,9 +113,12 @@ public namespace HttpStreamClient {
         int status_code;
 
         #! HTTP status message
+        /** For HTTP/2 and HTTP/3 responses, which carry no reason phrase on the wire, this is derived from
+            @ref status_code (or \c "Unknown" for an unrecognized status code).
+        */
         string status_message;
 
-        #! HTTP version (e.g., "HTTP/1.1")
+        #! HTTP version (e.g., \c "1.1", \c "2", \c "3")
         string http_version;
 
         #! Response headers with lowercase keys
@@ -159,6 +162,68 @@ while (*binary chunk = stream.readChunk()) {
 stream.close();
         @endcode
     */
+    #! @private Standard HTTP reason phrases by status code, used when a protocol (HTTP/2, HTTP/3) carries none
+    const HttpStatusMessages = {
+        "100": "Continue",
+        "101": "Switching Protocols",
+        "102": "Processing",
+        "200": "OK",
+        "201": "Created",
+        "202": "Accepted",
+        "203": "Non-Authoritative Information",
+        "204": "No Content",
+        "205": "Reset Content",
+        "206": "Partial Content",
+        "207": "Multi-Status",
+        "208": "Already Reported",
+        "226": "IM Used",
+        "300": "Multiple Choices",
+        "301": "Moved Permanently",
+        "302": "Found",
+        "303": "See Other",
+        "304": "Not Modified",
+        "305": "Use Proxy",
+        "307": "Temporary Redirect",
+        "308": "Permanent Redirect",
+        "400": "Bad Request",
+        "401": "Unauthorized",
+        "402": "Payment Required",
+        "403": "Forbidden",
+        "404": "Not Found",
+        "405": "Method Not Allowed",
+        "406": "Not Acceptable",
+        "407": "Proxy Authentication Required",
+        "408": "Request Timeout",
+        "409": "Conflict",
+        "410": "Gone",
+        "411": "Length Required",
+        "412": "Precondition Failed",
+        "413": "Request Entity Too Large",
+        "414": "Request-URI Too Long",
+        "415": "Unsupported Media Type",
+        "416": "Requested Range Not Satisfiable",
+        "417": "Expectation Failed",
+        "418": "I'm a teapot",
+        "420": "Enhance Your Calm",
+        "422": "Unprocessable Entity",
+        "423": "Locked",
+        "424": "Failed Dependency",
+        "425": "Unordered Collection",
+        "426": "Upgrade Required",
+        "428": "Precondition Required",
+        "429": "Too Many Requests",
+        "431": "Request Header Fields Too Large",
+        "500": "Internal Server Error",
+        "501": "Not Implemented",
+        "502": "Bad Gateway",
+        "503": "Service Unavailable",
+        "504": "Gateway Timeout",
+        "505": "HTTP Version Not Supported",
+        "509": "Bandwidth Limit Exceeded",
+        "510": "Not Extended",
+        "511": "Network Authentication Required",
+    };
+
     #! @private Holds data written to it up to a maximum size until it is taken
     class BoundedOutputStream inherits Qore::OutputStream {
         private {
@@ -482,12 +547,18 @@ stream.close();
             hash<auto> fields = resp."response-headers" ?? (resp - "headers");
             # list fields: several lines mean the same as one line with their values joined (RFC 9110 section 5.3)
             *string ce = http_get_list_field(fields, "content-encoding");
+            # HTTP/2 and HTTP/3 responses carry no reason phrase (status_message) and may omit http_version on the
+            # streaming path (qore#9720); derive both from the response metadata so HTTPResponseStreamInfo always
+            # initializes cleanly
+            string status_message = exists resp.status_message
+                ? resp.status_message
+                : (exists resp.status_code ? (HttpStatusMessages{string(resp.status_code)} ?? "Unknown") : "");
             info = <HTTPResponseStreamInfo>{
                 "status_code": resp.status_code,
-                "status_message": resp.status_message,
-                "http_version": resp.http_version,
-                "headers": resp."response-headers",
-                "headers_raw": resp."response-headers-raw",
+                "status_message": status_message,
+                "http_version": resolveHttpVersion(resp),
+                "headers": resp."response-headers" ?? {},
+                "headers_raw": resp."response-headers-raw" ?? resp."response-headers" ?? {},
                 "content_type": normalizeContentType(resp."content-type"),
                 "charset": resp.charset,
                 "content_encoding": ce ? ce.lwr() : NOTHING,
@@ -581,6 +652,25 @@ stream.close();
                     return;
             }
             throw "ENCODING-ERROR", sprintf("Don't know how to handle Content-Encoding %y", content_encoding);
+        }
+
+        #! @private Resolves the HTTP version string from response metadata (qore#9720)
+        private static string resolveHttpVersion(hash<auto> resp) {
+            if (resp.http_version.val()) {
+                return resp.http_version;
+            }
+            if (resp."response-uri".val()) {
+                *string ver = (resp."response-uri" =~ x/^HTTP\/([^ ]+)/)[0];
+                if (ver.val()) {
+                    return ver;
+                }
+            }
+            switch (resp.protocol) {
+                case "h2": return "2";
+                case "h3": return "3";
+                case "h1": return "1.1";
+            }
+            return "";
         }
 
         #! @private

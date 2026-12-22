@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 streaming via HttpStreamClient
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpStreamClient
+%requires ../../TestCertificates.qm
+
+%exec-class HttpStreamClientHttp2And3Test
+
+const SseEvents = "event: one\ndata: first\n\nevent: two\ndata: second\n\n";
+
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/plain; charset=utf-8"},
+            "body": "hello world",
+        };
+    }
+}
+
+class StreamSseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+            },
+            "chunked_body": new StringInputStream(SseEvents),
+        };
+    }
+}
+
+class GzipStreamHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        binary gz = gzip("compressed payload over h2/h3");
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "application/octet-stream",
+                "Content-Encoding": "gzip",
+            },
+            "chunked_body": new BinaryInputStream(gz),
+        };
+    }
+}
+
+class StatusHandler inherits AbstractHttpRequestHandler {
+    private {
+        int code;
+        *string body;
+    }
+
+    constructor(int code, *string body) {
+        self.code = code;
+        self.body = body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": "text/plain"},
+        };
+        if (exists self.body) {
+            rv.body = self.body;
+        }
+        return rv;
+    }
+}
+
+public class HttpStreamClientHttp2And3Test inherits QUnit::Test {
+    private {
+        HttpServer server;
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("HttpStreamClientHttp2And3Test", "1.0") {
+        addTestCase("HTTP/2 sendAndStream responses", \http2Test());
+        addTestCase("HTTP/3 sendAndStream responses", \http3Test());
+        addTestCase("HTTPResponseStream metadata fallbacks", \metadataFallbackTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("plain", "^plain", NOTHING, new PlainHandler());
+        server.setHandler("sse", "^sse", NOTHING, new StreamSseHandler());
+        server.setHandler("gzip", "^gzip", NOTHING, new GzipStreamHandler());
+        server.setHandler("notfound", "^notfound", NOTHING, new StatusHandler(404, "missing"));
+        server.setHandler("err500", "^err500", NOTHING, new StatusHandler(500, "boom"));
+        server.setHandler("nocontent", "^nocontent", NOTHING, new StatusHandler(204));
+        server.setDefaultHandler("plain", new PlainHandler());
+
+        int h2_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        urls.h2 = sprintf("https://127.0.0.1:%d", h2_port);
+        server.waitForAsyncIo();
+
+        try {
+            int h3_port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+            server.waitForAsyncIo();
+            urls.h3 = sprintf("https://127.0.0.1:%d", h3_port);
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("no HTTP/3 listener: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+
+        on_exit delete server;
+        set_return_value(main());
+    }
+
+    private HTTPClient makeClient(string url, string http_version) {
+        return new HTTPClient({
+            "url": url,
+            "http_version": http_version,
+            "ssl_verify_cert": False,
+            "timeout": 15s,
+        });
+    }
+
+    private runProtocolSuite(string url, string req_ver, string expected_ver) {
+        # 1. Fixed-length 200 OK
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/plain", NOTHING, NOTHING, \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(200, resp.status_code, req_ver + ": 200 status_code");
+            assertEq("OK", resp.status_message, req_ver + ": 200 derived status_message");
+            assertEq(expected_ver, resp.http_version, req_ver + ": http_version");
+            assertEq("text/plain", resp.content_type, req_ver + ": content_type");
+            assertEq(11, resp.content_length, req_ver + ": content_length");
+            assertFalse(resp.headers.hasKey("status_code"), req_ver + ": headers clean of status_code");
+            assertFalse(resp.headers.hasKey("status_message"), req_ver + ": headers clean of status_message");
+            assertFalse(resp.headers.hasKey("http_version"), req_ver + ": headers clean of http_version");
+            assertTrue(resp.headers_raw instanceof hash, req_ver + ": headers_raw is hash");
+
+            *binary chunk = stream.readChunk(10s);
+            assertEq(binary("hello world"), chunk, req_ver + ": fixed-length body");
+            assertEq(NOTHING, stream.readChunk(10s), req_ver + ": EOF after fixed-length body");
+            assertTrue(stream.isEof(), req_ver + ": isEof after fixed-length body");
+        }
+
+        # 2. Streaming SSE
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/sse", NOTHING, NOTHING, \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(200, resp.status_code, req_ver + ": SSE status_code");
+            assertEq("OK", resp.status_message, req_ver + ": SSE status_message");
+            assertEq(expected_ver, resp.http_version, req_ver + ": SSE http_version");
+            assertEq("text/event-stream", resp.content_type, req_ver + ": SSE content_type");
+
+            list<hash<SseMessageInfo>> evts = ();
+            while (*hash<SseMessageInfo> evt = stream.readServerSentEvent(10s)) {
+                evts += evt;
+            }
+            assertEq(2, evts.size(), req_ver + ": SSE event count");
+            assertEq("one", evts[0].event, req_ver + ": first SSE event");
+            assertEq("first", evts[0].data, req_ver + ": first SSE data");
+            assertEq("two", evts[1].event, req_ver + ": second SSE event");
+            assertEq("second", evts[1].data, req_ver + ": second SSE data");
+        }
+
+        # 3. Gzip-compressed streaming body
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/gzip", NOTHING, NOTHING, \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(200, resp.status_code, req_ver + ": gzip status_code");
+            assertEq("OK", resp.status_message, req_ver + ": gzip status_message");
+            assertEq("gzip", resp.content_encoding, req_ver + ": gzip content_encoding");
+
+            binary out;
+            while (*binary chunk = stream.readChunk(10s)) {
+                out += chunk;
+            }
+            assertEq(binary("compressed payload over h2/h3"), out, req_ver + ": decompressed gzip body");
+        }
+
+        # 4. 404 Not Found error response (passthrough)
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/notfound", NOTHING, NOTHING,
+                \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(404, resp.status_code, req_ver + ": 404 status_code");
+            assertEq("Not Found", resp.status_message, req_ver + ": 404 derived status_message");
+            assertEq(expected_ver, resp.http_version, req_ver + ": 404 http_version");
+            assertEq(binary("missing"), stream.readChunk(10s), req_ver + ": 404 body");
+        }
+
+        # 5. 500 Internal Server Error response
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/err500", NOTHING, NOTHING, \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(500, resp.status_code, req_ver + ": 500 status_code");
+            assertEq("Internal Server Error", resp.status_message, req_ver + ": 500 derived status_message");
+            assertEq(binary("boom"), stream.readChunk(10s), req_ver + ": 500 body");
+        }
+
+        # 6. 204 No Content and HEAD (no-body responses)
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "GET", "/nocontent", NOTHING, NOTHING,
+                \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(204, resp.status_code, req_ver + ": 204 status_code");
+            assertEq("No Content", resp.status_message, req_ver + ": 204 derived status_message");
+            assertEq(NOTHING, stream.readChunk(10s), req_ver + ": 204 has no body");
+            assertTrue(stream.isEof(), req_ver + ": 204 isEof");
+        }
+        {
+            HTTPClient hc = makeClient(url, req_ver);
+            hash<auto> info;
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(hc, "HEAD", "/plain", NOTHING, NOTHING, \info);
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(200, resp.status_code, req_ver + ": HEAD status_code");
+            assertEq("OK", resp.status_message, req_ver + ": HEAD derived status_message");
+            assertEq(NOTHING, stream.readChunk(10s), req_ver + ": HEAD has no body");
+            assertTrue(stream.isEof(), req_ver + ": HEAD isEof");
+        }
+    }
+
+    http2Test() {
+        runProtocolSuite(urls.h2, "2.0", "2");
+    }
+
+    http3Test() {
+        if (!urls.h3) {
+            testSkip("HTTP/3 listener unavailable");
+        }
+        runProtocolSuite(urls.h3, "3.0", "3");
+    }
+
+    metadataFallbackTest() {
+        HTTPClient hc({"url": urls.h2, "ssl_verify_cert": False});
+
+        # Unrecognized status code without status_message -> "Unknown"
+        {
+            HTTPResponseStream stream(hc, {
+                "status_code": 599,
+                "protocol": "h2",
+                "response-headers": {"content-type": "text/plain"},
+            });
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq(599, resp.status_code);
+            assertEq("Unknown", resp.status_message);
+            assertEq("2", resp.http_version);
+            assertEq({"content-type": "text/plain"}, resp.headers);
+            assertEq({"content-type": "text/plain"}, resp.headers_raw);
+        }
+
+        # Explicit empty status_message (HTTP/1.1 with empty reason phrase) is preserved verbatim
+        {
+            HTTPResponseStream stream(hc, {
+                "status_code": 200,
+                "status_message": "",
+                "http_version": "1.1",
+            });
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq("", resp.status_message);
+            assertEq("1.1", resp.http_version);
+            assertEq({}, resp.headers);
+            assertEq({}, resp.headers_raw);
+        }
+
+        # Minimal hash with no http_version, response-uri, or protocol -> empty string, no type error
+        {
+            HTTPResponseStream stream(hc, {
+                "status_code": 201,
+            });
+            on_exit stream.close();
+            hash<HTTPResponseStreamInfo> resp = stream.getInfo();
+            assertEq("Created", resp.status_message);
+            assertEq("", resp.http_version);
+        }
+
+        # Protocol "h3" fallback
+        {
+            HTTPResponseStream stream(hc, {
+                "status_code": 200,
+                "protocol": "h3",
+            });
+            on_exit stream.close();
+            assertEq("3", stream.getInfo().http_version);
+        }
+    }
+}
