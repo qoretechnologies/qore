@@ -29,7 +29,16 @@ expression, with these rules for the places where the tokenizer reads the text b
 - A comparison operator written as a word (`contains`, `like`, `containsAny`, ...) takes its second operand in
   call syntax (`contains(@x, -1)`, `containsAny(@x, (a,b))`) when that operand starts with `(` or `-`: after a
   word a `(` is not a list literal and a `-` is a subtraction, but after the `(` or `,` of a call neither is.
-- `between` and `and` write a negative number in parentheses (`@x between (-1) and (-2)`), for the same reason.
+- An operand right after `between`, its `and`, or a prefix operator's name (`map`, `take`, ...) that starts with `-` or
+  a list literal is written in parentheses, for the same reason: `@x between (-1) and (-2)`, `take (-1), @x`,
+  `map (()), @x`.  An operand that starts with a group is not (`map (@x || @y) && @z, @l`).  All of them use
+  `DpqlSerializer::serializeArgAfterWord()`, which decides it from the expression, as a group and a list literal start
+  with the same text.  The bounds of `between` are additive expressions, so a comparison there is a group.
+- `(` starts a list literal only if the group has a `,` or `=` of its own: one inside an accessor
+  (`@x[0,1]`) or a regular expression does not count, and a group that starts with a prefix operator and its operand
+  is not a list (`(take (-1), @x) == 1`).
+  An accessor is looked for only after a field or template reference, and a regular expression only if whitespace
+  follows its operator, as the serializer writes it, so `([1,2])` and `(dir=~/a,log=~/b)` are literals.
 - A group with nothing between its parentheses, `()`, is the empty list literal; it is the only text DPQL has for
   an empty list.
 - SQL `NULL` and `NOTHING` are both written as `null`, which is read back as `NOTHING`: DPQL has one null literal,
