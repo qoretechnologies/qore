@@ -11740,9 +11740,13 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
 
                 callee_ir = &callee_ir->nativeBody();
                 std::vector<const LocalVar*> capture_locals;
+                // the native closure call gives the closure the values of its captured variables, which the caller
+                // reads when it makes the call: only for a body that runs no other code, which could write one of them
+                // (qore#9688)
                 if (batch_only && closure_captures && !closure_captures->empty()
-                        && !qore_ir_get_readonly_scalar_closure_captures(
-                            *callee_ir, closure_captures, capture_locals)) {
+                        && (!qore_ir_get_readonly_scalar_closure_captures(
+                                *callee_ir, closure_captures, capture_locals)
+                            || !qore_ir_closure_body_takes_captures_by_value(variant, *callee_ir, capture_locals))) {
                     continue;
                 }
 

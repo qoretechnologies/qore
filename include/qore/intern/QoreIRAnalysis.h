@@ -408,6 +408,10 @@ struct QoreIRFunctionEffectSummary {
 //! Return exact scalar closure captures that can be passed by value to a
 //! nonescaping immediate call. The proof rejects writes, references, nested
 //! closures, opaque AST access, and optional scalar declarations.
+/** These are the writes of the closure itself only: code that the body runs can still write a captured variable (any
+    function a top-level local, another closure a local of the closure's owner); a native entry takes them by value
+    only if qore_ir_closure_body_takes_captures_by_value() is also true
+*/
 DLLLOCAL bool qore_ir_get_readonly_scalar_closure_captures(
     const QoreIRFunction& func, const LVarSet* captures,
     std::vector<const LocalVar*>& result);
