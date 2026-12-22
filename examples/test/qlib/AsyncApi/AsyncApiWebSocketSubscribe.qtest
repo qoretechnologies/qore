@@ -579,6 +579,12 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
             assertTrue(transport.isConnected());
             assertEq(obs_before + 1, wsc.getObserverCount(), "transport registers internal observer on external wsc");
 
+            # Register a barrier observer on wsc AFTER transport so notifyObservers() invokes it strictly after
+            # transport's internal ws_observer.update() has returned and released its stack references (#9657)
+            EventQueueObserver notify_done();
+            wsc.registerObserver(notify_done, WebSocketClient::EVENT_WS_DATA);
+            on_exit wsc.deregisterObserver(notify_done);
+
             AsyncApiDataProvider::AsyncApiDataProvider provider({
                 "schema": ShopEventsSchema,
                 "transport": transport,
@@ -593,6 +599,8 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
                 "order": {"id": 55, "region": "US", "amount": 9},
             }));
             assertEq(55, observer.get(HangGuard).data.order.id);
+            # Wait for ws_observer.update() to finish on the client event thread before exiting the block
+            notify_done.get(HangGuard);
             cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
         }
 
