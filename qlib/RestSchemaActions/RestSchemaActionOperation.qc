@@ -137,12 +137,6 @@ public class RestSchemaActionOperation {
         #! @ref True if the constructor left the output type to be built on first use
         bool response_deferred = False;
 
-        #! @ref True while the request type and option map are still to be built on first use (qore#7279)
-        bool request_pending = False;
-
-        #! @ref True if the constructor left the request type to be built on first use (qore#7279)
-        bool request_deferred = False;
-
         #! The reverse map from action option name to transport location
         hash<string, hash<RestSchemaFlatFieldInfo>> flat_map = {};
 
@@ -179,16 +173,13 @@ public class RestSchemaActionOperation {
         is still reported here, while an unwrap path or a response overlay that does not apply is reported by
         the first call of getResponseType()
 
-        @param lazy_request if @ref True, the request type and option map are built on first use rather than here
-
         @throw REST-SCHEMA-ACTION-ERROR the operation cannot be resolved, the overlay does not apply, or the
         output contract is ambiguous
 
         @since RestSchemaActions 1.0 the \a lazy_response parameter
-        @since RestSchemaActions 1.1 the \a lazy_request parameter
     */
     constructor(AbstractRestSchemaValidator schema, hash<RestSchemaActionInfo> info,
-            *hash<RestSchemaHostSourceInfo> host_source, *bool lazy_response, *bool lazy_request) {
+            *hash<RestSchemaHostSourceInfo> host_source, *bool lazy_response) {
         self.schema = schema;
         self.info = info;
         self.host_source = host_source;
@@ -201,12 +192,7 @@ public class RestSchemaActionOperation {
                 schema.className());
         }
         resolveOperation();
-        if (lazy_request) {
-            request_pending = True;
-            request_deferred = True;
-        } else {
-            buildRequestType();
-        }
+        buildRequestType();
         selectResponse();
         if (response_pending) {
             if (lazy_response) {
@@ -270,7 +256,7 @@ public class RestSchemaActionOperation {
         @see @ref RestSchemaActions::RSAL_HOST "RSAL_HOST"
     */
     *string getHostKeyOption() {
-        return (request_pending ? resolveRequestState() : self).host_key_option;
+        return host_key_option;
     }
 
     #! Returns the HTTP method in UPPER case
@@ -295,61 +281,7 @@ public class RestSchemaActionOperation {
 
     #! Returns the flattened request type, or @ref nothing if the action takes no input
     *AbstractDataProviderType getRequestType() {
-        return (request_pending ? resolveRequestState() : self).request_type;
-    }
-
-    #! Returns @ref True if the constructor left the request type to be built on first use
-    /** @since RestSchemaActions 1.1
-    */
-    bool isRequestTypeDeferred() {
-        return request_deferred;
-    }
-
-    #! Returns @ref True if the request type is still to be built on first use
-    /** @since RestSchemaActions 1.1
-    */
-    bool isRequestTypePending() {
-        return request_pending;
-    }
-
-    #! Resolves lazy request state on first use, safely for shared and sandboxed callers (qore#7279)
-    private RestSchemaActionOperation resolveRequestState() {
-        if (!request_pending) {
-            return self;
-        }
-        if (DataProvider::mayRegisterShared() && (!SandboxManager::isSharedObject(self)
-                || (SandboxManager::isProcessWideRegistrationAllowed()
-                    && !SandboxManager::isSandboxed() && !SandboxManager::recordsCreationProvenance()))) {
-            schema.runTypeBuild(sub () {
-                if (request_pending) {
-                    on_error rethrow $1.err, sprintf("%s (while building the request type of action %y from "
-                        "\"%s %s\")", $1.desc, info.action, info.method.upr(), info.path);
-                    buildRequestTypeIntern();
-                    if (request_type && SandboxManager::isSharedObject(self)) {
-                        request_type.freezeForCaller();
-                    }
-                    request_pending = False;
-                }
-            });
-            return self;
-        }
-        if (*RestSchemaActionOperation cached = SandboxManager::getProgramCacheValue(self, "lazy_request")) {
-            return cached;
-        }
-        RestSchemaActionOperation tmp = copy();
-        tmp.request_pending = False;
-        schema.runTypeBuild(sub () {
-            on_error rethrow $1.err, sprintf("%s (while building the request type of action %y from "
-                "\"%s %s\")", $1.desc, info.action, info.method.upr(), info.path);
-            tmp.buildRequestTypeIntern();
-        });
-        # what a caller that cannot publish builds is private to it but is read-only, as the request type of a shared
-        # operation is for every caller: the eager build freezes it (qore#7714)
-        if (tmp.request_type) {
-            tmp.request_type.freezeForCaller();
-        }
-        SandboxManager::setProgramCacheValue(self, "lazy_request", tmp);
-        return tmp;
+        return request_type;
     }
 
     # process-wide registry getter (qore#8245)
@@ -431,18 +363,17 @@ public class RestSchemaActionOperation {
         @see @ref RestSchemaActions::RestSchemaActionDataProvider "RestSchemaActionDataProvider"
     */
     list<hash<RestSchemaConnectionHeaderInfo>> getConnectionHeaders() {
-        return (request_pending ? resolveRequestState() : self).connection_headers;
+        return connection_headers;
     }
 
     #! Returns the reverse map from action option name to transport location
     hash<string, hash<RestSchemaFlatFieldInfo>> getFlatMap() {
-        return (request_pending ? resolveRequestState() : self).flat_map;
+        return flat_map;
     }
 
     #! Returns the action's request fields in presentation order
     *hash<string, AbstractDataField> getRequestFields() {
-        *AbstractDataProviderType t = getRequestType();
-        return t ? t.getFields() : NOTHING;
+        return request_type ? request_type.getFields() : NOTHING;
     }
 
     #! Validates a value for an action option against the option's schema, as the request validator does
@@ -460,13 +391,6 @@ public class RestSchemaActionOperation {
         @since RestSchemaActions 1.0
     */
     checkOptionValue(string option, auto value) {
-        if (request_pending) {
-            RestSchemaActionOperation op_req = resolveRequestState();
-            if (op_req != self) {
-                op_req.checkOptionValue(option, value);
-                return;
-            }
-        }
         *hash<RestSchemaFlatFieldInfo> fi = DataProvider::AbstractDataProvider::isEncodingInvalid(option) ? NOTHING : flat_map{option};
         if (!fi) {
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %s; options: %y", info.action,
@@ -531,12 +455,6 @@ public class RestSchemaActionOperation {
         @throw REST-SCHEMA-ACTION-ERROR an unknown option was supplied or a path variable is missing
     */
     hash<auto> unflatten(*hash<auto> options) {
-        if (request_pending) {
-            RestSchemaActionOperation op_req = resolveRequestState();
-            if (op_req != self) {
-                return op_req.unflatten(options);
-            }
-        }
         hash<auto> req = {};
         hash<auto> path_vars = {};
 
@@ -657,12 +575,6 @@ public class RestSchemaActionOperation {
         @throw REST-SCHEMA-ACTION-ERROR the request contains a value the action does not declare
     */
     hash<auto> flatten(hash<auto> wire) {
-        if (request_pending) {
-            RestSchemaActionOperation op_req = resolveRequestState();
-            if (op_req != self) {
-                return op_req.flatten(wire);
-            }
-        }
         # index the reverse map by location and wire name; an option published in another value's place
         # does not travel on its own, so it is not addressable here - the value it is assembled into is
         hash<string, hash<string, string>> rmap = {};

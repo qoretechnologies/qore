@@ -136,7 +136,7 @@ public class StripeSchema {
         if (!action_set) {
             action_set = new RestSchemaActionSet(StripeSchema::getSchemaIntern(), StripeManifest::Manifest,
                 StripeManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
         }
         return action_set;
     }

@@ -41,7 +41,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,14 +436,6 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
-
-    @section restschemaactionsv1_1 RestSchemaActions v1.1
-    - added @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types",
-      @ref RestSchemaActions::RestSchemaActionSet::LazyTypes "RestSchemaActionSet::LazyTypes", and
-      @ref RestSchemaActions::RestSchemaActionOperation::isRequestTypeDeferred() "isRequestTypeDeferred()" /
-      @ref RestSchemaActions::RestSchemaActionOperation::isRequestTypePending() "isRequestTypePending()" to defer
-      building action request types and option maps until first use
-      (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
 
     @section restschemaactionsv1_0 RestSchemaActions v1.0
     - initial release

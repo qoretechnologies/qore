@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.15
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
@@ -113,9 +113,6 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_9 RestSchemaValidator v2.9
-    - added @ref RestSchemaValidator::AbstractRestSchemaValidator::usesLazyHashFields() "usesLazyHashFields()" and
-      deferred population of object schema @ref DataProvider::HashDataType "HashDataType" fields on first access
-      (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
     - @ref RestSchemaValidator::RestSchemaExampleDataField::getExampleValue() "Example values" preserve Unix
       timestamps in seconds even in nested examples, and generated placeholder dates use UTC (qore#9665)
 
@@ -425,145 +422,6 @@ public namespace RestSchemaValidator {
 
         #! a string giving the example code generation
         string example;
-    }
-
-    #! Unforgeable module-private capability object for RestSchemaValidator's lazy field guards (qore#7279, qore#8992)
-    class RestSchemaLazyCapabilityKey {}
-
-    #! Module-private helper wrapping DataProvider::DataProviderOpaqueRefGuard for lazy schema field loaders (qore#7279, qore#8992)
-    class RestSchemaLazyFieldHelper {
-        private:internal {
-            static RestSchemaLazyCapabilityKey owner_key();
-        }
-
-        static DataProviderOpaqueRefGuard createGuard(AbstractRestSchemaObject schema_obj, string path,
-                auto lazy_ctx) {
-            list<auto> items = (schema_obj,);
-            hash<auto> payload = {"path": path, "has_ctx_list": False};
-            if (lazy_ctx.typeCode() == NT_LIST) {
-                items += lazy_ctx;
-                payload.has_ctx_list = True;
-            } else if (exists lazy_ctx) {
-                payload.lazy_ctx = lazy_ctx;
-            }
-            # Hold strong references to all owning documents across create() so none can be destroyed and run
-            # promoteDocument() before by_doc registration finishes; fall back to strong item refs if any schema
-            # object in items (including lazy_ctx) is detached or has no live document.
-            list<object> live_docs = ();
-            hash<string, bool> seen = {};
-            bool all_live = True;
-            foreach auto item in (items) {
-                if (item instanceof AbstractRestSchemaObject) {
-                    AbstractRestSchemaObject so = item;
-                    if (!so.isDocumentOwned()) {
-                        all_live = False;
-                        break;
-                    }
-                    *AbstractRestSchemaValidator d = so.getTypeBuildSchema();
-                    if (!d) {
-                        all_live = False;
-                        break;
-                    }
-                    string dk = get_object_unique_hash(d);
-                    if (!seen{dk}) {
-                        seen{dk} = True;
-                        push live_docs, d;
-                    }
-                } else if (item instanceof object) {
-                    all_live = False;
-                    break;
-                }
-            }
-            return DataProviderOpaqueRefGuard::create(owner_key, items,
-                (all_live && live_docs) ? live_docs : NOTHING, payload);
-        }
-
-        #! Collects any unshared, subclassed, or non-plain-data schema objects/docs so #8992 inspects them directly
-        static *list<auto> collectUncheckedRefs(AbstractRestSchemaObject schema_obj, auto lazy_ctx) {
-            list<auto> unchecked = ();
-            list<auto> candidates = (schema_obj,);
-            if (lazy_ctx.typeCode() == NT_LIST) {
-                candidates += lazy_ctx;
-            } else if (lazy_ctx instanceof object) {
-                push candidates, lazy_ctx;
-            }
-            hash<string, bool> seen_docs = {};
-            foreach auto item in (candidates) {
-                if (!(item instanceof AbstractRestSchemaObject)) {
-                    if (item instanceof object) {
-                        push unchecked, item;
-                    }
-                    continue;
-                }
-                AbstractRestSchemaObject so = item;
-                string so_cls = Class::getClass(so).getPathName();
-                if (!SandboxManager::isSharedObject(so)
-                        || SandboxManager::isGovernedObject(so)
-                        || (so instanceof AbstractObjectBase && cast<AbstractObjectBase>(so).hasCreationProvenance())
-                        || (so_cls != "OpenApi3::SchemaObject" && so_cls != "Swagger::SchemaObject")) {
-                    push unchecked, so;
-                } else {
-                    if (so instanceof AbstractObjectBase
-                            && !AbstractRestSchemaObject::isPlainData(cast<AbstractObjectBase>(so).vendorExtensions)) {
-                        push unchecked, cast<AbstractObjectBase>(so).vendorExtensions;
-                    }
-                    if (!AbstractRestSchemaObject::isPlainData(so.defaultVal)) {
-                        push unchecked, so.defaultVal;
-                    }
-                    if (!AbstractRestSchemaObject::isPlainData(so.example)) {
-                        push unchecked, so.example;
-                    }
-                }
-                if (*AbstractRestSchemaValidator doc = so.getTypeBuildSchema()) {
-                    string dk = get_object_unique_hash(doc);
-                    if (!seen_docs{dk}) {
-                        seen_docs{dk} = True;
-                        string doc_cls = Class::getClass(doc).getPathName();
-                        if (!SandboxManager::isSharedObject(doc)
-                                || SandboxManager::isGovernedObject(doc)
-                                || doc.hasValidatorCreationProvenance()
-                                || (doc instanceof AbstractObjectBase
-                                    && cast<AbstractObjectBase>(doc).hasCreationProvenance())
-                                || (doc_cls != "OpenApi3::OpenApi3Schema"
-                                    && doc_cls != "Swagger::SwaggerSchema")) {
-                            push unchecked, doc;
-                        } else if (doc instanceof AbstractObjectBase
-                                && !AbstractRestSchemaObject::isPlainData(
-                                    cast<AbstractObjectBase>(doc).vendorExtensions)) {
-                            push unchecked, cast<AbstractObjectBase>(doc).vendorExtensions;
-                        }
-                    }
-                }
-            }
-            return unchecked ? unchecked : NOTHING;
-        }
-
-        static *hash<auto> lookup(DataProviderOpaqueRefGuard guard) {
-            *object k = owner_key;
-            if (!k) {
-                return NOTHING;
-            }
-            *hash<auto> entry = guard.get(k);
-            if (!entry || !entry.items) {
-                return NOTHING;
-            }
-            auto lazy_ctx = entry.payload.has_ctx_list
-                ? (entry.items.size() > 1 ? entry.items[1..] : ())
-                : entry.payload.lazy_ctx;
-            return {
-                "schema_obj": entry.items[0],
-                "path": entry.payload.path,
-                "lazy_ctx": lazy_ctx,
-            };
-        }
-
-        static nothing promoteDocument(AbstractRestSchemaValidator doc) {
-            *object k = owner_key;
-            if (!k) {
-                return;
-            }
-            DataProviderOpaqueRefGuard::promoteDocument(k, doc);
-        }
     }
 
     #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
@@ -880,11 +738,6 @@ public namespace RestSchemaValidator {
             hash<auto> vendorExtensions;
         }
 
-        private:internal {
-            #! True if this object was created, copied, or deserialized while creation provenance was recorded (qore#7279, qore#8992)
-            transient bool created_with_provenance = SandboxManager::recordsCreationProvenance();
-        }
-
         #! Constructor
         public constructor() {
             AbstractObjectBase::markShared(self);
@@ -907,20 +760,13 @@ public namespace RestSchemaValidator {
 
         #! A copy is shared only if code that no sandbox governs makes it, as for an object that such code creates
         copy() {
-            created_with_provenance = SandboxManager::recordsCreationProvenance();
             AbstractObjectBase::markShared(self);
         }
 
         #! A deserialized object is shared only if code that no sandbox governs deserializes it, as for an object that such code creates (qore#6843)
         private:internal deserializeMembers(*hash<auto> members) {
-            created_with_provenance = SandboxManager::recordsCreationProvenance();
             self += members;
             AbstractObjectBase::markShared(self);
-        }
-
-        #! Returns @ref True if this object was created, copied, or deserialized with recorded creation provenance (qore#7279, qore#8992)
-        bool hasCreationProvenance() {
-            return created_with_provenance;
         }
 
         #! Marks an object of a schema as shared if code that no sandbox governs creates it (qore#6843)
@@ -1942,11 +1788,6 @@ public namespace RestSchemaValidator {
         */
         abstract AbstractDataField getField(string name, *string desc, bool required = True, *object rest,
             auto default_value);
-
-        #! Returns @ref True if this schema may resolve to an object with nested property defaults
-        bool isPotentialObjectSchema() {
-            return type == "object";
-        }
     }
 
     #! Abstract base class for schema objects with composition support (allOf/oneOf/anyOf/not)
@@ -2055,43 +1896,6 @@ public namespace RestSchemaValidator {
         this class.
     */
     public class AbstractRestSchemaObject inherits AbstractComposableSchemaObject {
-        private:internal {
-            #! Stateless non-capturing reference to dispatchLazyFieldGuard() initialized at module load time (qore#7279, qore#8992)
-            static code lazy_field_dispatcher = \AbstractRestSchemaObject::dispatchLazyFieldGuard();
-
-            #! True if this schema object is owned by its parsed document (False for copies created via copy())
-            transient bool doc_owned = True;
-        }
-
-        #! Returns @ref True if this schema may resolve to an object with nested property defaults (including implicit or allOf-composed objects; oneOf/anyOf unions never produce record defaults)
-        bool isPotentialObjectSchema() {
-            return type == "object" || properties || allOfSchemas;
-        }
-
-        #! Returns @ref True if this detached copy may allocate a strong schema token (qore#7279, qore#8992)
-        private bool needsDetachedCacheRelease(*AbstractRestSchemaValidator schema) {
-            return (schema && schema.usesLazyHashFields()) || hasSchemaCompositionFeatures();
-        }
-
-        #! Returns @ref True if this schema object is owned by its document (not a detached copy)
-        bool isDocumentOwned() {
-            return doc_owned;
-        }
-
-        private:internal static DataProviderOpaqueRefGuard registerLazyFieldGuard(AbstractRestSchemaObject schema_obj,
-                string path, auto lazy_ctx) {
-            return RestSchemaLazyFieldHelper::createGuard(schema_obj, path, lazy_ctx);
-        }
-
-        private:internal static auto dispatchLazyFieldGuard(HashDataType target, DataProviderOpaqueRefGuard guard) {
-            *hash<auto> entry = RestSchemaLazyFieldHelper::lookup(guard);
-            if (!entry) {
-                throw "SCHEMA-DOCUMENT-DESTROYED", sprintf("lazy field loader for type %y cannot run because its "
-                    "schema context is no longer available", target.getName());
-            }
-            return entry.schema_obj.populateLazySchemaObjectFields(target, entry.path, entry.lazy_ctx);
-        }
-
         private {
             #! True if the schema object was created by code that no sandbox governs, such as the initialization
             #! of a module that parses its schema
@@ -2337,14 +2141,6 @@ public namespace RestSchemaValidator {
                         return getTenantDataType(required, rest);
                     }
                     return schema.runTypeBuild(AbstractDataProviderType sub () {
-                        # An unowned SchemaObject::copy() that allocates a strong schema token in
-                        # DataProviderOpaqueRefTable is not tracked by the document's
-                        # destructor; clear its transient build caches on exit so the token never cycles with
-                        # self.dataType/fieldmap, while plain copies without strong tokens keep caching normally
-                        # (qore#7279, qore#8992).
-                        on_exit if (!doc_owned && needsDetachedCacheRelease(schema)) {
-                            releaseTypeCachesFor(schema);
-                        }
                         return getDataType(required, rest);
                     });
                 }
@@ -2354,10 +2150,6 @@ public namespace RestSchemaValidator {
                     return t;
                 }
                 checkCacheWrite();
-            }
-            on_exit if (!doc_owned && !schema && !SandboxManager::isSharedObject(self)
-                    && needsDetachedCacheRelease(NOTHING)) {
-                releaseTypeCaches();
             }
             return buildDataType(required, rest);
         }
@@ -2462,7 +2254,6 @@ public namespace RestSchemaValidator {
         */
         private:internal deserializeMembers(*hash<auto> members) {
             shared_object = SandboxManager::createsSharedObjects();
-            doc_owned = True;
             self += members;
             if (shared_object) {
                 remove dataType;
@@ -3064,7 +2855,6 @@ public namespace RestSchemaValidator {
         */
         copy(AbstractRestSchemaObject old) {
             shared_object = SandboxManager::createsSharedObjects();
-            doc_owned = False;
             if (holds_opaque_type_caches || (!shared_object && SandboxManager::isSharedObject(old))) {
                 releaseTypeCaches();
             }
@@ -3158,17 +2948,7 @@ public namespace RestSchemaValidator {
             }
 
             setCachedDataType(required, t);
-            if (canDeferSchemaObjectFields(required, def_body)) {
-                auto lazy_ctx = captureLazyFieldContext();
-                DataProviderOpaqueRefGuard guard = AbstractRestSchemaObject::registerLazyFieldGuard(self, path,
-                    lazy_ctx);
-                auto runtime_deps = getLazyRuntimeDeps();
-                *list<auto> unchecked = RestSchemaLazyFieldHelper::collectUncheckedRefs(self, lazy_ctx);
-                auto loader_deps = unchecked ? {"deps": runtime_deps, "unchecked": unchecked} : runtime_deps;
-                t.setFieldLoader(AbstractRestSchemaObject::lazy_field_dispatcher, guard, loader_deps);
-            } else {
-                getSchemaObjectFields(t, path, def_body);
-            }
+            getSchemaObjectFields(t, path, def_body);
             if (additionalProperties === True) {
                 t.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
             } else if (additionalProperties) {
@@ -3395,15 +3175,8 @@ public namespace RestSchemaValidator {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema && schema.needsTypeBuild()) {
                 return schema.runTypeBuild(AbstractDataField sub () {
-                    on_exit if (!doc_owned && needsDetachedCacheRelease(schema)) {
-                        releaseTypeCachesFor(schema);
-                    }
                     return getFieldForUse(path, name, desc, required, rest, default_value);
                 });
-            }
-            on_exit if (!doc_owned && !schema && !SandboxManager::isSharedObject(self)
-                    && needsDetachedCacheRelease(NOTHING)) {
-                releaseTypeCaches();
             }
             string rstr = required ? "Y" : "N";
             string ukey = AbstractRestSchemaObject::getFieldUseKey(name, desc, default_value);
@@ -3424,7 +3197,7 @@ public namespace RestSchemaValidator {
 
             @since RestSchemaValidator 2.5
         */
-        static bool isPlainData(auto v) {
+        private static bool isPlainData(auto v) {
             switch (v.typeCode()) {
                 case NT_NOTHING:
                 case NT_NULL:
@@ -3678,122 +3451,6 @@ public namespace RestSchemaValidator {
         private *AbstractDataField getCallerCacheField(bool use, string cache_key, string key) {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             return schema ? schema.getBuiltField(self, use, cache_key, key) : getCacheField(use, cache_key, key);
-        }
-
-        #! Returns @ref True if the fields of a HashDataType built for this schema can be populated lazily (qore#7279)
-        private bool canDeferSchemaObjectFields(bool required, auto def_body) {
-            if (exists def_body || !properties) {
-                return False;
-            }
-            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
-            if (!schema || !schema.usesLazyHashFields()) {
-                return False;
-            }
-            # Ensure at least one non-readOnly property exists so getInfo()/getConfigInfo() matches eager mode when
-            # all declared properties are readOnly (producing an empty request HashDataType)
-            bool has_request_prop = False;
-            foreach hash<auto> i in (properties.pairIterator()) {
-                if (i.value.readOnly) {
-                    continue;
-                }
-                has_request_prop = True;
-                if (required) {
-                    # When required is True (AutoHashType), postProcessAddedField() only sets default_value or
-                    # optional_by_defaults if a property has a default value. If no property has a default value and
-                    # no required property may resolve to an object (which could itself carry defaults), deferring
-                    # field construction preserves the exact base type, optionality, and NOTHING default_value.
-                    if (exists i.value.defaultVal) {
-                        return False;
-                    }
-                    if (self.required{i.key} && i.value.isPotentialObjectSchema()) {
-                        return False;
-                    }
-                }
-            }
-            return has_request_prop;
-        }
-
-        #! Returns an optional runtime-dependency holder checked by #8992 while a lazy HashDataType loader is pending (qore#7279, qore#8992)
-        private *object getLazyRuntimeDeps() {
-            return NOTHING;
-        }
-
-        #! Captures any thread-local type-building context needed when lazy fields are populated later (qore#7279)
-        private auto captureLazyFieldContext() {
-            return NOTHING;
-        }
-
-        #! Runs \a fn with the thread-local context captured by captureLazyFieldContext()
-        private runInLazyFieldContext(auto ctx, code fn) {
-            fn();
-        }
-
-        #! Populates the fields of a lazy HashDataType on first access, serialized by the schema's type build lock
-        /** When populating an already-shared type inside a type build, defers applyLoadedFields() until
-            runTypeBuildIntern() has frozen type_build_cached so #8992 published-object checks see only frozen types,
-            and returns the populated scratch copy for immediate reads inside an enclosing build (qore#7279, qore#8992).
-            When a sandboxed caller expands a private copy from a shared schema, undoes writes to the shared schema's
-            caches so sandbox-provenance objects never enter shared caches.
-        */
-        private *HashDataType populateLazySchemaObjectFields(HashDataType target, string path, auto lazy_ctx) {
-            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
-            bool sandbox_private = SandboxManager::isSharedObject(self) && !SandboxManager::isSharedObject(target)
-                && (SandboxManager::isSandboxed() || SandboxManager::recordsCreationProvenance()
-                    || !SandboxManager::createsSharedObjects());
-            if (schema && schema.needsTypeBuild()) {
-                schema.runTypeBuild(sub () {
-                    if (target.hasFieldLoader()) {
-                        *hash<auto> mark = sandbox_private ? schema.getTypeBuildMark() : NOTHING;
-                        HashDataType scratch = target.copy();
-                        scratch.setFieldList(());
-                        {
-                            on_exit if (sandbox_private) {
-                                schema.rollbackTypeBuildTo(mark);
-                            }
-                            runInLazyFieldContext(lazy_ctx, sub () {
-                                getSchemaObjectFields(scratch, path, NOTHING);
-                            });
-                        }
-                        if (sandbox_private) {
-                            target.applyLoadedFields(scratch);
-                        } else if (SandboxManager::isSharedObject(target)) {
-                            schema.recordTypeBuildLazyApply(target, scratch);
-                        } else {
-                            target.applyLoadedFields(scratch);
-                        }
-                    }
-                });
-                return NOTHING;
-            }
-            if (!target.hasFieldLoader()) {
-                return NOTHING;
-            }
-            if (schema && !sandbox_private && SandboxManager::isSharedObject(target)) {
-                string uh = get_object_unique_hash(target);
-                if (*HashDataType existing = schema.getTypeBuildLazyScratch(uh)) {
-                    return existing;
-                }
-                HashDataType scratch = target.copy();
-                scratch.setFieldList(());
-                runInLazyFieldContext(lazy_ctx, sub () {
-                    getSchemaObjectFields(scratch, path, NOTHING);
-                });
-                schema.recordTypeBuildLazyApply(target, scratch);
-                return scratch;
-            }
-            *hash<auto> mark = (schema && sandbox_private) ? schema.getTypeBuildMark() : NOTHING;
-            HashDataType scratch = target.copy();
-            scratch.setFieldList(());
-            {
-                on_exit if (schema && sandbox_private) {
-                    schema.rollbackTypeBuildTo(mark);
-                }
-                runInLazyFieldContext(lazy_ctx, sub () {
-                    getSchemaObjectFields(scratch, path, NOTHING);
-                });
-            }
-            target.applyLoadedFields(scratch);
-            return NOTHING;
         }
 
         #! Sets fields of a schema object
@@ -4307,14 +3964,10 @@ public namespace RestSchemaValidator {
             transient bool type_build_undoing = False;
 
             #! Whether schema objects may hold the types they cache through opaque references; see holdTypeCacheOpaquely()
-            transient bool opaque_type_caches = False;
+            transient bool opaque_type_caches;
 
             #! The schema objects holding types they cache through opaque references: unique hash -> weak reference
             transient hash<auto> opaque_type_cache_holders = {};
-
-            #! All schema objects that cached types on this schema (opaque or ordinary): unique hash -> weak reference
-            #! Released on document destruction before promoting outliving schema tokens (qore#7279, qore#8992)
-            transient hash<auto> all_type_cache_holders = {};
 
             #! Whether the opaque type caches are to be released once the type build in progress has finished
             transient bool release_opaque_type_caches;
@@ -4324,17 +3977,6 @@ public namespace RestSchemaValidator {
 
             #! The types and fields that the type build in progress cached; see recordTypeBuildCache()
             transient list<object> type_build_cached = ();
-
-            #! Deferred lazy field applications queued during the type build in progress, run under type_build_lock
-            #! immediately after type_build_cached is frozen (qore#7279, qore#8992)
-            transient list<hash<auto>> type_build_post_freeze = ();
-
-            #! Scratch copies for already-shared lazy targets expanded during an enclosing type build, keyed by target
-            #! unique hash, so repeated reads in the same build reuse one scratch copy (qore#7279, qore#8992)
-            transient hash<string, HashDataType> type_build_lazy_scratch = {};
-
-            #! True if this validator was created, copied, or deserialized while creation provenance was recorded (qore#7279, qore#8992)
-            transient bool validator_created_with_provenance = SandboxManager::recordsCreationProvenance();
         }
 
         #! Creates the object without a logger
@@ -4365,13 +4007,9 @@ public namespace RestSchemaValidator {
             type_build_undoing = False;
             opaque_type_caches = False;
             opaque_type_cache_holders = {};
-            all_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
-            type_build_post_freeze = ();
-            type_build_lazy_scratch = {};
-            validator_created_with_provenance = SandboxManager::recordsCreationProvenance();
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);
@@ -4386,13 +4024,9 @@ public namespace RestSchemaValidator {
             type_build_undoing = False;
             opaque_type_caches = False;
             opaque_type_cache_holders = {};
-            all_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
-            type_build_post_freeze = ();
-            type_build_lazy_scratch = {};
-            validator_created_with_provenance = SandboxManager::recordsCreationProvenance();
             self += members;
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
@@ -4400,25 +4034,12 @@ public namespace RestSchemaValidator {
             }
         }
 
-        #! Returns @ref True if this validator was created, copied, or deserialized with recorded creation provenance (qore#7279, qore#8992)
-        bool hasValidatorCreationProvenance() {
-            return validator_created_with_provenance;
-        }
-
         #! Releases the types that the schema objects of the schema cache through opaque references
         /** @see holdTypeCacheOpaquely()
         */
         destructor() {
-            releaseProgramCacheValues();
             releaseTypeCaches();
-            RestSchemaLazyFieldHelper::promoteDocument(self);
-        }
-
-        #! Returns @ref True if HashDataType fields built from this schema should be populated lazily (qore#7279)
-        /** @since RestSchemaValidator 2.8
-        */
-        bool usesLazyHashFields() {
-            return False;
+            releaseProgramCacheValues();
         }
 
         #! Runs a type build of this schema as one transaction
@@ -4483,11 +4104,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (type_build_lock.lockOwner()) {
                 # a nested build undoes its own writes if it fails, which the enclosing build can then handle
                 code nested = auto sub () {
-                    hash<auto> mark = getTypeBuildMark();
+                    int mark = type_build_undo.size();
                     try {
                         return build();
                     } catch (hash<ExceptionInfo> ex) {
-                        rollbackTypeBuildTo(mark);
+                        undoTypeBuildWrites(mark);
                         rethrow;
                     }
                 };
@@ -4648,8 +4269,6 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 ++type_build_id;
                 on_exit type_build_undo = ();
                 on_exit type_build_cached = ();
-                on_exit type_build_post_freeze = ();
-                on_exit type_build_lazy_scratch = {};
                 # run first, while the lock is held; see stopOpaqueTypeCaches()
                 on_exit if (release_opaque_type_caches) {
                     release_opaque_type_caches = False;
@@ -4669,27 +4288,6 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                             map $1.freezeForCaller(), cached;
                         } else {
                             map $1.freeze(), cached;
-                        }
-                    }
-                    # apply deferred lazy field loads after every cached type and field of this build has been frozen
-                    # (still under type_build_lock), so applyLoadedFields() -> checkPublishedObjects() sees only
-                    # frozen targets (qore#7279, qore#8992)
-                    while (type_build_post_freeze) {
-                        list<hash<auto>> pending = type_build_post_freeze;
-                        type_build_post_freeze = ();
-                        foreach hash<auto> item in (pending) {
-                            if (item.target.hasFieldLoader()) {
-                                item.target.applyLoadedFields(item.scratch);
-                            }
-                        }
-                        if (type_build_cached) {
-                            list<object> more = type_build_cached;
-                            type_build_cached = ();
-                            if (tenant) {
-                                map $1.freezeForCaller(), more;
-                            } else {
-                                map $1.freeze(), more;
-                            }
                         }
                     }
                     # the caches of the schema are read by every caller of the schema, so the build of a tenant
@@ -4716,19 +4314,8 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @since RestSchemaValidator 2.5
         */
-        private:internal undoTypeBuildWrites(int mark, *int cached_mark, *int post_freeze_mark) {
+        private:internal undoTypeBuildWrites(int mark) {
             update_shared_cache(self, sub () {
-                if (exists cached_mark) {
-                    while (type_build_cached.size() > cached_mark) {
-                        pop type_build_cached;
-                    }
-                }
-                if (exists post_freeze_mark) {
-                    while (type_build_post_freeze.size() > post_freeze_mark) {
-                        hash<auto> item = pop type_build_post_freeze;
-                        remove type_build_lazy_scratch{item.uh};
-                    }
-                }
                 type_build_undoing = True;
                 on_exit type_build_undoing = False;
                 while (type_build_undo.size() > mark) {
@@ -4873,7 +4460,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             @since RestSchemaValidator 2.5
         */
         bool holdTypeCacheOpaquely(AbstractRestSchemaObject so) {
-            if (!type_build_lock.lockOwner()) {
+            if (!opaque_type_caches || !type_build_lock.lockOwner()) {
                 return False;
             }
             # a shared schema holds only its own schema objects, which are shared as it is (qore#6843)
@@ -4883,21 +4470,11 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             string key = get_object_unique_hash(so);
             # a weak reference to an object that has been destroyed gives no object, and an object created since can
             # have the same unique hash
-            *AbstractRestSchemaObject all_holder = all_type_cache_holders{key};
-            *AbstractRestSchemaObject opaque_holder = opaque_type_caches ? opaque_type_cache_holders{key} : NOTHING;
-            bool need_all = all_holder != so;
-            bool need_opaque = opaque_type_caches && opaque_holder != so;
-            if (need_all || need_opaque) {
-                update_shared_cache(self, sub () {
-                    if (need_all) {
-                        all_type_cache_holders{key} := so;
-                    }
-                    if (need_opaque) {
-                        opaque_type_cache_holders{key} := so;
-                    }
-                });
+            *AbstractRestSchemaObject holder = opaque_type_cache_holders{key};
+            if (holder != so) {
+                update_shared_cache(self, sub () { opaque_type_cache_holders{key} := so; });
             }
-            return boolean(opaque_type_caches);
+            return True;
         }
 
         #! Makes the schema objects of this schema hold the types and fields they cache through ordinary references from now on
@@ -4993,28 +4570,17 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             }
             # also when the schema is destroyed because sandboxed code released its last reference (qore#6843)
             update_shared_cache(self, sub () { opaque_type_caches = False; });
-            releaseOpaqueTypeCacheHolders(True);
+            releaseOpaqueTypeCacheHolders();
         }
 
-        #! Releases the type caches of the schema objects holding types through opaque references (and all holders on teardown)
+        #! Releases the type caches of the schema objects holding types through opaque references
         /** Must be called with the type build lock held, outside a type build or at its end.
-
-            @param include_all if @ref True (during document destruction), also releases ordinary caches recorded in
-            all_type_cache_holders so no document-internal types survive into promoteDocument()
 
             @since RestSchemaValidator 2.5
         */
-        private releaseOpaqueTypeCacheHolders(bool include_all = False) {
+        private releaseOpaqueTypeCacheHolders() {
             hash<auto> holders = opaque_type_cache_holders;
-            if (include_all) {
-                holders += all_type_cache_holders;
-            }
-            update_shared_cache(self, sub () {
-                opaque_type_cache_holders = {};
-                if (include_all) {
-                    all_type_cache_holders = {};
-                }
-            });
+            update_shared_cache(self, sub () { opaque_type_cache_holders = {}; });
             foreach string key in (keys holders) {
                 # a holder that has been destroyed has released its cache already, and its weak reference gives no
                 # object
@@ -5108,55 +4674,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     "%y", entry.className());
             }
             update_shared_cache(self, sub () { push type_build_cached, entry; });
-        }
-
-        #! Returns the current rollback mark (undo, cached, post-freeze) of the active type build (qore#7279, qore#8992)
-        /** @since RestSchemaValidator 2.8
-        */
-        hash<auto> getTypeBuildMark() {
-            if (!type_build_lock.lockOwner()) {
-                return {"undo": 0, "cached": 0, "post_freeze": 0};
-            }
-            return {
-                "undo": type_build_undo.size(),
-                "cached": type_build_cached.size(),
-                "post_freeze": type_build_post_freeze.size(),
-            };
-        }
-
-        #! Rolls back cache writes, cached-freeze entries, and deferred lazy applies recorded since \a mark (qore#7279, qore#8992)
-        /** Used both when a nested runTypeBuild() fails and when a sandboxed/restricted caller expands a private copy
-            of a lazy type from a shared schema so no sandbox-provenance fields or types remain in shared caches or
-            type_build_cached.
-
-            @since RestSchemaValidator 2.8
-        */
-        rollbackTypeBuildTo(hash<auto> mark) {
-            if (!type_build_lock.lockOwner()) {
-                return;
-            }
-            undoTypeBuildWrites(mark.undo, mark.cached, mark.post_freeze);
-        }
-
-        #! Returns a cached lazy scratch copy for \a target_uh built during the active type build, if any (qore#7279, qore#8992)
-        /** @since RestSchemaValidator 2.8
-        */
-        *HashDataType getTypeBuildLazyScratch(string target_uh) {
-            return type_build_lock.lockOwner() ? type_build_lazy_scratch{target_uh} : NOTHING;
-        }
-
-        #! Queues a lazy field application to run after type_build_cached is frozen at the end of the active build (qore#7279, qore#8992)
-        /** @since RestSchemaValidator 2.8
-        */
-        recordTypeBuildLazyApply(HashDataType target, HashDataType scratch) {
-            if (!type_build_lock.lockOwner()) {
-                return;
-            }
-            string uh = get_object_unique_hash(target);
-            update_shared_cache(self, sub () {
-                type_build_lazy_scratch{uh} = scratch;
-                push type_build_post_freeze, {"uh": uh, "target": target, "scratch": scratch};
-            });
         }
 
         # process-wide registry getter (qore#8245)

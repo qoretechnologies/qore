@@ -159,9 +159,6 @@ int sub param_field_entries(string path) {
 
 int before = param_field_entries("/v1/balance/history");
 printf("Stripe:\n%s\n", p.callFunction("stripe_builds"));
-# the shared caches of the schema hold the fields of the parameters of the actions built above; because
-# StripeSchema::getActionSet() uses RestSchemaActionSet::LazyTypes (qore#7279), only the 5 actions queried here
-# (2 of which share the interned "created" query parameter schema) build their request types, instead of all
-# 38 actions eagerly (8 of which share "created": 25 - 6 = 19 entries)
+# the shared caches of the schema hold the fields of every parameter, which the type builds of the actions made
 printf("the tenant's builds of Stripe actions filled the shared field caches of their parameters: %d entries\n",
     param_field_entries("/v1/balance/history") - before);

@@ -84,8 +84,7 @@ const CacheMembers = {
     "dataType": True, "orNothingDataType": True, "fieldmap": True, "usemap": True, "building": True,
     "holds_opaque_type_caches": True, "pattern_cache": True, "typemap": True, "response_types": True,
     "alternativeDataType": True, "type_build_undo": True, "type_build_lock": True, "opaque_type_caches": True,
-    "opaque_type_cache_holders": True, "all_type_cache_holders": True, "release_opaque_type_caches": True,
-    "type_build_post_freeze": True, "type_build_lazy_scratch": True, "template_res": True,
+    "opaque_type_cache_holders": True, "release_opaque_type_caches": True, "template_res": True,
     "shared_object": True, "type_build_id": True,
 };
 
