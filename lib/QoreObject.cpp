@@ -621,10 +621,27 @@ void qore_object_private::obliterateMembers(ExceptionSink* xsink) {
     internal_data = nullptr;
     QoreHashNode* td = data;
     data = nullptr;
-    removeInvalidateRSetIntern();
+    // the other members of a valid recursive set that this invalidates are rechecked once the members are released
+    if (!removeInvalidateRSetInternIfNotValid()) {
+        cleanupInValidSet(sl, xsink, pd, td, tid);
+        return;
+    }
     sl.unlock();
 
     cleanup(xsink, pd, td, tid);
+}
+
+void qore_object_private::cleanupInValidSet(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink, KeyList* pd,
+        QoreHashNode* td, QoreInternalDataSet* tid) {
+    RSetOrphans orphans;
+    removeInvalidateRSetIntern(orphans);
+    sl.unlock();
+
+    cleanup(xsink, pd, td, tid);
+    // releasing the members need not dereference another member of the set that the deletion invalidated: one held
+    // through a list or hash that a remaining member holds as well is not, and a cycle left with only references from
+    // its own members would never be rechecked (see RSetOrphans)
+    orphans.recheck(xsink);
 }
 
 #ifdef DEBUG
@@ -5417,7 +5434,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     QoreInternalDataSet* tid;
     QoreHashNode* td;
     {
-        QoreAutoVarRWWriteLocker al(rml);
+        QoreSafeVarRWWriteLocker al(rml);
         assert(status != OS_DELETED);
         // every object whose construction completed has its member hash until it is deleted; only a failed construction
         // can be deleted without one: a copy whose members could not be copied (the source was deleted, or memory
@@ -5437,7 +5454,13 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         td = data;
         data = nullptr;
 
-        removeInvalidateRSetIntern();
+        // the deletion of an object in a valid recursive set rechecks the set's other members, in a function of its
+        // own, so that the deletion of any other object runs the instructions that it ran before (qore#9077)
+        if (!removeInvalidateRSetInternIfNotValid()) [[unlikely]] {
+            cleanupInValidSet(al, xsink, pd, td, tid);
+            obj->deref(xsink);
+            return;
+        }
     }
 
     cleanup(xsink, pd, td, tid);

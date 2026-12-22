@@ -2399,6 +2399,15 @@ public:
     */
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
+    //! Releases the members of an object deleted in a valid recursive set and rechecks the set's other members
+    /** Called by a deletion with the object's lock held, which it releases; takes the object out of its set and
+        invalidates the set, keeping the other members, releases the object's members and rechecks the members kept
+        (see RSetOrphans).  A function of its own, so that the deletion of an object outside a valid set runs the
+        instructions that it ran before (qore#9077).
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(QoreSafeVarRWWriteLocker& sl,
+            ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid);
+
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
         construction did not make; a copy whose members could not be copied can have no member hash (qore#8772)

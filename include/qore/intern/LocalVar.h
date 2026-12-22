@@ -440,6 +440,13 @@ public:
     //! has no stack frame, canary, callee-saved spills, or retry-list guard overhead
     DLLLOCAL QORE_INTERN_NOINLINE void derefSlow(ExceptionSink* xsink, bool real, int fast);
 
+    //! Deletes a variable in a valid recursive set and rechecks the set's other members; see deref() and RSetOrphans
+    /** A function of its own, so that the deletion of a variable outside a valid set runs the instructions that it
+        ran before (qore#9077).
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void deleteInValidSet(ExceptionSink* xsink, int ref_copy,
+            RSetDerefHelper& cycle_cleanup);
+
     //! Returns true if only the frame that created the variable can use it
     /** Code other than that frame reaches a closure-bound variable only through something that holds a reference
         to it: a reference to the variable (\c "\\var"), a closure that captured it, or the closure-variable stack of

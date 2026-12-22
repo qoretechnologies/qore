@@ -4991,6 +4991,10 @@
       arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
       parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
       assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
+    - deleting an object or a closure-bound variable of a cycle (@ref delete "delete", Program teardown, a failed
+      deserialization, a closure's last release) rechecks the rest of the cycle, so that the
+      @ref garbage_collection "garbage collector" collects it also when the deleted object reached it only through a
+      shared list or hash (<a href="https://github.com/qoretechnologies/qore/issues/9077">issue 9077</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
