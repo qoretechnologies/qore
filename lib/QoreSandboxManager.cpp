@@ -5700,9 +5700,14 @@ public:
         governed_registration = true;
     }
 
-    //! true if the registration rule for a callback or capability failed (see setGovernedRegistration())
+    //! true if the registration rule for a bound or unknown-kind callback failed (see setGovernedRegistration())
     bool boundCallback() const {
         return bound_callback_found;
+    }
+
+    //! true if the registration rule for a capability entering a sandboxed Program failed (qore#9037)
+    bool sandboxedCapability() const {
+        return sandboxed_capability_found;
     }
 
     //! Makes the check the check of the restricted origin of a value that trusted code registers to run later as its
@@ -5926,6 +5931,11 @@ private:
 
     bool failBoundCallback(const char* what) {
         bound_callback_found = true;
+        return fail(what);
+    }
+
+    bool failSandboxedCapability(const char* what) {
+        sandboxed_capability_found = true;
         return fail(what);
     }
 
@@ -6234,6 +6244,8 @@ private:
     bool governed_registration = false;
     //! set when the value is refused for a callback bound to an object (qore#8245)
     bool bound_callback_found = false;
+    //! set when the value is refused for a capability entering a sandboxed Program (qore#9037)
+    bool sandboxed_capability_found = false;
     //! more than 0 while the walk checks what a closure captured (its variables and the object that it is bound to)
     //! that code built which no sandbox governs, outside a detached call: that code chose them, so a call reference
     //! bound to an object there that such code also created is not refused as a callback that governed code registers
@@ -6363,7 +6375,7 @@ private:
                     // A capability can enter a different Program from the one that owns the callback's code.
                     // Its sandbox would govern every later caller, even for a host callback (qore#9037).
                     if (qore_program_is_sandboxed(qore_call_reference_entered_program(ref))) {
-                        return failBoundCallback("a capability that enters a sandboxed Program");
+                        return failSandboxedCapability("a capability that enters a sandboxed Program");
                     }
                     // A holder must also expose its callback to the walk below.
                     if (!qore_get_call_reference_held_callback(ref)) {
@@ -6949,8 +6961,10 @@ private:
         return false;
     }
 
-    //! for a checked walk: returns true if \a v passes the tests that a governed registration makes of an object or
-    //! a call reference itself (not of what it holds, which the walk reaches in turn); records the failure otherwise
+    //! for a checked walk: returns true if \a v passes the detached-value provenance tests of an object or
+    //! call reference itself (not of what it holds, which the walk reaches in turn); records the failure otherwise.
+    //! Does not apply the governed callback-kind rules (qore#8245, qore#9037): a pending-object read completes
+    //! host-made content, which governed code cannot modify with a call reference.
     bool passesRegistrationTest(const QoreValue v, const QoreObject* obj) {
         std::string desc;
         QoreDetachedValueCheck check(&desc, false);
@@ -7818,6 +7832,9 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                 if (check->stopped()) {
                     return 8;
                 }
+                if (check->sandboxedCapability()) {
+                    return 12;
+                }
                 if (check->boundCallback()) {
                     return 11;
                 }
@@ -7833,7 +7850,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,
-        bool* bound_callback) {
+        bool* bound_callback, bool* sandboxed_capability) {
     QoreDetachedValueCheck check(desc, deep);
     if (governed) {
         check.setGovernedRegistration();
@@ -7842,11 +7859,14 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
     if (bound_callback) {
         *bound_callback = !rv && check.boundCallback();
     }
+    if (sandboxed_capability) {
+        *sandboxed_capability = !rv && check.sandboxedCapability();
+    }
     return rv;
 }
 
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
-        bool* provenance_failure, bool governed, bool* bound_callback) {
+        bool* provenance_failure, bool governed, bool* bound_callback, bool* sandboxed_capability) {
     QoreDetachedValueCheck check(&desc, deep);
     check.setLimitRemedy(limit_remedy);
     if (governed) {
@@ -7858,6 +7878,9 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool d
     }
     if (bound_callback) {
         *bound_callback = !rv && check.boundCallback();
+    }
+    if (sandboxed_capability) {
+        *sandboxed_capability = !rv && check.sandboxedCapability();
     }
     return rv;
 }
@@ -8777,6 +8800,13 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "registered callback is called by the code of every Program in the process, which would reach the "
                 "object that it is bound to, or what a callback of a kind that the check does not know holds; register "
                 "a function, a static method or a closure built in trusted code%s",
+                what, desc.c_str(), publication ? "; nothing was marked as shared" : "");
+            return;
+        case 12:
+            // a capability that enters a sandboxed Program registered by governed code (qore#9037)
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
+                "registered capability is called by the code of every Program in the process, and that Program's "
+                "sandbox would govern every later caller; create the capability in code that no sandbox governs%s",
                 what, desc.c_str(), publication ? "; nothing was marked as shared" : "");
             return;
         default:
