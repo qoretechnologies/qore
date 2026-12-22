@@ -8015,7 +8015,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         request with a hash with the following keys:
         - \c method: the HTTP method
         - \c url: the URL that this request is sent to (scheme, host, port if it is not the default one, path and
-          query), without a user name or a password, so that the code can sign only for the servers that it knows
+          query), without a user name or a password, so that the code can sign only for the servers that it knows; the
+          path is the one configured, which can be sent with other percent-encoding
         - \c path: the path of the request; it can be empty when the token endpoint is on another server than the
           client's; \c url always has it
         - \c body: the serialized message body
@@ -8023,6 +8024,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         \n
         and returns the value of the header, or no value to send the request without the header
         @param signer_header the header for the signature
+
+        @note The code cannot see the proxy or the TLS options of the client: where another user chooses these, a check
+        of the \c url does not tell who can read the signature. Restrict these options too in this case.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
