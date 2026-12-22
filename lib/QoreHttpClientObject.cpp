@@ -2033,8 +2033,9 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     }
 
     //! the connection managers that the client has replaced and retired, kept until their connections have closed
-    //! (qore#7741); protected by retired_lock
+    //! (qore#7741), and those that are about to be retired (see ConnMgrRetirement); protected by @ref retired_lock
     std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> retired_mgrs;
+    //! a leaf lock; taken with @ref conn_mgr_lock held when a manager goes from the client to the list (qore#9663)
     std::mutex retired_lock;
     //! the number of retired managers, read without the lock to skip reaping when there are none
     std::atomic<size_t> retired_count{0};
@@ -2355,19 +2356,108 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
     }
 
-    //! Retires the managers derived from a manager that the client replaced (qore#9201, qore#9281)
-    DLLLOCAL void retireDerivedConnMgrs(HttpDerivedConnMgrs&& old_xo_mgr) {
-        if (old_xo_mgr.xo) {
-            retireConnMgr(std::move(old_xo_mgr.xo));
+    //! The managers that a request takes from the client to retire them (qore#7741)
+    /** They are added to @ref retired_mgrs with @ref conn_mgr_lock held, in the section that takes them from the
+        client, and retired by finish() after that lock is released, as a retirement closes connections.  A
+        disconnect, which looks at the client's managers first and at the retired ones second, so finds each of them
+        in one of the two at any time (qore#9663).
+
+        Declared before the section that takes the managers, so that they are also retired, with no lock held, when the
+        caller leaves early with an exception.
+    */
+    class ConnMgrRetirement {
+    public:
+        DLLLOCAL explicit ConnMgrRetirement(qore_httpclient_priv& client) : client(client) {
         }
-        if (old_xo_mgr.ret) {
-            retireConnMgr(std::move(old_xo_mgr.ret));
+
+        ConnMgrRetirement(const ConnMgrRetirement&) = delete;
+        ConnMgrRetirement& operator=(const ConnMgrRetirement&) = delete;
+
+        DLLLOCAL ~ConnMgrRetirement() {
+            // managers are left only if the caller did not get to finish(), or if that failed
+            while (!mgrs.empty()) {
+                try {
+                    finish();
+                } catch (const std::bad_alloc&) {
+                    // the manager stays in the list of the client, which closes it when it is disconnected or deleted
+                }
+            }
         }
-        for (std::shared_ptr<HttpClientConnectionManagerBase>& m : old_xo_mgr.stale) {
-            retireConnMgr(std::move(m));
+
+        //! Takes the client's manager and those derived from it; called with conn_mgr_lock held
+        /** Nothing is changed if memory cannot be allocated (std::bad_alloc) */
+        DLLLOCAL void takeAllLocked() {
+            std::lock_guard<std::mutex> lk(client.retired_lock);
+            reserveLocked(3 + client.stale_conn_mgrs.size());
+            // no memory is allocated from here on
+            takeLocked(client.conn_mgr);
+            HttpDerivedConnMgrs derived = client.takeCrossOriginConnMgrLocked();
+            takeLocked(derived.xo);
+            takeLocked(derived.ret);
+            for (std::shared_ptr<HttpClientConnectionManagerBase>& m : derived.stale) {
+                takeLocked(m);
+            }
         }
-        old_xo_mgr.stale.clear();
-    }
+
+        //! Takes the managers of older settings that no request holds any more (see @ref stale_conn_mgrs; qore#9509)
+        /** Called with conn_mgr_lock held; nothing is changed if memory cannot be allocated (std::bad_alloc) */
+        DLLLOCAL void takeUnusedStaleLocked() {
+            if (client.stale_conn_mgrs.empty()) {
+                return;
+            }
+            std::lock_guard<std::mutex> lk(client.retired_lock);
+            reserveLocked(client.stale_conn_mgrs.size());
+            // no memory is allocated from here on
+            for (auto i = client.stale_conn_mgrs.begin(); i != client.stale_conn_mgrs.end();) {
+                if (i->use_count() == 1) {
+                    takeLocked(*i);
+                    i = client.stale_conn_mgrs.erase(i);
+                } else {
+                    ++i;
+                }
+            }
+        }
+
+        //! Retires the managers taken, and releases the retired ones whose connections have closed
+        /** Must not be called with conn_mgr_lock or priv->m held, nor on the async I/O thread.  A manager that a
+            disconnect has closed meanwhile is shut down already, and its retirement does nothing.
+        */
+        DLLLOCAL void finish() {
+#ifdef DEBUG
+            if (!mgrs.empty()) {
+                // tests disconnect the client here, while the managers are taken from it and not retired yet
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnMgrRetire, nullptr);
+            }
+#endif
+            while (!mgrs.empty()) {
+                std::shared_ptr<HttpClientConnectionManagerBase> mgr = std::move(mgrs.back());
+                mgrs.pop_back();
+                qore_http_manager_ops(mgr.get()).retire();
+            }
+            client.reapRetiredConnMgrs();
+        }
+
+    private:
+        qore_httpclient_priv& client;
+        std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> mgrs;
+
+        //! Reserves the memory for @p n more managers here and in the list of the client; called with retired_lock held
+        DLLLOCAL void reserveLocked(size_t n) {
+            mgrs.reserve(mgrs.size() + n);
+            client.retired_mgrs.reserve(client.retired_mgrs.size() + n);
+        }
+
+        //! Moves a manager, if there is one, to the retired ones; called with both locks held, after reserveLocked()
+        DLLLOCAL void takeLocked(std::shared_ptr<HttpClientConnectionManagerBase>& mgr) {
+            if (!mgr) {
+                return;
+            }
+            mgrs.push_back(mgr);
+            client.retired_mgrs.push_back(std::move(mgr));
+            mgr.reset();
+            client.retired_count.store(client.retired_mgrs.size(), std::memory_order_release);
+        }
+    };
 
     //! Detaches the managers derived from the client's manager, if any; called with conn_mgr_lock held (qore#9201,
     //! qore#9281)
@@ -2483,23 +2573,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
     }
 
-    //! Retires a connection manager that the client has replaced, so that the requests in progress on it complete
-    /** It is kept until its connections have closed; the managers retired before are released when theirs have
-        (qore#7741).  Must not be called with priv->m held, nor on the async I/O thread.
-    */
-    DLLLOCAL void retireConnMgr(std::shared_ptr<HttpClientConnectionManagerBase> old_mgr) {
-        if (old_mgr) {
-            qore_http_manager_ops(old_mgr.get()).retire();
-            std::lock_guard<std::mutex> lk(retired_lock);
-            retired_mgrs.push_back(std::move(old_mgr));
-            retired_count.store(retired_mgrs.size(), std::memory_order_release);
-        }
-        reapRetiredConnMgrs();
-    }
-
     //! Releases the retired managers whose connections have closed (qore#7741)
-    /** They stay in the list while they are reaped, so that a disconnect meanwhile closes them; must not be called
-        with priv->m held, nor on the async I/O thread
+    /** They stay in the list while they are reaped, so that a disconnect meanwhile closes them; one that is in the list
+        and not retired yet (see ConnMgrRetirement) stays there, as a request can still open a connection with it.  Must
+        not be called with priv->m held, nor on the async I/O thread
     */
     DLLLOCAL void reapRetiredConnMgrs() {
         if (!retired_count.load(std::memory_order_acquire)) {
@@ -2564,17 +2641,14 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     */
     DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3,
             uint64_t settings_gen, uint64_t* upgrade_epoch = nullptr) {
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-        HttpDerivedConnMgrs old_xo_mgr;
+        ConnMgrRetirement retirement(*this);
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
             if (conn_mgr != expected
                     || (h3 && this->settings_gen.load(std::memory_order_acquire) != settings_gen)) {
                 return false;
             }
-            old_mgr = std::move(conn_mgr);
-            conn_mgr.reset();
-            old_xo_mgr = takeCrossOriginConnMgrLocked();
+            retirement.takeAllLocked();
             http3_active = h3;
             if (h3) {
                 http2_active = false;
@@ -2587,8 +2661,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 *upgrade_epoch = h3_upgrade_epoch;
             }
         }
-        retireConnMgr(std::move(old_mgr));
-        retireDerivedConnMgrs(std::move(old_xo_mgr));
+        retirement.finish();
         return true;
     }
 
@@ -2606,20 +2679,16 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         @param upgrade_epoch the number of the upgrade, as returned by replaceConnMgrIf()
     */
     DLLLOCAL bool fallbackFromUpgrade(uint64_t upgrade_epoch) {
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-        HttpDerivedConnMgrs old_xo_mgr;
+        ConnMgrRetirement retirement(*this);
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
             if (h3_upgrade_epoch != upgrade_epoch || !http3_active.load(std::memory_order_acquire)) {
                 return false;
             }
-            old_mgr = std::move(conn_mgr);
-            conn_mgr.reset();
-            old_xo_mgr = takeCrossOriginConnMgrLocked();
+            retirement.takeAllLocked();
             http3_active = false;
         }
-        retireConnMgr(std::move(old_mgr));
-        retireDerivedConnMgrs(std::move(old_xo_mgr));
+        retirement.finish();
         return true;
     }
 
@@ -2707,12 +2776,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
 #endif
         std::string proxy_authorization = getConnMgrProxyAuthorization(proxy);
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-        // the managers derived from a manager replaced (qore#9201, qore#9281)
-        HttpDerivedConnMgrs old_xo_mgr;
+        // a manager replaced with those derived from it (qore#9201, qore#9281), and the managers of older settings
+        // that no request holds any more (qore#9509); retired below
+        ConnMgrRetirement retirement(*this);
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
-        // the managers of older settings that no request holds any more, retired below (qore#9509)
-        std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> unused_stale;
         {
             // Check if SSL settings or the effective protocol changed since
             // the conn_mgr was created.  If so, reset so a fresh connection
@@ -2729,14 +2796,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             // connections to the proxy of the older settings; not with the client's lock held, as a retirement
             // must not be (qore#9509)
             if (!client_locked) {
-                for (auto i = stale_conn_mgrs.begin(); i != stale_conn_mgrs.end();) {
-                    if (i->use_count() == 1) {
-                        unused_stale.push_back(std::move(*i));
-                        i = stale_conn_mgrs.erase(i);
-                    } else {
-                        ++i;
-                    }
-                }
+                retirement.takeUnusedStaleLocked();
             }
             // a change of the client's settings increases the generation before it detaches the client's manager
             // with this lock held: a copy of the current generation here is not older than the client's manager
@@ -2770,9 +2830,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                     if (stale_copy) {
                         own_mgr = true;
                     } else {
-                        old_mgr = std::move(conn_mgr);
-                        conn_mgr.reset();
-                        old_xo_mgr = takeCrossOriginConnMgrLocked();
+                        retirement.takeAllLocked();
                     }
                 }
             } else if (stale_copy) {
@@ -2828,10 +2886,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 std::shared_ptr<HttpClientConnectionManagerBase> new_mgr(
                     new HttpClientConnectionManagerBase(opts, xsink));
                 if (*xsink) {
-                    // the unused managers of older settings stay in the list, to be retired by a later call (qore#9509)
-                    for (std::shared_ptr<HttpClientConnectionManagerBase>& m : unused_stale) {
-                        stale_conn_mgrs.push_back(std::move(m));
-                    }
+                    // the managers taken are retired when the lock is released
                     return nullptr;
                 }
                 if (own_mgr) {
@@ -2859,18 +2914,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
         // the managers of older settings that no request holds any more are retired: their idle connections are
         // closed now, and they are released when all have closed (qore#9509)
-        for (std::shared_ptr<HttpClientConnectionManagerBase>& m : unused_stale) {
-            retireConnMgr(std::move(m));
-        }
         // a manager replaced for a change of the client's settings or protocol is retired, so that the requests of
         // other threads in progress on it complete; the retired managers whose connections have closed are released
         // (qore#7741)
-        if (old_mgr) {
-            retireConnMgr(std::move(old_mgr));
-            retireDerivedConnMgrs(std::move(old_xo_mgr));
-        } else {
-            reapRetiredConnMgrs();
-        }
+        retirement.finish();
         return rv;
     }
 
@@ -11063,6 +11110,12 @@ public:
             return nullptr;
         }
 
+#ifdef DEBUG
+        // tests disconnect the client here, after the check above and before the state of the connection is read
+        // (qore#9663)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::PollHandedOver, nullptr);
+#endif
+
         // The concrete connection starts its own establishment: an adopted HTTP/2
         // connection is not usable until its preface/SETTINGS exchange completes,
         // so it reports CONNECTING again here.  Re-arm the wait on it rather than
@@ -11113,6 +11166,11 @@ public:
         }
 
         recordConnectTiming();
+#ifdef DEBUG
+        // tests disconnect the client here, after the state of the connection was read and before the submit
+        // (qore#9663)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::PollSubmit, nullptr);
+#endif
         // Submit the request now.  Dispatch via the virtual
         // submitRequestWithAction — H1 and H2 both implement it, H3
         // raises HTTPCLIENT-NOT-IMPLEMENTED.
@@ -11871,20 +11929,26 @@ public:
     }
 
     //! Closes the connection of a streaming request that has ended, and releases it
-    /** A connection that another thread closes is left to that thread, as a second closeConnection() must not run
-        beside it (#5814): after a user reset of the client, which increases the generation before it closes the
-        connections of the client's managers, or if the connection was invalidated.  The last release closes a
-        connection that no manager holds.
+    /** The pool of the request's manager decides which thread closes the connection, as a second closeConnection()
+        must not run beside the first (#5814): the thread that takes the connection from the pool, with the pool's
+        lock held.  A disconnect or the deletion of the client takes it in closeAll(), also from a manager that was
+        retired.  A connection that is not in the pool any more is closed by the thread that took it, or by its last
+        release.  A connection that another request is closing (invalidated, not closed yet) is left to that request,
+        which evicts it.  Called with op_lock held or in the destructor, never with a lock of the manager or of the
+        client.
     */
     void closeSubmittedConnection() {
         if (!close_submitted_on_done || !submitted_conn) {
             return;
         }
         ExceptionSink close_xsink;
-        bool closed_elsewhere = clientDisconnected()
-            || (submitted_conn->isInvalidated() && !submitted_conn->isClosed());
-        if (!closed_elsewhere) {
-            submitted_conn->closeConnection(&close_xsink);
+        if (!submitted_conn->isInvalidated() || submitted_conn->isClosed()) {
+            if (request) {
+                request->mgr->closeAndEvict(submitted_conn, &close_xsink);
+            } else {
+                // the start call failed before it set the request, and no other thread has the operation
+                submitted_conn->closeConnection(&close_xsink);
+            }
             close_xsink.clear();
         }
         submitted_conn->deref(&close_xsink);

@@ -1904,6 +1904,14 @@ void qore_http_manager_ops::retireImpl(HttpClientConnectionManagerBase* b) {
 }
 
 bool qore_http_manager_ops::reapRetiredImpl(HttpClientConnectionManagerBase* b) {
+    {
+        // a manager that is about to be retired can still get a connection, whatever its pool holds (qore#9663); once
+        // it is shut down, a connection is only put in the pool in the place of one that is in it
+        std::shared_lock<std::shared_mutex> rl(b->pool_lock_);
+        if (!b->shutdown_) {
+            return false;
+        }
+    }
     ExceptionSink xs;
     // the close notifications of the I/O thread, then the connections closed without one
     qore_http_manager_ops(b).processClosedConnections(&xs);
