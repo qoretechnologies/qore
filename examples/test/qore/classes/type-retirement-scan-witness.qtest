@@ -507,9 +507,8 @@ public class TypeRetirementScanWitnessTest inherits QUnit::Test {
         }
 
         assertEq(45 * 5000, p1.callFunction("run"));
-        if (!call_function("dbg_wait_bg_compile_held", "lowering", StepTimeout)) {
-            testSkip("background JIT compile did not run (no JIT in this build)");
-        }
+        assertTrue(call_function("dbg_wait_bg_compile_held", "lowering", StepTimeout),
+            "background JIT compile held at lowering");
         assertEq(holds0 + 1, call_function("dbg_type_epoch_holds"), "compile #1 arms an explicit epoch hold at E1");
 
         # Retire cyclic declarations needing epoch > E1 while only explicit hold #1 blocks
