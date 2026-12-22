@@ -245,8 +245,11 @@ string json = schema.toJson("Event", {
 # JSON -> Qore hash (via protobuf)
 hash<auto> event = schema.fromJson("Event", json);
 
-# Parsed JSON also encodes directly: 64-bit integer strings and "NaN"/"Infinity"/"-Infinity"
-# are accepted when exact and in range
+# Parsed JSON also encodes directly when the message has only number, bool, string and nested message
+# fields: 64-bit integer strings and "NaN"/"Infinity"/"-Infinity" are accepted when exact and in range.
+# Use fromJson() for any other message: JSON has names for enum values, base64 text for bytes, and
+# forms of its own for the well-known types (ex: Timestamp), for fields with a json_name option and for
+# some field names (ex: Foo_bar is FooBar, and _foo is Foo)
 %requires json
 binary wire = schema.encode("Event", parse_json(json));
 
