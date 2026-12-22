@@ -38,8 +38,7 @@ AbstractHttpRequestHandler sub make_restricted_handler() {
 }
 ";
 
-#! Source parsed in a trusted sandbox Program so SandboxManager::setMaxStackSize() can trigger STACK-LIMIT-EXCEEDED
-#! inside SandboxManager::isRestricted() and SandboxManager::isFromRestrictedProgram()
+#! Source parsed in a trusted sandbox Program for caller-restriction tests
 const TrustedSandboxCallerSource = "
 %modern
 %requires HttpServerUtil
@@ -57,18 +56,14 @@ hash<auto> sub call_get_context(HttpServerValueAccess acc, AbstractHttpRequestHa
 }
 ";
 
-#! Maximum stack limit searched when locating stack-check boundaries across Debug/Release builds
-const MaxSearchStackBytes = 4 * 1024 * 1024;
-
-#! Warm-up iterations so tiered/JIT compilation settles before stack-limit measurements
-const WarmupCalls = 300;
-
 public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
     constructor() : Test("HttpRawRequestScopeFailClosedTest", "1.0") {
-        addTestCase("HttpRawRequestScope::callerIsRestricted() fails closed on exception (qore#9011)",
+        addTestCase("HttpRawRequestScope::callerIsRestricted() fails closed on exception (qore#9011, qore#9645)",
             \callerIsRestrictedFailClosedTest());
-        addTestCase("HttpRawRequestScope::isRestricted(object) fails closed on exception (qore#9011)",
+        addTestCase("HttpRawRequestScope::isRestricted(object) fails closed on exception (qore#9011, qore#9645)",
             \isRestrictedObjectFailClosedTest());
+        addTestCase("dbgSetRestrictionCheckHook() refuses sandboxed callers (qore#9645)",
+            \hookAccessControlTest());
         set_return_value(main());
     }
 
@@ -85,108 +80,58 @@ public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
         };
     }
 
-    private *int findFirstSetAuthFailClosed(SandboxManager sm, Program p, AbstractHttpRequestHandler h,
-            AbstractAuthenticator orig, AbstractAuthenticator replacement, int hi_ok, int step,
-            reference<*string> err_code, reference<*string> err_desc) {
-        for (int sz = 256; sz <= hi_ok; sz += step) {
-            h.setAuthenticator(orig);
-            sm.setMaxStackSize(sz);
-            try {
-                p.callFunction("call_set_auth", h, replacement);
-                # succeeded at this stack budget: no fail-closed window above here
-                break;
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "REQUEST-ERROR") {
-                    err_code = ex.err;
-                    err_desc = ex.desc;
-                    return sz;
-                }
-                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                    sprintf("unexpected error at max_stack_size=%d: %s: %s", sz, ex.err, ex.desc));
-            }
-        }
-        return;
-    }
-
     callerIsRestrictedFailClosedTest() {
+%ifdef QoreDebug
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for fault-injection test hook");
+        }
+        on_exit HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
+
         hash<auto> env = makeTrustedSandboxProgram();
-        SandboxManager sm = env.sm;
         Program p = env.pgm;
 
         PermissiveAuthenticator a1();
         PermissiveAuthenticator a2();
         FailClosedTestHandler h(a1);
 
-        # Positive control (premise): with unlimited stack, the trusted sandbox is not restricted and can both
+        # Positive control (premise): without fault injection, the trusted sandbox is not restricted and can both
         # replace and clear the authenticator
-        sm.setMaxStackSize(0);
         assertFalse(p.callFunction("check_is_restricted"), "trusted sandbox reports isRestricted() == False");
         assertFalse(SandboxManager::isFromRestrictedProgram(h), "handler class is trusted");
 
         p.callFunction("call_set_auth", h, a2);
-        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller can replace authenticator with sufficient stack");
+        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller can replace authenticator without fault");
         p.callFunction("call_set_auth", h, NOTHING);
-        assertEq(NOTHING, h.getAuthenticator(), "trusted sandbox caller can clear authenticator with sufficient stack");
+        assertEq(NOTHING, h.getAuthenticator(), "trusted sandbox caller can clear authenticator without fault");
         h.setAuthenticator(a1);
         assertEq(a1, h.getAuthenticator(), "host restored original authenticator");
 
-        # Warm up so tiered/JIT frame sizes settle before sweeping stack limits
-        for (int i = 0; i < WarmupCalls; ++i) {
-            p.callFunction("call_set_auth", h, a2);
-            h.setAuthenticator(a1);
-        }
+        # Deterministic fault injection: throw inside HttpRawRequestScope::callerIsRestricted().
+        # Real code catches the exception and returns True (fail closed -> REQUEST-ERROR);
+        # a fail-open mutant returns False and allows setAuthenticator() to succeed.
+        int hook_calls = 0;
+        HttpServerValueAccess::dbgSetRestrictionCheckHook(sub (string site) {
+            if (site == "callerIsRestricted") {
+                ++hook_calls;
+                throw "TEST-FAULT-INJECTION", "simulated failure in callerIsRestricted()";
+            }
+        });
 
-        # Negative control (below window): a tiny stack limit fails before callerIsRestricted()
-        sm.setMaxStackSize(256);
-        *string low_err;
+        *string req_err_code;
+        *string req_err_desc;
         try {
             p.callFunction("call_set_auth", h, a2);
         } catch (hash<ExceptionInfo> ex) {
-            low_err = ex.err;
+            req_err_code = ex.err;
+            req_err_desc = ex.desc;
         }
-        assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED before guard");
-        assertEq(a1, h.getAuthenticator(), "authenticator unchanged when call hits stack limit");
-
-        # Find a generous working upper bound hi_ok (works for both Release and Debug frame sizes)
-        *int hi_ok;
-        for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
-            h.setAuthenticator(a1);
-            sm.setMaxStackSize(sz);
-            try {
-                p.callFunction("call_set_auth", h, a2);
-                hi_ok = sz;
-                break;
-            } catch (hash<ExceptionInfo> ex) {
-                assertTrue(ex.err == "STACK-LIMIT-EXCEEDED" || ex.err == "REQUEST-ERROR",
-                    sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
-            }
-        }
-        assertTrue(exists hi_ok, "found working stack limit upper bound for setAuthenticator()");
-        assertEq(a2, h.getAuthenticator(), "upper bound succeeded and set replacement authenticator");
-
-        # Sweep [256 .. hi_ok] to hit the window where setAuthenticator() and HttpRawRequestScope::callerIsRestricted()
-        # enter, but SandboxManager::isRestricted() raises STACK-LIMIT-EXCEEDED inside the try/catch.
-        # Real code catches it and returns True (fail closed -> REQUEST-ERROR); fail-open mutant never raises
-        # REQUEST-ERROR.
-        int step = max(64, (hi_ok / 256) & ~15);
-        *string req_err_code;
-        *string req_err_desc;
-        *int fail_closed_sz = findFirstSetAuthFailClosed(sm, p, h, a1, a2, hi_ok, step, \req_err_code, \req_err_desc);
-        if (!exists fail_closed_sz && step > 64) {
-            fail_closed_sz = findFirstSetAuthFailClosed(sm, p, h, a1, a2, hi_ok, 64, \req_err_code, \req_err_desc);
-        }
-
-        assertTrue(exists fail_closed_sz,
-            sprintf("HttpRawRequestScope::callerIsRestricted() must fail closed with REQUEST-ERROR when "
-                "SandboxManager::isRestricted() raises STACK-LIMIT-EXCEEDED (hi_ok=%d)", hi_ok));
+        assertEq(1, hook_calls, "fault-injection hook fired inside callerIsRestricted() for setAuthenticator(auth)");
         assertEq("REQUEST-ERROR", req_err_code, "exact error code on fail-closed setAuthenticator(auth)");
         assertRegex("restricted code cannot set the authenticator", req_err_desc,
             "error description identifies restricted-caller refusal");
         assertEq(a1, h.getAuthenticator(), "authenticator unchanged after fail-closed refusal");
 
-        # Clearing the authenticator (NOTHING) at the same fail-closed stack limit must also fail closed
-        h.setAuthenticator(a1);
-        sm.setMaxStackSize(fail_closed_sz);
+        # Clearing the authenticator (NOTHING) under the same fault must also fail closed
         *string clear_err_code;
         *string clear_err_desc;
         try {
@@ -195,20 +140,29 @@ public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
             clear_err_code = ex.err;
             clear_err_desc = ex.desc;
         }
+        assertEq(2, hook_calls, "fault-injection hook fired inside callerIsRestricted() for setAuthenticator(NOTHING)");
         assertEq("REQUEST-ERROR", clear_err_code, "exact error code on fail-closed setAuthenticator(NOTHING)");
         assertRegex("restricted code cannot set the authenticator", clear_err_desc,
             "error description on fail-closed clear");
         assertEq(a1, h.getAuthenticator(), "authenticator unchanged after fail-closed clear refusal");
 
-        # Post-control: restoring sufficient stack lets the trusted sandbox caller succeed again
-        sm.setMaxStackSize(hi_ok);
+        # Post-control: clearing the hook restores normal trusted-sandbox behaviour
+        HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
         p.callFunction("call_set_auth", h, a2);
-        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller succeeds again after restoring stack budget");
+        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller succeeds again after clearing fault hook");
+%else
+        testSkip("requires debug build for fault-injection test hook");
+%endif
     }
 
     isRestrictedObjectFailClosedTest() {
+%ifdef QoreDebug
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for fault-injection test hook");
+        }
+        on_exit HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
+
         hash<auto> env = makeTrustedSandboxProgram();
-        SandboxManager sm = env.sm;
         Program p = env.pgm;
 
         FailClosedTestHandler h();
@@ -233,105 +187,64 @@ public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
         # take the server's context ("ctxval") and not this raw request ("rawval")
         auto scope = cap.enter({"id": 42, "server_only": "rawval"}, {"method": "GET"}, NOTHING, h);
 
-        # Positive control (premise): with unlimited stack, h is trusted so HttpServerContextScope::get() takes the
+        # Positive control (premise): without fault injection, h is trusted so HttpServerContextScope::get() takes the
         # early `if (!HttpRawRequestScope::isRestricted(handler)) return cx;` path
-        sm.setMaxStackSize(0);
         assertFalse(p.callFunction("check_is_restricted"), "trusted sandbox reports isRestricted() == False");
         hash<auto> ctrl_id = p.callFunction("call_get_context", acc, h, {"id": 42});
-        assertEq({"id": 42}, ctrl_id, "trusted handler gets cx unchanged when stack is sufficient");
+        assertEq({"id": 42}, ctrl_id, "trusted handler gets cx unchanged without fault");
         assertFalse(exists ctrl_id.server_only, "trusted handler does not look up raw context");
         hash<auto> ctrl_noid = p.callFunction("call_get_context", acc, h, {"xx": 42});
-        assertEq({"xx": 42}, ctrl_noid, "no-id context returns unchanged when stack is sufficient");
+        assertEq({"xx": 42}, ctrl_noid, "no-id context returns unchanged without fault");
 
-        # The probe runs with a context of the server current for the handler's request (as when the server starts
-        # it): the fail-closed path of HttpServerContextScope::get() then finds that context with no call beyond the
-        # builtin reverse(), which runs shallower than the check, while the context of a request without one current
-        # is made without the server's values, which needs more stack than the check itself (qore#9519)
         hash<auto> server_cx = {"id": 42, "server_only": "ctxval"};
         cap.startHandler(h, server_cx, sub () {
-            on_exit sm.setMaxStackSize(0);
+            on_exit HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
+
             assertEq({"id": 42}, p.callFunction("call_get_context", acc, h, {"id": 42}),
                 "trusted handler gets cx unchanged with a server context current");
 
-            # Warm up so tiered/JIT frame sizes settle before the binary search
-            for (int i = 0; i < WarmupCalls; ++i) {
-                p.callFunction("call_get_context", acc, h, {"id": 42});
-            }
-
-            # Negative control (below window): a tiny stack fails before isRestricted() returns
-            sm.setMaxStackSize(256);
-            *string low_err;
-            try {
-                p.callFunction("call_get_context", acc, h, {"id": 42});
-            } catch (hash<ExceptionInfo> ex) {
-                low_err = ex.err;
-            }
-            assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED");
-
-            # Find an upper bound where getContext(h, {"id": 42}) returns
-            *int hi;
-            for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
-                sm.setMaxStackSize(sz);
-                try {
-                    p.callFunction("call_get_context", acc, h, {"id": 42});
-                    hi = sz;
-                    break;
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                        sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+            # Deterministic fault injection: throw inside HttpRawRequestScope::isRestricted(object).
+            # Real code catches the exception and returns True (fail closed -> returns server_cx with server_only);
+            # a fail-open mutant returns False and takes the trusted early return {"id": 42}.
+            int hook_calls = 0;
+            HttpServerValueAccess::dbgSetRestrictionCheckHook(sub (string site) {
+                if (site == "isRestricted") {
+                    ++hook_calls;
+                    throw "TEST-FAULT-INJECTION", "simulated failure in isRestricted(object)";
                 }
-            }
-            assertTrue(exists hi, "found working stack limit upper bound for getContext()");
+            });
 
-            # Binary search the smallest stack limit (to 16-byte resolution) where getContext(h, {"id": 42}) returns.
-            # At this boundary, HttpRawRequestScope::isRestricted(h) enters and
-            # SandboxManager::isFromRestrictedProgram(h) raises STACK-LIMIT-EXCEEDED inside its try/catch:
-            # - Real code (catch returns True): skips `if (!isRestricted) return cx;` and returns the server's context
-            #   of the request, which is current, with server_only
-            # - Fail-open mutant (catch returns False): takes the trusted early return, giving plain {"id": 42}
-            # - Removed try/catch: raises below the limit at which isFromRestrictedProgram() returns, so the boundary
-            #   is the trusted early return as well
-            int lo = 256;
-            while (hi - lo > 16) {
-                int mid = (lo + hi) / 2;
-                sm.setMaxStackSize(mid);
-                try {
-                    p.callFunction("call_get_context", acc, h, {"id": 42});
-                    hi = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                        sprintf("binary-search probe at sz=%d got unexpected %s: %s", mid, ex.err, ex.desc));
-                    lo = mid;
-                }
-            }
-            int first_ok = hi;
-
-            sm.setMaxStackSize(first_ok);
             hash<auto> rv = p.callFunction("call_get_context", acc, h, {"id": 42});
+            assertEq(1, hook_calls, "fault-injection hook fired inside isRestricted(object)");
             assertEq(server_cx, rv,
-                sprintf("HttpRawRequestScope::isRestricted(object) must return True on exception (fail closed) at "
-                    "sz=%d", first_ok));
+                "HttpRawRequestScope::isRestricted(object) must return True on exception (fail closed)");
 
-            # Post-control: a higher stack limit allows SandboxManager::isFromRestrictedProgram(h) to succeed and
-            # return False, so getContext(h, {"id": 42}) takes the trusted early return again
-            *int hi_plain;
-            for (int sz = first_ok * 2; sz <= MaxSearchStackBytes; sz *= 2) {
-                sm.setMaxStackSize(sz);
-                try {
-                    hash<auto> prv = p.callFunction("call_get_context", acc, h, {"id": 42});
-                    if (!exists prv.server_only) {
-                        assertEq({"id": 42}, prv, "trusted early return gives exact caller cx");
-                        hi_plain = sz;
-                        break;
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("STACK-LIMIT-EXCEEDED", ex.err,
-                        sprintf("post-control probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
-                }
-            }
-            assertTrue(exists hi_plain && hi_plain > first_ok,
-                sprintf("higher stack limit restores trusted early return (first_ok=%d, hi_plain=%y)", first_ok,
-                    hi_plain));
+            # Post-control: clearing the hook restores the trusted early return
+            HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
+            hash<auto> prv = p.callFunction("call_get_context", acc, h, {"id": 42});
+            assertEq({"id": 42}, prv, "clearing fault hook restores trusted early return");
+            assertFalse(exists prv.server_only, "trusted early return does not include server_only");
         });
+%else
+        testSkip("requires debug build for fault-injection test hook");
+%endif
+    }
+
+    hookAccessControlTest() {
+%ifdef QoreDebug
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for fault-injection test hook");
+        }
+        on_exit HttpServerValueAccess::dbgSetRestrictionCheckHook(NOTHING);
+
+        Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        sp.setSandboxManager(new SandboxManager());
+        sp.parse("%modern\n%requires HttpServerUtil\n"
+            "sub set_hook() { HttpServerValueAccess::dbgSetRestrictionCheckHook(sub (string s) {}); }\n",
+            "sandboxed-hook-setter");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \sp.callFunction(), ("set_hook",));
+%else
+        testSkip("requires debug build for fault-injection test hook");
+%endif
     }
 }
