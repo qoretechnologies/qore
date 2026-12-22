@@ -10444,6 +10444,18 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
                     xsink->outOfMemory();
                 }
                 break;
+            // no registration accepts these, so the walk refuses them before the test of the publication (qore#6948);
+            // the refusal is the same one: the objects marked before stay registered
+            case QRMR_SANDBOX_CLASS:
+            case QRMR_SANDBOX_CODE:
+                try {
+                    qore_registration_raise(17, what, fail.reason == QRMR_SANDBOX_CLASS
+                        ? "an object of class '" + fail.class_name + "'" : std::string("a closure or call reference"),
+                        true, xsink);
+                } catch (...) {
+                    xsink->outOfMemory();
+                }
+                break;
             case QRMR_BUSY:
             case QRMR_PRIVATE_DATA_BUSY:
             case QRMR_CONCURRENT:
@@ -10533,7 +10545,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                 return -1;
             }
             if (rc) {
-                qore_registration_raise(rc, what, desc, true, xsink);
+                qore_registration_raise(rc, what, desc, false, xsink, nullptr, false);
                 return -1;
             }
             return *xsink ? -1 : 0;

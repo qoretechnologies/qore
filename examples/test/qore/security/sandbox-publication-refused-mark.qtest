@@ -159,8 +159,11 @@ code sub mk_mref(object o) { return \\o.name(); }
 
     previouslyRegisteredTest() {
 %ifdef QoreDebug
-        object obj = sb_pgm.callFunction("mk");
-        # a registration of host code marks the graph of its value, also an object of a sandbox
+        # a host object that records the sandbox: a registration of host code accepts and marks it, a publication
+        # refuses it (an object of a class that the sandbox declared would be refused by the registration too, qore#6948)
+        object obj = sb_pgm.callFunction("mk_host");
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((obj,)), "the premise: the publication refuses it itself");
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the premise: the refused check marks nothing");
         SandboxManager::checkProcessWideRegistrationOf("register a test value", (obj,));
         assertTrue(SandboxManager::isRegisteredObject(obj), "the premise: the host's registration marked it");
         Holder holder();
@@ -187,6 +190,8 @@ code sub mk_mref(object o) { return \\o.name(); }
         assertFalse(SandboxManager::isRegisteredObject(captured), "what the sandbox's closure holds is not registered");
         assertFalse(SandboxManager::isSharedObject(captured));
         assertRegex("a closure", last_desc);
+        assertRegex("nothing was published or marked as shared", last_desc);
+        assertRegex("marked as registered before the refusal stay registered", last_desc);
 %else
         testSkip("requires a debug build (dbg_registration_mark_hook())");
 %endif
