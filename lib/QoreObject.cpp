@@ -61,8 +61,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -2946,11 +2944,7 @@ int qore_registered_object_store_args(const QoreObject* self, const QoreListNode
 //! (qore#6948; see QoreRegisteredStore): the stores of the objects whose address selects the entry, in a list
 struct QoreRegisteredStorePinStripe {
     std::mutex m;
-    //! signalled when a pin of the entry is released and a walk waits for one
-    std::condition_variable cv;
     QoreRegisteredStore* head = nullptr;
-    //! the number of walks that wait for a pin of the entry
-    unsigned waiters = 0;
 
     void link(QoreRegisteredStore* rs) {
         rs->pin_next = head;
@@ -2974,17 +2968,7 @@ struct QoreRegisteredStorePinStripe {
 };
 
 namespace {
-//! the number of marking walks that wait for a pin now (for tests)
-std::atomic<int64> qore_registered_store_pin_waiting{0};
-
-//! the number of pins that the thread holds: a thread that holds one does not wait for the pin of another thread,
-//! whose store could wait for it (qore#9569)
-constinit thread_local unsigned qore_registered_store_pins_held = 0;
-
 constexpr unsigned QoreRegisteredStorePinStripes = 16;
-//! the longest that a walk waits for the store of another thread before it fails closed (a store that waits for a
-//! lock that the walking thread holds would otherwise never end)
-constexpr std::chrono::seconds QoreRegisteredStorePinWait(5);
 
 //! the index of the entry of the pin table of \a obj
 unsigned qore_registered_store_pin_stripe_index(const QoreObject* obj) {
@@ -2999,59 +2983,74 @@ QoreRegisteredStorePinStripe& qore_registered_store_pin_stripe(const QoreObject*
     static QoreRegisteredStorePinStripe* stripes = new QoreRegisteredStorePinStripe[QoreRegisteredStorePinStripes];
     return stripes[qore_registered_store_pin_stripe_index(obj)];
 }
-
-//! Waits with \a lk (the lock of \a st) held until no store of another thread pins \a obj; see
-//! qore_registered_store_mark() for the return values but -4 (0: no store of another thread pins it now)
-int qore_registered_store_wait_unpinned_locked(QoreRegisteredStorePinStripe& st, std::unique_lock<std::mutex>& lk,
-        const QoreObject* obj, bool no_wait) {
-    int tid = q_gettid();
-    int rc = QoreRegisteredStore::pinnedBy(st.head, obj, tid);
-    if (!rc) [[likely]] {
-        return 0;
-    }
-    if (rc == 2) {
-        return -1;
-    }
-    // a thread that holds a pin of its own could wait for a store that waits for it: fails closed (qore#9569)
-    if (qore_registered_store_pins_held) {
-        return -3;
-    }
-    if (no_wait) {
-        return 1;
-    }
-    auto deadline = std::chrono::steady_clock::now() + QoreRegisteredStorePinWait;
-    ++st.waiters;
-    qore_registered_store_pin_waiting.fetch_add(1, std::memory_order_relaxed);
-    ON_BLOCK_EXIT([&st] () {
-        --st.waiters;
-        qore_registered_store_pin_waiting.fetch_sub(1, std::memory_order_relaxed);
-    });
-    while (QoreRegisteredStore::pinnedBy(st.head, obj, tid)) {
-        if (st.cv.wait_until(lk, deadline) == std::cv_status::timeout
-                && QoreRegisteredStore::pinnedBy(st.head, obj, tid)) {
-            return -2;
-        }
-    }
-    return 0;
-}
 }
 
 QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self) {
+    if (self) {
+        pin();
+    }
+}
+
+QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self, AttachTag, const char* what) : self(self),
+        attach(true), attach_what(what ? what : "change") {
     if (!self) {
         return;
     }
+    // the decision of the calling code, as for a change of a registered object, made before the pin, as it can take
+    // locks and raise exceptions: code that no sandbox governs, or the code of an update scope of the object, makes a
+    // change that a walk need not refuse; fails closed
+    int decision;
+    try {
+        decision = qore_object_private::get(*self)->registeredCallerDecision();
+    } catch (...) {
+        decision = -1;
+    }
+    governed_attach = decision && decision != 2;
+    if (governed_attach) {
+        const QoreProgram* pgm = getProgram();
+        if (pgm) {
+            attach_has_pgm = true;
+            attach_pgm_id = pgm->getProgramId();
+        }
+    }
+    pin();
+}
+
+void QoreRegisteredStore::pin() {
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
     std::lock_guard<std::mutex> lk(st.m);
-    // tested under the lock of the entry, under which every walk marks the object once no store pins it
-    // (qore_registered_store_mark()): either the mark is seen here, and the values are checked before they are
-    // stored, or the walk waits for this pin before it marks the object
+    // tested under the lock of the entry, under which every walk marks the object (qore_registered_store_mark()): the
+    // store of a registered object checks its values (it is not pinned), and a walk that marks the object while it is
+    // pinned sees the pin
     was_registered = qore_object_private::get(*self)->isRegistered();
     if (!was_registered) {
         pin_tid = q_gettid();
         st.link(this);
         pinned = true;
-        ++qore_registered_store_pins_held;
     }
+}
+
+bool QoreRegisteredStore::record(const QoreListNode* args, const QoreValue* values, size_t count) {
+    if (!pinned) {
+        return false;
+    }
+    assert(!rec_args && !rec_values);
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
+    std::lock_guard<std::mutex> lk(st.m);
+    // a walk marked the object since the pin, and did not see the values (they were not recorded): the caller checks
+    // them as for a registered object (qore#9569); also a change that attaches code by name, which a governed
+    // registration can have marked pending meanwhile (it records nothing)
+    if (qore_object_private::get(*self)->isRegistered()) {
+        return true;
+    }
+    if (attach) {
+        return false;
+    }
+    // every walk that marks the object from now on reads them (qore_registered_store_mark())
+    rec_args = args;
+    rec_values = values;
+    rec_count = count;
+    return false;
 }
 
 void QoreRegisteredStore::unpin(const char* governed_attach) {
@@ -3060,61 +3059,160 @@ void QoreRegisteredStore::unpin(const char* governed_attach) {
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
     std::lock_guard<std::mutex> lk(st.m);
     if (governed_attach) {
-        // under the lock of the entry, before the pin is released: a walk that waits for the pin, or that marks the
-        // object after this, sees the mark (qore#9569)
+        // under the lock of the entry, before the pin is released: a walk that marks the object after this sees the
+        // mark (qore#9569)
         qore_object_mark_governed_attach(self, governed_attach);
     }
     st.unlink(this);
     pinned = false;
-    assert(qore_registered_store_pins_held);
-    --qore_registered_store_pins_held;
-    if (st.waiters) {
-        st.cv.notify_all();
-    }
+    // the values recorded are the caller's: a walk that read them took references
+    rec_args = nullptr;
+    rec_values = nullptr;
+    rec_count = 0;
 }
 
-int QoreRegisteredStore::pinnedBy(const QoreRegisteredStore* head, const QoreObject* obj, int tid) {
+int qore_registered_store_mark(const QoreObject* obj, bool refuse_governed_attach,
+        void (*mark)(qore_object_private* opriv, void* arg), void* arg, std::vector<QoreValue>* recorded,
+        std::string* attach_desc) {
+    assert(obj);
+    qore_object_private* opriv = const_cast<qore_object_private*>(qore_object_private::get(*obj));
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
+    size_t start = recorded ? recorded->size() : 0;
+    // the change of governed code that a pin makes, if any: its description is made with no lock held
+    const char* what = nullptr;
+    bool has_pgm = false;
+    qore_program_id_t pgm_id = 0;
     int rc = 0;
-    for (const QoreRegisteredStore* rs = head; rs; rs = rs->pin_next) {
-        if (rs->self == obj) {
-            if (rs->pin_tid == tid) {
-                return 2;
+    {
+        std::lock_guard<std::mutex> lk(st.m);
+        int tid = q_gettid();
+        try {
+            for (const QoreRegisteredStore* rs = st.head; rs; rs = rs->pin_next) {
+                if (rs->self != obj) {
+                    continue;
+                }
+                // code that the store runs: the walk cannot read what the store has not recorded yet, and the store
+                // could store after the walk read the object (fails closed)
+                if (rs->pin_tid == tid) {
+                    rc = -1;
+                    break;
+                }
+                // a change that governed code is attaching by name: no registration accepts the object, as once the
+                // change has ended (endAttach()), but for a removal, which fails closed here (qore#9569)
+                if (rs->governed_attach) {
+                    if (refuse_governed_attach) {
+                        what = rs->attach_what;
+                        has_pgm = rs->attach_has_pgm;
+                        pgm_id = rs->attach_pgm_id;
+                        rc = -4;
+                        break;
+                    }
+                    continue;
+                }
+                // the values that a store recorded: they are in the object once the store has ended, and the walk
+                // reads them as its contents now (a store that has not recorded its values sees the mark)
+                if (recorded) {
+                    if (rs->rec_args) {
+                        recorded->push_back(QoreValue(rs->rec_args->refSelf()));
+                    }
+                    for (size_t i = 0; i < rs->rec_count; ++i) {
+                        recorded->push_back(rs->rec_values[i].refSelf());
+                    }
+                }
             }
-            rc = 1;
+        } catch (...) {
+            // the references taken are not the last ones (the stores hold theirs), so no destructor runs under the
+            // lock
+            if (recorded) {
+                ExceptionSink lxs;
+                for (size_t i = start, e = recorded->size(); i < e; ++i) {
+                    (*recorded)[i].discard(&lxs);
+                }
+                recorded->resize(start);
+                lxs.clear();
+            }
+            return -5;
+        }
+        // the mark of a change that ended is set before its pin was released, under this lock
+        if (!rc && refuse_governed_attach && opriv->hasGovernedAttach()) [[unlikely]] {
+            rc = -4;
+        }
+        if (!rc) {
+            // marked with the lock of the entry held: a store that records its values after this sees the mark, and
+            // the values of every store that recorded them are in \a recorded
+            mark(opriv, arg);
+            return 0;
+        }
+    }
+    // not marked: the references taken are released with no lock held
+    if (recorded) {
+        ExceptionSink xs;
+        for (size_t i = start, e = recorded->size(); i < e; ++i) {
+            (*recorded)[i].discard(&xs);
+        }
+        recorded->resize(start);
+        xs.clear();
+    }
+    if (attach_desc && what) {
+        try {
+            *attach_desc = "code that a sandbox governs is making the change \"";
+            *attach_desc += what;
+            *attach_desc += "\"";
+            if (has_pgm) {
+                *attach_desc += " (the code of Program ";
+                *attach_desc += std::to_string(pgm_id);
+                *attach_desc += ")";
+            }
+        } catch (...) {
         }
     }
     return rc;
 }
 
-int qore_registered_store_mark(const QoreObject* obj, bool no_wait, bool refuse_governed_attach,
-        void (*mark)(qore_object_private* opriv, void* arg), void* arg) {
+//! true if the governed change \a what attaches code by name (an import or a module load), which makes no Program a
+//! sandboxed one; a parse or a commit makes it one (see AG_GOVERNED_ATTACH_BY_NAME); the texts are those of the
+//! QoreRegisteredAttach objects of the parse and commit methods of Program
+static bool qore_governed_attach_by_name(const char* what) noexcept {
+    return !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
+}
+
+bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc) {
     assert(obj);
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
-    std::unique_lock<std::mutex> lk(st.m);
-    int rc = qore_registered_store_wait_unpinned_locked(st, lk, obj, no_wait);
-    if (rc) {
-        return rc;
+    const char* what = nullptr;
+    bool has_pgm = false;
+    qore_program_id_t pgm_id = 0;
+    {
+        std::lock_guard<std::mutex> lk(st.m);
+        for (const QoreRegisteredStore* rs = st.head; rs; rs = rs->pin_next) {
+            // a governed parse or commit that runs now is tested as one that has ended: it makes the Program a
+            // sandboxed one, which is accepted as a handle (as the mark that its end sets is not by name)
+            if (rs->self == obj && rs->governed_attach && qore_governed_attach_by_name(rs->attach_what)) {
+                what = rs->attach_what;
+                has_pgm = rs->attach_has_pgm;
+                pgm_id = rs->attach_pgm_id;
+                break;
+            }
+        }
+        // the mark of a change that ended is set before its pin is released, under this lock
+        if (!what) {
+            return qore_object_private::get(*obj)->hasGovernedAttachByName();
+        }
     }
-    qore_object_private* opriv = const_cast<qore_object_private*>(qore_object_private::get(*obj));
-    // code that a sandbox governs attached code to the object by name when it was not registered: no registration
-    // accepts it (qore#9569); the mark is set before the pin of the change is released, under this lock
-    if (refuse_governed_attach && opriv->hasGovernedAttach()) [[unlikely]] {
-        return -4;
+    if (attach_desc) {
+        try {
+            *attach_desc = "code that a sandbox governs is making the change \"";
+            *attach_desc += what;
+            *attach_desc += "\"";
+            if (has_pgm) {
+                *attach_desc += " (the code of Program ";
+                *attach_desc += std::to_string(pgm_id);
+                *attach_desc += ")";
+            }
+        } catch (...) {
+        }
     }
-    // marked with the lock of the entry held: a store that checks the object after this sees the mark, and no store
-    // that did not see it pins the object now
-    mark(opriv, arg);
-    return 0;
-}
-
-int qore_registered_store_wait_unpinned(const QoreObject* obj) {
-    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
-    std::unique_lock<std::mutex> lk(st.m);
-    return qore_registered_store_wait_unpinned_locked(st, lk, obj, false);
-}
-
-int64 qore_registered_store_pin_waiters() {
-    return qore_registered_store_pin_waiting.load(std::memory_order_relaxed);
+    return true;
 }
 
 #ifdef DEBUG
@@ -3127,6 +3225,8 @@ int qore_dbg_registered_store_stripe(const QoreObject* obj) {
 namespace {
 //! the code that the next store of a builtin method of the thread runs once after its check (tests, qore#6948)
 constinit thread_local ResolvedCallReferenceNode* qore_dbg_registered_store_hook = nullptr;
+//! true if the hook runs before the store records its values on its pin (QoreRegisteredStore::record(); qore#9569)
+constinit thread_local bool qore_dbg_registered_store_hook_before_record = false;
 
 //! releases a hook that the thread set and no store used when the thread ends
 void qore_dbg_release_registered_store_hook(void*) {
@@ -3134,7 +3234,7 @@ void qore_dbg_release_registered_store_hook(void*) {
 }
 }
 
-void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook) {
+void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook, bool before_record) {
     static std::once_flag cleanup_once;
     if (hook) {
         std::call_once(cleanup_once, [] () {
@@ -3147,10 +3247,11 @@ void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook) {
         xsink.clear();
     }
     qore_dbg_registered_store_hook = hook;
+    qore_dbg_registered_store_hook_before_record = before_record;
 }
 
-int qore_dbg_run_registered_store_hook(ExceptionSink* xsink) {
-    if (!qore_dbg_registered_store_hook) [[likely]] {
+int qore_dbg_run_registered_store_hook(ExceptionSink* xsink, bool before_record) {
+    if (!qore_dbg_registered_store_hook || before_record != qore_dbg_registered_store_hook_before_record) [[likely]] {
         return 0;
     }
     ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_store_hook, xsink);
@@ -3163,28 +3264,17 @@ int qore_dbg_run_registered_store_hook(ExceptionSink* xsink) {
 void QoreRegisteredStore::endAttach(const char* what, bool attaches) {
     // a walk does not read code attached by name (a function, a global, a class, a module, parsed code), so the object
     // records a change of governed code instead, before the pin is released: every registration that reads the object
-    // after it fails, also one that marked it while the change ran and waits for the pin, or that marks it later
-    // (qore#9569).  The change is not refused: it was made to an object that was not registered when it was checked,
-    // as a change made before any registration is, and refusing it after it was made would leave it in the object
-    // while its caller is told that it was refused (qore#6948)
+    // after it fails, as one that found the pin did (qore#9569).  The change is not refused: it was made to an object
+    // that was not registered when it started, as a change made before any registration is, and refusing it after it
+    // was made would leave it in the object while its caller is told that it was refused (qore#6948)
+    assert(attach);
     if (!pinned) {
         return;
     }
-    // a removal attaches nothing that a registry could get
-    if (!attaches) {
-        unpin();
-        return;
-    }
-    // the decision of the calling code, as for a change of a registered object: code that no sandbox governs, or the
-    // code of an update scope of the object, records nothing; fails closed
-    int decision;
-    try {
-        decision = qore_object_private::get(*self)->registeredCallerDecision();
-    } catch (...) {
-        decision = -1;
-    }
-    // also a change that raised an exception: it can have been made in part (fails closed)
-    unpin((decision && decision != 2) ? (what ? what : "change") : nullptr);
+    // a removal attaches nothing that a registry could get; code that no sandbox governs, or the code of an update
+    // scope of the object, records nothing (the decision made when the pin was made); also a change that raised an
+    // exception is recorded: it can have been made in part (fails closed)
+    unpin((attaches && governed_attach) ? (what ? what : "change") : nullptr);
 }
 
 namespace {
@@ -3210,9 +3300,8 @@ std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>* qore_governed_a
 
 void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept {
     assert(obj);
-    // a parse or a commit also makes the Program a sandboxed one (see AG_GOVERNED_ATTACH_BY_NAME); the texts are those
-    // of the QoreRegisteredAttach objects of the parse and commit methods of Program
-    bool by_name = !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
+    // a parse or a commit also makes the Program a sandboxed one (see qore_governed_attach_by_name())
+    bool by_name = qore_governed_attach_by_name(what);
     // the mark first: it is what every walk tests, and it is set even if the description cannot be kept
     const_cast<qore_object_private*>(qore_object_private::get(*obj))->setGovernedAttach(by_name);
     try {

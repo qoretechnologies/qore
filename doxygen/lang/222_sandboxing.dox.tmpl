@@ -2279,13 +2279,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
       @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration that reaches an object while a builtin method
-      stores a value in it, or attaches code to it, marks the object only once the method has ended, and then reads
-      the value stored, or fails if the method attached code that a sandbox governs (the method is not refused: it was
-      made to an object that was not registered); a method that sees the mark checks its value before it stores it,
-      so a refusal stores nothing.  A registration waits at most 5 seconds, and not at all from the code that such a
-      method runs, so a registration made while such a method runs longer (a long parse or module load into the
-      %Program) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried.  A change of a member whose current value has more than 256 levels of nesting below it, or holds more
+      refused in a %Program registered before it.  A registration never waits for a builtin method that stores a
+      value in an object that it reaches, or attaches code to it: it marks the object at once and reads the value that
+      the method is storing with the contents of the object, or fails if code that a sandbox governs is attaching code
+      to the object or removing code from it (the method is not refused: it was made to an object that was not
+      registered; a registration that fails while such code removes something can be made again once the removal has
+      ended); a method that sees the mark checks its value before it stores it, so a refusal stores nothing.  A
+      registration made from the code that such a method runs (between its check and its store) fails as busy
+      (\c SANDBOX-REGISTRATION-ERROR) and can be retried.  A change of a member whose current value has more than 256
+      levels of nesting below it, or holds more
       than 1000000 values in all (the value itself included), is refused, as the value cannot be compared with its new
       value; the refusal names the current value as the cause, and code that no sandbox governs can change the member.
       The current values of the members that one change replaces share that count: if they exceed it only together,
@@ -2310,9 +2312,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     %Program): such a store is refused as the registration of the object is, with \c SANDBOX-REGISTRATION-ERROR, and the
     object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  What code
     that no sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any
-    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member holds marks only the new value of
-    the element, see @ref sandbox_registered_element_writes "below");
-    if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member
+    holds marks only the new value of the element, see @ref sandbox_registered_element_writes "below"); if it cannot
+    be marked in full (the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
