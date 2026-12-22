@@ -2162,10 +2162,9 @@ private:
 };
 
 //! creates a builtin class
-/** @note A builtin class must never be deleted directly (with \c delete) while it is referenced, as by a subclass, a
-    namespace or an object: it is released, by the namespace that it is added to or with QoreClassHolder, and deleted
-    with its last reference.  A subclass references each of its ancestors and keeps pointers to their class objects,
-    which deleting one would leave dangling (qore#8487).
+/** Keep a newly created class in a QoreClassHolder until transferring ownership with
+    QoreNamespace::addSystemClass(). A subclass references its ancestors, so releasing a parent class
+    keeps it alive until its last reference is released.
 */
 class QoreBuiltinClass : public QoreClass {
 public:
@@ -2193,6 +2192,10 @@ public:
     DLLEXPORT void setModulePublic(bool v);
 
 protected:
+    //! Release the class through QoreClassHolder or its namespace
+    /** @since %Qore 3.0 this destructor is protected */
+    ~QoreBuiltinClass() override = default;
+
     //! for use with QoreClass::copyImport()
     DLLEXPORT QoreBuiltinClass();
 };

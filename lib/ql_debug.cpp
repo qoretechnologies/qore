@@ -2178,7 +2178,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         return new QoreStringNode(m ? m : "(none)");
     };
     auto created = [&owner]() -> QoreStringNode* {
-        std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
+        QoreClassHolder qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
         return owner(*qc);
     };
     // the owner of an enum, which takes it as a class does (qore#8948)
@@ -2217,12 +2217,12 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         rv->setKeyValue("after_exception", created(), xsink);
         // a method created with its class has the owner of the class
         {
-            std::unique_ptr<QoreBuiltinClass> mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
+            QoreClassHolder mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
             // the name is not given as a literal: the class is never published, so the method is not a builtin that
             // Qore code can call (qore/misc/debug-builtin-guards.qtest takes the methods added by name in this file
             // for the debug builtins)
             static const char* probe_name = "dbgOwnerProbe";
-            mc->addMethod(probe_name, dbg_owner_probe_method);
+            static_cast<QoreClass*>(mc)->addMethod(probe_name, dbg_owner_probe_method);
             // the class is never initialized, so the method is found by iterating its methods (findMethod() finds
             // only the methods of an initialized class)
             const QoreMethod* m = nullptr;
@@ -2282,7 +2282,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
             rv->setKeyValue("unregistered_thread", new QoreStringNode(done ? "ok" : "not run"), xsink);
         }
         // a copy of a class keeps the owner of the class that it copies
-        std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        QoreClassHolder src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
         QoreEnumDeclHolder enum_src(new QoreEnumDecl("DbgOwnerEnumSource", "::DbgOwnerEnumSource", bigIntTypeInfo));
         {
             QoreClassOwnerModuleHelper other("dbg-other");
