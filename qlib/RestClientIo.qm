@@ -256,6 +256,8 @@ resp = rc.restGet("/api/data");
       request is sent without the header; see
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the error of a refused token request no longer shows the signature of the client's token signer when the token
+      endpoint returns it (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
     - a client no longer sets the base path of its options in its schema validator, which can be shared or published
@@ -7086,6 +7088,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
 
             # Include signed request header if necessary (for proxy-based token requests)
+            *string signed_header;
             if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
                 string body_str = mime_get_form_urlencoded_string(login);
                 *string signature = alt_token_signer({
@@ -7096,7 +7099,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "hdr": hdr,
                 });
                 if (exists signature) {
-                    hdr{alt_token_signer_header} = signature;
+                    signed_header = alt_token_signer_header;
+                    hdr{signed_header} = signature;
                 }
             }
 
@@ -7152,6 +7156,10 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # code or client assertion) and response URL credentials from the error body and headers (qore#8885,
                 # qore#9536)
                 *hash<string, bool> sens = getSensitiveHeaderSet();
+                # the signature of the request too, which the token endpoint can echo (qore#9686)
+                if (signed_header) {
+                    sens{signed_header.lwr()} = True;
+                }
                 *hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
                 list<auto> form_secrets = RestClient::RestDiagnostics::getSecretFieldValues(login);
                 throw "OAUTH2-ERROR",
