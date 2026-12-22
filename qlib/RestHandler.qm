@@ -35,12 +35,12 @@
 %requires Util
 %requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
-%requires(reexport) RestSchemaValidator >= 1.0
+%requires(reexport) RestSchemaValidator >= 2.10
 %requires(reexport) Logger >= 1.5
 %requires reflection
 
 module RestHandler {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_11 RestHandler v1.11
+    - a handler no longer sets its logger in its schema validator, which can be shared or published and immutable:
+      the validator logs into it in the handler's view of it (see
+      @ref RestHandler::RestHandler::runInValidatorView() "RestHandler::runInValidatorView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section rh_1_10 RestHandler v1.10
     - a REST schema validator that sandboxed code or a tenant created or declared gets the logger of the handler only in
@@ -1717,7 +1723,6 @@ public namespace RestHandler {
             # HTTP/1.x request then (qore#7305)
             setHostsCode();
             self.validator = new NullRestSchemaValidator(logger);
-            Logger::LoggerWrapper::setLoggerOf(self.validator, logger);
         }
 
         #! create the object with the given Logger, authenticator, and schema validator
@@ -1733,8 +1738,9 @@ public namespace RestHandler {
             # the REST classes, which can be code of a sandboxed Program: their handler's code gets the socket of its
             # HTTP/1.x request then (qore#7305)
             setHostsCode();
+            # the validator logs into the handler's logger in the handler's view of it, as it can be a schema that
+            # other code shares or that is published and immutable (runInValidatorView(); qore#6947)
             self.validator = validator;
-            Logger::LoggerWrapper::setLoggerOf(validator, logger);
         }
 
         #! Returns @ref True for body streaming with Connect or DataStream protocols
@@ -1796,7 +1802,28 @@ public namespace RestHandler {
         #! Sets a new logger
         setLogger(*Logger::LoggerInterface logger) {
             LoggerWrapper::setLogger(logger);
-            Logger::LoggerWrapper::setLoggerOf(validator, logger);
+        }
+
+        #! Runs code with the handler's view of its schema validator: the handler's logger (qore#6947)
+        /** The validator can be a schema that other code shares, or that is published process-wide and therefore
+            immutable, so the handler never sets its logger in it: the validator logs into the handler's logger while
+            \a code runs (see
+            @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView()
+            "AbstractRestSchemaValidator::runInView()")
+
+            @param code the code to run, called with no arguments
+
+            @return the value that \a code returns
+
+            @since RestHandler 1.11
+        */
+        auto runInValidatorView(code code) {
+            # the validator is read once, so that the logger of the view is decided for the validator that runs it;
+            # a validator that sandboxed code or a tenant created or declared gets the logger only in a
+            # RestrictedLogger (LoggerWrapper::getLoggerForObject(); qore#9606)
+            AbstractRestSchemaValidator v = validator;
+            return v.runInView(<RestSchemaViewInfo>{"set_logger": True,
+                "logger": LoggerWrapper::getLoggerForObject(logger, v)}, code);
         }
 
         #! Returns any REST schema validator set for the handler
@@ -2031,7 +2058,9 @@ public namespace RestHandler {
                     }
                 }
 
-                req = parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
+                req = runInValidatorView(hash<RestRequestServerInfo> sub () {
+                    return parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
+                });
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -2242,8 +2271,10 @@ public namespace RestHandler {
                     hash<HttpResponseInfo> res;
 
                     try {
-                        res = validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
-                            aih."*/*" ? NOTHING : keys aih);
+                        res = runInValidatorView(hash<HttpResponseInfo> sub () {
+                            return validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
+                                aih."*/*" ? NOTHING : keys aih);
+                        });
                     } catch (hash<ExceptionInfo> ex) {
                         if (isLogDebugEnabled()) {
                             logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -2269,8 +2300,10 @@ public namespace RestHandler {
                             return AbstractHttpRequestHandler::makeResponse(406, ex.desc);
                         }
                         try {
-                            res = validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
-                                aih."*/*" ? NOTHING : keys aih);
+                            res = runInValidatorView(hash<HttpResponseInfo> sub () {
+                                return validator.processResponse(hdr.method, req.path, rv."code", rv.body, rv.hdr,
+                                    aih."*/*" ? NOTHING : keys aih);
+                            });
                         } catch (hash<ExceptionInfo> ex2) {
                             if (isLogDebugEnabled()) {
                                 logDebug("REST DBG retry failed: %s", maskData(get_exception_string(ex2)));
@@ -2546,7 +2579,9 @@ public namespace RestHandler {
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
             hash<auto> hdr = cx.hdr;
             try {
-                cx.body = parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr).body;
+                cx.body = runInValidatorView(hash<RestRequestServerInfo> sub () {
+                    return parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr);
+                }).body;
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));

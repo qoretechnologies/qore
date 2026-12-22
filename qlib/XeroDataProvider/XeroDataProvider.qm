@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaActions
 %requires XeroRestClient
 %requires RestClientIo
@@ -42,7 +42,7 @@
 module XeroDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Xero";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -105,21 +105,24 @@ module XeroDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(XeroDataProvider::AppName, sub () {
-            # register every action of every set; each set routes itself, because a request's URI prefix comes
-            # from the base path of the schema its action was generated from
-            map $1.registerActions(XeroDataProvider::AppName), XeroSchema::getActionSets();
+            # the actions of each set are registered in a list of their own, which is published in one walk with
+            # the lock of the set's schema held, so that a type build of the schema in another thread waits for the
+            # walk instead of making it fail as busy; a list that reached several schemas would take no lock
+            # (qore#6947).  Each set routes itself, because a request's URI prefix comes from the base path of the
+            # schema its action was generated from.  If a list is refused as busy (or the thread is stopped), the
+            # next read of the app runs the registration again, which replaces the actions that its stopped run
+            # registered; any other refusal is retained as the app's initialization failure, with the lists before
+            # it registered
+            foreach RestSchemaActionSet action_set in (XeroSchema::getActionSets()) {
+                DataProviderActionCatalog::registerActions(action_set.getActionInfoList(XeroDataProvider::AppName));
+            }
 
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(XeroDataProvider::AppName,
-                "/" + XeroDataProvider::TablesChildName, XeroSchema::getActionSets(),
-                XeroRecordTables::Tables, XeroRecordTables::RecordActionIds, {
-                    "groups": (XeroRecordTables::RecordGroup,),
-                });
+            # the hand-written employee actions and the polling event actions, in one list
+            list<hash<DataProviderActionInfo>> batch = ();
 
-            # register the hand-written employee actions
+            # the hand-written employee actions
             foreach string action in (XeroEmployeesDataProvider::ActionNames) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": XeroDataProvider::AppName,
                     "path": "/" + action,
                     "action": action,
@@ -131,13 +134,13 @@ module XeroDataProvider {
                     # (qore#7454)
                     "mutates_state": action != XeroEmployeesDataProvider::ActionGetEmployees,
                     "groups": ("Payroll",),
-                });
+                };
             }
 
-            # register the polling event actions
+            # the polling event actions
             foreach hash<auto> i in (XeroEventsDataProvider::EventMap.pairIterator()) {
                 Class cls = i.value;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": XeroDataProvider::AppName,
                     "path": "/" + XeroDataProvider::EventsChildName + "/" + i.key,
                     "action": i.key,
@@ -147,8 +150,17 @@ module XeroDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
                     "groups": ("Events",),
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(XeroDataProvider::AppName,
+                "/" + XeroDataProvider::TablesChildName, XeroSchema::getActionSets(),
+                XeroRecordTables::Tables, XeroRecordTables::RecordActionIds, {
+                    "groups": (XeroRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -308,6 +320,12 @@ printf("%d employees\n", employees.size());
     @endcode
 
     @section xerodataproviderrelnotes Release Notes
+
+    @subsection xerodataproviderv1_1 XeroDataProvider v1.1
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection xerodataproviderv1_0 XeroDataProvider v1.0
     - initial release

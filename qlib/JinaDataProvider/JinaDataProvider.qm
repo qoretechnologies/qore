@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) JinaRestClient
 %requires RestClientIo
 %requires(reexport) RestSchemaActions
@@ -34,7 +34,7 @@
 module JinaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing Jina AI search and content processing actions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -74,14 +74,16 @@ module JinaDataProvider {
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(JinaDataProvider::AppName, sub () {
             RestSchemaActionSet actions = JinaSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(JinaDataProvider::AppName)) {
                 if (inlist(action.action, ("create-embeddings", "create-batch-embeddings", "rerank"))) {
                     action.billing = <DataProviderBillingInfo>{"unit": "token"};
                 } else if (inlist(action.action, ("list-models", "get-model", "get-batch", "list-batches"))) {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
@@ -289,6 +291,12 @@ hash<auto> vectors = provider.getChildProvider("create-embeddings").doRequest({
     POST spellings, so this one action is pinned by method and path; the other operation IDs are checked.
 
     @section JinaDataProviderRelnotes Release Notes
+
+    @subsection JinaDataProviderv1_2 JinaDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection JinaDataProviderv1_1 JinaDataProvider v1.1
     - initial release

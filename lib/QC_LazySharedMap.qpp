@@ -46,12 +46,13 @@
 
     @note see @ref Qore::Thread::LazySharedValue "LazySharedValue" for the two modes of the object (process-shared and
     private), the rules of the builder, the value (also the limits of its check: each value of a process-shared map is
-    checked on its own, with more than 256 levels of nesting below it, or more than 1000000 values in all, refused)
+    checked on its own, with more than 256 levels of nesting below it, more than 1000000 graph nodes or more than
+    16000000 values in all refused)
     and the lock order of the wait
 
     @since %Qore 3.0
 */
-qclass LazySharedMap [arg=QoreLazySharedMap* m; ns=Qore::Thread; values_visitor=qore_lazy_shared_check_values];
+qclass LazySharedMap [arg=QoreLazySharedMap* m; ns=Qore::Thread; flags=registrable; values_visitor=qore_lazy_shared_check_values];
 
 //! Creates the object with the builder of its values
 /** @param builder the code that builds the value of a key; it takes the key as a string argument and raises an

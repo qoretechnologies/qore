@@ -46,8 +46,11 @@ public class AwsTextractOperationDataProvider inherits AwsTextractDataProviderCo
 #! Idempotent registration for the native operation surface
 public class AwsTextractActions {
     #! Registers operations not already provided by the compatible document actions
-    /** Metadata is registered through the shared catalog. */
+    /** Metadata is registered through the shared catalog, in one list, so that the types that the actions share are
+        published together, in one walk (qore#6947).
+    */
     static registerNativeActions() [dom=PROCESS_CONTROL] {
+        list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (AwsTextractManifest::Operations.pairIterator()) {
             if (inlist(entry.key, ("analyze-document", "detect-document-text"))) { continue; }
             hash<auto> op = entry.value;
@@ -76,7 +79,7 @@ public class AwsTextractActions {
             } else if (op.operation =~ /^(Get|List)/) {
                 billing = <DataProviderBillingInfo>{"model": "included"};
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "billing": billing,
                 "app": AppName, "action": entry.key, "path": "/" + entry.key,
                 "display_name": op.display_name, "short_desc": op.short_desc, "desc": op.desc,
@@ -84,8 +87,9 @@ public class AwsTextractActions {
                 "output_type": AwsTextractSchema::getType(op.output),
                 "mutates_state": op.operation !~ /^(Get|List|Analyze|Detect)/,
                 "groups": (op.operation =~ /Adapter|Tag/ ? "Adapters and Resources" : "Document Extraction",),
-            });
+            };
         }
+        DataProviderActionCatalog::registerActions(batch);
     }
 }
 }

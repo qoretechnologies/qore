@@ -224,8 +224,9 @@ class LoggerForwardersTest(unittest.TestCase):
     def test_qlib(self):
         errors, count = check_all()
         self.assertEqual([], errors, "\n" + "\n".join(errors))
-        # the check must see the forwarders of qlib (96 when it was written)
-        self.assertGreater(count, 90)
+        # the check must see the forwarders of qlib (90 since the validators of REST clients and handlers get the logger
+        # in a view of the client or handler, with getLoggerForObject(), and not with setLoggerOf(); qore#6947)
+        self.assertGreater(count, 85)
 
     def test_allowed_exist(self):
         # every entry of ALLOWED is still a call in its file

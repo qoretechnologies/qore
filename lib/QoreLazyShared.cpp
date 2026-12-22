@@ -257,9 +257,10 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
         bool provenance_failure = false;
         bool bound_callback = false;
         bool sandboxed_capability = false;
+        bool stopped = false;
         if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
                 "separately, for example the entries of a LazySharedMap", &provenance_failure, governed,
-                &bound_callback, &sandboxed_capability)) {
+                &bound_callback, &sandboxed_capability, &stopped)) {
             return 0;
         }
         if (sandboxed_capability) {
@@ -267,6 +268,13 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
                 "returned %s: a process-shared value is shared by the code of every Program in the process, and that "
                 "Program's sandbox would govern every later caller; create the capability in code that no sandbox "
                 "governs; it is not published", what, desc.c_str());
+            return -1;
+        }
+        // the check was stopped at a checkpoint (a cancellation or an interrupt of the thread, or a limit of the
+        // sandbox of the calling code): the value is not published, as for a value that is refused (qore#6947)
+        if (stopped) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the check of the value that the builder of %s returned was "
+                "stopped: %s; it is not published", what, desc.c_str());
             return -1;
         }
         if (bound_callback) {
@@ -284,8 +292,9 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
                 "governs created, or that runs the code of a sandboxed Program; it is not published", what,
                 desc.c_str());
         } else {
-            // non-provenance refusal (limit, reference, unreadable/busy members, unwalkable private data, stopped
-            // check): desc already names the true cause, so do not append the sandbox origin clause
+            // non-provenance refusal (a limit of the check, which applies whatever the limits of the calling code
+            // are (qore#6947), a reference, unreadable/busy members, unwalkable private data): desc already names the
+            // true cause, so do not append the sandbox origin clause
             xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
                 desc.c_str());
         }
@@ -437,6 +446,7 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     }
 }
 
+// process-wide registry getter (qore#8245)
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
         const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
     int tid = q_gettid();

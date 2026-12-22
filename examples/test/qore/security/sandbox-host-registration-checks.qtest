@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxHostRegistrationChecksTest
+
+#! an object of the host that holds a value
+class HostRefHolder {
+    public {
+        auto r;
+    }
+}
+
+#! returns a closure that captures the reference \a r
+code sub host_ref_closure(reference r) {
+    return auto sub () { return r; };
+}
+
+#! The registrations of code that no sandbox governs check every value that they reach (qore#6948)
+/** A registration of host code follows a reference to the storage that it designates, and checks and marks the
+    contents of a Queue, so that the code of a sandboxed Program is refused there as anywhere else in the value; a
+    weak reference to a hash or a list is refused, as what it designates cannot be marked.
+*/
+class SandboxHostRegistrationChecksTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+
+        #! a closure of a sandboxed Program
+        code sandboxed;
+
+        #! the sandboxed Program
+        Program pgm;
+    }
+
+    constructor() : QUnit::Test("SandboxHostRegistrationChecksTest", "1.0", \ARGV) {
+        pgm = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        pgm.setSandboxManager(sm);
+        pgm.parse("code sub get_closure() { return int sub () { return 1; }; }", "tenant");
+        sandboxed = pgm.callFunction("get_closure");
+
+        addTestCase("the contents of a Queue", \queueTest());
+        addTestCase("a reference to a local variable", \referenceTest());
+        addTestCase("a closure that captures a reference", \closureReferenceTest());
+        addTestCase("a weak reference to a hash", \weakHashTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q6948h-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! asserts that host code cannot register \a v
+    private refused(string name, auto v) {
+        string k = key(name);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \set_app_registry(), (k, v), name);
+        assertNothing(get_app_registry(k), name);
+    }
+
+    #! asserts that host code registers \a v
+    private accepted(string name, auto v) {
+        string k = key(name);
+        set_app_registry(k, v);
+        assertTrue(exists get_app_registry(k), name);
+    }
+
+    queueTest() {
+        Queue q();
+        q.push(sandboxed);
+        refused("queue-sandboxed", {"q": q});
+
+        HostRefHolder inner();
+        Queue q2();
+        q2.push(inner);
+        q2.push(int sub () { return 2; });
+        accepted("queue-host", {"q": q2});
+        # the contents of the queue are marked as the rest of the graph
+        assertTrue(SandboxManager::isRegisteredObject(inner));
+    }
+
+    referenceTest() {
+        HostRefHolder h();
+        code c = sandboxed;
+        h.r = \c;
+        refused("reference-sandboxed", h);
+
+        HostRefHolder h2();
+        HostRefHolder target();
+        h2.r = \target;
+        accepted("reference-host", h2);
+    }
+
+    closureReferenceTest() {
+        code c = sandboxed;
+        refused("closure-reference-sandboxed", host_ref_closure(\c));
+
+        HostRefHolder target();
+        accepted("closure-reference-host", host_ref_closure(\target));
+    }
+
+    weakHashTest() {
+        hash<auto> h = {"c": sandboxed};
+        HostRefHolder holder();
+        holder.r := h;
+        refused("weak-hash-sandboxed", holder);
+
+        HostRefHolder inner();
+        hash<auto> h2 = {"o": inner};
+        HostRefHolder holder2();
+        holder2.r := h2;
+        # a weak reference to a hash is refused: the hash cannot be marked, so a change made through another reference
+        # to it would never be checked
+        refused("weak-hash-host", holder2);
+        assertFalse(SandboxManager::isRegisteredObject(inner));
+    }
+}

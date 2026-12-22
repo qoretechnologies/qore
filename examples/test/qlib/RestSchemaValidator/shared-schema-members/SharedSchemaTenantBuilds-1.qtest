@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its check runs in a child process that sets its own execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%include SharedSchemaTenantBuilds.qc
+
+%exec-class SharedSchemaTenantBuildsPart1
+
+#! runs part 1 of 6 of the cases of SharedSchemaTenantBuildsBase: execution mode ast
+class SharedSchemaTenantBuildsPart1 inherits SharedSchemaTenantBuildsBase {
+    constructor() : SharedSchemaTenantBuildsBase("shared schema tenant builds 1", 1) {
+    }
+}

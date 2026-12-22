@@ -184,9 +184,12 @@ public class LoggerForwardersClientsTest inherits QUnit::Test {
             string kind = i.key;
             object v = i.value;
             RestHandler handler(logger, NOTHING, v);
+            # the handler gives the validator its logger in its view of it (qore#6947)
+            handler.runInValidatorView(sub () {});
             checkGot(kind, "RestHandler constructor", v.got);
             v.got = NOTHING;
             handler.setLogger(logger);
+            handler.runInValidatorView(sub () {});
             checkGot(kind, "RestHandler::setLogger()", v.got);
         }
     }

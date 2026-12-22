@@ -259,10 +259,13 @@ public class GroqActions {
     }
 
     #! Registers the additional REST actions
-    /** @throw OPTION-ERROR action metadata is invalid
+    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+
+        @throw OPTION-ERROR action metadata is invalid
         @throw DATA-PROVIDER-ACTION-ERROR action registration fails
     */
     static registerActions() [dom=PROCESS_CONTROL] {
+        list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (Operations.pairIterator()) {
             hash<GroqActionInfo> op = entry.value;
             string action = entry.key;
@@ -275,7 +278,7 @@ public class GroqActions {
                 options.model.on_change = ("refetch",);
                 options.voice.depends_on = ("model",);
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": AppName,
                 "action": action,
                 "billing": op.method == "GET" ? <DataProviderBillingInfo>{"model": "included"} : NOTHING,
@@ -288,8 +291,9 @@ public class GroqActions {
                 "mutates_state": op.method != "GET",
                 "options": options,
                 "output_type": op.response_type,
-            });
+            };
         }
+        DataProviderActionCatalog::registerActions(batch);
     }
 }
 }

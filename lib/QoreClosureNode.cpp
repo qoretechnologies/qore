@@ -308,7 +308,8 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
 }
 
 //! Gives the value of a captured variable referenced in \a rv for the value-aware registration checks (qore#7745)
-/** The target of a weak reference to an object, or the list or hash of a weak reference to one, is given.
+/** The target of a weak reference to an object is given; a weak reference to a list or a hash is given as it is,
+    whose target the walks judge (qore#6948).
 
     @return 0 for OK, -1 if the value cannot be read safely now (the current thread holds the variable's write lock)
     or the variable holds a reference, whose target is not resolved here (fails closed), unless \a refs is
@@ -360,12 +361,8 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
             }
             return 0;
         }
-        case NT_WEAKREF_HASH:
-            rv = cvv->val.get<WeakHashReferenceNode>()->lock();
-            return 0;
-        case NT_WEAKREF_LIST:
-            rv = cvv->val.get<WeakListReferenceNode>()->lock();
-            return 0;
+        // a weak reference to a list or a hash is given as it is, as one that a list, a hash or an object holds is:
+        // the walks decide whether the list or hash that it designates is part of the graph (qore#6948)
         default:
             rv = cvv->val.getReferencedValue();
             return 0;

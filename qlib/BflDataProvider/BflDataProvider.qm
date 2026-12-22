@@ -25,14 +25,14 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) BflRestClient
 %requires RestClientIo
 
 module BflDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Black Forest Labs (FLUX)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,7 @@ module BflDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(BflDataProvider::AppName, sub () {
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (BflApi::getActionSet()
                     .getActionInfoList(BflDataProvider::AppName)) {
                 if (inlist(action.metadata.kind, ("image", "video"))) {
@@ -100,10 +101,12 @@ module BflDataProvider {
                 } else if (BflApi::getActionSet().getOperationEx(action.action).getMethod().upr() == "GET") {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            # the job helpers and the generate-image action are registered with the generated actions, so that they are
+            # published together, in one walk (qore#6947)
             foreach hash<auto> helper in (BflJobDataProvider::Helpers.pairIterator()) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "billing": helper.key == "generate-video" ? <DataProviderBillingInfo>{"unit": "credit"}
                         : <DataProviderBillingInfo>{"model": "included"},
                     "app": BflDataProvider::AppName, "action": helper.key, "path": "/" + helper.key,
@@ -115,9 +118,9 @@ module BflDataProvider {
                     "action_code": DPAT_API, "mutates_state": helper.key == "generate-video",
                     "options": DataProviderActionCatalog::getActionOptionFromFields(BflJobDataProvider::requestType(helper.key).getFields()),
                     "output_type": helper.key == "download-result" ? BflDownloadedAsset : BflCompletedJob,
-                });
+                };
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": BflDataProvider::AppName,
                 "path": "/generate-image",
                 "action": "generate-image",
@@ -147,7 +150,8 @@ module BflDataProvider {
                     )
                 ),
                 "output_type": BflGenerateImageDataProvider::ResponseType,
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }
@@ -180,6 +184,12 @@ module BflDataProvider {
     and sharing are not invented API operations; use the documented Dashboard/local workflows.
 
     @section BflDataProviderRelnotes Release Notes
+
+    @subsection BflDataProviderv1_2 BflDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection BflDataProviderv1_1 BflDataProvider v1.1
     - initial release

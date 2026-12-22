@@ -8,7 +8,7 @@
 %modern
 
 module YamlTagHandler {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for custom YAML tag handlers";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -57,6 +57,16 @@ class MyDateHandler inherits AbstractYamlTagHandler {
 - @ref YamlTagHandler::AbstractYamlTagHandler "AbstractYamlTagHandler"
 - @ref YamlTagHandler::YamlTagHandlerRegistry "YamlTagHandlerRegistry"
 
+@section yamltaghandler_relnotes Release Notes
+
+@subsection yamltaghandler_v1_1 YamlTagHandler v1.1
+- a handler that @ref YamlTagHandler::YamlTagHandlerRegistry::register() "YamlTagHandlerRegistry::register()" adds to
+  the process-wide registry is checked and marked as registered, so that sandboxed code cannot change it unchecked;
+  one that trusted sandboxed code created is accepted if it holds nothing that a sandbox governs (see
+  @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+
+@subsection yamltaghandler_v1_0 YamlTagHandler v1.0
+- initial release
 */
 
 public namespace YamlTagHandler {
@@ -233,7 +243,11 @@ public class YamlTagHandlerRegistry {
         @throw YAML-TAG-REGISTRATION-DENIED the change is refused
     */
     private:internal checkChange(string tag_prefix, *bool removal, *AbstractYamlTagHandler handler) {
-        if (shared && !SandboxManager::isProcessWideRegistrationAllowedFor(handler)) {
+        # a handler is checked and marked as registered: one that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is accepted if it holds nothing that a sandbox governs (qore#6948)
+        if (shared && !(handler
+                ? SandboxManager::markProcessWideRegistrationOf("register a YAML tag handler", handler)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             throw "YAML-TAG-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
                 "cannot %s the handler of tag prefix %y in the process-wide YAML tag handler registry, nor code that a "
                 "sandbox governs one that records the provenance of a sandbox or runs the code of a sandboxed Program",

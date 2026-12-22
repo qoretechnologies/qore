@@ -1,0 +1,203 @@
+# The methods of the check-only builtin classes that take code, an object or a container and make no registered-object
+# check, and why; see test_registered_store_setters.py (qore#6948).  Format: <category> <path> <Class::method(types)> - <reason>
+# Methods whose parameters hold only plain data, or none, are listed too (one by one for Program and Expression,
+# whose methods can attach code by name; by a class entry, "class <path> <Class> - <reason>", for the others).
+class lib/QC_Datasource.qpp Datasource - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
+class lib/QC_DatasourcePool.qpp DatasourcePool - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
+uses lib/QC_Expression.qpp Expression::eval() - runs the code of the expression and stores nothing in it
+class lib/QC_FtpClient.qpp FtpClient - its methods with plain data connect, transfer files, set options or read state: they keep no code and name none
+class lib/QC_FutureImpl.qpp FutureImpl - its methods with plain data wait for or read the state: they store nothing
+class lib/QC_HTTPClient.qpp HTTPClient - its methods with plain data set URLs, headers names, options and timeouts, send requests or read state: they keep no code and name none
+class lib/QC_HashIterator.qpp HashIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashKeyIterator.qpp HashKeyIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashKeyReverseIterator.qpp HashKeyReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashListIterator.qpp HashListIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashListReverseIterator.qpp HashListReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashPairIterator.qpp HashPairIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashPairReverseIterator.qpp HashPairReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashReverseIterator.qpp HashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListHashIterator.qpp ListHashIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListHashReverseIterator.qpp ListHashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListIterator.qpp ListIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListReverseIterator.qpp ListReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectKeyIterator.qpp ObjectKeyIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectKeyReverseIterator.qpp ObjectKeyReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectPairIterator.qpp ObjectPairIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectPairReverseIterator.qpp ObjectPairReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectReverseIterator.qpp ObjectReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+plain lib/QC_Program.qpp Program::applySourceDefaults(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+uses lib/QC_Program.qpp Program::callFunction(string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::callStaticMethod(string, string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::cancelThread(int, *string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::cancelThreads(*string) - runs or waits for the code and threads of the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::deserialize(binary, *int) - the value is kept only in the new value or object that the method returns
+returned lib/QC_Program.qpp Program::deserialize(string, *int) - the value is kept only in the new value or object that the method returns
+plain lib/QC_Program.qpp Program::disableParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+reads lib/QC_Program.qpp Program::existsFunction(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::findFunctionVariants(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getAllDefines() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getCallReference(string) - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getCapabilityMask() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getDefine(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getExecMode() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getExpression(string, string) - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getFeatureList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getFullParseOptions() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getGlobalVariable(string, *reference<bool>) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getGlobalVars() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getJitOptimizationLevel() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseDiagnostics() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseOptionStringList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseOptions() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getProgram() - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getProgramId() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getSandboxManager() - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getScriptDir() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getScriptName() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getScriptPath() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getTempDir() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadCount() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadVars() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getTimeZone() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getUserFunctionList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::isDefined(string) - returns information about the Program and stores nothing in it
+plain lib/QC_Program.qpp Program::lockOptions() - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+reads lib/QC_Program.qpp Program::objectCacheSize() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::parseDiagnosticsCollected() - returns information about the Program and stores nothing in it
+plain lib/QC_Program.qpp Program::replaceParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+uses lib/QC_Program.qpp Program::run() - runs or waits for the code and threads of the Program and stores nothing in it
+plain lib/QC_Program.qpp Program::setExecMode(enum<ExecMode>) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setJitOptimizationLevel(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setParseDiagnosticsCollected(bool) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setScriptPath(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTempDir(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTimeZoneRegion(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTimeZoneUTCOffset(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+removes lib/QC_Program.qpp Program::undefine(string) - removes a parse define, which is plain data, and stores nothing
+uses lib/QC_Program.qpp Program::waitForThread(int, *timeout) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::waitForThreads(*timeout) - runs or waits for the code and threads of the Program and stores nothing in it
+class lib/QC_Promise.qpp Promise - its methods with plain data return the Future of the state: they store nothing
+class lib/QC_RangeIterator.qpp RangeIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_SandboxManager.qpp SandboxManager - gated: its setters loosen nothing for code that a sandbox governs (qore_sandbox_manager_check_change(), only stricter limits pass) and keep only plain policy data
+class lib/QC_SingleValueIterator.qpp SingleValueIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_Socket.qpp Socket - its methods with plain data connect, send, receive, configure options and timeouts or read the state of the connection: they keep no code and name none
+class lib/QC_ThreadPool.qpp ThreadPool - its methods with plain data stop the pool or read its state: they keep no code
+class lib/QC_TreeMap.qpp TreeMap - its methods with plain data read the map: they store nothing
+transient lib/QC_Datasource.qpp Datasource::bulkLoadBegin(string, list<string>, *hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::bulkLoadRows(hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vexec(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselect(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselectColumnar(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselectRow(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselectRows(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselectRowsTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_Datasource.qpp Datasource::vselectTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::bulkLoadBegin(string, list<string>, *hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::bulkLoadRows(hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vexec(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselect(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectColumnar(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRow(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRows(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRowsTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+transient lib/QC_FtpClient.qpp FtpClient::get(string, Qore::OutputStream[OutputStream]) - the values are sent or written during the call and not kept in the object
+transient lib/QC_FtpClient.qpp FtpClient::get(string, Qore::OutputStream[OutputStream], int) - the values are sent or written during the call and not kept in the object
+transient lib/QC_FtpClient.qpp FtpClient::put(Qore::InputStream[InputStream], string) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::get(string, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::head(string, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::post(string, *binary, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::post(string, string, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(*binary, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(Qore::OutputStream[OutputStream], *data, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::send(string, string, *string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendAndStream(string, *string, *data, *hash<auto>, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendChunked(Qore::OutputStream[OutputStream], Qore::InputStream[InputStream], string, int, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>, *code, *code) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendHttp2Connect(string, *hash<auto>, string, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendHttp3Connect(string, *hash<auto>, string, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendUrl(*binary, string, string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendUrl(string, string, string, *hash<auto>, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithCallbacks(code, code, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, *binary, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithRecvCallback(code, string, string, *string, *hash<auto>, timeout, softbool, *reference<hash<auto>>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_HTTPClient.qpp HTTPClient::sendWithSendCallback(code, string, *string, *hash<auto>, timeout, softbool, *reference<hash>) - the values are sent or written during the call and not kept in the object
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendAndStream(string, *string, *binary, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendAndStream(string, *string, string, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, *binary, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_HTTPClient.qpp HTTPClient::startPollSendRecv(string, *string, string, *hash<auto>) - the values are kept only in the poll operation that the method returns
+transient lib/QC_Program.qpp Program::callFunctionArgs(string, *softlist<auto>) - the arguments are passed to the call and not kept in the Program
+transient lib/QC_Program.qpp Program::callStaticMethodArgs(string, string, *softlist<auto>) - the arguments are passed to the call and not kept in the Program
+transient lib/QC_Program.qpp Program::checkObjectCache(object) - the argument is only read (a lookup, or the options to remove); nothing is stored
+returned lib/QC_Program.qpp Program::deserialize(hash<SerializationInfo>, *int) - the value is converted into a new value that the method returns
+transient lib/QC_Program.qpp Program::disableParseOptions(ParseOptions[QoreParseOptionsData]) - the argument is only read (a lookup, or the options to remove); nothing is stored
+returned lib/QC_Program.qpp Program::serialize(auto, *int) - the value is converted into a new value that the method returns
+returned lib/QC_Program.qpp Program::serializeToData(auto, *int) - the value is converted into a new value that the method returns
+gated lib/QC_Program.qpp Program::setSandboxManager(SandboxManager[QoreSandboxManager]) - setOwnSandboxManager() refuses sandboxed and untrusted callers, and a manager holds no Qore values
+returned lib/QC_SandboxManager.qpp SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixture>, timeout) - the fixture is kept only in the lease object that the method returns; the manager holds no Qore values
+transient lib/QC_Socket.qpp Socket::readHTTPChunkedBodyBinaryWithCallback(code, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::readHTTPChunkedBodyToOutputStream(Qore::OutputStream[OutputStream], timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::readHTTPChunkedBodyWithCallback(code, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::recvToOutputStream(Qore::OutputStream[OutputStream], softint, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendFromInputStream(Qore::InputStream[InputStream], softint, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPChunkedBodyFromInputStream(Qore::InputStream[InputStream], int, timeout, *code) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPChunkedBodyTrailer(*hash<auto>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPMessage(string, string, string, hash<auto>, *binary, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPMessage(string, string, string, hash<auto>, string, *reference<hash>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPMessageWithCallback(code, string, string, string, hash<auto>, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponse(softint, string, string, hash<auto>, *binary, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponse(softint, string, string, hash<auto>, *binary, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponse(softint, string, string, hash<auto>, Qore::InputStream[InputStream], int, *reference<hash<auto>>, timeout, *code) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponse(softint, string, string, hash<auto>, string, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponse(softint, string, string, hash<auto>, string, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponseHeader(softint, string, string, hash<auto>, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponseWithCallback(code, softint, string, string, hash<auto>, *reference<hash<auto>>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHTTPResponseWithCallback(code, softint, string, string, hash<auto>, timeout) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendHttp2Trailers(int, hash<string, string>) - the values are sent or written during the call and not kept in the object
+transient lib/QC_Socket.qpp Socket::sendQuicClientTrailers(int, hash<string, string>) - the values are sent or written during the call and not kept in the object
+returned lib/QC_Socket.qpp Socket::startPollQuicAccept(*hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollQuicSendResponse(int, int, int, *hash<auto>, *data) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse(int, int, int, *hash<auto>, InputStream[InputStream], *int) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollReadHttp2Request(*hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttp2ConnectResponse(int, int, *hash<auto>) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttp2Response(int, int, *hash<auto>, *data) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttp2StreamingResponse(int, int, *hash<auto>, InputStream[InputStream], *int) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseAndReadHeader(int, string, string, *hash<auto>, InputStream[InputStream], timeout) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseWithStream(int, string, string, *hash<auto>, InputStream[InputStream]) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpResponse(int, string, string, *hash<auto>, *data, bool) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpResponseAndReadHeader(int, string, string, *hash<auto>, *data, timeout, bool) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStream(int, string, string, *hash<auto>, InputStream[InputStream], softint) - the values are kept only in the poll operation that the method returns
+returned lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStreamAndReadHeader(int, string, string, *hash<auto>, InputStream[InputStream], softint, timeout) - the values are kept only in the poll operation that the method returns
+transient lib/QC_Socket.qpp Socket::submitHttp2ConnectResponse(int, int, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitHttp2PushPromise(int, string, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitHttp2Request(hash<auto>, *data, bool) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitHttp2Response(int, int, *hash<auto>, *data) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitHttp2StreamingResponseHeaders(int, int, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitHttp2StreamingResponseWithStream(int, int, *hash<auto>, InputStream[InputStream]) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicConnectResponse(int, int, int, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicRequest(string, string, *hash<auto>, *data, bool) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicRequestStreaming(string, string, *hash<auto>, bool) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicResponse(int, int, int, *hash<auto>, *data) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicResponseStreaming(int, int, int, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+transient lib/QC_Socket.qpp Socket::submitQuicStreamingResponseWithStream(int, int, int, *hash<auto>, InputStream[InputStream]) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+plain lib/QC_FtpClient.qpp FtpClient::clearStats() - clears counters, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearPersistent() - clears a flag, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyURL() - clears a URL, plain data, as setProxyURL() sets it
+plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyUserPassword() - clears credentials, plain data
+plain lib/QC_HTTPClient.qpp HTTPClient::clearStats() - clears counters, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearUserPassword() - clears credentials, plain data
+gated lib/QC_SandboxManager.qpp SandboxManager::clearFilesystemSandboxRoot() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
+gated lib/QC_SandboxManager.qpp SandboxManager::clearInterrupt() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
+plain lib/QC_Socket.qpp Socket::clearStats() - clears counters, plain data; no value that names code is removed
+class modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger - its methods with plain data log a message through the logger, read its level or refuse to change it (qore#9040): they keep no value; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::debugVar(string, auto) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::traceVar(string, auto) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::log(LoggerLevel[QoreLoggerLevel], string) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::logArgs(LoggerLevel[QoreLoggerLevel], string, *softlist<auto>) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::logArgs(int, string, *softlist<auto>) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::logArgs(string, string, *softlist<auto>) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::logEvent(LoggerEvent[QoreLoggerEvent]) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+transient modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::logPreformatted(LoggerLevel[QoreLoggerLevel], string) - the message and its arguments are logged through the logger, not kept in the object; the appenders of the logger check what they keep
+reads modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::isEnabledFor(LoggerLevel[QoreLoggerLevel]) - returns whether the logger logs the level and stores nothing
+gated modules/logger_bin/src/QC_RestrictedLogger.qpp RestrictedLogger::setLevel(*LoggerLevel[QoreLoggerLevel]) - refuses every caller: a RestrictedLogger cannot change the level of its logger (qore#9040)

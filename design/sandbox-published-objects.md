@@ -56,28 +56,38 @@ Publication mode of `QoreDetachedValueCheck`:
 - members are read with `getMemberValuesForCheck(..., try_lock=true)`; `QRMV_BUSY` fails the walk as busy; a closure's
   captured variables are read with the `busy` out-parameter; a private-data visitor that returns nullptr with
   `qore_private_data_values_busy()` set fails as busy
-- the nesting is bounded (`MaxDepth`, 256 levels below the value itself, which is at depth 0) and the shared count of
-  values too (`MaxValues`, 1M, the value itself included); a value beyond either is refused with a description that
-  names the limits and the remedy (`qore_value_limit_desc()`, also used by the registered-value check, the drop rule
-  of a change of a registered object, whose description names the member's current value as the cause, or the current
-  values of several members together with the remedy of changing fewer members at a time, the marking
-  walk and the check of a lazy shared value, whose remedy is to split the value), and every 4096 values the
-  cancellation and interrupts of the thread (host: `qore_check_cancel_no_limits()`) or the limits of the governed
-  caller's sandbox (`qore_check_cancel()`) are checked; a stop refuses
+- the nesting is bounded (`MaxDepth`, 256 levels below the value itself, which is at depth 0), and so is the shared
+  count of **graph nodes** (lists, hashes, objects, and call references/closures, each counted once on first visit;
+  scalars are not counted against the node limit; `MaxNodes`, 1M) across both governed and host/trusted publication
+  walks, while a separate step counter over all visited values (scalars included, the value itself included) has an
+  absolute bound (`MaxSteps`, 16M, independent of the caller's sandbox limits; see `module-sandboxing-audit-guide.md`);
+  a value beyond any of them is refused with a description that names the limits and the remedy
+  (`qore_value_limit_desc()` with `QoreValueLimit::Depth`, `Nodes` or `Values`; also used by the registered-value
+  check and the drop rule of a change of a registered object, which bound the values at 1M and no nodes, and whose
+  description names the member's current value as the cause, or the current values of several members together with
+  the remedy of changing fewer members at a time, by the marking walk and by the check of a lazy shared value, whose
+  remedy is to split the value), and every 4096 values the cancellation and interrupts of the thread (host:
+  `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
+  checked; a stop refuses.
+  Shared schema graphs (such as `RestSchemaActionSet` action sets and deferred output types in
+  `DataProviderActionCatalog::resolveOutputTypes()`) are published **once per set** (`registerActions()` / batched
+  `publishForCatalog()`) rather than re-walking the shared graph per action
 - host mode (`pub_host`): weak list/hash references are skipped (not followed, as in the host marking walk), every
   reference (an element, a member, or one that a closure captured) is followed to the storage that it designates
   (`QoreDetachedValueCheck::checkReference()`, as the host marking walk follows it, qore#9043), and the
   private data of a builtin class with no rule is not read; governed mode refuses both, as the registration check
   does; the object that a call reference or closure is bound to is skipped by the rule of the
   host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
-  `QoreRegisteredGraphMarker::skipsBoundObject()`), and the contents of a `Queue` are not read (the marking walk does
-  not read them), so the check covers exactly the graph that the marking walk registers: the host's own registry
-  object behind a callback is neither checked, registered nor frozen
+  `QoreRegisteredGraphMarker::skipsBoundObject()`): the host's own registry object behind a callback is neither
+  checked, registered nor frozen. The contents of a `Queue`, and the private data that a visitor makes readable only
+  for the check of host code (a class whose visitor is not registrable: the event queue and the observer of a
+  `Datasource`, the global variables of a `Program`, the values of a `TreeMap`, ...), are checked and registered, also
+  where the marking walk does not reach them (`qore_host_recheck_marked()`, qore#6948)
 - the walk is deep: it follows lists, hashes, the members of every object at every access level (also
   `private:internal`), closures' captured values and bound objects, and private data through registered visitors only,
   so a selected object under an object of a class that is not selected is frozen too. Queue contents are channel data:
-  never collected or frozen; governed mode checks them. A node that the collecting walk reaches first in a Queue's
-  contents is walked again, and its objects collected, when the walk reaches it outside them (the #7882 F1 fix in
+  they are checked for their origin, and need not be frozen (see the strict publication below). A node that the
+  collecting walk reaches first in a Queue's contents is walked again, and its objects collected, when the walk reaches it outside them (the #7882 F1 fix in
   `QoreDetachedValueCheck::seen()`), so the order of the edges does not decide what is frozen
 - governed selection: code that a sandbox governs (and the commit of a lazy value that such code created,
   `governed_creator`) freezes only the objects created detached (`qore_object_private::createdDetached()`, created in
@@ -145,8 +155,10 @@ object that a published value reaches must be frozen (shared) or a constant of t
   class, and, in a governed publication, an object of a selected class that it leaves unfrozen (the host's, or another
   tenant's, #8574). `select()` runs before `share()`, so a refusal marks nothing as shared (the registered marks stay,
   as for every refusal after the marking walk started); a non-strict governed publication still registers such objects
-  without freezing them. Queue contents and, in host mode, the object that a host callback is bound to are
-  not collected by the walk, so they are not part of the published graph here either.
+  without freezing them. Queue contents and the values of a visitor that is not registrable (host mode only, as
+  governed code cannot publish an object of such a class) are checked for their origin, but not collected by this
+  check, so an object that only they hold need not be frozen (qore#6948); one that the value also holds in another way
+  must be. In host mode the object that a host callback is bound to is not collected either.
 - `qore_check_published_objects_intern()` is for a registry that freezes its values itself (`shareObject()`, or the
   `freeze()` of `DataProvider` types): it makes the check walk of a publication of the calling code
   (`qore_publication_check()`, governed or host mode by `qore_caller_is_sandboxed()`), collecting the objects that it
@@ -275,11 +287,21 @@ object that a published value reaches must be frozen (shared) or a constant of t
   `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
-#7882 over-mark. Objects that record a sandbox are refused before any mark and are never marked, with one exception
-in host mode: an object that records a sandbox and that governed code attaches to a host object between the first
-check and the marking walk is marked as registered by that walk (which checks nothing) before the second check refuses
-the publication. That leaves the registered mark (never the shared mark) on the attaching tenant's own object, the same
-over-mark as #7882's host store; a governed publication checks before every mark and has no such window.
+#7882 over-mark. Objects and call references that the publication refuses itself are never marked or followed, also
+when they are attached to the value between the first check and the marking walk. A governed publication checks
+before every mark. The host-mode marking walk (`qore_publication_host()`) runs with the `publication` flag of
+`QoreRegisteredGraphMarker`, which applies the check's own tests of a value itself (not of what it holds; both allocate
+nothing) before it goes on: `markObject()` applies `QoreDetachedValueCheck::objectPassesSelfTest()` (the test that
+`checkObject()` makes) before it marks each object, and the walk applies
+`QoreDetachedValueCheck::callReferencePassesSelfTest()` (the test that `checkCallReference()` makes) before it follows
+each call reference to what it holds (captured values, its bound object or callback). A value that fails stops the walk
+(`QRMR_NOT_DETACHED`) before it is marked or followed, and the publication is refused as by the check
+(`SANDBOX-REGISTRATION-ERROR`; its message says that the objects marked before stay registered), so a refused
+publication never marks a sandbox's object, nor anything that only such an object or call reference holds, whatever
+stops the walk (a refusal, a busy lock or a stop). Marks are never reverted: the objects that the walk marked before it
+stopped stay marked (registered, never shared: the #7882 over-mark), as does an object that an earlier registration
+marked, because another thread can rely on a registered mark as soon as it is set (a host marking walk does not read
+the contents of a registered object that is done).
 
 ## LazySharedValue (`lib/QoreLazyShared.cpp`)
 
@@ -323,6 +345,182 @@ does not act for restricted code), which the module shares, or do not register i
 afterwards does not help (its schema objects stay unshared and its methods run as the restricted Program), and
 `freezePublishedObjects()` refuses an object with the provenance of a sandbox.
 
+## Data provider and REST schema registries
+
+The process-wide data provider type cache, action catalog and REST codec registry publish the data provider types,
+fields and schema objects they hold. A codec replacement becomes visible after publication succeeds. The action
+catalog sets publication classes on its process-shared lazy values when it creates them. Private lazy values keep
+their existing ownership.
+
+The cache and catalog use `SandboxManager::checkPublication()` to validate inputs before calling provider methods.
+They publish the graph retained by the successful registration, including derived field types and the result of an
+action's output-type factory. The catalog reserves the application during publication and releases its catalog mutex
+for the walk. Readers can continue to read the previous entry. A failed deferred publication follows the callback's
+existing retry rules. A governed first reader requests resolution on the trusted catalog worker. The action that
+a `get_dynamic_options` callback completes (`checkAppActionOptions()`) is published and stored only for a caller that
+no sandbox governs, and only if the catalog still holds the action that the callback completed (qore#8803); a governed
+caller gets the completed action for itself, and the callback stays registered.
+
+### Publication once per action set (qore#6947)
+
+`DataProviderActionCatalog::registerActions()` registers a list of actions (a `RestSchemaActionSet` and the
+hand-written and event actions of its module) with one publication walk for the list instead of one per action:
+
+- the whole list is checked (`checkPublication()`) before `prepareAction()` validates it. Outside a deferred
+  initialization the admission check (`checkRegistrationAdmission(..., publication=True)`) makes that check; in a
+  deferred initialization that trusted code registered (`Priv::_trusted_deferred_init`) or in an already-checked
+  registration the admission check returns at once, and `registerActions()` makes it itself. It must:
+  `prepareAction()` calls `get_output_type` and `get_dynamic_options` at once for code that a sandbox governs (and
+  `get_output_type` when there is no catalog worker), and a deferred initialization can run a value that a governed
+  Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program before it is
+  called (the qore#7745 rule).
+- a duplicated action of the list is refused (`ACTION-ERROR`) before anything is registered.
+- the list is registered all or nothing, also when it spans several apps, in three steps: (1) under the catalog lock,
+  the destination checks of every app (the app exists, an action class is allowed, no conflict with a registered
+  action; an equal registered action only adds the module as an owner); (2) one `publishAppsForCatalog()` of
+  everything that the list adds, which reserves every app of the list (`publishing{app}`) and releases the lock for
+  the walk: the walk checks all of it before it marks anything, so a refusal that its check finds (a value, a busy
+  lock, a stop, a limit) marks nothing; other writers of the apps wait for the reservation, so the checks of (1) still
+  hold after the walk, and the reservations end only when the publishing thread holds the lock again; (3) the stores,
+  which are hash and list assignments under the lock that run no code of a caller, so that they cannot fail, and run
+  with the cancellation of the thread deferred (`defer_thread_cancel()`), so that an interrupt cannot stop them
+  halfway. A store can drop the catalog's last reference to a value (an action that a stopped run of the same deferred
+  initialization registered and that the list replaces, the pending registration of an action, a retained failure),
+  whose destructors would then run code in the middle of the stores: the stores keep these values until the lock is
+  released (see "Values released after the catalog lock" below); an exception that such a destructor raises is raised
+  to the caller then, with the list registered. A refusal in (1) or (2) leaves nothing of the list
+  registered for any app. A walk refused after it started to mark leaves marked values that nothing stores, as a
+  refused output-type batch does: a busy lock, a stop (cancellation, interrupt or limit) or the node limit met by the
+  marking walk, a value attached meanwhile that the marking walk refuses, or a change made meanwhile
+  that the last check walk finds.
+- `waitForPublications()` waits until no publication reserves any app of the list before (1), and checks the list
+  again from its start after each wait (each wait releases the lock, and an app before or after the one waited for
+  can be reserved meanwhile); a list is reserved only as a whole, under the lock, so that two registrations of lists
+  that share apps cannot wait for each other.
+
+#### Values released after the catalog lock
+
+The catalog can hold the last reference to a value that code of a caller created: a pending registration's closure,
+the exception argument of a retained initialization failure, an action with its types and callbacks, a lazy value's
+builder.  A destructor of an object that such a value holds runs the code of its class; while the catalog lock is
+held, it could not use the catalog (the lock is not recursive: it would get `LOCK-ERROR`), and an exception that it
+raised would stop a change halfway (`registerAction()` lost an action that way: the pending registration was removed
+and the action not stored).  So a change made under the lock that removes or replaces such a value passes it to
+`DataProviderActionCatalog::keepUntilUnlocked()`, which keeps it in a thread-local list (`Priv::_catalog_released`);
+the section that releases the lock (the `DataProviderCatalogLock` guard, or `unlockCatalog()`) releases the list after
+it has released the lock and delivered its changes, also when the delivery raises an exception.  The section of a
+group of a publication batch (`publishBatchGroup()`, which runs in the owner's `runPublication()`) leaves the delivery
+and the list to `runOutsideOwnerLock()`, which runs them after `runPublication()` has returned or raised an
+exception, so that no catalog change listener and no destructor of a kept value runs with the owner's type build
+lock held (a listener that waited for a type build of the schema in another thread would wait for the publishing
+thread).  Only a thread that holds the lock keeps values (`keepUntilUnlocked()` asserts it).
+A section entered with the lock already held leaves
+the values to the section that holds it.  An exception that such a destructor raises is raised to the caller of the
+section, with the change made.  A section that releases the lock in its middle and takes it again
+(`waitForPublication()` around its wait, `publishAppsForCatalog()` around its walk) keeps its values in the list
+meanwhile; a section that the same thread starts and ends there would release them early, without the lock and in the
+middle of the outer change.  No code of a caller runs there, except the debug builds' test hooks
+(`dbgSetPublicationHooks()`).  The values kept:
+
+- `recordActionRegistration()`: the pending registration of the action; `clearSuccessfulInitializationState()`: the
+  retained failure; `replaceAction()`: the replaced action, its scheme list and resolved callback (so
+  `registerAction()` and `registerActions()` both);
+- `reportInitializationFailure()` and `recordOutputTypeFailure()`: the failure that a new one replaces;
+- `registerApp()`: the pending registration of the app and the generic API call action that an opt-out removes;
+- `deregisterDynamicApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
+  registrations, deferred initializations, actions, failures, resolved callbacks, scheme list);
+- `publishDynamicOptions()` (for `checkAppActionOptions()`) and `publishOutputType()`: the action that the resolved
+  one replaces, a callback resolved before and the scheme list (`replaceSchemeAction()`).
+
+Two other locks follow the same rule with a local declared before the lock (a local is released after the ones
+declared after it): `removeLazyValue()` (the lazy value, under `lazy_worker_lck`) and `endListenerCall()` (a listener
+failure dropped from the retained ones, under `listener_lck`).  The other removals under the catalog locks remove
+flags, counters, names or weak references, or take the value into a local that outlives the lock (`runGated()` runs
+the pending registrations that it removes outside the catalog lock; `runOnWorker()` reads its result before it
+removes it).
+
+`resolveOutputTypes()` calls the callbacks of the pending output types without the catalog lock, then publishes the
+results of each app in one walk:
+
+- with more than one callback to call, each callback runs with a thread-local publication batch of its own
+  (`_dp_pub_batch`, module-private); `DataProvider::deferPublishedObject(value, commit, owner)` adds a value, the
+  commit that stores it and the owner whose writers the walk must exclude there
+  (`RestSchemaActionOperation::getResponseValues()` defers its built response type, with its schema as the owner,
+  when the operation is shared and registered) and returns `False` with no batch, in a nested resolution without a
+  batch of its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then
+  publishes the value itself. A resolution in a thread that holds an owner lock (`DataProvider::holdsSchemaLock()`:
+  a thread-local count that `runTypeBuild()` and `runPublication()` keep through the private
+  `PublishedSchemaObject::runWithSchemaLock()`, whose record ends with its call; code that a sandbox governs cannot
+  call it, so it can neither add nor end a record) collects no batch.
+- the build lock across the publication (`publishAppBatch()`): the values of an app are published in groups, one walk
+  each: first those of the actions whose deferred values name no owner, then one group per owner (an action goes with
+  the owner of its first deferred value). A group with an owner is walked in
+  `PublishedSchemaObject::runPublication()` of the owner, which `AbstractRestSchemaValidator` overrides to hold the
+  schema's `type_build_lock` (`OpenApi3Schema` and `SwaggerSchema` inherit `PublishedSchemaObject` also through
+  their object base class, which comes first in the method lookup, so each overrides `runPublication()` to call
+  `AbstractRestSchemaValidator::runPublication()`): every type build of the schema writes its caches, and those of its
+  schema objects, with
+  that lock held (`runTypeBuild()`), so a type build of another thread, also one that does not go through the
+  catalog (`RestSchemaActionOperation::processResponse()`, `RestSchemaActionDataProvider::getResponseTypeImpl()`),
+  waits for the walk instead of holding a member lock that the walk's try-lock finds (`SANDBOX-REGISTRATION-BUSY`).
+  Lock order: build lock -> catalog `lck` -> app reservation (`publishing{app}`) and `Priv::_catalog_released`; the
+  build lock is taken without `lck` held, and no code that holds `lck` takes a build lock (the catalog runs no type
+  or schema code under `lck`; the sites are listed in the handoff of #6947). A thread never holds two build locks for
+  a publication: `runPublication()` raises `SCHEMA-LOCK-ERROR` in a thread that holds another schema's lock, which
+  cannot happen through the catalog (no batch in a type build), as nested type builds can take two schemas' locks in
+  either order. A value whose graph reaches a second schema is walked with the owner's lock only. The batch tests
+  owners and output types with `exists`: the boolean value of an object is read with its member lock, which a writer
+  holds.
+- the wait for the build lock: a type build of the schema in another thread (an action run that builds a type of the
+  schema, a reader of another app) waits while a group's walk and commits run, which the walk bounds limit (the
+  first read of the Exa, Github, Stripe and MistralAi sets, 348 actions, held it 25 to 293 ms in a Release build on
+  one host; the hold grows with the load of the host and the size of the values). It
+  is a wait at the first read: a resolution publishes the pending actions of an app in one batch, in which each
+  schema's group holds its lock once. A later batch takes the lock again only for the actions still pending then:
+  actions registered later (a lazily loaded module, a new `registerActions()`), actions that a callback registered
+  during the resolution (its next round), the actions of another app whose values the schema owns, and actions left
+  pending by a stopped walk. Its walk also reads the shared parts of the schema that its values reach again (the
+  publication check does not stop at objects already shared). An app read action by action (`getAction()`) publishes
+  each output type alone, without a batch and without the build lock.
+- the output types of an app are stored only once all its walks have succeeded, by the last walk, whose commits run
+  with its lock still held and without `lck`; the commits of the groups before it run after it, each with the lock of
+  its own owner. The apps are published one after the other, each completely: an app published before one whose walk
+  is stopped or busy keeps its stored output types and commits.
+- only the values of an action that still has the callback (not resolved, removed or replaced while it ran) go into
+  the app's batch: its output type and its deferred values, which the output type need not reach. An app with one
+  output type and no deferred value is published by `publishOutputType()` alone.
+- the commits of the included actions run after the batch was published, outside the catalog lock (the commit takes
+  the schema's build lock, which its group already holds). An action that the batch did not include commits nothing,
+  and its output type is published by `publishOutputType()`.
+- a refused batch (`DATA-PROVIDER-REGISTRATION-DENIED`) falls back to one publication per output type, so that only
+  the refused actions record failures; nothing deferred is committed, and the shared objects stay pending. A stopped
+  walk (`TransientFailures`: interrupt, cancellation, limit) and `SANDBOX-REGISTRATION-BUSY` are raised: the actions
+  stay pending for the next reader.
+
+Tests of the build lock across the publication: `examples/test/qlib/RestSchemaActions/PublicationBuildLock.qtest`
+(a type build that holds the schema's member lock while the batch walks it, held with the debug builtin
+`dbg_object_with_write_lock()`, which DEBUG builds only have; a type build of the action's data provider started
+during the walk waits for it and gets the committed type; the lock released after a busy walk, a refused value and
+a cancellation; an app published before a busy one stays stored; the order of the owners' walks and commits, ordered
+with `DataProviderActionCatalog::dbgSetPublicationOwnerHook()`; no owner walk in a type build of another schema).
+
+Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
+action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list
+that waits for two reservations, ordered with the debug hooks `DataProviderActionCatalog::dbgSetPublicationHooks()`
+and `dbg_registration_check_hook()`; the catalog's test hooks (`dbgSetPublicationHooks()`,
+`dbgSetTrustedDeferredHostStart()`, `runWithCatalogLock()`) refuse code that a sandbox governs; values
+released after the catalog lock: a replaced action, a pending registration and a retained failure whose destructors
+use the catalog and raise, in `registerAction()`, `registerActions()`, a deregistration, a replaced failure, a
+replaced output-type failure and an app registered over its pending registration; a lazy value removed by the
+rollback of a failed module load, released after the lock of the lazy values),
+`examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
+
+### REST schema type builds
+
+A type build on a published REST schema holds the schema's build lock while resolving nested fields and recursive
+references. When the caller cannot publish, the transaction restores its cache writes before returning the private
+result. A later host build starts with the original cache and publishes its own response type.
+
 ## DataProvider's factories, types and type cache (qore#8245)
 
 `DataProvider::registerFactory()` publishes the factory with the factory, type and field classes, and the type cache
@@ -331,6 +529,13 @@ publishes each type that an entry of the process-wide cache stores (`DataProvide
 classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
 check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
 for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+The process-wide type cache checks a type (and its information) before it runs any code of the type
+(`checkSharedCandidate()`, `DataProviderSandboxState::checkPublishable()`; `DataProvider::registerType()` makes the
+same check first; #6947), and publishes it on the new entry after the type got its path and the entries of its path
+were created.  The tests pin the outcome, not the order: a publication that fails on the entry takes both back, so the
+cache looks the same whichever walk refuses (`busyDepthTest` in
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` makes each walk of each publication call of a registration
+busy).
 
 - **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
   that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
@@ -422,17 +627,20 @@ for a deferred initialization of trusted code: the publication decides with the 
     by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
   - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
     (`RunGoverned`) on the own thread of a reader that may not publish what it builds (`initPending()` with
-    `mayPublishBuiltValue()`, which is `DataProviderSandboxState::mayPublishShared()`, qore#8804): none; the trusted
+    `mayPublishBuiltValue()`: `DataProviderSandboxState::mayPublishShared()` for a caller whose own code nothing
+    restricts, qore#8804): none; the trusted
     ones go to a catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted
     code and what they create has the provenance of trusted code.  A reader may not publish what it builds when a
     sandbox governs it (`SandboxManager::isSandboxed()`), when it may not change a process-wide registry
     (`DataProviderSandboxState::mayRegisterShared()`, `SandboxManager::isProcessWideRegistrationAllowedFor()`: also a
     restricted reader, and one that acts for restricted code), and when its creations record restrictions of any
-    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of a reader with restricting parse
-    options (such as `PO_NO_TERMINAL_IO`) and no sandbox do: on its own thread the objects that the registration
-    created would record the reader's restrictions (their creation origin), their publication would be refused, and
-    the app would fail for every caller.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is
-    False also for trusted code on a thread whose origin no host attestation captured, and in a module's
+    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of host code that a sandboxed reader
+    calls do: on its own thread the objects that the registration created would record the reader's sandbox (their
+    creation origin), their publication would be refused, and the app would fail for every caller.  A reader whose own
+    code is restricted, also only with parse options (`SandboxManager::isCallerRestricted(-1)`), records nothing, but
+    waits for the worker as well, as what trusted code registered must not run with its restrictions; the host's code
+    that it calls runs them itself.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is False
+    also for trusted code on a thread whose origin no host attestation captured, and in a module's
     initialization, so trusted readers there would be sent to the worker, and refused in a module load;
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
     cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
@@ -491,6 +699,43 @@ for a deferred initialization of trusted code: the publication decides with the 
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
 
+## The EDIFACT and HL7 v2 schema registries and the global async I/O controller (qore#8245)
+
+- **Schemas.** `EdifactSchemaRegistry::loadRelease()` and `Hl7v2SchemaRegistry::loadFile()` / `registerSchema()`
+  publish a schema with `SandboxManager::freezePublishedObjects()` (selected class: the schema class; its members are
+  hashes) before they store it, outside of the registry's lock (the private `publish()` helpers), in place of the
+  shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
+  cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
+  checks the whole schema.  A load (`loadRelease()`, `loadFile()`, `loadVersion()` and the two schema data
+  providers) stores a schema only for code that may change the process-wide cache and whose objects record no sandbox:
+  sandboxed code, code that a sandbox governs, and code that sandboxed code calls (a function or a closure of the host,
+  or a method of an object of the host that it was given, also under a policy barrier) get a schema of their own, which
+  they read with their own policy and which is not stored.  The last is decided by the rule by which a new object
+  records its creator (`SandboxManager::recordsCreationProvenance()`, the test that DataProvider uses for its deferred
+  registrations); not a thread that the host started, nor the initialization of a library module.  Such code may change
+  the registry, but a schema that it builds records the sandbox, so that its publication would be refused.  Code that
+  only parse options restrict records nothing: it shares the schemas of the registries and stores what it loads.
+  `registerSchema()` stores the schema that it is given: one that such a caller created is refused by the
+  publication, and the refusal names the cause and the remedy (create the schema in code that is not restricted),
+  keyed to the same rule; one that unrestricted code created is registered.  A refused or busy
+  publication fails the load or registration and stores nothing (the EDIFACT disk cache is written only after the
+  publication).  The storage of both registries is `private:internal`, so a subclass cannot reach it.
+  `Hl7v2SchemaRegistry::registerSchema()` also accepts code that a trusted (governed) sandbox governs; its publication
+  freezes only what that sandbox created detached, so a schema of the host that it registers is only registered,
+  which would let restricted readers change its plain data: the helper then marks it as shared as well
+  (`shareObject()`, as before, qore#7683; `Hl7v2SchemaProcessWideRegistrations.qtest`).
+  Residual: an object of another class that a subclass of a schema class holds is registered with the schema, not
+  frozen (the selected class is the schema class): restricted code that gets it through the schema can change it (as
+  for DataProvider's free-form type information).  The schemas of the library hold only hashes.
+- **The global controller.** `GlobalAsyncIoControllerHolder`'s wrappers are identity-bearing (one process-wide
+  controller) and trusted code keeps changing them (the logger), so they are neither frozen nor copied: the registry
+  is `shared-trusted-mutable`.  Trusted code marks each wrapper as shared when it creates it (`create()`, the `share`
+  line), and `getGlobalAsyncIoController()` refuses restricted callers the wrapper of restricted callers if it is not
+  shared (module initialized by restricted code).
+
+`examples/test/qlib/ProcessWideRegistries/PublishedSchemas.qtest` tests the schema registries; the controller's
+tests are in `examples/test/qlib/AsyncSocketIo/`.
+
 ## The LLM, RAG, media and speech provider factories (qore#8245, qore#9651)
 
 `LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),
@@ -548,8 +793,10 @@ held non-frozen objects, post-registration immutability, and the strict refusal 
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
-- `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
-  the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when it ends)
+- `dbg_publication_busy_next(int n, int skip = 0)`: the n-th try-lock of the next publication of the thread reports
+  busy (counted in the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when
+  it ends); with `skip`, the next `skip` top-level publication calls of the thread (publications or checks of one) run
+  without it and the one after them takes it, so that a test reaches a later publication call of a registration
 - `dbg_with_object_storage_locked(object o, code c)`: holds o's member-storage write lock while c runs (released also
   when c throws); a publication in another thread then refuses as busy, in the same thread as self-locked
 - the #7882 hooks apply: `dbg_registration_mark_hook()` runs between the first check and the marks in both flows;

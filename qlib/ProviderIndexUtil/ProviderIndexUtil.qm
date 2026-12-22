@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -298,6 +298,14 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_8 ProviderIndexUtil v1.8
+    - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks and
+      marks the logger as registered for every caller that may set it, so that sandboxed code cannot change it
+      unchecked, and code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO
+      "PO_NO_EXTERNAL_INFO") is refused the changes of the process-wide index with
+      \c PROVIDER-INDEX-REGISTRATION-DENIED, as sandboxed code is (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
 
     @section providerindexutil_v1_7 ProviderIndexUtil v1.7
     - the factory info of an index published without MessagePack support is read from its canonical index file;

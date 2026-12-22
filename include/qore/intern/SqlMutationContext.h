@@ -324,6 +324,141 @@ struct SqlMutationEvent {
     }
 };
 
+//! returns the object whose private data a registration walk reads with a private-data visitor now, or nullptr
+//! (qore#6948)
+/** Set by the walks of the registration check and of the mark around the call of the visitor of each object; a
+    visitor of a class whose private data shares state with other objects records it there (see
+    SqlMutationContext::appendValuesForCheck())
+*/
+DLLLOCAL QoreObject* qore_private_data_visit_object();
+
+//! returns true if the private-data visitor that runs now reads the values for the marking walk of a registration,
+//! not for its check (qore#6948)
+/** The contents of a queue are channel data, which that walk does not mark (qore#7882): a visitor of a class that
+    holds a queue leaves them out then, so that they are treated as those of a queue that the value holds directly
+*/
+DLLLOCAL bool qore_private_data_visit_marks();
+
+//! a change of the mutation observer or of the declarations of a datasource or pool, checked against the registered
+//! objects that read its mutation context through other objects (qore#6948)
+/** A mutation context is shared by the copies of an object, and inherited by the objects made from it with
+    newDatasource() and newPool(), whose operations its observer observes as well (qore#9040).  A registration reads
+    the context of the object that it registers and the contexts that it inherits, and records the object in each
+    (SqlMutationContext::appendValuesForCheck()), so a change of a context made through any object that shares it
+    or that is the original of an object that inherits it is checked as a store into each registered object that
+    reads it, as it would be if it were made on that object: a change that a store into the registered object
+    would refuse is refused (\c SANDBOX-REGISTRATION-ERROR), and the values of a change of code that no sandbox
+    governs are marked as such a store marks them.  This is the counterpart of the Promise and Future objects that
+    guard a shared Future state (qore_future_private::getGuardObjects()).
+
+    Declarations are checked only against the objects whose own context it is (that share it): an object that
+    inherits a context does not run with its declarations.
+
+    The objects read are checked without the lock, and the change is then made with the lock of the context held
+    only if no object was recorded in it and none of the objects checked was registered since: otherwise the change
+    is not made (stale()) and the caller checks it again.  A registration records an object after it marked it and
+    before it reads the context, with the lock held, so a change that it does not read is checked.  No walk waits
+    for a change.
+
+    Usage (the scope is consumed by the first change of a context that the thread makes in it):
+    @code{.cpp}
+while (true) {
+    SqlMutationGuardedChange gc(false);
+    if (gc.check(self, ctx, args, what, xsink)) {
+        return QoreValue();
+    }
+    ds->setMutationObserver(...);
+    if (!gc.stale()) {
+        break;
+    }
+}
+    @endcode
+*/
+class SqlMutationGuardedChange {
+public:
+    //! installs the change for the thread; \a declaration: a change of the declarations
+    DLLLOCAL SqlMutationGuardedChange(bool declaration);
+
+    //! releases the objects read and restores the change of the thread that this one replaced
+    DLLLOCAL ~SqlMutationGuardedChange();
+
+    SqlMutationGuardedChange(const SqlMutationGuardedChange&) = delete;
+    SqlMutationGuardedChange& operator=(const SqlMutationGuardedChange&) = delete;
+
+    //! reads the objects recorded in \a ctx (nullptr: the object has no context yet) and checks \a args against
+    //! each registered one but \a self as a store into it
+    /** @return 0 for OK, -1 if the change is refused (an exception is raised in \a xsink)
+    */
+    DLLLOCAL int check(const QoreObject* self, const SqlMutationContext* ctx, const QoreListNode* args,
+            const char* what, ExceptionSink* xsink);
+
+    //! returns true if the change was not made because an object was recorded in the context or registered after
+    //! check(): the caller checks it again
+    DLLLOCAL bool stale() const {
+        return is_stale;
+    }
+
+    //! called by a change of \a ctx with its lock held: returns true if the change must not be made (stale)
+    /** Only the first change of a context that the thread makes in the scope is the guarded one: a change of
+        another context, or a later one, is not affected
+    */
+    DLLLOCAL static bool staleLocked(const SqlMutationContext* ctx);
+
+private:
+    SqlMutationGuardedChange* prev;
+    const SqlMutationContext* ctx = nullptr;
+    std::vector<QoreObject*> objs;
+    std::vector<bool> was;
+    unsigned gen = 0;
+    bool declaration;
+    bool checked = false;
+    bool consumed = false;
+    bool is_stale = false;
+};
+
+#ifdef DEBUG
+//! Sets the code that the next guarded change of a mutation context of the calling thread runs once, after the change
+//! was checked and before it is made (tests, qore#6948)
+DLLLOCAL void qore_dbg_set_mutation_guard_hook(ResolvedCallReferenceNode* hook);
+//! Runs the hook set with qore_dbg_set_mutation_guard_hook(), if any, and clears it; returns -1 if it raised an
+//! exception
+DLLLOCAL int qore_dbg_run_mutation_guard_hook(ExceptionSink* xsink);
+#endif
+
+//! makes a change of the mutation context of \a self with \a change, checked against the registered objects that read
+//! the context through other objects (see SqlMutationGuardedChange; qore#6948)
+/** @param self the object whose context is changed
+    @param get_ctx returns the context of \a self, or nullptr if it has none yet
+    @param declaration true for a change of the declarations
+    @param args the values stored (the arguments of the method)
+    @param what the change, for the message of a refusal
+    @param xsink for the refusal
+    @param change makes the change; it is called again if the context was read by a registration after the check
+
+    @return 0 for OK, -1 if the change is refused (an exception is raised in \a xsink)
+*/
+
+template <typename C, typename F>
+DLLLOCAL int sql_mutation_guarded_change(const QoreObject* self, C get_ctx, bool declaration, const QoreListNode* args,
+        const char* what, ExceptionSink* xsink, F change) {
+    while (true) {
+        SqlMutationGuardedChange gc(declaration);
+        if (gc.check(self, get_ctx(), args, what, xsink)) {
+            return -1;
+        }
+#ifdef DEBUG
+        // a test registers an object that reads the context here, after the check and before the change (once)
+        if (qore_dbg_run_mutation_guard_hook(xsink)) {
+            return -1;
+        }
+#endif
+        change();
+        if (!gc.stale()) {
+            return 0;
+        }
+    }
+}
+
 //! datasource- or pool-scoped mutation observer and declaration state
 /** One context is shared by a DatasourcePool and all of its pooled Datasource objects, which is
     what allows a per-thread declaration to survive connection allocation and release within a
@@ -364,6 +499,12 @@ public:
 
     //! dereferences the object and deletes it when the last reference is removed
     DLLLOCAL void deref(ExceptionSink* xsink);
+
+    //! returns the number of objects recorded as ones whose registration walk read the context (tests, qore#6948)
+    DLLLOCAL size_t getGuardCount() const {
+        AutoLocker al(m);
+        return guards.size();
+    }
 
     //! returns true if an observer is currently registered, also an inherited one (see SqlMutationContext(SqlMutationContext*))
     /** this is the fast-path check; it performs a single relaxed atomic load for a context that inherits no observer
@@ -446,6 +587,21 @@ public:
     //! returns a new unique transaction identity for this context
     DLLLOCAL void getNewTransactionId(std::string& tx_id);
 
+    //! appends the observer callbacks and arguments (if any) of this context and of every context that it inherits
+    //! to \a rv for sandbox registration checks (qore#6948)
+    /** An inherited observer observes the operations of the object of this context as well (see
+        SqlMutationContext(SqlMutationContext*)), so a registration reads it with the context's own.
+
+        With \a guard (the object whose private data a registration walk reads; see
+        qore_private_data_visit_object()), the object is recorded in this context and in every context that it
+        inherits, before their values are read, with the lock of each held: a change made to one of them through
+        another object (one that shares it, a copy, or that it was made from, with newDatasource() or newPool())
+        is then checked as a store into \a guard if it is registered (see SqlMutationGuardedChange).
+
+        @return true on success, false if the object could not be recorded (out of memory)
+    */
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, QoreObject* guard = nullptr) const;
+
 #ifdef DEBUG
     //! arms a one-shot connection abort for the operation with the given \c "op_id"
     /** Debug builds only; exposed to %Qore as dbg_ds_arm_connection_abort() so that a test can
@@ -524,6 +680,35 @@ private:
 
     mutable QoreThreadLock m;
     mutable QoreReferenceCounter refs;
+
+    //! an object whose registration walk read the context (see appendValuesForCheck(); qore#6948)
+    struct Guard {
+        //! a transient reference
+        QoreObject* obj;
+        //! true if the context is the object's own (shared with its copies), false if the object's context inherits
+        //! it
+        bool own;
+    };
+    //! the objects whose registration walk read the context, with the lock held (see appendValuesForCheck())
+    mutable std::vector<Guard> guards;
+    //! incremented with the lock held when an object is added to \a guards
+    mutable unsigned guard_gen = 0;
+    //! the size of \a guards at which the next addition removes the objects that were deleted first (see
+    //! addGuardLocked())
+    mutable size_t guard_prune_at = 16;
+
+    friend class SqlMutationGuardedChange;
+
+    //! records \a guard with the lock held; returns false if it could not be recorded (out of memory)
+    /** Before the list grows past \a guard_prune_at, the objects in it that were deleted are removed from it: a deleted
+        object is never registered again, so no change needs to be checked against it.  Their references are moved
+        to \a dead, which the caller releases after the lock (qore#6948).
+    */
+    DLLLOCAL bool addGuardLocked(QoreObject* guard, bool own, std::vector<QoreObject*>& dead) const;
+
+    //! removes the own observer of the context, if any, with no check of a guarded change (see
+    //! SqlMutationGuardedChange)
+    DLLLOCAL void clearObserverIntern(ExceptionSink* xsink);
 
     //! the context of the object that the object of this context was made from with newDatasource() or newPool(),
     //! whose observer observes the operations on this one as well; nullptr if none (qore#9040)

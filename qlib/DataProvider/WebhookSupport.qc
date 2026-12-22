@@ -72,7 +72,9 @@ public class DataProviderWebhook {
     */
     static registerWebhookApis(code create, code destroy) [dom=PROCESS_CONTROL] {
         # process-wide callbacks run on the threads of every interface that creates a webhook (qore#7745)
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor((create, destroy))) {
+        # checked and marked as registered: callbacks that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() are accepted if they hold nothing that a sandbox governs (qore#6948)
+        if (!SandboxManager::markProcessWideRegistrationOf("register the webhook APIs", (create, destroy))) {
             throw "DATA-PROVIDER-CALLBACK-ERROR", "code that is restricted or acts for restricted code cannot "
                 "register the webhook APIs, nor code that a sandbox governs callbacks that record the provenance of a "
                 "sandbox: they would run on the threads of other tenants and of trusted code";

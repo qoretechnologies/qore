@@ -139,7 +139,7 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
             sync_client.setSerialization(sync.getSerialization());
             sync_client.setSendEncoding(sync.getSendEncoding() ?? "identity");
             sync_client.setAllowAnyResponse(sync.getAllowAnyResponse());
-            sync_client.setValidator(sync.getValidator());
+            sync_client.setValidatorOf(sync);
             sync_client.setConnectionPath(sync.getConnectionPath());
             sync_client.replaceDefaultHeaders(sync.getDefaultHeaders());
             Logger::LoggerWrapper::setLoggerOf(sync_client, sync.getLogger());
