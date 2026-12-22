@@ -260,6 +260,21 @@ public auto sub pcCall(int id, string method) {
     }
 }
 
+#! calls pcCall() in an AsyncIoController timer that the module code adds: module code of work handed on, which
+#! makes no further lent call (qore#9624)
+public auto sub timerPcCall(int id, string method) {
+    Queue q();
+    AsyncIoController::addTimerDelay(1ms, sub () { q.push(pcCall(id, method)); });
+    return q.get(30s);
+}
+
+#! calls pcCall() in a thread that the module code starts (qore#9624)
+public auto sub bgPcCall(int id, string method) {
+    Queue q();
+    background q.push(pcCall(id, method));
+    return q.get(30s);
+}
+
 #! returns the description of the exception that ProgramControl::createEvalProgram() raises, else \"created\"
 public string sub pcCreateDesc(int id) {
     try {
@@ -505,6 +520,22 @@ auto sub bg_pc_call(int id, string method) {
     Queue q();
     background q.push(LentDbgOnly8782::pcCall(id, method));
     return q.get();
+}
+
+# the module's code in a timer that the host's code adds (a closure of the host; qore#9624)
+auto sub timer_pc_call(int id, string method) {
+    Queue q();
+    AsyncIoController::addTimerDelay(1ms, sub () { q.push(LentDbgOnly8782::pcCall(id, method)); });
+    return q.get(30s);
+}
+
+# a timer and a thread that the module's code hands its own code to (qore#9624)
+auto sub mod_timer_pc_call(int id, string method) {
+    return LentDbgOnly8782::timerPcCall(id, method);
+}
+
+auto sub mod_bg_pc_call(int id, string method) {
+    return LentDbgOnly8782::bgPcCall(id, method);
 }
 
 Program sub make_prog(int opts) {
@@ -1223,6 +1254,11 @@ hash<auto> sub make_own(int req) {
                 label + ": createEvalProgram() works in the call");
             assertEq("set", b.callFunction("call_host", h, "pc_call", (id, "setGlobalVarValue")),
                 label + ": setGlobalVarValue() works in the call");
+            # and in the work that the call hands on (no over-refusal of the carried flag)
+            foreach string f in (("bg_pc_call", "timer_pc_call", "mod_timer_pc_call", "mod_bg_pc_call")) {
+                assertEq("set", b.callFunction("call_host", h, f, (id, "setGlobalVarValue")),
+                    sprintf("%s: setGlobalVarValue() works in the work of %s()", label, f));
+            }
         }
     }
 
@@ -1374,8 +1410,20 @@ hash<auto> sub make_own(int req) {
                 sprintf("sandboxed: ProgramControl::%s() is refused to module code in the call", m));
             assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "nested", (h2, "pc_call", (id, m))),
                 sprintf("sandboxed: ProgramControl::%s() is refused to module code in a nested call", m));
+            # work handed on whose code makes no further lent call gets no new decision: it is refused by the flag
+            # that it carries (a timer has both carriers, so these rows check the carried record that feeds both, not
+            # each carrier alone); the timers come before the threads, whose carrier is only the runtime options, so
+            # that the loss of a timer's carriers fails at a timer row
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "timer_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a timer of the host's code", m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "mod_timer_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a timer of the module's code",
+                    m));
             assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "bg_pc_call", (id, m)),
                 sprintf("sandboxed: ProgramControl::%s() is refused to module code in a thread started in the call",
+                    m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "mod_bg_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a thread of the module's code",
                     m));
             # a reference that the host's Program object gives the borrower carries the record, also when trusted code
             # calls it

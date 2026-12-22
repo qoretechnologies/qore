@@ -176,7 +176,17 @@ made while a record of the thread has it, so
 that a nested call (B, H1, H2) is a part of it; the work and the callables of the call carry it with the record
 (`QoreCarriedLentCall`, `QoreThreadRuntimeParseOptions::lent_sandboxed_borrower` and
 `QoreSandboxContext::lent_sandboxed_borrower`, set when any record of the handing-on thread has it), without reading
-the borrower, which may be gone by then.  A record is not deduped into the record before it that does not have it
+the borrower, which may be gone by then.  Work that the call hands on (a thread, an `AsyncIoController` timer or
+asynchronous step) gets it by two carriers that are set from the same carried record
+(`qore_lent_carried_record()`) while the call is alive: the copy in the runtime options that the work captures
+(`QoreThreadRuntimeParseOptions::addLentCall()`: a thread's options, and a timer's when the code that adds it
+restricts anything) and the copy in its `QoreSandboxContext`, which the `AsyncIoController` worker installs for the
+step or timer callback (`AsyncIoControllerPriv`); a thread has only the first, and a timer of code that restricts
+nothing only the second.  The code of such work that makes no further lent call (a closure of the module or of the
+host run by the timer or the thread) runs with the carried copy pushed as its record: no new record is decided for
+it (`qore_lent_new_record_sandboxed()` is not called), so it is refused only by the flag that it carries, and each
+carrier must keep the flag; the work of a capture that calls the host again (a call reference) decides a new record,
+as above.  A record is not deduped into the record before it that does not have it
 (`qore_push_lent_program_record()`).  The work and the callables of the call carry it as the other records
 (`QoreCarriedLentCall`, `QoreThreadRuntimeParseOptions` and `QoreSandboxContext` keep its flag), taking the record of
 external information first when the code has one (`qore_lent_program_record()`), else the debugger-only record
@@ -387,7 +397,8 @@ debugger.
   in a debugger-only call: neither `PO_ALLOW_DEBUGGER` nor `PO_NO_CHILD_PO_RESTRICTIONS`, for it and for the Programs
   that it creates, and only those locked (qore#8782); the `ProgramControl` operations of module code in a call with a
   debugger-only record: refused for a sandboxed borrower, which the same module called directly refuses by name, also
-  in a nested call, a thread and a call reference, and not for a borrower restricted by its options only or locked
+  in a nested call, a call reference, and a thread and an `AsyncIoController` timer that the host's code or the
+  module's code hands its code to, and not for a borrower restricted by its options only or locked, also in that work
   (qore#9624); and the independent Program that a Program created in a debugger-only call for a borrower that is
   only locked creates: no `PO_ALLOW_DEBUGGER` (`po_debugger_locked`; qore#8782)
 - `examples/test/module-cpp-api/sandbox-capture/capture-lent-debugger.qtest`: the work of a `QoreSandboxCapture` of a
