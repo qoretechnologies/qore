@@ -4114,9 +4114,9 @@
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - REST connection clients redact redacted header options and signed-request headers in diagnostics and scrub
-        echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_12;
-        <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
+      - REST connection clients redact redacted header options, and all REST clients the signature header of a
+        signed request, in diagnostics, and echoed credential-derived values are scrubbed from errors and logs (see
+        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - REST, DataStream, and OAuth2 clients also scrub token request secrets and client passwords, in values of any
         encoding, such as UTF-16 bodies, and with JSON escapes decoded, and the scrub no longer throws (see
@@ -4228,6 +4228,12 @@
       - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
         with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
+
+    - @ref servicenowrestclientintro "ServiceNowRestClient" module
+      - the new @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" (HTTP/1.1, HTTP/2 and
+        HTTP/3), which the data providers of the connections use for their API calls, and the connections for their
+        polling pings
+      - see @ref ServiceNowrestclientv1_4 and @ref ServiceNowrestclientv1_3 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
