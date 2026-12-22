@@ -959,7 +959,10 @@ static QoreValue read_expr_static_method_call_intern(AOTExprReadCtx& ctx, const 
         ctx.error += "' in inline STATIC_METHOD_CALL expression";
         return QoreValue();
     }
-    const QoreMethod* m = resolve_aot_static_method(qc, method_ref.method_name);
+    const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
+    if (!m) {
+        m = resolve_aot_static_method(qc, method_ref.method_name);
+    }
     if (!m) {
         m = resolve_aot_instance_method(qc, method_ref.method_name, nullptr);
     }

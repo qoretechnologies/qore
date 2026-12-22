@@ -60,8 +60,76 @@ class SubConstruct inherits Construct {
 string sub fn(string s) { return "string"; }
 string sub fn(auto v) { return "auto"; }
 
+class AccessBase {
+    static string restricted(int n) { return "base"; }
+    static string plain(auto v) { return "base"; }
+    static string defaulted(auto v) { return "base"; }
+    static string internalCall(auto v) { return "base"; }
+    string instance(auto v) { return "base"; }
+}
+
+class AccessChild inherits AccessBase {
+    private static string restricted(string s) { return "own"; }
+    private static string plain(string s) { return "own"; }
+    private static string defaulted(string s, string tail = "default") { return tail; }
+    private:internal static string internalCall(string s) { return "internal"; }
+    private string instance(string s) { return "own"; }
+
+    static string fromStatic(string s) {
+        return plain("x" + s) + "/" + defaulted("x" + s) + "/" + internalCall("x" + s);
+    }
+
+    string fromMethod(string s) {
+        code f = string sub () { return plain("x" + s); };
+        string first = AccessChild::internalCall("x" + s);
+        string second = internalCall("y" + s);
+        code after = string sub () { return internalCall("z" + s); };
+        return first + "/" + second + "/" + after() + "/" + AccessChild::plain("x" + s) + "/" + defaulted("x" + s) + "/" + AccessChild::internalCall("x" + s)
+            + "/" + instance("x" + s) + "/" + f();
+    }
+}
+
+class AccessGrandchild inherits AccessChild {
+    string fromSubclass(string s) {
+        return plain("x" + s) + "/" + internalCall("x" + s);
+    }
+}
+
+class FirstBase {
+    static string which(string s) { return "first"; }
+}
+
+class OtherBase {
+    static string which(auto v) { return "other"; }
+}
+
+class TwoBases inherits private FirstBase, OtherBase {
+    static string which(int i) { return "int"; }
+    static string test(string s) { return which("x" + s); }
+}
+
+string sub outside(auto v) {
+    try {
+        return AccessChild::restricted(v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + " " + ex.desc;
+    }
+}
+
 public class Check {
+    static string foreign(auto v) {
+        try {
+            return AccessChild::restricted(v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + " " + ex.desc;
+        }
+    }
+
     static run(string s) {
+        AccessGrandchild g();
+        printf("access %s %s %s %s %s\n", AccessChild::fromStatic(s), g.fromMethod(s), g.fromSubclass(s),
+            AccessChild::plain("x" + s), TwoBases::test(s));
+        printf("errors %s / %s\n", foreign(s), outside(s));
         Child c();
         code f = \Child::reply();
         code m = \c.method();

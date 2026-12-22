@@ -15,7 +15,11 @@
 #! A deferred overload must try the child's variants before the parent's in every execution mode (qore#9756).
 class InheritedOverloadTest inherits QUnit::Test {
     private {
-        const Expected = "static body body body body\ninstance method/method/body method\n"
+        const Denied = "RUNTIME-OVERLOAD-ERROR no variant matching 'AccessChild::restricted(string)' can be found; "
+            "the following variants were tested:\n   ::AccessBase::restricted(int n)";
+        const Expected = "access own/default/internal internal/internal/internal/own/default/internal/own/own "
+            "own/base base first\nerrors " + Denied + " / " + Denied + "\n"
+            "static body body body body\ninstance method/method/body method\n"
             "references body method value\nparents string visible multi concrete 0\n"
             "constructors string string function string\n";
         string qore_bin = TestInterpreter::qore_interpreter();
@@ -53,9 +57,10 @@ class InheritedOverloadTest inherits QUnit::Test {
         assertEq(Expected, ExecModeHarness::run_any(sprintf("%s '%s/program'", libs, dir.path),
             ExecModeHarness::NativeCheck::None));
         # Run away from the source module so a failed load cannot silently fall back to source.
+        string module_expected = replace(Expected, "::AccessBase::", "::InheritedDispatch::AccessBase::");
         copy_file(get_script_dir() + "/use.q", join_paths(dir.path, "use.q"));
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(Expected, ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 "
+            assertEq(module_expected, ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 "
                 "'%s' -b --enable-debug --exec-mode=%s '%s/use.q'", libs, dir.path, qore_bin, mode, dir.path),
                 ExecModeHarness::NativeCheck::None), mode);
         }

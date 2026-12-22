@@ -3821,6 +3821,16 @@ static bool qore_aot_type_signature_has_weak_arg_type(const type_vec_t& arg_type
     return false;
 }
 
+const QoreMethod* qore_aot_local_static_call(const QoreClass* qc, const QoreAOTStaticMethodRef& ref) {
+    // findStaticMethod() checks the ambient class, which can be different from the lexical caller
+    // during lazy loading. It can return just the parent, losing a private:internal child variant
+    // before the value-based search can check access (qore#9756). Keep the complete overload set.
+    if (!qc || ref.sig_text || !ref.method_name) {
+        return nullptr;
+    }
+    return qore_class_private::get(*qc)->findLocalCommittedStaticMethod(ref.method_name);
+}
+
 const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signature(QoreProgram* pgm,
         QoreFunction* func, const char* arg_type_sig, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_instantiation,
@@ -3862,6 +3872,12 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
     // prefer an exact argument count over a more specific overload with a defaulted parameter.
     // Keep these calls unbound for value-based dispatch, as in the interpreter.
     if (func->numVariants() > 1) {
+        return nullptr;
+    }
+
+    // Some serialized calls lack the lexical class of the caller. A public-only search there can
+    // bind a parent even when the calling method or closure can see a private child overload.
+    if (!class_ctx && func->hasNonPublicMethodVariants()) {
         return nullptr;
     }
 

@@ -1641,7 +1641,10 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
-            const QoreMethod* m = findAOTStaticMethod(qc, method_name);
+            const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
+            if (!m) {
+                m = findAOTStaticMethod(qc, method_name);
+            }
             if (!m) {
                 m = findAOTInstanceMethod(qc, method_name, nullptr);
             }
@@ -5005,7 +5008,10 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                     qc = findAOTClassByPathInContext(pgm, ref1, call_class_ctx, false);
                     if (qc) {
-                        const QoreMethod* m = findAOTStaticMethod(qc, method_name);
+                        const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
+                        if (!m) {
+                            m = findAOTStaticMethod(qc, method_name);
+                        }
                         if (!m) {
                             m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
                         }

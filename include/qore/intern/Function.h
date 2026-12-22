@@ -3662,6 +3662,9 @@ public:
     */
     DLLLOCAL bool hasInheritedVariants() const;
 
+    //! Returns true if the caller's class can affect which method variants are visible
+    DLLLOCAL bool hasNonPublicMethodVariants() const;
+
     //! Returns the single own variant if an inherited overload cannot be selected for this positional call.
     DLLLOCAL const AbstractQoreFunctionVariant* getSinglePositionalMethodVariant(unsigned nargs) const;
 
