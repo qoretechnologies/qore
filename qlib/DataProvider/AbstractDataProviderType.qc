@@ -1651,6 +1651,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 checkPublishedChildren(held);
             } else {
                 DataProvider::freezePublishedObjects(held);
+                # every caller of the registry that published this type would share what the type or field holds, also
+                # an object that is not a type or a field, which the publication does not freeze: refused, as for a
+                # frozen type below (qore#8992)
+                map Priv::freeze_for_shared($1), held;
+                SandboxManager::checkPublishedObjects(held);
             }
             return;
         }

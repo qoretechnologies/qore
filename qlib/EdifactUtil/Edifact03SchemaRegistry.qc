@@ -43,8 +43,8 @@ public namespace EdifactUtil {
                 - dir: directory containing flat files for the release
                 - loader_opts: options passed to EdifactDirectoryLoader
 
-            @return the schema; for code that no sandbox governs and whose objects record no restrictions (no parse
-            option restricts it or the code that calls it; see @ref Qore::SandboxManager::recordsCreationProvenance()
+            @return the schema; for code that no sandbox governs and that no sandboxed code calls (see
+            @ref Qore::SandboxManager::recordsCreationProvenance()
             "SandboxManager::recordsCreationProvenance()"), the schema that the registry keeps for every caller,
             which is published (registered process-wide and frozen; see
             @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") before it
@@ -63,11 +63,10 @@ public namespace EdifactUtil {
             bool reload = opts.reload ?? False;
             # the registry and the directory cache are process-wide: sandboxed code neither gets a schema that other
             # code loaded (from a directory that it may not read) nor places one that other code then gets
-            # (qore#6750); neither does code whose objects record restrictions: code that a parse option restricts
-            # without a sandbox (such as PO_NO_TERMINAL_IO), also when it calls this through a function or a closure of
-            # the host, or through an object of the host that it was given; it may change the registry, but a schema
-            # that it loads records the restrictions, so that its publication would be refused (qore#8245): the
-            # decision is the rule by which a new object records them (SandboxManager::recordsCreationProvenance())
+            # (qore#6750), also when it calls this through a function or a closure of the host, or through an object of
+            # the host that it was given: a schema that is loaded for it records its sandbox, so that its publication
+            # would be refused (qore#8245): the decision is the rule by which a new object records it
+            # (SandboxManager::recordsCreationProvenance()); parse options alone restrict nothing here
             bool shared = SandboxManager::isProcessWideRegistrationAllowed()
                 && !SandboxManager::recordsCreationProvenance();
             if (shared && !reload && registry{release}) {
@@ -115,7 +114,7 @@ public namespace EdifactUtil {
             to every %Program (see @ref Qore::SandboxManager::freezePublishedObjects()
             "SandboxManager::freezePublishedObjects()"): it is registered process-wide and frozen, so that restricted
             code cannot change, delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot
-            delete it.  Only code that no sandbox governs and whose objects record no restrictions (see
+            delete it.  Only code that no sandbox governs and that no sandboxed code calls (see
             @ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()")
             stores a schema in the registry, and the schema that it stores is one that it built itself.  Every other
             object that a published schema reaches must be frozen already, as every caller would share it (see

@@ -487,7 +487,7 @@ auto v = t.getDefaultValue();
                 throw "ADD-QORE-FIELDS-ERROR", sprintf("field %y already exists in hash %y", field_name, name);
             }
             new_field_names{field_name} = True;
-            if (frozen) {
+            if (frozen || SandboxManager::isSharedObject(self)) {
                 freezeHeld(field);
             }
             new_field_map{i.key} = field;
@@ -623,6 +623,9 @@ response.setFieldList((id_field, name_field));
             prepared.applyFieldList(fields);
             if (!SandboxManager::isSandboxed()) {
                 DataProvider::freezePublishedObjects((prepared.fields, prepared.default_value));
+                # what the publication does not freeze must be frozen already (qore#8992); see freezeHeldList()
+                map Priv::freeze_for_shared($1), prepared.fields.iterator();
+                SandboxManager::checkPublishedObjects((prepared.fields, prepared.default_value));
             }
             self.fields = prepared.fields;
             default_value = prepared.default_value;

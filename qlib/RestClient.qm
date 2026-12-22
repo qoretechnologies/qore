@@ -9203,9 +9203,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
         }
         on_exit if (v) {
+            AutoLock al(log_mask_lock);
             # the client's logger and a URL path mask set meanwhile apply to the restored validator in the client's
             # view of it (runInValidatorView(); qore#6947)
-            validator = v;
+            if (self.validator === placeholder) {
+                self.validator = v;
+            }
         }
 
         # save URL in case the token URL is on a completely different server

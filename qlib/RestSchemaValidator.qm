@@ -4122,16 +4122,16 @@ public namespace RestSchemaValidator {
             transient list<object> type_build_cached = ();
 
             #! True while commitDeferredTypeBuildWrites() is replaying published cache writes
-            transient bool type_build_committing;
+            transient bool type_build_committing = False;
 
             #! The build ID whose deferred writes are currently being committed
             transient int type_build_commit_id = 0;
 
             #! True while runLockedTypeBuild() is actively running a type build on the calling thread
-            transient bool in_type_build;
+            transient bool in_type_build = False;
 
             #! True if the active type build hit a value staged earlier in the same catalog publication batch
-            transient bool type_build_stage_hit;
+            transient bool type_build_stage_hit = False;
         }
 
         #! Creates the object without a logger

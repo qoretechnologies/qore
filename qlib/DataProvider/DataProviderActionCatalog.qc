@@ -1334,9 +1334,8 @@ class DataProviderBatchState {
     searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
     registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
     \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.  The worker publishes what it builds as below,
-    one application at a time.  A reader whose caller is restricted with
-    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or from \c DOM_UNCONTROLLED_API has the worker build
-    the output types as well.
+    one application at a time.  A reader that only parse options restrict, with no sandbox, builds the output types on
+    its own thread, as any other reader (qore#8245).
 
     @anchor dataprovider_deferred_output_type_publication
     When a getter resolves output types, the output types of each application are published together, in one
@@ -7609,11 +7608,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
         trusted (governed) sandbox, that may not change a process-wide registry, or whose creations record
-        restrictions, also as code that a restricted Program calls), or whose caller is restricted from uncontrolled
-        APIs (see mayResolveOutputTypes()), calls no callback:
+        the provenance of a sandbox, also as code that a sandboxed Program calls; see mayResolveOutputTypes()), calls no
+        callback:
         every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
         the output type of an action when it registers it, see registerAction()), and the type that a callback builds
-        on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
+        on the reader's thread would record the reader's sandbox (qore#7745), and be published for
         every reader of the catalog (qore#8804).
         The catalog worker resolves and publishes the output types for it, as it runs deferred registrations (see
         initPending()), and the reader waits for it.  The worker attempts the callbacks that have not been attempted
@@ -7641,8 +7640,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False,
             *bool retry_failed, *list<string> only_keys) {
         bool retry = retry_failed ?? scoped;
-        # a reader that may not publish what it builds, or whose caller is restricted from uncontrolled APIs, runs no
-        # callback that trusted code registered: the catalog worker does
+        # a reader that may not publish what it builds runs no callback that trusted code registered: the catalog
+        # worker does
         if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayResolveOutputTypes()) {
             # the worker takes the catalog lock: a thread that holds it cannot wait for it (qore#6947)
             if (lck.lockOwner()) {
@@ -7731,14 +7730,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 break;
             }
 
-            # Only host registrations retain callbacks.  A governed or restricted reader had the catalog worker
+            # Only host registrations retain callbacks.  A reader that a sandbox governs had the catalog worker
             # resolve them above; one that gets here is the catalog worker, which a sandboxed closure that it runs can
             # govern (see doInitIntern()): it calls no callback, and it cannot wait for a worker (qore#6947).  The
             # worker's own thread is not checked with a resolution of its sandbox, which fails closed when the sandbox
             # cannot be determined and would refuse the readers that the worker serves for that reason; what it builds
             # is checked when it is published.  Any other caller is (fail closed)
-            if (DataProviderActionCatalog::isGoverned() || (Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
-                    || SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
+            if (DataProviderActionCatalog::isGoverned()
                     || (!DataProviderActionCatalog::isLazyWorker()
                         && !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", "cannot wait for output types from this catalog context";
@@ -9540,14 +9538,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if the current thread may call the deferred output-type callbacks that trusted code
     #! registered and publish what they build
-    /** It may publish what it builds (mayPublishBuiltValue(), qore#8804), and its caller is not restricted from
-        uncontrolled APIs (@ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or \c DOM_UNCONTROLLED_API,
-        qore#6947); otherwise the catalog worker resolves the output types for it (see resolveOutputTypes())
+    /** It may publish what it builds (mayPublishBuiltValue(), qore#8804); otherwise the catalog worker resolves the
+        output types for it (see resolveOutputTypes()).  Parse options alone restrict nothing here (qore#8245)
     */
     private:internal static bool mayResolveOutputTypes() {
-        return DataProviderActionCatalog::mayPublishBuiltValue()
-            && !(Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
-            && !SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API);
+        return DataProviderActionCatalog::mayPublishBuiltValue();
     }
 
     #! Returns @ref True if the current thread may publish a value that it built in the catalog

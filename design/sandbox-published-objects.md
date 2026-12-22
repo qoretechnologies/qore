@@ -628,10 +628,10 @@ busy).
     sandbox governs it (`SandboxManager::isSandboxed()`), when it may not change a process-wide registry
     (`DataProviderSandboxState::mayRegisterShared()`, `SandboxManager::isProcessWideRegistrationAllowedFor()`: also a
     restricted reader, and one that acts for restricted code), and when its creations record restrictions of any
-    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of a reader with restricting parse
-    options (such as `PO_NO_TERMINAL_IO`) and no sandbox do: on its own thread the objects that the registration
-    created would record the reader's restrictions (their creation origin), their publication would be refused, and
-    the app would fail for every caller.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is
+    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of host code that a sandboxed reader
+    calls do: on its own thread the objects that the registration created would record the reader's sandbox (their
+    creation origin), their publication would be refused, and the app would fail for every caller.  A reader with
+    restricting parse options (such as `PO_NO_TERMINAL_IO`) and no sandbox records nothing, and runs them itself.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is
     False also for trusted code on a thread whose origin no host attestation captured, and in a module's
     initialization, so trusted readers there would be sent to the worker, and refused in a module load;
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
@@ -699,16 +699,14 @@ busy).
   shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
   cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
   checks the whole schema.  A load (`loadRelease()`, `loadFile()`, `loadVersion()` and the two schema data
-  providers) stores a schema only for code that may change the process-wide cache and whose objects record no
-  restrictions: sandboxed code, code that a sandbox governs, and code whose new objects record restrictions get a
-  schema of their own, which they read with their own policy and which is not stored.  The last is decided by the rule
-  by which a new object records restrictions (`SandboxManager::recordsCreationProvenance()`, the test that
-  DataProvider uses for its deferred registrations): code that a restricting parse option (such as
-  `PO_NO_TERMINAL_IO`) restricts without a sandbox, and code that such code calls (a function or a closure of the host,
-  or a method of an object of the host that it was given, also under a policy barrier); not a thread that the host
-  started, nor the initialization of a library module.  Such code may change the registry, but a schema that it builds
-  records the restrictions, so that its publication would be refused; `SandboxManager::isCallerRestricted()` answers
-  only for the nearest Program, not for the restricted code that calls it, so it is not the test.
+  providers) stores a schema only for code that may change the process-wide cache and whose objects record no sandbox:
+  sandboxed code, code that a sandbox governs, and code that sandboxed code calls (a function or a closure of the host,
+  or a method of an object of the host that it was given, also under a policy barrier) get a schema of their own, which
+  they read with their own policy and which is not stored.  The last is decided by the rule by which a new object
+  records its creator (`SandboxManager::recordsCreationProvenance()`, the test that DataProvider uses for its deferred
+  registrations); not a thread that the host started, nor the initialization of a library module.  Such code may change
+  the registry, but a schema that it builds records the sandbox, so that its publication would be refused.  Code that
+  only parse options restrict records nothing: it shares the schemas of the registries and stores what it loads.
   `registerSchema()` stores the schema that it is given: one that such a caller created is refused by the
   publication, and the refusal names the cause and the remedy (create the schema in code that is not restricted),
   keyed to the same rule; one that unrestricted code created is registered.  A refused or busy
