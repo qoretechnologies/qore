@@ -1414,6 +1414,23 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                     }
                 };
             },
+            "channel-iterator-in-channel": code sub (hash<auto> app) {
+                Channel ch(1);
+                ch.send(new ChannelIterator(new Channel(1)));
+                return sub () {
+                    if (ch) {
+                        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                    }
+                };
+            },
+            "channel-iterator-plain": code sub (hash<auto> app) {
+                ChannelIterator ci(new Channel(1));
+                return sub () {
+                    if (ci) {
+                        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                    }
+                };
+            },
             "list-iterator-plain": code sub (hash<auto> app) {
                 ListIterator i((1, 2, 3));
                 return sub () {
@@ -1425,9 +1442,12 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         };
         # a list iterator and a TreeMap declare how their private data is read (qore#6948): what they hold is checked,
         # and what restricted code created is accepted, as the restrictions refuse nothing without a sandbox
-        # (qore#8245); a Channel declares no rule and is refused whatever it holds
+        # (qore#8245); the values in a Channel are read (qore#9732); a ChannelIterator declares
+        # no rule and is refused
         hash<string, *string> refusals = {
-            "channel-plain": "private data cannot be read",
+            "channel-plain": NOTHING,
+            "channel-iterator-in-channel": "private data cannot be read",
+            "channel-iterator-plain": "private data cannot be read",
             "list-iterator-plain": NOTHING,
         };
         foreach hash<auto> i in (probes.pairIterator()) {
