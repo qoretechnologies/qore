@@ -364,7 +364,7 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         f.write("%modern\n%requires mongodb\n" + code);
         f.close();
         string env_str = foldl $1 + " " + $2, (map sprintf("%s='%s'", $1.key, $1.value), env.pairIterator());
-        string opts = foldl $1 + " " + $2, (map sprintf("'%s'", $1),
+        *string opts = foldl $1 + " " + $2, (map sprintf("'%s'", $1),
             TestInterpreter::interpreter_options(get_script_path()));
         int status;
         string out = backquote(sprintf("ulimit -c 0; %s '%s' %s '%s' 2>&1", env_str,
