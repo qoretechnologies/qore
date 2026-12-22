@@ -177,6 +177,10 @@ private:
 
 //! Returns true if this thread has a dereference of the object in progress; for assertions
 DLLLOCAL bool qore_robject_deref_inprogress_on_this_thread(const RObject* o);
+#ifdef DEBUG
+//! Debug hook: called from RObject::tDeref() right before deleteObject() (qore#9652)
+DLLLOCAL void qore_dbg_dgc_note_tderef_delete(const RObject* obj) noexcept;
+#endif
 
 class RObject {
     friend class robject_dereference_helper;
@@ -424,6 +428,9 @@ public:
             // freed: that dereference uses the object's locks when it resumes (see customDeref() and
             // ClosureVarValue::deref(), which hold a weak reference for their duration)
             assert(!qore_robject_deref_inprogress_on_this_thread(this));
+#ifdef DEBUG
+            qore_dbg_dgc_note_tderef_delete(this);
+#endif
             deleteObject();
         }
     }
@@ -1229,6 +1236,19 @@ DLLLOCAL extern std::atomic<size_t> qore_dgc_retry_count;
 
 //! Drains objects queued after a persistent DGC allocation failure and rechecks their cycles (qore#9057)
 DLLLOCAL void qore_dgc_drain_retry_list(ExceptionSink* xsink);
+
+#ifdef DEBUG
+//! Debug hook: enqueues an RObject onto the DGC retry list (qore#9652)
+DLLLOCAL void qore_dbg_dgc_enqueue_retry(RObject* obj) noexcept;
+//! Debug hook: returns the current DGC retry list count (qore#9652)
+DLLLOCAL size_t qore_dbg_dgc_retry_count() noexcept;
+//! Debug hook: watches whether target's tDeref() frees it before qore_dgc_drain_retry_list() runs (qore#9652)
+DLLLOCAL void qore_dbg_dgc_watch_drain_order(const RObject* target) noexcept;
+//! Debug hook: reads and disarms the drain-order observation (qore#9652)
+DLLLOCAL void qore_dbg_dgc_drain_order_result(bool& drain_ran, bool& deleted_before_drain) noexcept;
+//! Debug hook: called from RObject::tDeref() right before deleteObject() (qore#9652)
+DLLLOCAL void qore_dbg_dgc_note_tderef_delete(const RObject* obj) noexcept;
+#endif
 
 //! Finds the strongly connected components of the graph reachable from an object and assigns its recursive sets
 /** The scan is a depth-first search with an explicit stack. Each object and closure-bound variable reached is locked

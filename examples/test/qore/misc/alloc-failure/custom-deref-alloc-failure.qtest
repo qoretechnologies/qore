@@ -70,6 +70,12 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             \regionChainCleanupOomTest());
         addTestCase("deep object chain OOM during deleteOrDefer (C1 fallback)", \deferredDeleteChainOomTest());
         addTestCase("re-entrant destructor OOM (nested customDeref)", \reentrantDestructorOomTest());
+        addTestCase("qore_dgc_drain_retry_list() allocation failure with null xsink preserves and drains all entries",
+            \dgcDrainRetryListAllocFailureNullXsinkTest());
+        addTestCase("qore_dgc_drain_retry_list() with non-null xsink does not allocate ExceptionSink per entry",
+            \dgcDrainRetryListNonNullXsinkNoAllocTest());
+        addTestCase("customDeref() runs tDeref() before qore_dgc_drain_retry_list() (kills M2)",
+            \dgcDrainOrderAfterTDerefTest());
         set_return_value(main());
     }
 
@@ -341,5 +347,69 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             }
             assertEq(before + 3, CycleNode::destroyed, sprintf("re-entrant destructor cycle collected cleanly at n=%d", n));
         }
+    }
+
+    #! Allocation failure when qore_dgc_drain_retry_list(nullptr) allocates its fallback ExceptionSink must not
+    #! pop entries or leak their strong/weak references; every entry stays queued and is collected on the next drain
+    #! (qore#9652)
+    dgcDrainRetryListAllocFailureNullXsinkTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            *CycleNode a = new CycleNode();
+            *CycleNode b = new CycleNode();
+            hash<auto> res = call_function("dbg_dgc_test_drain_alloc_failure", a, b, True, 1);
+            assertFalse(res.bad_alloc_escaped, "std::bad_alloc did not escape qore_dgc_drain_retry_list(nullptr)");
+            assertEq(2, res.remaining_after_oom,
+                "entries remain queued when fallback ExceptionSink allocation fails");
+            assertEq(0, res.remaining_after_recovery, "retry list empty after recovery drain");
+            remove b;
+            remove a;
+        }
+        assertEq(before + 2, CycleNode::destroyed, "both objects destroyed with no leaked strong/weak references");
+    }
+
+    #! When qore_dgc_drain_retry_list() receives a non-null xsink, it must not allocate ExceptionSink per entry,
+    #! so an allocation failure cannot skip releaseCycleReference() or tDeref() (qore#9652)
+    dgcDrainRetryListNonNullXsinkNoAllocTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            *CycleNode a = new CycleNode();
+            *CycleNode b = new CycleNode();
+            hash<auto> res = call_function("dbg_dgc_test_drain_alloc_failure", a, b, False, 1);
+            assertFalse(res.bad_alloc_escaped, "std::bad_alloc did not escape qore_dgc_drain_retry_list(xsink)");
+            assertEq(0, res.remaining_after_oom, "all entries drained without allocating ExceptionSink");
+            assertEq(0, res.remaining_after_recovery, "retry list empty");
+            remove b;
+            remove a;
+        }
+        assertEq(before + 2, CycleNode::destroyed, "both objects destroyed cleanly with non-null xsink");
+    }
+
+    #! Verifies that customDeref() runs tDeref() (freeing the dereferenced object's storage) BEFORE calling
+    #! qore_dgc_drain_retry_list() (kills mutant M2: drain-before-tDeref; qore#9652)
+    dgcDrainOrderAfterTDerefTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            # explicitly delete a via a second variable so a's final deref enters customDeref() on an
+            # OS_DELETED object with no nested doDeleteIntern() -> obj->deref() re-entry; its own tDeref()
+            # must drop tRefs to 0 and call deleteObject() before its own qore_dgc_drain_retry_list() runs
+            *CycleNode a = new CycleNode();
+            *CycleNode a2 = a;
+            delete a2;
+            list<auto> holder = (a,);
+            remove a;
+
+            *CycleNode b = new CycleNode();
+            hash<auto> order = call_function("dbg_dgc_test_drain_order", remove holder, b);
+            assertTrue(order.drain_ran, "qore_dgc_drain_retry_list() ran on customDeref() exit");
+            assertTrue(order.deleted_before_drain,
+                "target object's tDeref() freed it before qore_dgc_drain_retry_list() ran");
+            assertEq(0, order.remaining, "retry list drained");
+            remove b;
+        }
+        assertEq(before + 2, CycleNode::destroyed, "target object and retry object both destroyed");
     }
 }
