@@ -48,6 +48,25 @@ list<auto> sub submit(ThreadPool tp, int n, Queue started, Queue gate) {
     }
     return rv;
 }
+
+# submits a task that reports its start, takes its worker out of the pool when told to, and waits on the gate
+sub submit_detaching(ThreadPool tp, Queue started, Queue detach, Queue gate) {
+    tp.submit(sub () {
+        started.push(\"started\");
+        detach.get(60s);
+        tp.detachCurrentThread();
+        started.push(\"detached\");
+        gate.get(60s);
+    });
+}
+
+# submits a task that reports its name and waits on the gate
+sub submit_named(ThreadPool tp, string name, Queue started, Queue gate) {
+    tp.submit(sub () {
+        started.push(name);
+        gate.get(60s);
+    });
+}
 ";
 
     #! the code of the Program that probes the free slots of the sandbox
@@ -94,7 +113,177 @@ list<auto> sub start_blocked(int n, Queue gate) {
             \testWorkersChargedToSubmitter());
         addTestCase("a sandboxed submitter at its limit is refused by a pool that no sandbox created",
             \testSubmitterAtLimit());
+        addTestCase("a sandbox at its limit does not hold back the tasks of another sandbox",
+            \testSandboxNotBlockedByAnother());
+        addTestCase("a sandbox at its limit does not hold back the tasks of code that no sandbox governs",
+            \testHostNotBlocked());
+        addTestCase("a worker stays charged to the sandbox that it was started for", \testChargeFollowsCreation());
+        addTestCase("a reserved slot that no queued task needs is released", \testUnusedReservation());
+        addTestCase("a failed allocation of a worker releases its slot", \testAllocationFailure());
         set_return_value(main());
+    }
+
+    #! fills the only slot of a sandbox with a detached task and queues a second task behind it in the pool
+    /** @return the queue on which the tasks report
+    */
+    private Queue blockSandbox(Program blocked, ThreadPool tp, Queue gate) {
+        Queue started();
+        Queue detach();
+        blocked.callFunction("submit_detaching", tp, started, detach, gate);
+        assertEq("started", started.get(60s));
+        blocked.callFunction("submit_named", tp, "blocked", started, gate);
+        detach.push(True);
+        assertEq("detached", started.get(60s));
+        return started;
+    }
+
+    testSandboxNotBlockedByAnother() {
+        SandboxManager sm_a();
+        sm_a.setMaxThreads(1);
+        SandboxManager sm_b();
+        sm_b.setMaxThreads(1);
+        Program a = getPoolProgram(sm_a);
+        Program b = getPoolProgram(sm_b);
+        Program probe_a = getProbe(sm_a);
+        ThreadPool tp(4);
+        Queue gate();
+        on_exit {
+            release(gate, 3);
+            tp.stopWait();
+        }
+        Queue started = blockSandbox(b, tp, gate);
+        # the task of the other sandbox starts, on its own slot; the blocked task neither goes first nor takes it
+        a.callFunction("submit_named", tp, "other", started, gate);
+        assertEq("other", started.get(60s));
+        assertEq(0, freeSlots(probe_a, 1), "the worker of the other task holds the slot of its sandbox");
+        assertTrue(started.empty(), "the task of the sandbox at its limit still waits");
+        # it runs once its sandbox has a slot or the pool a free worker
+        release(gate, 2);
+        assertEq("blocked", started.get(60s));
+    }
+
+    testHostNotBlocked() {
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program b = getPoolProgram(sm);
+        ThreadPool tp(4);
+        Queue gate();
+        on_exit {
+            release(gate, 3);
+            tp.stopWait();
+        }
+        Queue started = blockSandbox(b, tp, gate);
+        tp.submit(sub () {
+            started.push("host");
+            gate.get(60s);
+        });
+        assertEq("host", started.get(60s));
+        assertTrue(started.empty(), "the task of the sandbox at its limit still waits");
+        release(gate, 2);
+        assertEq("blocked", started.get(60s));
+    }
+
+    testChargeFollowsCreation() {
+        # a worker is shared by every submitter: it keeps the slot that it took when it started, also while it runs
+        # the task of another sandbox, whose own slots stay free
+        SandboxManager sm_a();
+        sm_a.setMaxThreads(1);
+        SandboxManager sm_b();
+        sm_b.setMaxThreads(1);
+        Program a = getPoolProgram(sm_a);
+        Program b = getPoolProgram(sm_b);
+        Program probe_a = getProbe(sm_a);
+        Program probe_b = getProbe(sm_b);
+        ThreadPool tp(1);
+        Queue started();
+        Queue gate();
+        on_exit {
+            release(gate, 2);
+            tp.stopWait();
+        }
+        a.callFunction("submit_named", tp, "a", started, gate);
+        assertEq("a", started.get(60s));
+        gate.push(True);
+        b.callFunction("submit_named", tp, "b", started, gate);
+        assertEq("b", started.get(60s));
+        assertEq(0, freeSlots(probe_a, 1), "the worker holds the slot of the sandbox that it was started for");
+        assertEq(1, freeSlots(probe_b, 2), "the sandbox whose task it runs holds none");
+    }
+
+    testUnusedReservation() {
+        # a task submitted to a pool that has no worker yet reserves a slot; when an idle worker of the pool takes the
+        # task instead, the slot is released
+        SandboxManager sm();
+        sm.setMaxThreads(2);
+        Program p = getPoolProgram(sm);
+        Program probe = getProbe(sm);
+        # in a debug build the pool starts its idle worker only when the task is queued, so that the task always
+        # reserves a slot
+        qore_test_thread_pool_hold_startup(True);
+        on_exit qore_test_thread_pool_hold_startup(False);
+        for (int round = 0; round < 20; ++round) {
+            ThreadPool tp(1, 1, 1);
+            Queue started();
+            Queue gate();
+            on_exit tp.stopWait();
+            p.callFunction("submit_named", tp, "task", started, gate);
+            assertEq("task", started.get(60s));
+            # the pool's one worker is its idle worker, started for the host: the sandbox of the submitter holds no
+            # slot, also when the task was submitted before that worker existed and reserved one
+            assertEq(2, freeSlots(probe, 3), "round " + round);
+            gate.push(True);
+            tp.stopWait();
+        }
+    }
+
+    testAllocationFailure() {
+        # the start of a worker for a task: the slot reserved for it is released, so that the retry can take it again
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        Program probe = getProbe(sm);
+        ThreadPool tp(4, 0, 0, 100ms);
+        Queue gate();
+        on_exit {
+            release(gate, 2);
+            tp.stopWait();
+        }
+        if (!qore_test_thread_pool_fail_worker_allocations(tp, 1)) {
+            testSkip("requires a debug build");
+        }
+        Queue started();
+        p.callFunction("submit_named", tp, "task", started, gate);
+        assertTrue(qore_test_thread_pool_wait_worker_start_failures(tp, 1, 60s));
+        assertEq("task", started.get(60s), "the retry took the slot");
+        release(gate, 1);
+        tp.stopWait();
+        assertEq(1, freeSlots(probe, 2), "no slot is held after the pool stopped");
+
+        # the start of an idle worker, charged to the pool's creator: the pool thread and one idle worker hold two
+        # slots; the worker that the pool then starts to replace the busy one fails
+        SandboxManager sm2();
+        sm2.setMaxThreads(3);
+        Program creator = getPoolProgram(sm2);
+        Program probe2 = getProbe(sm2);
+        ThreadPool idle = creator.callFunction("make_pool", 4, 1, 1);
+        Queue idle_gate();
+        on_exit {
+            release(idle_gate, 2);
+            idle.stopWait();
+        }
+        Queue q();
+        idle.submit(sub () {
+            q.push(True);
+        });
+        assertTrue(q.get(60s));
+        qore_test_thread_pool_fail_worker_allocations(idle, 1);
+        idle.submit(sub () {
+            q.push(True);
+            idle_gate.get(60s);
+        });
+        assertTrue(q.get(60s));
+        assertTrue(qore_test_thread_pool_wait_worker_start_failures(idle, 1, 60s));
+        assertEq(1, freeSlots(probe2, 2), "the slot of the worker that was not allocated is free");
     }
 
     #! releases n waiting threads

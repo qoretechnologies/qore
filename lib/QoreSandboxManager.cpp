@@ -92,6 +92,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include <type_traits>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -3422,62 +3423,54 @@ void ThreadPool::unregisterSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
     assert(false);
 }
 
-void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except) {
+//! Wakes the pools of the registry entries that \a match selects, apart from \a except, each one once
+/** The pools are taken one at a time, in the order of their addresses, so that no memory is allocated: a release
+    notifies also from a worker thread that ends and from the pool's thread, where an allocation failure could not be
+    handled (qore#9437).  A pool that registers or unregisters meanwhile does not make another one be passed over.
+*/
+template <typename Match>
+void ThreadPool::notifyWaiters(Match match, const AbstractPrivateData* except) {
     if (!slot_waiter_count.load(std::memory_order_seq_cst)) {
         return;
     }
-    // the waiting pools, referenced so that they stay valid after the registry lock is released
-    std::vector<ThreadPool*> pools;
-    {
-        std::lock_guard<std::mutex> lck(slot_waiters_lock);
-        auto range = slot_waiters.equal_range(sm);
-        for (auto i = range.first; i != range.second; ++i) {
-            // a pool being destroyed (no references left) cannot use a slot; never revive it
-            if (static_cast<const AbstractPrivateData*>(i->second) != except && i->second->optRef()) {
-                pools.push_back(i->second);
+    ExceptionSink xsink;
+    const std::less<ThreadPool*> before;
+    ThreadPool* last = nullptr;
+    while (true) {
+        ThreadPool* next = nullptr;
+        {
+            std::lock_guard<std::mutex> lck(slot_waiters_lock);
+            for (auto& i : slot_waiters) {
+                if (match(i.first) && static_cast<const AbstractPrivateData*>(i.second) != except
+                    && (!last || before(last, i.second)) && (!next || before(i.second, next))) {
+                    next = i.second;
+                }
+            }
+            if (!next) {
+                return;
+            }
+            last = next;
+            // referenced so that it stays valid after the registry lock is released; a pool being destroyed (no
+            // references left) cannot use a slot and is never revived
+            if (!next->optRef()) {
+                continue;
             }
         }
-    }
-    ExceptionSink xsink;
-    for (ThreadPool* tp : pools) {
         {
-            AutoLocker al(tp->m);
-            tp->slot_notified = true;
-            tp->cond.signal();
+            AutoLocker al(next->m);
+            next->slot_notified = true;
+            next->cond.signal();
         }
-        tp->deref(&xsink);
+        next->deref(&xsink);
     }
 }
 
+void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except) {
+    notifyWaiters([sm](QoreSandboxManager* waited) { return waited == sm; }, except);
+}
+
 void ThreadPool::notifyAllSlotWaiters(const AbstractPrivateData* except) {
-    if (!slot_waiter_count.load(std::memory_order_seq_cst)) {
-        return;
-    }
-    // the waiting pools, referenced so that they stay valid after the registry lock is released; a pool that waits
-    // for several managers is woken once
-    std::vector<ThreadPool*> pools;
-    {
-        std::lock_guard<std::mutex> lck(slot_waiters_lock);
-        for (auto& i : slot_waiters) {
-            if (static_cast<const AbstractPrivateData*>(i.second) == except
-                || std::find(pools.begin(), pools.end(), i.second) != pools.end()) {
-                continue;
-            }
-            // a pool being destroyed (no references left) cannot use a slot; never revive it
-            if (i.second->optRef()) {
-                pools.push_back(i.second);
-            }
-        }
-    }
-    ExceptionSink xsink;
-    for (ThreadPool* tp : pools) {
-        {
-            AutoLocker al(tp->m);
-            tp->slot_notified = true;
-            tp->cond.signal();
-        }
-        tp->deref(&xsink);
-    }
+    notifyWaiters([](QoreSandboxManager*) { return true; }, except);
 }
 
 void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {

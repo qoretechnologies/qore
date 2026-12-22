@@ -3118,6 +3118,47 @@ bool qore_test_thread_pool_fail_worker_starts(ThreadPool[ThreadPool] pool, int c
 #endif
 }
 
+//! Test support (not documented as API): makes the worker allocations of a thread pool fail
+/** In a debug build, the next \a count allocations of a worker of the pool fail with \c std::bad_alloc after the
+    pool has taken the thread slot of the worker, so that the release of the slot can be tested (qore#9437); 0 ends the
+    failures
+
+    Making the allocations of a pool's workers fail controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_fail_worker_allocations(ThreadPool[ThreadPool] pool, int count) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgFailWorkerAllocations((int)count);
+    return true;
+#else
+    // only a debug build makes the allocations fail
+    static_cast<void>(count);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): holds back the first workers of thread pools
+/** In a debug build, while \a hold is True the thread of a pool starts no worker until a task is queued, so that a task
+    can be submitted to a pool that has no worker yet (qore#9437); False ends it
+
+    Holding back the workers of pools controls threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_hold_startup(bool hold) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    ThreadPool::dbg_hold_startup.store(hold);
+    return true;
+#else
+    // only a debug build holds back the workers
+    static_cast<void>(hold);
+    return false;
+#endif
+}
+
 //! Test support (not documented as API): waits for worker starts of a thread pool to fail
 /** In a debug build, the call waits until \a count worker starts of the pool have failed since
     qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been

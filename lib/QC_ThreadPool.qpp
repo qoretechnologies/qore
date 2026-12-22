@@ -105,6 +105,21 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
     // the worker's loop runs no Qore code below its tasks: each task's captured origin decides (qore#8257)
     qore_set_thread_worker_root();
     SafeLocker sl(m);
+    // in a debug build, records that the thread holds its own lock (see releaseSlot())
+    auto set_locked = [this](bool locked) {
+#ifdef DEBUG
+        dbg_locked = locked;
+#endif
+    };
+    auto lock = [&]() {
+        sl.lock();
+        set_locked(true);
+    };
+    auto unlock = [&]() {
+        set_locked(false);
+        sl.unlock();
+    };
+    set_locked(true);
 
     while (!stopflag || task) {
         if (!task) {
@@ -122,7 +137,7 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // a task of the module cleanup can enter the Programs of the modules until the thread-local data that it
         // created is cleared below (ThreadTask applies it to the task's own code)
         QoreModuleCleanupDelegateHelper cleanup_delegate(task->isModuleCleanupDelegate());
-        sl.unlock();
+        unlock();
         // the task can take this worker out of the pool while it runs (ThreadPool::detachCurrentThread()); the
         // thread remains the pool's worker until the task's data and the thread-local data are released below, as
         // they can hold the last reference to the pool, whose destructor must then leave stopping the pool to the
@@ -164,7 +179,7 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         clear_all_program_thread_local_data();
         cleanup_delegate.reset();
         current = nullptr;
-        sl.lock();
+        lock();
         // Task complete — decrement thread_counter that was incremented at submit time
         --qore_thread_counter_share;
         qore_counter_ops(thread_counter).dec();
@@ -176,9 +191,9 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // the pool's (submit(), stop(), stopWait()), so the pool's lock must not be requested while this one is
         // held.  Once done() has returned this thread to the idle list, the pool can hand it a task or stop it
         // before the lock is taken again; the loop condition sees either.
-        sl.unlock();
+        unlock();
         int rc = tp.done(this);
-        sl.lock();
+        lock();
         if (rc) {
             break;
         }
@@ -189,15 +204,15 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
     // the worker releases its thread slot, and wakes the pools waiting for one, before the pool counts it as stopped
     // (stopConfirm()); the wake-up takes pool locks, so this thread's lock is not held (the pool takes it while it
     // holds its own)
-    sl.unlock();
+    unlock();
     releaseSlot();
-    sl.lock();
+    lock();
 
     if (stopCond) {
         stopped = true;
         stopCond->signal();
     } else {
-        sl.unlock();
+        unlock();
         finalize(xsink);
     }
 }
@@ -265,6 +280,10 @@ thread_local std::shared_ptr<ThreadPool::FinishState> ThreadPool::current_manage
 // never destroyed: ThreadPool::waitStopped() can run at exit (qore#8518)
 static QoreNeverDestroyed<std::mutex> ThreadPool_wait_graph_mx_storage;
 std::mutex& ThreadPool::wait_graph_mx = ThreadPool_wait_graph_mx_storage.value;
+
+#ifdef DEBUG
+std::atomic<bool> ThreadPool::dbg_hold_startup{false};
+#endif
 
 ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_maxidle, int n_release_ms,
         QoreSandboxManager* n_sbx, qore_program_id_t n_owner_pgm_id) :
@@ -363,8 +382,15 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     current_manager_state = finish_state;
     SafeLocker sl(m);
 
+#ifdef DEBUG
+    // lets a test queue a task while the pool has no worker yet; submit() and stop() signal the condition
+    while (dbg_hold_startup.load() && q.empty() && !stopflag) {
+        cond.wait(m);
+    }
+#endif
+
     for (int i = 0; i < minidle; ++i) {
-        if (addIdleWorker(xsink)) {
+        if (tryAddIdleWorker(xsink)) {
             // a failed start is started again when the pool is next woken; the sandbox thread limit raises nothing
             if (*xsink) {
                 reportWorkerStartFailure(xsink, 0);
@@ -411,7 +437,15 @@ void ThreadPool::worker(ExceptionSink* xsink) {
 #endif
 
         while (!q.empty()) {
-            ThreadPoolThread* tpt = getThreadUnlocked(sl, xsink);
+            taskq_t::iterator task_pos;
+            ThreadPoolThread* tpt;
+            try {
+                tpt = getThreadUnlocked(sl, xsink, task_pos);
+            } catch (std::bad_alloc&) {
+                // the slot and the registrations were released; the tasks stay queued and the start is retried
+                reportWorkerAllocationFailure();
+                tpt = nullptr;
+            }
             if (!tpt) {
                 // a slot released for a worker that could not be started wakes the pools waiting for one
                 flushSlotNotification(sl);
@@ -431,12 +465,13 @@ void ThreadPool::worker(ExceptionSink* xsink) {
                 cond.wait(m, release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS);
                 break;
             }
-            tpt->submit(q.front());
-            q.pop_front();
+            tpt->submit(*task_pos);
+            q.erase(task_pos);
+            releaseUnusedReservationUnlocked();
         }
 
         while (!stopflag && (int)fh.size() < minidle && (!max || ((int)fh.size() + (int)ah.size() < max))) {
-            if (addIdleWorker(xsink)) {
+            if (tryAddIdleWorker(xsink)) {
                 // a failed start is started again when the pool is next woken; the sandbox thread limit raises
                 // nothing
                 if (*xsink) {
@@ -482,12 +517,10 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     // the workers have ended and released their own slots (ThreadPoolThread::releaseSlot()): release any slot reserved
     // for a worker that was never started, and the slot of this thread, which only runs the cancellation code of
     // queued tasks from now on
-    if (reserved) {
-        --reserved;
+    if (reserved_sbx) {
         releaseWorkerSlotUnlocked(reserved_sbx);
         reserved_sbx = nullptr;
     }
-    assert(!reserved);
     if (sbx) {
         qore_sandbox_manager_ops(sbx).releaseThreadSlotQuiet();
         markSlotReleasedUnlocked(sbx);
@@ -690,6 +723,12 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     it, while a sandbox governs the calling code counts against that sandbox in the same way, for the whole life of the
     pool: code that submits tasks to it later does not change that sandbox.  The operating system thread of a worker
     that has ended counts until it has been joined.  Each task runs under the sandbox of the code that submitted it.
+
+    A sandbox that is at its thread limit holds back only its own tasks: a free worker of the pool takes the task at the
+    front of the queue, and when the pool has to start a worker, it starts it for the first queued task whose sandbox
+    has a free thread slot (tasks of code that no sandbox governs always have one).  The tasks of one sandbox start in
+    the order in which they were submitted; tasks of different sandboxes need not.  A worker that exists is shared by
+    every submitter and keeps the slot that it took when it started, also while it runs tasks of other code.
 
     @anchor threadpool_worker_start_failure
     @par Worker Threads That Cannot Be Started

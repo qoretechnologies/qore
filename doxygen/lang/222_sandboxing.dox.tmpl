@@ -200,7 +200,8 @@ Program p(opts);
       %Program that created the pool, and a worker that the pool starts for a task counts against the sandbox of the
       code that submitted the task (see @ref sandbox_resources), which
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" does not prevent; code that no sandbox governs is not
-      limited by a pool, whoever created it, and each task runs under the sandbox of the code that submitted it
+      limited by a pool, whoever created it, and each task runs under the sandbox of the code that submitted it; a
+      sandbox at its thread limit holds back the start of workers for its own tasks only, not the tasks of others
 
     What they do not guarantee:
     - the restrictions of a %Program without a @ref Qore::SandboxManager "SandboxManager" (parse options only) are not
