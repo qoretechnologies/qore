@@ -1440,7 +1440,7 @@ static bool save_temps = false;
 // input.  Meaningful in explicit object link mode and one-shot
 // multi-source executable mode.  Defaults to "main" — hosts that use a
 // different convention override via `-e <fn>`.
-static const char* entry_fn = "main";
+static const char* entry_fn = nullptr;
 
 //! returns true if the output of a compile is an AOT module (.qmod), whose depfile gets the source fingerprints
 static bool qcc_output_is_qmod(const std::string& output) {
@@ -1721,7 +1721,7 @@ static void print_usage(const char* prog) {
     printf("  -e, --entry=FN         Qore function the emitted C++ main() calls after\n"
            "                         registering script objects (default: main).\n"
            "                         Applies to one-shot multi-source mode and\n"
-           "                         `.qo` link mode.\n");
+           "                         `.qo` link mode. Rejected for a single script.\n");
     printf("  -r, --warnings-are-errors\n"
            "                         Treat Qore parser warnings as fatal compile errors\n");
     printf("      --diag-format=json Report the parse errors and warnings of the compiled\n"
@@ -11041,7 +11041,7 @@ int main(int argc, char** argv) {
 
         std::string glue_path = std::string(output_path) + ".main.cpp";
         return link_script_objects_to_executable(output_path, object_paths,
-            glue_path, entry_fn, "link-mode");
+            glue_path, entry_fn ? entry_fn : "main", "link-mode");
     }
 
     // One-shot multi-source executable mode:
@@ -11199,7 +11199,7 @@ int main(int argc, char** argv) {
 
         std::string glue_path = join_path(temp_dir, "qcc-main.cpp");
         int rc = link_script_objects_to_executable(output_path, object_paths,
-            glue_path, entry_fn, "multi-source executable", compiled_count,
+            glue_path, entry_fn ? entry_fn : "main", "multi-source executable", compiled_count,
             opt_level, include_source);
         if (save_temps) {
             fprintf(stderr, "qcc: temporary files saved in '%s'\n",
@@ -12045,6 +12045,12 @@ int main(int argc, char** argv) {
                 }
             }
         }
+    }
+
+    if (entry_fn && !module_mode && !compile_only) {
+        fprintf(stderr, "error: -e/--entry cannot be used with a single script executable, "
+            "which runs the script's top-level code\n");
+        return 1;
     }
 
     // a module states the modules it needs with %requires: -l, which loads modules into the Program of the compiled

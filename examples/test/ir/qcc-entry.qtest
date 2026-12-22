@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc and the executables it builds perform all checks
+# test-platform: macos - AOT executable generation and linking
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class QccEntryTest
+
+class QccEntryTest inherits QUnit::Test {
+    private {
+        *string qcc;
+        string env;
+    }
+
+    constructor() : QUnit::Test("QccEntryTest", "1.0", \ARGV) {
+        qcc = TestInterpreter::qcc_compiler();
+        string lib = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", lib, lib);
+        addTestCase("a single script rejects an explicit entry function", \singleScript());
+        addTestCase("a multi-source executable dispatches its entry function", \multiSource());
+        set_return_value(main());
+    }
+
+    private hash<auto> run_executable(string cmd) {
+        return ExecModeHarness::run_command(env + " " + cmd);
+    }
+
+    private string sourceFile(string path, string code) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    singleScript() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string src = sourceFile(tmp.path + "/single.qr", "print(\"top level\");\n");
+        string exe = tmp.path + "/app";
+        foreach string opt in (("-e start", "--entry=main")) {
+            hash<auto> r = run_executable(sprintf("%s %s -o %s %s", qcc, opt, exe, src));
+            assertEq(1, r.rc, opt);
+            assertRegex("-e/--entry.*single script.*top-level", r.stderr);
+            assertNothing(stat(exe));
+        }
+    }
+
+    multiSource() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string lib = sourceFile(tmp.path + "/lib.qr", "sub greet() { print(\"called\"); }\n");
+        string app = sourceFile(tmp.path + "/app.qr", "int sub start() { greet(); return 0; }\n");
+        string exe = tmp.path + "/app";
+        foreach string opt in (("", "-e start")) {
+            hash<auto> r = run_executable(sprintf("%s %s -o %s %s %s", qcc, opt, exe, lib, app));
+            assertEq(0, r.rc, r.stderr);
+            r = run_executable(exe);
+            if (opt.val()) {
+                assertEq(0, r.rc, r.stderr);
+                assertEq("called", r.stdout);
+                assertEq("", r.stderr);
+            } else {
+                assertNeq(0, r.rc);
+                assertEq("", r.stdout);
+                assertRegex("NO-FUNCTION", r.stderr);
+            }
+        }
+    }
+}
