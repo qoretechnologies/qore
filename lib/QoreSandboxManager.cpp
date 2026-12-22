@@ -3187,8 +3187,22 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
     return rc;
 }
 
+//! Raises the exception for a thread that a sandbox at its thread limit cannot start; returns -1
+static int raise_thread_limit(int max, ExceptionSink* xsink) {
+    xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
+    return -1;
+}
+
 int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released) {
     if (const auto* managers = QoreSandboxComposition::members(b)) {
+        // no slot is taken while a member has none free: slots that are taken and released again wake the pools that
+        // wait for them, and two pools that wait for the same members would wake each other without end (qore#9437)
+        for (auto* manager : *managers) {
+            int max = manager->max_threads.load();
+            if (max > 0 && manager->active_threads.load() >= max) {
+                return raise_thread_limit(max, xsink);
+            }
+        }
         size_t acquired = 0;
         for (auto* manager : *managers) {
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
@@ -3207,9 +3221,7 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     while (true) {
         int max = b->max_threads.load();
         if (max > 0 && count >= max) {
-            xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d "
-                "reached", max);
-            return -1;
+            return raise_thread_limit(max, xsink);
         }
         if (b->active_threads.compare_exchange_weak(count, count + 1)) {
             return 0;
@@ -3260,8 +3272,8 @@ static void os_thread_for_each(QoreSandboxManager* b, F f) {
     }
 }
 
-bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
-    QoreOsThreadTable& t = os_thread_table;
+bool qore_sandbox_manager_ops::canChargeOsThreadLocked(QoreSandboxManager* b) {
+    const QoreOsThreadTable& t = os_thread_table;
     bool fits = true;
     os_thread_for_each(b, [&](QoreSandboxManager* m) {
         int max = m->max_threads.load();
@@ -3272,9 +3284,19 @@ bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
             }
         }
     });
-    if (!fits) {
+    return fits;
+}
+
+bool qore_sandbox_manager_ops::canChargeOsThreadImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    return canChargeOsThreadLocked(b);
+}
+
+bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
+    if (!canChargeOsThreadLocked(b)) {
         return false;
     }
+    QoreOsThreadTable& t = os_thread_table;
     try {
         // create the entries first: the counts change only when every member has its entry
         os_thread_for_each(b, [&](QoreSandboxManager* m) {
@@ -3403,47 +3425,65 @@ static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_wait
 */
 static std::atomic<int> slot_waiter_count{0};
 
+//! Returns the number of managers that a slot of \a sm is taken of: the members of a composition, or \a sm itself
+static size_t slot_manager_count(const QoreSandboxManager& sm) {
+    const auto* managers = QoreSandboxComposition::members(sm);
+    return managers ? managers->size() : 1;
+}
+
+//! Returns one of the managers that a slot of \a sm is taken of
+static QoreSandboxManager* slot_manager(QoreSandboxManager& sm, size_t i) {
+    const auto* managers = QoreSandboxComposition::members(sm);
+    return managers ? (*managers)[i] : &sm;
+}
+
 void ThreadPool::registerSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
     assert(sm);
+    // the entries, allocated before any is added, so that a failed allocation registers nothing
+    std::multimap<QoreSandboxManager*, ThreadPool*> entries;
+    const size_t count = slot_manager_count(*sm);
+    for (size_t i = 0; i < count; ++i) {
+        entries.emplace(slot_manager(*sm, i), tp);
+    }
     std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    slot_waiters.emplace(sm, tp);
-    slot_waiter_count.fetch_add(1, std::memory_order_seq_cst);
+    slot_waiters.merge(entries);
+    slot_waiter_count.fetch_add((int)count, std::memory_order_seq_cst);
 }
 
 void ThreadPool::unregisterSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
+    assert(sm);
+    const size_t count = slot_manager_count(*sm);
     std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    auto range = slot_waiters.equal_range(sm);
-    for (auto i = range.first; i != range.second; ++i) {
-        if (i->second == tp) {
-            slot_waiters.erase(i);
-            slot_waiter_count.fetch_sub(1, std::memory_order_seq_cst);
-            return;
-        }
+    for (size_t n = 0; n < count; ++n) {
+        auto range = slot_waiters.equal_range(slot_manager(*sm, n));
+        auto i = std::find_if(range.first, range.second, [tp](const auto& entry) { return entry.second == tp; });
+        assert(i != range.second);
+        slot_waiters.erase(i);
     }
-    assert(false);
+    slot_waiter_count.fetch_sub((int)count, std::memory_order_seq_cst);
 }
 
-//! Wakes the pools of the registry entries that \a match selects, apart from \a except, each one once
+//! Wakes the pools registered for \a sm, or for any manager if it is nullptr, apart from \a except, each one once
 /** The pools are taken one at a time, in the order of their addresses, so that no memory is allocated: a release
     notifies also from a worker thread that ends and from the pool's thread, where an allocation failure could not be
     handled (qore#9437).  A pool that registers or unregisters meanwhile does not make another one be passed over.
 */
-template <typename Match>
-void ThreadPool::notifyWaiters(Match match, const AbstractPrivateData* except) {
+void ThreadPool::notifyWaiters(QoreSandboxManager* sm, const AbstractPrivateData* except) {
     if (!slot_waiter_count.load(std::memory_order_seq_cst)) {
         return;
     }
-    ExceptionSink xsink;
     const std::less<ThreadPool*> before;
     ThreadPool* last = nullptr;
     while (true) {
         ThreadPool* next = nullptr;
         {
             std::lock_guard<std::mutex> lck(slot_waiters_lock);
-            for (auto& i : slot_waiters) {
-                if (match(i.first) && static_cast<const AbstractPrivateData*>(i.second) != except
-                    && (!last || before(last, i.second)) && (!next || before(i.second, next))) {
-                    next = i.second;
+            auto i = sm ? slot_waiters.lower_bound(sm) : slot_waiters.begin();
+            const auto e = sm ? slot_waiters.upper_bound(sm) : slot_waiters.end();
+            for (; i != e; ++i) {
+                if (static_cast<const AbstractPrivateData*>(i->second) != except
+                    && (!last || before(last, i->second)) && (!next || before(i->second, next))) {
+                    next = i->second;
                 }
             }
             if (!next) {
@@ -3461,16 +3501,18 @@ void ThreadPool::notifyWaiters(Match match, const AbstractPrivateData* except) {
             next->slot_notified = true;
             next->cond.signal();
         }
-        next->deref(&xsink);
+        // without an exception sink, which would allocate memory: the destructor of a pool raises no exception
+        next->deref(nullptr);
     }
 }
 
 void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except) {
-    notifyWaiters([sm](QoreSandboxManager* waited) { return waited == sm; }, except);
+    assert(sm);
+    notifyWaiters(sm, except);
 }
 
 void ThreadPool::notifyAllSlotWaiters(const AbstractPrivateData* except) {
-    notifyWaiters([](QoreSandboxManager*) { return true; }, except);
+    notifyWaiters(nullptr, except);
 }
 
 void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {
@@ -3479,12 +3521,11 @@ void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {
 }
 
 void qore_sandbox_manager_ops::notifyThreadSlotReleasedImpl(QoreSandboxManager* b, const AbstractPrivateData* except) {
-    // a thread pool waiting for a slot of this manager, or of a member of this composition, can start a worker now
-    ThreadPool::notifySlotReleased(b, except);
-    if (const auto* managers = QoreSandboxComposition::members(b)) {
-        for (auto* manager : *managers) {
-            ThreadPool::notifySlotReleased(manager, except);
-        }
+    // a thread pool waiting for a slot of this manager, or of a member of this composition, can start a worker now; the
+    // pools are registered for the members of a composition (ThreadPool::registerSlotWaiter())
+    const size_t count = slot_manager_count(*b);
+    for (size_t i = 0; i < count; ++i) {
+        ThreadPool::notifySlotReleased(slot_manager(*b, i), except);
     }
 }
 

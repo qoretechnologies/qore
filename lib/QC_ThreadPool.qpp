@@ -436,11 +436,13 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         }
 #endif
 
+        // what the pool finds out about the queued tasks that cannot start is kept until the queue is empty
+        TaskSearch search(*this);
         while (!q.empty()) {
-            taskq_t::iterator task_pos;
+            size_t task_pos = 0;
             ThreadPoolThread* tpt;
             try {
-                tpt = getThreadUnlocked(sl, xsink, task_pos);
+                tpt = getThreadUnlocked(sl, search, xsink, task_pos);
             } catch (std::bad_alloc&) {
                 // the slot and the registrations were released; the tasks stay queued and the start is retried
                 reportWorkerAllocationFailure();
@@ -465,9 +467,13 @@ void ThreadPool::worker(ExceptionSink* xsink) {
                 cond.wait(m, release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS);
                 break;
             }
-            tpt->submit(*task_pos);
-            q.erase(task_pos);
+            tpt->submit(q[task_pos]);
+            q.erase(q.begin() + task_pos);
+            search.removed(task_pos);
             releaseUnusedReservationUnlocked();
+            // wake the pools waiting for a slot that was released here, also while more tasks can start; the lock is
+            // released for that, so nothing found out about the queue or the workers before is used after it
+            flushSlotNotification(sl);
         }
 
         while (!stopflag && (int)fh.size() < minidle && (!max || ((int)fh.size() + (int)ah.size() < max))) {

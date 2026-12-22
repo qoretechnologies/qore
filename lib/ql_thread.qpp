@@ -3159,6 +3159,62 @@ bool qore_test_thread_pool_hold_startup(bool hold) [dom=THREAD_CONTROL] {
 #endif
 }
 
+//! Test support (not documented as API): holds the thread of a pool where it notifies other pools of a free slot
+/** In a debug build, while \a hold is True the thread of the pool stays where it has released the lock of the pool to
+    notify other pools of a free thread slot, so that a test can use the pool at that moment (qore#9437); False ends it
+
+    Holding the thread of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_hold_slot_notification(ThreadPool[ThreadPool] pool, bool hold) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgHoldSlotNotification(hold);
+    return true;
+#else
+    // only a debug build holds the thread
+    static_cast<void>(hold);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits until the thread of a pool is held in its notification
+/** In a debug build, the call waits until qore_test_thread_pool_hold_slot_notification() holds the thread of the pool,
+    or until \a ms has passed (qore#9437)
+
+    Waiting for the thread of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL)
+    cannot reference it
+
+    @return True in a debug build if the thread is held, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_slot_notification(ThreadPool[ThreadPool] pool, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitSlotNotification(ms);
+#else
+    // only a debug build waits
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): returns how many queued tasks a thread pool looked at to start workers
+/** In a debug build, every queued task that the pool looks at when it searches one that it can start a worker for is
+    counted, so that a test can tell that waiting tasks are not looked at again for each new task (qore#9437)
+
+    The number tells about the tasks of every submitter: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return the number of tasks in a debug build, -1 otherwise
+*/
+int qore_test_thread_pool_examined_tasks(ThreadPool[ThreadPool] pool) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgExaminedTasks();
+#else
+    return -1;
+#endif
+}
+
 //! Test support (not documented as API): waits for worker starts of a thread pool to fail
 /** In a debug build, the call waits until \a count worker starts of the pool have failed since
     qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been

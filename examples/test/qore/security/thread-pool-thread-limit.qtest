@@ -24,6 +24,18 @@
 
 %exec-class ThreadPoolThreadLimitTest
 
+#! host code that submits a task under the composition of the caller's sandbox and the one of a governed Program
+/** The task reports its name and waits on the gate
+*/
+sub host_submit_composed(Program governed, ThreadPool tp, string name, Queue started, Queue gate) {
+    SandboxManager::callGovernedComposed(sub () {
+        tp.submit(sub () {
+            started.push(name);
+            gate.get(60s);
+        });
+    }, governed);
+}
+
 class ThreadPoolThreadLimitTest inherits QUnit::Test {
     #! the code of the Program that creates the pool and submits tasks to it
     const PoolSource = "
@@ -120,6 +132,19 @@ list<auto> sub start_blocked(int n, Queue gate) {
         addTestCase("a worker stays charged to the sandbox that it was started for", \testChargeFollowsCreation());
         addTestCase("a reserved slot that no queued task needs is released", \testUnusedReservation());
         addTestCase("a failed allocation of a worker releases its slot", \testAllocationFailure());
+        addTestCase("a task submitted while the pool notifies other pools is not missed",
+            \testSubmitDuringNotification());
+        addTestCase("a worker that leaves the pool while it notifies other pools is not missed",
+            \testDetachDuringNotification());
+        addTestCase("a slot that a member of a composition releases wakes a waiting pool", \testMemberSlotReleased());
+        addTestCase("raising the limit of a member of a composition wakes a waiting pool", \testMemberLimitRaised());
+        addTestCase("a composition with a full member takes no slot of the other members",
+            \testCompositionTakesNothing());
+        addTestCase("a task queued after a busy worker took a waiting one is not missed", \testWaitingTaskTaken());
+        addTestCase("a sandbox with a free slot starts more tasks while another one waits", \testMoreTasksStart());
+        addTestCase("a sandbox whose OS threads are at the limit gives no slot to a waiting pool",
+            \testOsThreadLimitTakesNothing());
+        addTestCase("waiting tasks are not looked at again for each new task", \testWaitingTasksNotRepeated());
         set_return_value(main());
     }
 
@@ -276,6 +301,12 @@ list<auto> sub start_blocked(int n, Queue gate) {
             q.push(True);
         });
         assertTrue(q.get(60s));
+%ifdef QoreDebug
+        # the pool starts another idle worker before it releases its lock, and has more idle workers than it keeps when
+        # the first one is done: that one ends, and until then it holds the slot of the worker that is to fail
+        idle.toString();
+        assertEq(2, dbg_sandbox_os_thread_wait(sm2, 2, 60000), "the first worker ended");
+%endif
         qore_test_thread_pool_fail_worker_allocations(idle, 1);
         idle.submit(sub () {
             q.push(True);
@@ -284,6 +315,339 @@ list<auto> sub start_blocked(int n, Queue gate) {
         assertTrue(q.get(60s));
         assertTrue(qore_test_thread_pool_wait_worker_start_failures(idle, 1, 60s));
         assertEq(1, freeSlots(probe2, 2), "the slot of the worker that was not allocated is free");
+    }
+
+    #! returns a pool whose thread is held where it notifies other pools, with one busy worker and a queued task
+    /** The worker is an idle one, which the pool starts for the host: it takes the first task, of a sandbox, so that
+        the pool releases the slot reserved for the task and notifies the pools waiting for one
+
+        @param submit queues the first task, of a sandbox, and one that cannot start as long as the pool is held
+    */
+    private ThreadPool getNotifyingPool(int max_threads, code<nothing(ThreadPool)> submit) {
+        qore_test_thread_pool_hold_startup(True);
+        on_exit qore_test_thread_pool_hold_startup(False);
+        ThreadPool tp(max_threads, 1, 1);
+        qore_test_thread_pool_hold_slot_notification(tp, True);
+        # both tasks are queued before the first one runs
+        qore_test_thread_pool_hold_dispatch(tp, True);
+        submit(tp);
+        qore_test_thread_pool_hold_dispatch(tp, False);
+        assertTrue(qore_test_thread_pool_wait_slot_notification(tp, 60s), "the pool notifies");
+        return tp;
+    }
+
+    # the waits for a task that has to start are shorter than the time that a busy worker waits on the gate, after which
+    # it would take the task
+    testSubmitDuringNotification() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%endif
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        SandboxManager sm_full();
+        sm_full.setMaxThreads(1);
+        Program full = getPoolProgram(sm_full);
+        Queue slot_gate();
+        # the thread that holds the slot ends with its Program
+        Program probe = getProbe(sm_full);
+        list<auto> tids = probe.callFunction("start_blocked", 1, slot_gate);
+        assertEq(NT_INT, tids[0].typeCode());
+        Queue started();
+        Queue gate();
+        ThreadPool tp = getNotifyingPool(4, sub (ThreadPool tp) {
+            p.callFunction("submit_named", tp, "first", started, gate);
+            full.callFunction("submit_named", tp, "waiting", started, gate);
+        });
+        on_exit {
+            qore_test_thread_pool_hold_slot_notification(tp, False);
+            release(gate, 4);
+            slot_gate.push(True);
+            joinAll(tids);
+            tp.stopWait();
+        }
+        assertEq("first", started.get(60s));
+        # the thread of the pool has released its lock, and does not wait for a signal
+        submitHost(tp, started, gate);
+        qore_test_thread_pool_hold_slot_notification(tp, False);
+        # the only worker is busy until the gate opens
+        assertEq("host", started.get(20s));
+        assertTrue(started.empty(), "the task of the sandbox at its limit still waits");
+    }
+
+    testDetachDuringNotification() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%endif
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        Queue started();
+        Queue detach();
+        Queue gate();
+        # the pool has as many workers as it can have, until its worker leaves it
+        ThreadPool tp = getNotifyingPool(1, sub (ThreadPool tp) {
+            p.callFunction("submit_detaching", tp, started, detach, gate);
+            submitHost(tp, started, gate);
+        });
+        on_exit {
+            qore_test_thread_pool_hold_slot_notification(tp, False);
+            release(gate, 3);
+            tp.stopWait();
+        }
+        assertEq("started", started.get(60s));
+        detach.push(True);
+        assertEq("detached", started.get(60s));
+        qore_test_thread_pool_hold_slot_notification(tp, False);
+        assertEq("host", started.get(20s));
+    }
+
+    #! returns a pool whose only worker is busy with a task of the host, which waits on the gate
+    private ThreadPool getBusyPool(Queue started, Queue gate) {
+        ThreadPool tp(4);
+        tp.submit(sub () {
+            started.push("busy");
+            gate.get(60s);
+        });
+        assertEq("busy", started.get(60s));
+        return tp;
+    }
+
+    #! returns a Program whose function \c submit() queues a task under the composition with a governed Program's sandbox
+    private static Program getComposingProgram(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_submit_composed");
+        p.parse("sub submit(Program governed, ThreadPool tp, string name, Queue started, Queue gate) {
+    host_submit_composed(governed, tp, name, started, gate);
+}
+" + ProbeSource, "caller");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! calls the code with two Programs whose sandboxes form a composition, with either one at its limit of one thread
+    /** @param check called with the Program that submits, the governed Program, the sandbox at its limit, the gate of
+        the thread that holds its slot, and a label
+    */
+    private forEachFullMember(code<nothing(Program, Program, SandboxManager, Queue, string)> check) {
+        foreach bool caller_full in ((True, False)) {
+            SandboxManager sm_a();
+            sm_a.setMaxThreads(caller_full ? 1 : 10);
+            SandboxManager sm_b();
+            sm_b.setMaxThreads(caller_full ? 10 : 1);
+            Program a = getComposingProgram(sm_a);
+            Program b = getProbe(sm_b);
+            Queue slot_gate();
+            list<auto> tids = (caller_full ? a : b).callFunction("start_blocked", 1, slot_gate);
+            assertEq(NT_INT, tids[0].typeCode());
+            on_exit {
+                slot_gate.push(True);
+                joinAll(tids);
+            }
+            check(a, b, caller_full ? sm_a : sm_b, slot_gate, caller_full ? "caller at its limit"
+                : "governed Program at its limit");
+        }
+    }
+
+    testMemberSlotReleased() {
+        forEachFullMember(sub (Program a, Program b, SandboxManager full, Queue slot_gate, string label) {
+            Queue started();
+            Queue gate();
+            ThreadPool tp = getBusyPool(started, gate);
+            on_exit {
+                release(gate, 3);
+                tp.stopWait();
+            }
+            a.callFunction("submit", b, tp, "composed", started, gate);
+            # code that no sandbox governs is not held back; the pool has tried the task before it
+            submitHost(tp, started, gate);
+            assertEq("host", started.get(60s), label);
+            # the pool has the lock from the start of the task of the host until it waits
+            tp.toString();
+            assertTrue(started.empty(), label);
+            # a thread that only the member governs ends; the workers of the pool are busy
+            slot_gate.push(True);
+            assertEq("composed", started.get(20s), label);
+        });
+    }
+
+    testMemberLimitRaised() {
+        forEachFullMember(sub (Program a, Program b, SandboxManager full, Queue slot_gate, string label) {
+            Queue started();
+            Queue gate();
+            ThreadPool tp = getBusyPool(started, gate);
+            on_exit {
+                release(gate, 3);
+                tp.stopWait();
+            }
+            a.callFunction("submit", b, tp, "composed", started, gate);
+            submitHost(tp, started, gate);
+            assertEq("host", started.get(60s), label);
+            tp.toString();
+            assertTrue(started.empty(), label);
+            full.setMaxThreads(2);
+            assertEq("composed", started.get(20s), label);
+        });
+    }
+
+    testCompositionTakesNothing() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%endif
+        forEachFullMember(sub (Program a, Program b, SandboxManager full, Queue slot_gate, string label) {
+            Queue started();
+            Queue gate();
+            ThreadPool tp = getBusyPool(started, gate);
+            on_exit {
+                qore_test_thread_pool_hold_slot_notification(tp, False);
+                release(gate, 3);
+                tp.stopWait();
+            }
+            # a slot that the pool took and released again would be notified to the other pools, which would then do the
+            # same, without end: the thread of the pool would be held there and not start the task of the host
+            qore_test_thread_pool_hold_slot_notification(tp, True);
+            a.callFunction("submit", b, tp, "composed", started, gate);
+            submitHost(tp, started, gate);
+            assertEq("host", started.get(20s), label);
+            assertFalse(qore_test_thread_pool_wait_slot_notification(tp, 0), label);
+        });
+    }
+
+    testWaitingTaskTaken() {
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program full = getPoolProgram(sm);
+        Program probe = getProbe(sm);
+        Queue slot_gate();
+        list<auto> tids = probe.callFunction("start_blocked", 1, slot_gate);
+        assertEq(NT_INT, tids[0].typeCode());
+        Queue started();
+        Queue gate();
+        ThreadPool tp = getBusyPool(started, gate);
+        on_exit {
+            release(gate, 5);
+            slot_gate.push(True);
+            joinAll(tids);
+            tp.stopWait();
+        }
+        for (int i = 0; i < 2; ++i) {
+            full.callFunction("submit_named", tp, "waiting", started, gate);
+        }
+        # the pool has passed over both waiting tasks when this one starts
+        submitHost(tp, started, gate);
+        assertEq("host", started.get(20s));
+        # one of the two busy workers becomes free and takes the first waiting task; the second one still waits
+        release(gate, 1);
+        assertEq("waiting", started.get(20s));
+        submitHost(tp, started, gate);
+        assertEq("host", started.get(20s));
+        assertTrue(started.empty(), "the second task of the sandbox at its limit still waits");
+    }
+
+    testMoreTasksStart() {
+        SandboxManager sm_full();
+        sm_full.setMaxThreads(1);
+        Program full = getPoolProgram(sm_full);
+        SandboxManager sm();
+        sm.setMaxThreads(2);
+        Program p = getPoolProgram(sm);
+        ThreadPool tp(0);
+        Queue gate();
+        # a busy worker: a pool without one refuses the tasks of a sandbox at its limit
+        Queue busy();
+        submitHost(tp, busy, gate);
+        assertEq("host", busy.get(60s));
+        Queue started = blockSandbox(full, tp, gate);
+        on_exit {
+            # the queued task is canceled if it did not run
+            tp.stop();
+            release(gate, 5);
+        }
+        # the queue is never empty: what the pool found out about the sandboxes is kept from one task to the next
+        for (int i = 0; i < 2; ++i) {
+            p.callFunction("submit_named", tp, "other", started, gate);
+            assertEq("other", started.get(20s), "task " + i);
+        }
+        assertTrue(started.empty(), "the task of the sandbox at its limit still waits");
+    }
+
+    testOsThreadLimitTakesNothing() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%else
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        Queue started();
+        Queue gate();
+        ThreadPool tp = getBusyPool(started, gate);
+        on_exit {
+            qore_test_thread_pool_hold_slot_notification(tp, False);
+            release(gate, 3);
+            tp.stopWait();
+        }
+        # a thread of the sandbox that has released its slot, but is not joined yet: no other one can start
+        assertTrue(dbg_sandbox_os_thread_try_charge(sm));
+        bool charged = True;
+        on_exit if (charged) {
+            dbg_sandbox_os_thread_release(sm);
+        }
+        # the pool would be held where it notifies the other pools of a slot that it took and released again
+        qore_test_thread_pool_hold_slot_notification(tp, True);
+        p.callFunction("submit_named", tp, "waiting", started, gate);
+        submitHost(tp, started, gate);
+        assertEq("host", started.get(20s));
+        assertFalse(qore_test_thread_pool_wait_slot_notification(tp, 0));
+        # the thread is joined: the waiting task starts
+        charged = False;
+        dbg_sandbox_os_thread_release(sm);
+        assertEq("waiting", started.get(20s));
+%endif
+    }
+
+    testWaitingTasksNotRepeated() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%endif
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        ThreadPool tp(0);
+        Queue gate();
+        const int Waiting = 1000;
+        const int Tasks = 20;
+        # a busy worker: a pool without one refuses the tasks of a sandbox at its limit
+        Queue busy();
+        submitHost(tp, busy, gate);
+        assertEq("host", busy.get(60s));
+        Queue started = blockSandbox(p, tp, gate);
+        on_exit {
+            # the queued tasks are canceled
+            tp.stop();
+            release(gate, Tasks + 3);
+        }
+        for (int i = 0; i < Waiting; ++i) {
+            p.callFunction("submit_named", tp, "waiting", started, gate);
+        }
+        # the pool has looked at every waiting task when the task of the host starts
+        submitHost(tp, started, gate);
+        assertEq("host", started.get(60s));
+        int examined = qore_test_thread_pool_examined_tasks(tp);
+        for (int i = 0; i < Tasks; ++i) {
+            submitHost(tp, started, gate);
+            assertEq("host", started.get(60s));
+        }
+        assertEq(Tasks, qore_test_thread_pool_examined_tasks(tp) - examined,
+            "only the new tasks are looked at");
+        assertTrue(started.empty(), "no waiting task started");
+    }
+
+    #! submits a task of the host that reports its start and waits on the gate
+    private static submitHost(ThreadPool tp, Queue started, Queue gate) {
+        tp.submit(sub () {
+            started.push("host");
+            gate.get(60s);
+        });
     }
 
     #! releases n waiting threads

@@ -203,6 +203,14 @@ public:
         return tryChargeOsThreadImpl(b);
     }
 
+    //! Returns true if an OS thread could be counted now; counts nothing
+    DLLLOCAL static bool canChargeOsThreadImpl(QoreSandboxManager* b);
+    //! The same with the lock of the OS thread counts held (lib/QoreSandboxManager.cpp)
+    DLLLOCAL static bool canChargeOsThreadLocked(QoreSandboxManager* b);
+    DLLLOCAL bool canChargeOsThread() {
+        return canChargeOsThreadImpl(b);
+    }
+
     //! Wakes the threads waiting in chargeOsThread(), which check the limit again (it was changed)
     DLLLOCAL static void wakeOsThreadWaitersImpl();
 
