@@ -3860,9 +3860,10 @@ hash<SerializationInfo> Program::serializeToData(auto value, *int flags) [flags=
     platform default; this lets a host choose where code that may not read its environment
     (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") puts its temporary files (see @ref sandbox_temp_dir)
 
-    @param dir the absolute path of an existing directory, which is kept as given (symbolic links are not resolved,
-    so the code of the %Program learns no other path of the host from it); @ref nothing to clear the directory, so
-    that the directory of the environment or the platform default is used again
+    @param dir the absolute path of an existing directory, converted to the default character encoding before
+    checking and storing (symbolic links are not resolved, so the code of the %Program learns no other path of the
+    host from it); @ref nothing to clear the directory, so that the directory of the environment or the platform
+    default is used again
 
     @par Example:
     @code{.py}
@@ -3878,6 +3879,7 @@ pgm.setTempDir("/var/lib/myapp/tenant1/tmp");
     @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, cannot set the
     temporary directory of a %Program
     @throw PROGRAM-TEMP-DIR-ERROR the path is not absolute, contains a NUL character, or is not an existing directory
+    @throw ENCODING-CONVERSION-ERROR the path cannot be converted to the default character encoding
 
     @see Program::getTempDir()
 
@@ -3898,15 +3900,16 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
         qore_program_private::get(*p)->setTempDir(nullptr);
         return QoreValue();
     }
-    if (q_check_path(*dir, "PROGRAM-TEMP-DIR-ERROR", xsink)) {
+    TempEncodingHelper ndir(dir, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**ndir, "PROGRAM-TEMP-DIR-ERROR", xsink)) {
         return QoreValue();
     }
-    if (!q_absolute_path(dir->c_str())) {
+    if (!q_absolute_path(ndir->c_str())) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "absolute path; got: '%s'", qore_msg_path(*dir).c_str());
+            "absolute path; got: '%s'", qore_msg_path(**ndir).c_str());
     }
     // the directory is checked without trailing separators, which stat() refuses on Windows (except for a drive's root)
-    std::string check(dir->c_str());
+    std::string check(ndir->c_str());
 #ifdef _Q_WINDOWS
     while (check.size() > 3 && (check.back() == '\\' || check.back() == '/')) {
         check.pop_back();
@@ -3915,9 +3918,9 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
     struct stat sbuf;
     if (stat(check.c_str(), &sbuf) || !S_ISDIR(sbuf.st_mode)) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "existing directory; '%s' is not", qore_msg_path(*dir).c_str());
+            "existing directory; '%s' is not", qore_msg_path(**ndir).c_str());
     }
-    qore_program_private::get(*p)->setTempDir(dir->c_str());
+    qore_program_private::get(*p)->setTempDir(ndir->c_str());
 }
 
 //! Returns the temporary directory of the %Program, if any

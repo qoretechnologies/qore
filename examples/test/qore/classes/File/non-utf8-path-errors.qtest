@@ -534,14 +534,14 @@ string sub try_stat(string path) {
     }
 
     #! Program::setTempDir() with a relative and with a missing ISO-8859-1 directory
-    /** Program::setTempDir() does not convert its path to the default encoding (it is not one of the path-taking file
-        APIs of qore#9474), so its description escapes the ISO-8859-1 byte
+    /** Program::setTempDir() converts its path to the default encoding (qore#9661), so its description carries the
+        converted UTF-8 path
     */
     setTempDirTest() {
         Program p(PO_NEW_STYLE);
-        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-caf\\xe9",
+        assertConvertedError("PROGRAM-TEMP-DIR-ERROR", "rel-café",
             sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
-        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-caf\\xe9",
+        assertConvertedError("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-café",
             sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); }, "Program::setTempDir(missing)");
     }
 
