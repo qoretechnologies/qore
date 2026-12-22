@@ -4031,7 +4031,10 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
     Before anything is marked, every object that the walk reaches, of a selected class or not, is checked: an object
     that records the provenance of a sandbox (see @ref sandbox_provenance), an object of a class that sandboxed code
     declared (also a subclass of a selected class that a sandboxed %Program declared), and code or a callback that
-    records the provenance of a sandbox or runs the code of a sandboxed %Program are refused.  Only a sandbox refuses a
+    records the provenance of a sandbox or runs the code of a sandboxed %Program are refused.  For code that no sandbox
+    governs, an object of a class of the host or a module that the code of a trusted sandbox created (code that is not
+    restricted, in a sandbox without an isolation domain) is not refused for its origin: what it holds is checked, as
+    by checkProcessWideRegistrationOf() (qore#6948).  Only a sandbox refuses a
     value for its origin: the restrictions (parse options) of the code that created a value or declared its class,
     without a sandbox, are recorded but refuse nothing, as code restricted only by parse options needs no protection
     (qore#8245).  Weak references
@@ -4134,7 +4137,9 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
       closed) are refused
     - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
       or a callback that records the provenance of a sandbox or runs the code of a sandboxed %Program are refused (the
-      restrictions that a value records of the code that created it, without a sandbox, refuse nothing), through lists,
+      restrictions that a value records of the code that created it, without a sandbox, refuse nothing; nor, for code
+      that no sandbox governs, does an object of a class of the host or a module that the code of a trusted sandbox
+      created, as by the publication: what it holds is checked), through lists,
       hashes, the members of objects at every access level, what closures captured and the private data that the
       visitors of builtin classes read, as by the publication; references and weak references to lists and hashes are
       refused for code that a sandbox governs; for code that no sandbox governs, a weak reference to a list or a hash

@@ -2413,7 +2413,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of a
     sandbox (see @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a
     selected class), and code or a callback that records the provenance of a sandbox or runs the code of a sandboxed
-    %Program refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Only a sandbox refuses a value for its origin: the
+    %Program refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  For code that no sandbox governs, an object of a
+    class of the host or a module that the code of a trusted sandbox created (code that is not restricted, in a sandbox
+    without an isolation domain) does not refuse it for its origin: what the object holds is checked, as for a
+    registration (qore#6948).  Only a sandbox refuses a value for its origin: the
     restrictions (parse options) of the code that created a value or declared its class, without a sandbox, are recorded
     but refuse nothing, as code restricted only by parse options needs no protection (qore#8245).  Weak references to
     lists and hashes are not followed, as for a registration; a reference is refused for code that a sandbox governs,
