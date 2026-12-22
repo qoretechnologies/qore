@@ -36,7 +36,7 @@
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) Logger >= 1.5
+%requires(reexport) Logger >= 1.7
 %requires AsyncSocketIo
 %requires ProducerClose
 %requires HttpClientIo >= 1.2
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.13";
+    version = "2.14";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -430,6 +430,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_14 v2.14
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section wsc_v2_13 v2.13
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
@@ -9038,13 +9045,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             client = copts.wsclient;
             if (copts.logger) {
                 setLogger(copts.logger);
-                Logger::LoggerWrapper::setLoggerOf(client, copts.logger);
+                Logger::LoggerWrapper::setLoggerOf(client, copts.logger, self);
             }
         } else {
             client = new WebSocketClientWithSerialization(copts);
             if (copts.logger) {
                 LoggerWrapper::setLogger(copts.logger);
-                Logger::LoggerWrapper::setLoggerOf(client, copts.logger);
+                Logger::LoggerWrapper::setLoggerOf(client, copts.logger, self);
             }
         }
     }
@@ -9069,7 +9076,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(client, logger);
+        Logger::LoggerWrapper::setLoggerOf(client, logger, self);
     }
 
     #! Regstiger a child data provider
@@ -9146,7 +9153,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
         if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(new_client, logger);
+            Logger::LoggerWrapper::setLoggerOf(new_client, logger, self);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
             client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());

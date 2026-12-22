@@ -85,7 +85,7 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
             }
             if (opts.logger) {
                 logger = opts.logger;
-                Logger::LoggerWrapper::setLoggerOf(messages, logger);
+                Logger::LoggerWrapper::setLoggerOf(messages, logger, self);
             }
             if (opts.emitter) {
                 emit_cb = opts.emitter;
@@ -132,13 +132,16 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
     private hash<auto> handleCreate(*hash<auto> args) {
         AnthropicMessageCreateDataProvider create
             = cast<AnthropicMessageCreateDataProvider>(messages.getChildProvider("create"));
-        # the store is passed on only to an object that the caller may change (issue 7035)
-        if (context_store && SandboxManager::isObjectOwnedByCaller(create)) {
-            create.setConversationContextStore(context_store);
+        # the store is passed on only to an object that the caller may change (issue 7035); each member is read once
+        # (qore#9623)
+        *AnthropicConversationContextStore cs = context_store;
+        if (cs && SandboxManager::isObjectOwnedByCaller(create)) {
+            create.setConversationContextStore(cs);
         }
         # the logger is passed on only to an object that the caller may change (issue 6842)
-        if (logger && SandboxManager::isObjectOwnedByCaller(create)) {
-            Logger::LoggerWrapper::setLoggerOf(create, logger);
+        *LoggerInterface l = logger;
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(create, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(create, l, self);
         }
         hash<auto> req = sanitizeRequest(args);
         hash<auto> resp = create.doRequest(req);
@@ -146,21 +149,25 @@ public class AnthropicMessageActionSession inherits DataProvider::Observer {
     }
 
     private hash<auto> handleStart(*hash<auto> args) {
-        if (!stream) {
-            stream = cast<AnthropicMessageStreamDataProvider>(messages.getChildProvider("stream"));
+        # the members are read once: the provider that is checked is the one that is changed (qore#9623)
+        *AnthropicMessageStreamDataProvider s = stream;
+        if (!s) {
+            stream = s = cast<AnthropicMessageStreamDataProvider>(messages.getChildProvider("stream"));
             # the store is passed on only to an object that the caller may change (issue 7035)
-            if (context_store && SandboxManager::isObjectOwnedByCaller(stream)) {
-                stream.setConversationContextStore(context_store);
+            *AnthropicConversationContextStore cs = context_store;
+            if (cs && SandboxManager::isObjectOwnedByCaller(s)) {
+                s.setConversationContextStore(cs);
             }
             # the logger is passed on only to an object that the caller may change (issue 6842)
-            if (logger && SandboxManager::isObjectOwnedByCaller(stream)) {
-                Logger::LoggerWrapper::setLoggerOf(stream, logger);
+            *LoggerInterface l = logger;
+            if (l && Logger::LoggerWrapper::mayGiveLoggerTo(s, l, self)) {
+                Logger::LoggerWrapper::setLoggerOf(s, l, self);
             }
-            stream.registerObserver(self);
-            stream.observersReady();
+            s.registerObserver(self);
+            s.observersReady();
         }
         hash<auto> req = sanitizeRequest(args);
-        return stream.doRequest(req);
+        return s.doRequest(req);
     }
 
     private hash<auto> handleStop() {

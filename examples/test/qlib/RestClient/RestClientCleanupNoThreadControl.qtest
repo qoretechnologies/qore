@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cleanup of the REST clients, which runs with thread cancellation deferred, also runs for a client of a class of
+# a sandboxed Program that may not control threads (PO_NO_THREAD_CONTROL): the deferred code is code of the modules
+# (closures), which defer_thread_cancel() accepts for such a caller, not references to methods of the client, which it
+# judges by the Program of the client's class and refuses (qore#9623):
+# - an OAuth2 token request of a client of an empty subclass of RestClient, successful or failed, gives the client
+#   back its URL, its connection path and its schema validator, and raises no INVALID-FUNCTION-ACCESS
+# - a logger change of such a client of RestClient and of RestClientIo ends without an error
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class RestClientCleanupNoThreadControlTest
+
+#! the code of the sandbox
+const Code = "%modern
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires OpenApi3
+
+#! an empty subclass of RestClient
+class EmptyClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+}
+
+#! an empty subclass of RestClientIo
+class EmptyClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+}
+
+#! a client of the subclass with the validator given
+object sub client(hash<auto> opts, object v) {
+    EmptyClient rc(opts);
+    rc.setValidator(v);
+    return rc;
+}
+
+#! renews the token of the client; returns the errors of the exception that ends it, if any
+*list<string> sub token(object rc) {
+    try {
+        rc.getNewToken();
+    } catch (hash<ExceptionInfo> ex) {
+        list<string> rv = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            rv += e.err + ': ' + e.desc;
+        }
+        return rv;
+    }
+}
+
+#! changes the logger of a client of the subclass of the given class; returns the error, if any
+*string sub set_logger(string cls) {
+    try {
+        object rc = cls == 'RestClientIo'
+            ? new EmptyClientIo({'url': 'http://127.0.0.1:1'})
+            : new EmptyClient({'url': 'http://127.0.0.1:1'});
+        rc.setLogger(new Logger('mine', LoggerLevel::getLevelInfo()));
+        rc.setLogger(new Logger('mine2', LoggerLevel::getLevelInfo()));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
+public class RestClientCleanupNoThreadControlTest inherits QUnit::Test {
+    private {
+        const Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+
+        #! the kinds of sandboxes: restricted, and one whose code may use uncontrolled APIs
+        const Kinds = ("sandboxed", "tenant");
+
+        #! the bound of a wait that ends unless the code is broken, after which the test fails
+        const Bound = 60s;
+    }
+
+    constructor() : Test("RestClientCleanupNoThreadControlTest", "1.0") {
+        foreach bool ok in ((True, False)) {
+            addTestCase(sprintf("a %s token request of a client of a subclass of a Program that may not control "
+                "threads restores the client", ok ? "successful" : "failed"), \tokenRequestTest(), ok);
+        }
+        addTestCase("a logger change of a client of a subclass of a Program that may not control threads",
+            \loggerChangeTest());
+        set_return_value(main());
+    }
+
+    #! a sandbox of the given kind whose Program may not control threads
+    private static Program sandbox(string kind) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        if (kind == "tenant") {
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain(sprintf("cleanup-no-thread-control-%d-%d", getpid(), gettid()));
+        }
+        p.setSandboxManager(sm);
+        p.parse(Code, "code-" + kind);
+        return p;
+    }
+
+    #! a token request of the sandbox with a client of an empty subclass of RestClient, which the token endpoint
+    #! answers with a token or fails: the client gets back its URL, its connection path and its validator
+    tokenRequestTest(bool ok) {
+        foreach string kind in (Kinds) {
+            string label = kind + (ok ? " (token)" : " (error)");
+            Program p = sandbox(kind);
+            Socket srv();
+            srv.bind("127.0.0.1:0");
+            srv.listen();
+            string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+            hash<auto> opts = {
+                "url": url + "/api",
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret",
+                # on the client's origin with a URL of its own: the client's URL changes during the token request
+                "oauth2_token_url": url + "/token",
+                "data": "json",
+            };
+            AbstractRestSchemaValidator v = OpenApi3Loader::fromString(Spec, True);
+            object rc = p.callFunction("client", opts, v);
+            string orig_url = rc.getURL();
+            *string path = rc.getConnectionPath();
+            Counter done(1);
+            auto res;
+            # the objects of the sandbox are released before its Program; the thread ends before them
+            on_exit {
+                done.waitForZero(Bound);
+                delete rc;
+            }
+            background sub () {
+                on_exit done.dec();
+                res = p.callFunction("token", rc);
+            }();
+            *Socket s = srv.accept(Bound);
+            assertTrue(exists s, label + ": the token request");
+            hash<auto> hdr = s.readHTTPHeader();
+            assertEq("/token", hdr.path, label + ": the token request");
+            if (ok) {
+                s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/json"},
+                    '{"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}');
+            }
+            s.close();
+            assertEq(0, done.waitForZero(Bound), label + ": the token request ends");
+            if (ok) {
+                assertEq(NOTHING, res, label + ": the token request");
+            } else {
+                assertTrue(exists res, label + ": the token request fails");
+                assertNRegex("INVALID-FUNCTION-ACCESS", res.join("; "), label + ": the error of the token request");
+            }
+            assertEq(orig_url, rc.getURL(), label + ": the URL is restored");
+            assertEq(path, rc.getConnectionPath(), label + ": the connection path is restored");
+            assertTrue(rc.getValidator() === v, label + ": the validator gets back its place");
+        }
+    }
+
+    #! a logger change of the sandbox of a client of an empty subclass of RestClient and of RestClientIo ends without
+    #! an error
+    loggerChangeTest() {
+        foreach string kind in (Kinds) {
+            Program p = sandbox(kind);
+            foreach string cls in (("RestClient", "RestClientIo")) {
+                assertEq(NOTHING, p.callFunction("set_logger", cls), kind + " " + cls + ": the logger changes");
+            }
+        }
+    }
+}

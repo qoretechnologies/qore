@@ -77,7 +77,7 @@ public class SearchIndexDataProviderBase inherits DataProvider::AbstractDataProv
     /** @param logger logger to use, or @ref NOTHING to clear the logger */
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 }
 

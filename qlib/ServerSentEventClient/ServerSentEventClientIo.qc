@@ -580,7 +580,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     */
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 
     #! Connects to the SSE endpoint and starts the event loop in a background thread

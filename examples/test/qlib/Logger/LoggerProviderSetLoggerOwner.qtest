@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The setLogger() method of each data provider of a REST service that holds its REST client calls
+# LoggerWrapper::setLogger() before it gives the logger to its client (qore#9623), and keeps the logger, which the
+# provider and its child providers log with (the Track API clients of a CustomerIo provider log with the logger of the
+# provider).  Each row is a module, the class of its providers that holds the REST client,
+# the class of the client, and the options with which the client can be created without a server.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires reflection
+%requires json
+
+%exec-class LoggerProviderSetLoggerOwnerTest
+
+#! (module, provider class, client class, client options)
+const Rows = (
+    ("ApolloDataProvider", "ApolloDataProviderBase", "ApolloRestClient::ApolloRestClientIo", {}),
+    ("BigCommerceDataProvider", "BigCommerceDataProviderBase", "BigCommerceRestClient::BigCommerceRestClientIo", {}),
+    ("ChargebeeDataProvider", "ChargebeeDataProviderBase", "ChargebeeRestClient::ChargebeeRestClientIo",
+        {"api_key": "k"}),
+    ("Cin7CoreDataProvider", "Cin7CoreDataProviderBase", "Cin7CoreRestClient::Cin7CoreRestClientIo",
+        {"account_id": "a", "apikey": "k"}),
+    ("CloseDataProvider", "CloseDataProviderBase", "CloseRestClient::CloseRestClientIo", {}),
+    ("ConstantContactDataProvider", "ConstantContactDataProviderBase", "RestClientIo::RestClientIo", {}),
+    ("CustomerIoDataProvider", "CustomerIoDataProviderBase", "CustomerIoRestClient::CustomerIoRestClientIo", {}),
+    ("DeelDataProvider", "DeelDataProviderBase", "DeelRestClient::DeelRestClientIo", {"apikey": "k"}),
+    ("FreshBooksDataProvider", "FreshBooksDataProviderBase", "FreshBooksRestClient::FreshBooksRestClientIo", {}),
+    ("GoHighLevelDataProvider", "GoHighLevelDataProviderBase", "GoHighLevelRestClient::GoHighLevelRestClientIo", {}),
+    ("InstantlyDataProvider", "InstantlyDataProviderBase", "InstantlyRestClient::InstantlyRestClientIo",
+        {"apikey": "k"}),
+    ("JotformDataProvider", "JotformDataProviderBase", "JotformRestClient::JotformRestClientIo", {"apikey": "k"}),
+    ("KeapDataProvider", "KeapDataProviderBase", "KeapRestClient::KeapRestClientIo", {}),
+    ("KitDataProvider", "KitDataProviderBase", "KitRestClient::KitRestClientIo", {}),
+    ("LemlistDataProvider", "LemlistDataProviderBase", "LemlistRestClient::LemlistRestClientIo", {"apikey": "k"}),
+    ("LinearDataProvider", "LinearDataProviderBase", "LinearRestClient::LinearRestClientIo", {}),
+    ("MailgunDataProvider", "MailgunDataProviderBase", "MailgunRestClient::MailgunRestClientIo", {"apikey": "k"}),
+    ("PdfCoDataProvider", "PdfCoDataProviderBase", "PdfCoRestClient::PdfCoRestClientIo", {"apikey": "k"}),
+    ("ShipStationDataProvider", "ShipStationDataProviderBase", "ShipStationRestClient::ShipStationRestClientIo",
+        {"api_key": "k", "api_secret": "s"}),
+    ("ShippoDataProvider", "ShippoDataProviderBase", "ShippoRestClient::ShippoRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("SquareDataProvider", "SquareDataProviderBase", "SquareRestClient::SquareRestClientIo", {}),
+    ("SquarespaceDataProvider", "SquarespaceDataProviderBase", "SquarespaceRestClient::SquarespaceRestClientIo", {}),
+    ("TableauDataProvider", "TableauDataProviderBase", "TableauRestClient::TableauRestClientIo",
+        {"token_name": "n", "token_secret": "s"}),
+    ("UnleashedDataProvider", "UnleashedDataProviderBase", "UnleashedRestClient::UnleashedRestClientIo",
+        {"api_id": "i", "apikey": "k"}),
+    ("WaveDataProvider", "WaveDataProviderBase", "WaveRestClient::WaveRestClientIo", {}),
+    ("WooCommerceDataProvider", "WooCommerceDataProviderBase", "WooCommerceRestClient::WooCommerceRestClientIo",
+        {"store_url": "http://127.0.0.1:1", "consumer_key": "k", "consumer_secret": "s"}),
+    ("ZohoBooksDataProvider", "ZohoBooksDataProviderBase", "ZohoBooksRestClient::ZohoBooksRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ZohoInventoryDataProvider", "ZohoInventoryDataProviderBase", "ZohoInventoryRestClient::ZohoInventoryRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ZohoInvoiceDataProvider", "ZohoInvoiceDataProviderBase", "ZohoInvoiceRestClient::ZohoInvoiceRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+
+);
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+#! the kinds of code that may change the logger of a provider of the host: restricted only from functional domains
+const Controls = ("unrestricted", "PO_NO_FILESYSTEM");
+
+public class LoggerProviderSetLoggerOwnerTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+        #! the host's providers
+        Program host(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
+
+    constructor() : QUnit::Test("LoggerProviderSetLoggerOwner", "1.0", \ARGV) {
+        host.parse(header() + join("", map providerCode($1, True), Rows), "host");
+        pgms = programs(header() + join("", map providerCode($1), Rows));
+        addTestCase("the host sets the logger of its providers", \hostTest());
+        addTestCase("sandboxed code is refused the logger of a provider of the host", \refusedTest());
+        addTestCase("the code sets the logger of its own providers", \ownTest());
+        addTestCase("the Track API clients of a CustomerIo provider", \customerIoTest());
+        set_return_value(main());
+    }
+
+    #! the modules of every row
+    private static string header() {
+        return "%modern\n%requires Logger\n%requires DataProvider\n%requires json\n"
+            + join("", map sprintf("%%requires %s\n", $1[0]), Rows) + "
+#! sets a logger of the code's own; returns the error, if any
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"other\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    #! a provider of the class of the row, and a function that creates it with a new client; for the host, or for the
+    #! other kinds of code
+    private static string providerCode(list<auto> row, *bool host) {
+        string base = row[0] + "::" + row[1];
+        hash<auto> opts = {"url": "http://127.0.0.1:1"} + row[3];
+        # the private method of the CustomerIo providers that creates a Track API v2 client, for the test (the host's
+        # code only: sandboxed code cannot call a private method of a class of the host)
+        string extra = host && row[1] == "CustomerIoDataProviderBase"
+            ? "\n    object getTrackV2() {\n        return getTrackV2RestClient();\n    }\n"
+            : "";
+        return sprintf("class Provider%s inherits %s {
+    constructor(%s rest) : %s(rest) {
+    }
+%s
+    string getName() {
+        return \"provider\";
+    }
+
+    *string getDesc() {
+        return \"provider\";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{\"name\": \"provider\", \"type\": \"Provider%s\"};
+    }
+}
+
+object sub provider_%s() {
+    return new Provider%s(new %s(parse_json(%y)));
+}
+", row[1], base, row[2], base, extra, row[1], row[1], row[1], row[2], make_json(opts));
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs(string code) {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-provider-set-logger-owner-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-provider-set-logger-owner-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "code-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the logger that a provider keeps
+    private static auto loggerOf(object o) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::LoggerWrapper").getMember("logger"))
+            .getValue(o);
+    }
+
+    #! the REST client of a provider
+    private static object clientOf(object prov) {
+        return prov.getRestClient();
+    }
+
+    #! the host sets and clears the logger of a provider of its own
+    hostTest() {
+        foreach list<auto> row in (Rows) {
+            object prov = host.callFunction("provider_" + row[1]);
+            prov.setLogger(logger);
+            assertTrue(loggerOf(prov) === logger, row[0] + ": the provider keeps the logger");
+            assertTrue(clientOf(prov).getLogger() === logger, row[0] + ": its client gets the logger");
+            prov.setLogger();
+            assertEq(NOTHING, loggerOf(prov), row[0] + ": the provider's logger is cleared");
+            assertEq(NOTHING, clientOf(prov).getLogger(), row[0] + ": its client's logger is cleared");
+        }
+    }
+
+    #! sandboxed code and a tenant cannot change the logger of a provider of the host, which code restricted only from
+    #! functional domains can
+    refusedTest() {
+        foreach list<auto> row in (Rows) {
+            foreach string kind in (Governed + Controls) {
+                string label = sprintf("%s: %s", kind, row[0]);
+                object prov = host.callFunction("provider_" + row[1]);
+                prov.setLogger(logger);
+                *string err = pgms{kind}.callFunction("set_logger", prov);
+                if (Governed.contains(kind)) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", err, label + ": refused");
+                    assertTrue(loggerOf(prov) === logger, label + ": the provider keeps the host's logger");
+                    assertTrue(clientOf(prov).getLogger() === logger, label + ": its client keeps the host's logger");
+                } else {
+                    assertEq(NOTHING, err, label + ": allowed");
+                    auto l = loggerOf(prov);
+                    assertTrue(l instanceof Logger && l !== logger, label + ": the provider has the code's logger");
+                    assertTrue(clientOf(prov).getLogger() === l, label + ": its client has the code's logger");
+                }
+            }
+        }
+    }
+
+    #! the code that a sandbox governs sets the logger of a provider that it created
+    ownTest() {
+        foreach list<auto> row in (Rows) {
+            foreach string kind in (Governed) {
+                string label = sprintf("%s: %s", kind, row[0]);
+                object prov = pgms{kind}.callFunction("provider_" + row[1]);
+                assertEq(NOTHING, pgms{kind}.callFunction("set_logger", prov), label + ": allowed");
+                assertTrue(loggerOf(prov) instanceof Logger, label + ": the provider keeps the code's logger");
+            }
+        }
+    }
+
+    #! the Track API clients of a CustomerIo provider get the provider's logger
+    customerIoTest() {
+        object prov = host.callFunction("provider_CustomerIoDataProviderBase");
+        prov.setTrackApiCredentials("site", "key", "us");
+        prov.setLogger(logger);
+        # the App API client logs elsewhere: the Track API clients get the provider's logger
+        Logger other("other");
+        clientOf(prov).setLogger(other);
+        object track = prov.getTrackRestClient();
+        assertTrue(track.getLogger() === logger, "the Track API client created after setLogger()");
+        object v2 = prov.getTrackV2();
+        assertTrue(v2.getLogger() === logger, "a Track API v2 client");
+        Logger next("next");
+        prov.setLogger(next);
+        assertTrue(track.getLogger() === next, "the Track API client gets a new logger");
+        assertTrue(clientOf(prov).getLogger() === next, "the App API client gets a new logger");
+    }
+}

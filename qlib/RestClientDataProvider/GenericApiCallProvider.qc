@@ -142,7 +142,7 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
             sync_client.setValidatorOf(sync);
             sync_client.setConnectionPath(sync.getConnectionPath());
             sync_client.replaceDefaultHeaders(sync.getDefaultHeaders());
-            Logger::LoggerWrapper::setLoggerOf(sync_client, sync.getLogger());
+            Logger::LoggerWrapper::setLoggerOf(sync_client, sync.getLogger(), self);
         }
     }
 

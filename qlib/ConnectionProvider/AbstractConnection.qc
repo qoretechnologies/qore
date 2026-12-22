@@ -2920,6 +2920,7 @@ conn.checkSandboxAccess(True);
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
             object o = src.getImpl(False, rtopts);
+            delegateClientLogger(src, o);
             postProcess(o);
             return o;
         }
@@ -2931,6 +2932,7 @@ conn.checkSandboxAccess(True);
 
         try {
             object o = src.getImpl(True, rtopts);
+            delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: a connection made with the connection proves that it is up
             handleConnected();
@@ -2938,6 +2940,27 @@ conn.checkSandboxAccess(True);
         } catch (hash<ExceptionInfo> ex) {
             setErrorStatus(ex);
             rethrow;
+        }
+    }
+
+    #! Lets the sandboxed code that a client is created for change the logger of the client (qore#9623)
+    /** The client that the connection's code creates for sandboxed code (such as code that was lent the connection)
+        is created by trusted code, so the owner rule of @ref Logger::LoggerWrapper::setLogger()
+        "LoggerWrapper::setLogger()" would refuse that code a logger of its own for it: the code holds the client, and
+        may change its logger if its class inherits @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation", as
+        @ref Logger::LoggerWrapper "LoggerWrapper" and the REST clients do (see
+        @ref Logger::LoggerOwnerDelegation::delegateLoggerToCaller() "LoggerOwnerDelegation::delegateLoggerToCaller()");
+        the connection itself, and the other state of the client, stay
+        protected.  Only a client that the code of a connection class of a %Program that is not sandboxed creates is
+        delegated: the code of a connection class of a sandboxed %Program could return any object that it holds (such
+        as a client that trusted code created for another sandbox).  A connection class returns from getImpl() and
+        getAsyncImpl() an object that it creates for the call, or one that it shares with every caller (which is then
+        delegated to none of them, also when the host gets it, and gets back the logger that it had when it was
+        delegated), never one that the caller chose (such as an object given in an option)
+    */
+    private:internal static delegateClientLogger(AbstractConnection src, object o) {
+        if (o instanceof Logger::LoggerOwnerDelegation && !SandboxManager::isFromSandboxedProgram(src)) {
+            Logger::LoggerOwnerDelegation::delegateLoggerToCaller(o);
         }
     }
 
@@ -2993,6 +3016,7 @@ conn.checkSandboxAccess(True);
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
             object o = src.getAsyncImpl(False, rtopts);
+            delegateClientLogger(src, o);
             postProcess(o);
             watchFirstConnection(o);
             return o;
@@ -3000,6 +3024,7 @@ conn.checkSandboxAccess(True);
 
         try {
             object o = src.getAsyncImpl(True, rtopts);
+            delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: an async object does not prove that the connection is up, as async objects connect on
             # demand (getAsyncImpl() of the HTTP, REST and FTP connections ignores "connect"), so it is no check of

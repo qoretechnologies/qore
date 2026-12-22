@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# LoggerWrapper::setLoggerOf() and LoggerWrapper::mayGiveLoggerTo() decide host authority by the code that started the
+# call and by the object that gives the logger (qore#9623).  A data provider or DPQL session of sandboxed code or a
+# tenant gives a logger only to the objects that the code may change; the other objects keep their logger.  A data
+# provider of the REST services whose client refuses the logger keeps its logger.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires DeelDataProvider
+%requires MewsRestDataProvider
+%requires reflection
+
+%exec-class LoggerCodeLoggerScopeTest
+
+#! the code of every kind of code
+const Code = "%modern
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires DeelDataProvider
+%requires MewsRestDataProvider
+
+#! calls a closure of the host
+auto sub via(code c) {
+    return c();
+}
+
+#! a data provider of the code's own around the given REST client, whose logger it sets to the given logger twice (the
+#! second time the provider holds the logger itself); returns the error, if any
+*string sub deel_provider(object rest, LoggerInterface l) {
+    try {
+        DeelDataProvider prov(rest);
+        prov.setLogger(l);
+        prov.setLogger(l);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a Mews data provider of the code's own around the given synchronous REST client, whose logger it sets to the given
+#! logger; returns the error, if any
+*string sub sync_provider(object rest, LoggerInterface l) {
+    try {
+        MewsRestTablesDataProvider prov(rest);
+        prov.setLogger(l);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a DPQL session of the code's own whose provider (created for the code by library code) it gives the given logger
+#! with setLogger() or with the context; returns the provider
+object sub session_provider(LoggerInterface l, bool in_context) {
+    DpqlActionSession s(in_context ? {\"logger\": l} : NOTHING);
+    s.handleAction(\"dpql-set-context\", {\"provider\": \"null{}\"});
+    if (!in_context) {
+        s.setLogger(l);
+    }
+    return s.getProvider();
+}
+
+#! a callback that gives the logger that it gets to the given REST client with a data provider of the code's own
+code sub give_cb(object rest) {
+    return sub (*LoggerInterface l) {
+        if (l) {
+            deel_provider(rest, l);
+        }
+    };
+}
+
+#! a REST client of the code's own whose logger cannot be changed
+class ErrorClient inherits DeelRestClient::DeelRestClientIo {
+    constructor() : DeelRestClient::DeelRestClientIo({\"url\": \"http://127.0.0.1:1\", \"apikey\": \"k\"}) {
+    }
+
+    setLogger(*LoggerInterface l) {
+        throw \"REFUSED\", \"the client refuses the logger\";
+    }
+}
+
+#! a data provider of the code's own around a client that refuses the logger; returns the provider and the error
+hash<auto> sub refused_provider() {
+    DeelDataProvider prov(new ErrorClient());
+    hash<auto> rv;
+    rv.prov = prov;
+    try {
+        prov.setLogger(new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        rv.err = ex.err;
+    }
+    return rv;
+}
+";
+
+#! an object of the host that calls a callback with the logger that it is given
+class CallbackProbe inherits LoggerWrapper {
+    private {
+        code cb;
+    }
+
+    constructor(code cb) {
+        self.cb = cb;
+    }
+
+    setLogger(*LoggerInterface l) {
+        LoggerWrapper::setLogger(l);
+        cb(l);
+    }
+}
+
+#! an object of the host that refuses the logger
+class ErrorWrapper inherits LoggerWrapper {
+    setLogger(*LoggerInterface l) {
+        throw "REFUSED", "the object refuses the logger";
+    }
+}
+
+#! an object of the host that gives its logger to the two objects that it holds, all or nothing
+class TwoHolder inherits LoggerWrapper {
+    public {
+        LoggerWrapper first();
+        LoggerWrapper second;
+    }
+
+    constructor(LoggerWrapper second) {
+        self.second = second;
+    }
+
+    setLogger(*LoggerInterface l) {
+        setLoggerAndGiveTo(l, (first, second));
+    }
+}
+
+#! a holder whose second object refuses the logger; returns the holder, its logger after the first change, and the
+#! error of the second change
+hash<auto> sub two_holder() {
+    TwoHolder h(new LoggerWrapper());
+    Logger before("before");
+    h.setLogger(before);
+    h.second = new ErrorWrapper();
+    hash<auto> rv;
+    rv.holder = h;
+    rv.before = before;
+    try {
+        h.setLogger(new Logger("after"));
+    } catch (hash<ExceptionInfo> ex) {
+        rv.err = ex.err;
+    }
+    return rv;
+}
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+        hash<string, Program> others;
+    }
+
+    constructor() : QUnit::Test("LoggerCodeLoggerScope", "1.0", \ARGV) {
+        pgms = programs("code");
+        others = programs("other");
+        addTestCase("a data provider of the code gives the logger only to clients that the code may change",
+            \clientTest());
+        addTestCase("a synchronous REST client keeps its logger", \syncClientTest());
+        addTestCase("a DPQL session of the code's own does not give the data provider that it creates the logger",
+            \sessionTest());
+        addTestCase("the host authority still gives objects created for sandboxed code the host's logger",
+            \hostTest());
+        addTestCase("the logger given to an object with host authority is not given to another object by code that it "
+            "calls", \grantTest());
+        addTestCase("a data provider whose REST client refuses the logger keeps its logger", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code that a sandbox governs
+    private hash<string, Program> programs(string name) {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain(sprintf("logger-scope-group-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain(sprintf("logger-scope-tenant-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(Code, sprintf("code-%s-%s", name, i.key));
+        }
+        return rv;
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member = "logger") {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger of an object that inherits LoggerWrapper
+    private static auto loggerOf(object o) {
+        return held(o, "Logger::LoggerWrapper");
+    }
+
+    #! the loggers of the host that the code holds: a lent connection, a lent data provider, a logger passed to it
+    private hash<string, LoggerInterface> hostLoggers() {
+        RestConnection conn({"name": "c", "desc": "d", "url": "http://127.0.0.1:1"});
+        conn.setLogger(logger);
+        DeelDataProvider prov(new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k"}));
+        prov.setLogger(logger);
+        return {
+            "lent connection": conn,
+            "lent provider": prov,
+            "raw logger": new Logger("raw"),
+        };
+    }
+
+    #! a REST client that trusted code created for the given code, with a logger of the host
+    private object clientFor(Program p, Logger l) {
+        object rest = p.callFunction("via", object sub () {
+            return new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k"});
+        });
+        rest.setLogger(l);
+        return rest;
+    }
+
+    #! a REST client that trusted code created for the code itself or for other code keeps its logger
+    clientTest() {
+        foreach string kind in (Governed) {
+            foreach hash<auto> i in (hostLoggers().pairIterator()) {
+                # created for the code itself
+                Logger client_log("client");
+                object rest = clientFor(pgms{kind}, client_log);
+                pgms{kind}.callFunction("deel_provider", rest, i.value);
+                assertTrue(held(rest, "RestClientIo::RestClientIo") === client_log,
+                    sprintf("%s: %s: a client created for the code keeps its logger", kind, i.key));
+                # created for other code
+                foreach string other in (Governed) {
+                    Logger olog("other");
+                    object orest = clientFor(others{other}, olog);
+                    pgms{kind}.callFunction("deel_provider", orest, i.value);
+                    assertTrue(held(orest, "RestClientIo::RestClientIo") === olog,
+                        sprintf("%s: %s: a client created for %s keeps its logger", kind, i.key, other));
+                }
+            }
+        }
+    }
+
+    #! a synchronous REST client that trusted code created for other code keeps its logger
+    syncClientTest() {
+        foreach string kind in (Governed) {
+            foreach hash<auto> i in (hostLoggers().pairIterator()) {
+                foreach string other in (Governed) {
+                    Logger olog("other");
+                    object rest = others{other}.callFunction("via", object sub () {
+                        return new RestClient({"url": "http://127.0.0.1:1"}, True);
+                    });
+                    rest.setLogger(olog);
+                    pgms{kind}.callFunction("sync_provider", rest, i.value);
+                    assertTrue(loggerOf(rest) === olog,
+                        sprintf("%s: %s: a synchronous client created for %s keeps its logger", kind, i.key, other));
+                }
+            }
+        }
+    }
+
+    #! the data provider that a DPQL session of the code's own creates for it gets none of the host's loggers that the
+    #! code holds
+    sessionTest() {
+        foreach string kind in (Governed) {
+            foreach hash<auto> i in (hostLoggers().pairIterator()) {
+                foreach bool in_context in ((True, False)) {
+                    object prov = pgms{kind}.callFunction("session_provider", i.value, in_context);
+                    auto l = loggerOf(prov);
+                    if (l instanceof RestrictedLogger) {
+                        l = held(l, "Logger::RestrictedLogger");
+                    }
+                    assertFalse(l === i.value, sprintf("%s: %s: the data provider of the session (%s)", kind, i.key,
+                        in_context ? "dpql-set-context" : "setLogger()"));
+                }
+            }
+        }
+    }
+
+    #! a closure of the host that the code calls gives the data provider and the REST client that it creates for the
+    #! code the host's logger, and the host gives them its logger
+    hostTest() {
+        foreach string kind in (Governed) {
+            hash<auto> rv = pgms{kind}.callFunction("via", hash<auto> sub () {
+                DeelRestClient::DeelRestClientIo rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+                DeelDataProvider prov(rest);
+                LoggerWrapper::setLoggerOf(prov, logger);
+                return {"prov": prov, "rest": rest};
+            });
+            auto l = held(rv.rest, "RestClientIo::RestClientIo");
+            assertTrue(l instanceof RestrictedLogger && held(l, "Logger::RestrictedLogger") === logger,
+                kind + ": the REST client of a provider created by a closure of the host");
+            Logger other("other");
+            rv.prov.setLogger(other);
+            l = held(rv.rest, "RestClientIo::RestClientIo");
+            assertTrue((l instanceof RestrictedLogger ? held(l, "Logger::RestrictedLogger") : l) === other,
+                kind + ": the host sets the logger of the provider and of its client");
+        }
+    }
+
+    #! the logger that the host gives an object with host authority is not given to another object by code that the
+    #! object calls while it is given
+    grantTest() {
+        foreach string kind in (Governed) {
+            foreach string other in (Governed) {
+                Logger olog("other");
+                object rest = clientFor(others{other}, olog);
+                code cb = pgms{kind}.callFunction("give_cb", rest);
+                CallbackProbe probe = pgms{kind}.callFunction("via", CallbackProbe sub () {
+                    CallbackProbe p(cb);
+                    LoggerWrapper::setLoggerOf(p, logger);
+                    return p;
+                });
+                auto l = loggerOf(probe);
+                assertTrue((l instanceof RestrictedLogger ? held(l, "Logger::RestrictedLogger") : l) === logger,
+                    sprintf("%s: %s: the probe gets the logger", kind, other));
+                assertTrue(held(rest, "RestClientIo::RestClientIo") === olog,
+                    sprintf("%s: a client created for %s keeps its logger", kind, other));
+            }
+        }
+    }
+
+    #! a data provider whose REST client refuses the logger keeps its logger, and the objects that got the logger of an
+    #! object whose other object refuses it get back its logger
+    refusedTest() {
+        hash<auto> two = two_holder();
+        assertEq("REFUSED", two.err, "the error of the second object");
+        assertTrue(loggerOf(two.holder) === two.before, "the holder keeps its logger");
+        assertTrue(loggerOf(two.holder.first) === two.before, "the first object gets back its logger");
+        foreach string kind in (Governed) {
+            hash<auto> rv = pgms{kind}.callFunction("refused_provider");
+            assertEq("REFUSED", rv.err, kind + ": the error of the client");
+            assertEq(NOTHING, loggerOf(rv.prov), kind + ": the data provider keeps its logger");
+        }
+    }
+}

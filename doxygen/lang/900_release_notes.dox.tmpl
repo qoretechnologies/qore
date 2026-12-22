@@ -5066,6 +5066,29 @@
     - sandboxed code opens the event streams of lent clients, the host releases streams, sessions and clients that a
       sandbox created, and the copy of a library object that acts in its destructor closes nothing of the original
       (see @ref sandbox_lending_policy; <a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the host can set the logger of a @ref RestClientIo::RestClientIo "RestClientIo" or
+      @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" client that sandboxed code created,
+      and release it, which its @ref HttpClientIo::HttpClientConnectionManager "connection manager" refused with
+      \c PERMISSION-DENIED (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - the \c setLogger() methods of the data providers of the REST services change the logger of the provider and of
+      its client all or nothing after the owner check (see
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - trusted code that acts for sandboxed code can give an object that it created for that code the host's logger,
+      which the owner check refused; sandboxed code cannot use this through library objects of its own (see
+      @ref Logger::LoggerWrapper::checkLoggerChange() "LoggerWrapper::checkLoggerChange()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - sandboxed code or a tenant that was lent a connection can change the logger of the client that the connection
+      creates for it with \c get() or \c getAsync(), which the owner rule of the logger refused (see
+      @ref Logger::LoggerOwnerDelegation::delegateLoggerToCaller() "LoggerOwnerDelegation::delegateLoggerToCaller()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - the action sessions, data providers and REST clients that check the owner of an object before they give it their
+      logger read the object once, so that the object that is checked is the one that gets the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - an OAuth2 token request of a @ref RestClient::RestClient "RestClient" whose thread is cancelled gives the client
+      back its schema validator, URL and connection path, which it lost (see the
+      @ref restclientv2_20 "RestClient 2.20 release notes";
+      <a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

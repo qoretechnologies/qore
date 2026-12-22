@@ -31,13 +31,13 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.27
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 %requires(reexport) ServiceNowRestClient
 
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4";
+    version = "2.5";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,13 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_v2_5 ServiceNowRestDataProvider v2.5
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection servicenowrestdataprovider_v2_4 ServiceNowRestDataProvider v2.4
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a

@@ -43,7 +43,7 @@ public class QdrantDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 
     #! Returns the REST client

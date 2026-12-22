@@ -1,0 +1,435 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The trusted code that acts for sandboxed code gives an object that it created for that code the host's logger with
+# LoggerWrapper::setLoggerOf() (qore#9623): a closure of the host that sandboxed code calls and that creates an action
+# session, whose messages provider gets the logger, and a POP3 data provider of the host whose
+# getPop3ClientConnection() sandboxed code calls, whose client gets the logger, were refused by the owner check of
+# LoggerWrapper::setLogger() (SANDBOX-OBJECT-ACCESS-ERROR: the object's creation was governed by the sandbox, which
+# does not own it).  Such an object gets the host's logger in a RestrictedLogger.  The logger of such an object is
+# changed only by the host; the code's own data providers give it no logger, and the code cannot change the logger of
+# an object of the host.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires AnthropicDataProvider
+%requires Pop3ClientDataProvider
+%requires DeelDataProvider
+%requires RestClientIo
+%requires HttpClientIo
+%requires reflection
+
+%exec-class LoggerHostAuthorityTest
+
+#! the code of every kind of code
+const Code = "%modern
+%requires Logger
+%requires DataProvider
+%requires Pop3ClientDataProvider
+%requires DeelDataProvider
+
+const Pop3Opts = {\"url\": \"pop3://127.0.0.1:1\", \"username\": \"u\", \"password\": \"p\"};
+
+#! calls a closure of the host
+auto sub via(code c) {
+    return c();
+}
+
+#! the client of a POP3 data provider of the host
+object sub pop3_client(object prov) {
+    return prov.getPop3ClientConnection(Pop3Opts);
+}
+
+#! sets the logger of an object; with no logger, a logger of the code's own; returns the error, if any
+*string sub set_logger(object o, *LoggerInterface l) {
+    try {
+        o.setLogger(l ?? new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets the logger of an object with LoggerWrapper::setLoggerOf(); returns the error, if any
+*string sub set_logger_of(object o, *LoggerInterface l) {
+    try {
+        LoggerWrapper::setLoggerOf(o, l ?? new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a data provider of the code's own with the given client, whose logger it sets to the given logger, else to a logger
+#! of its own, in a RestrictedLogger if restricted is True; returns the error, if any
+*string sub own_provider_logger(object rest, *LoggerInterface l, *bool restricted) {
+    DeelDataProvider prov(rest);
+    LoggerInterface nl = l ?? new Logger(\"own\");
+    if (restricted) {
+        nl = new RestrictedLogger(nl);
+    }
+    try {
+        prov.setLogger(nl);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! an object of the code's own whose setLogger() calls a closure of the host
+class CallbackChild inherits LoggerWrapper {
+    private {
+        code cb;
+    }
+
+    constructor(code cb) {
+        self.cb = cb;
+    }
+
+    setLogger(*LoggerInterface l) {
+        cb();
+    }
+}
+
+#! an object of the code's own whose setLogger() calls the given closure of the host
+object sub make_child(code cb) {
+    return new CallbackChild(cb);
+}
+
+#! an object of a class of the code's own whose setLogger() is that of LoggerWrapper
+class OwnLoggerWrapper inherits LoggerWrapper {
+}
+
+#! an object of a class of the code's own with the given logger
+object sub make_own(LoggerInterface l) {
+    OwnLoggerWrapper rv();
+    rv.setLogger(l);
+    return rv;
+}
+";
+
+#! the options of a POP3 data provider and its client; no connection is made
+const Pop3Opts = {"url": "pop3://127.0.0.1:1", "username": "u", "password": "p"};
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+#! an object of the host that records which logger changes LoggerWrapper::checkLoggerChange() accepts while
+#! LoggerWrapper::setLoggerOf() gives it a logger
+class GrantProbe inherits LoggerWrapper {
+    public {
+        #! the result of each check: the error, if any
+        hash<auto> res;
+        #! another object of the host
+        *object other;
+        #! an object of sandboxed code, which gets the logger in a nested setLoggerOf() call
+        *object child;
+        #! the logger given
+        *LoggerInterface given;
+    }
+
+    setLogger(*LoggerInterface l) {
+        given = l;
+        # the logger given to this object, another logger, and the logger given to another object
+        res."self" = GrantProbe::check(self, l);
+        res."other-logger" = GrantProbe::check(self, new Logger("other"));
+        res."other-object" = GrantProbe::check(other, l);
+        if (child) {
+            LoggerWrapper::setLoggerOf(child, l);
+        }
+        LoggerWrapper::setLogger(l);
+    }
+
+    #! returns the error of LoggerWrapper::checkLoggerChange(), if any
+    static *string check(object o, *LoggerInterface l) {
+        try {
+            LoggerWrapper::checkLoggerChange(o, l);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+public class LoggerHostAuthorityTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+    }
+
+    constructor() : QUnit::Test("LoggerHostAuthority", "1.0", \ARGV) {
+        pgms = programs();
+        addTestCase("a closure of the host creates an action session for sandboxed code", \sessionTest());
+        addTestCase("a POP3 data provider of the host creates a client for sandboxed code", \pop3Test());
+        addTestCase("a closure of the host gives objects that it creates for sandboxed code its logger",
+            \closureLoggerTest());
+        addTestCase("the host authority covers only the object and the logger given", \grantTest());
+        addTestCase("the host authority does not cover an object of a class of other sandboxed code", \crossTest());
+        addTestCase("sandboxed code cannot change the logger of an object created for it", \refusedTest());
+        addTestCase("the host changes the logger of an object created for sandboxed code", \hostTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code that a sandbox governs
+    private hash<string, Program> programs() {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-host-authority-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-host-authority-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(Code, "code-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the logger that a connection manager logs into (that of its masking logger)
+    private static auto managerLogger(object mgr) {
+        return held(held(mgr, "HttpClientIo::HttpClientConnectionManager", "log_masker"), "Logger::LoggerWrapper");
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member = "logger") {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger of an object that inherits LoggerWrapper
+    private static auto loggerOf(object o) {
+        return held(o, "Logger::LoggerWrapper");
+    }
+
+    #! checks that an object got the host's logger in a RestrictedLogger
+    private checkRestricted(string label, auto got) {
+        assertTrue(got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+        if (got instanceof RestrictedLogger) {
+            assertTrue(held(got, "Logger::RestrictedLogger") === logger,
+                label + ": the RestrictedLogger holds the host's logger");
+        }
+    }
+
+    #! calls the code of the given kind; returns the result, or the error as a string
+    private auto call(string kind, string func) {
+        try {
+            return pgms{kind}.callFunctionArgs(func, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! a closure of the host that sandboxed code calls creates an action session with the host's logger
+    sessionTest() {
+        foreach string kind in (Governed) {
+            auto session = call(kind, "via", object sub () {
+                return new AnthropicMessageActionSession({"apikey": "k",
+                    "restclient_options": {"url": "http://127.0.0.1:1"}, "logger": logger});
+            });
+            assertTrue(session instanceof AnthropicMessageActionSession, kind + ": the session: " + session);
+            if (session instanceof AnthropicMessageActionSession) {
+                object messages = held(session, "AnthropicDataProvider::AnthropicMessageActionSession", "messages");
+                checkRestricted(kind + ": its messages provider", loggerOf(messages));
+            }
+        }
+    }
+
+    #! sandboxed code gets the client of a POP3 data provider of the host
+    pop3Test() {
+        foreach string kind in (Governed) {
+            Pop3ClientDataProvider prov(Pop3Opts);
+            prov.setLogger(logger);
+            auto client = call(kind, "pop3_client", prov);
+            assertTrue(client instanceof Pop3Client, kind + ": the client: " + client);
+            if (client instanceof Pop3Client) {
+                checkRestricted(kind + ": the client", loggerOf(client));
+            }
+        }
+    }
+
+    #! a closure of the host that sandboxed code calls gives a data provider, its REST client and a DPQL session that it
+    #! creates its logger with setLoggerOf()
+    closureLoggerTest() {
+        foreach string kind in (Governed) {
+            auto rv = call(kind, "via", hash<auto> sub () {
+                DeelDataProvider prov(new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1",
+                    "apikey": "k"}));
+                LoggerWrapper::setLoggerOf(prov, logger);
+                DpqlActionSession session();
+                LoggerWrapper::setLoggerOf(session, logger);
+                return {"prov": prov, "session": session};
+            });
+            assertEq(Type::Hash, rv.type(), kind + ": the objects: " + rv);
+            if (rv.typeCode() != NT_HASH) {
+                continue;
+            }
+            checkRestricted(kind + ": the data provider", loggerOf(rv.prov));
+            RestClientIo rest = rv.prov.getRestClient();
+            checkRestricted(kind + ": its REST client", held(rest, "RestClientIo::RestClientIo"));
+            checkRestricted(kind + ": the manager of its REST client", managerLogger(rest.getConnectionManager()));
+            checkRestricted(kind + ": the DPQL session", held(rv.session, "DataProvider::DpqlActionSession"));
+        }
+    }
+
+    #! the host authority that setLoggerOf() gives covers only the object and the logger that it gives, only while the
+    #! object's setLogger() runs, and not while an object of sandboxed code gets the logger in a nested call
+    grantTest() {
+        foreach string kind in (Governed) {
+            auto rv = call(kind, "via", hash<auto> sub () {
+                GrantProbe probe();
+                probe.other = new GrantProbe();
+                probe.child = pgms{kind}.callFunction("make_child", sub () {
+                    probe.res.nested = GrantProbe::check(probe, probe.given);
+                });
+                LoggerWrapper::setLoggerOf(probe, logger);
+                return probe.res + {
+                    "after": GrantProbe::check(probe, probe.given),
+                    "probe": probe,
+                };
+            });
+            assertEq(Type::Hash, rv.type(), kind + ": the results: " + rv);
+            if (rv.typeCode() != NT_HASH) {
+                continue;
+            }
+            assertEq(NOTHING, rv."self", kind + ": the logger given to the object");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv."other-logger", kind + ": another logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv."other-object", kind + ": another object");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.nested,
+                kind + ": while an object of sandboxed code gets the logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.after, kind + ": after setLoggerOf() returns");
+            checkRestricted(kind + ": the object", loggerOf(rv.probe));
+        }
+    }
+
+    #! a closure of the host that sandboxed code calls cannot give the host's logger to an object of a class of other
+    #! sandboxed code
+    crossTest() {
+        foreach string kind in (Governed) {
+            foreach string other in (Governed) {
+                if (other == kind) {
+                    continue;
+                }
+                Logger own("own");
+                object o = pgms{other}.callFunction("make_own", own);
+                auto err = call(kind, "via", *string sub () {
+                    try {
+                        LoggerWrapper::setLoggerOf(o, logger);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err;
+                    }
+                });
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", err, kind + ": an object of " + other);
+                assertTrue(loggerOf(o) === own, kind + ": the object of " + other + " keeps its logger");
+
+                # a REST client that the host created for the other code, given to a provider of its own with a
+                # RestrictedLogger of the host's logger
+                object rest = pgms{other}.callFunction("via", object sub () {
+                    return new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k"});
+                });
+                rest.setLogger(own);
+                assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", rest, logger, True),
+                    kind + ": a provider of its own with a client created for " + other);
+                assertTrue(held(rest, "RestClientIo::RestClientIo") === own,
+                    kind + ": the client created for " + other + " keeps its logger");
+            }
+        }
+    }
+
+    #! sandboxed code cannot change the logger of an object that the host created for it, nor of an object of the host
+    refusedTest() {
+        foreach string kind in (Governed) {
+            Pop3ClientDataProvider prov(Pop3Opts);
+            prov.setLogger(logger);
+            object client = pgms{kind}.callFunction("pop3_client", prov);
+            # a logger of its own, or the host's logger, set directly or with setLoggerOf()
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", client),
+                kind + ": setLogger() with its own logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", client, logger),
+                kind + ": setLogger() with the host's logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger_of", client),
+                kind + ": setLoggerOf() with its own logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger_of", client, logger),
+                kind + ": setLoggerOf() with the host's logger");
+            checkRestricted(kind + ": the client keeps", loggerOf(client));
+
+            # a REST client that a closure of the host creates for the code, given to a provider of its own
+            object rest = pgms{kind}.callFunction("via", object sub () {
+                return new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k"});
+            });
+            rest.setLogger(logger);
+            # its connection manager, which the closure created too, gets the host's logger in a RestrictedLogger
+            checkRestricted(kind + ": the manager of the REST client", managerLogger(rest.getConnectionManager()));
+            # the provider of its own gets the logger; the client, which it may not give it to, keeps its logger
+            assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", rest),
+                kind + ": a provider of its own with its own logger");
+            assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", rest, NOTHING, True),
+                kind + ": a provider of its own with its own logger in a RestrictedLogger");
+            # also a RestrictedLogger of the host's logger, which the code created or which the host gave it
+            assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", rest, logger, True),
+                kind + ": a provider of its own with a RestrictedLogger of the host's logger that it created");
+            assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", rest, new RestrictedLogger(logger)),
+                kind + ": a provider of its own with a RestrictedLogger of the host's logger that the host created");
+            # read with the reflection API: getLogger() gives the logger only in a RestrictedLogger to the code of a
+            # client that a sandbox governed the creation of
+            assertTrue(held(rest, "RestClientIo::RestClientIo") === logger,
+                kind + ": the REST client keeps the host's logger");
+
+            # the objects of the host, also through a provider of its own with the host's logger
+            DeelRestClient::DeelRestClientIo host_rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+            Logger host_other("host-other");
+            host_rest.setLogger(host_other);
+            assertEq(NOTHING, pgms{kind}.callFunction("own_provider_logger", host_rest, logger),
+                kind + ": a provider of its own with the host's logger and a client of the host");
+            assertTrue(held(host_rest, "RestClientIo::RestClientIo") === host_other,
+                kind + ": the client of the host keeps its logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger_of", prov, logger),
+                kind + ": setLoggerOf() on a provider of the host");
+            assertTrue(loggerOf(prov) === logger, kind + ": the provider of the host keeps its logger");
+            Pop3Client host_client(Pop3Opts.url, Pop3Opts - "url");
+            host_client.setLogger(logger);
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger_of", host_client, logger),
+                kind + ": setLoggerOf() on a client of the host");
+            assertTrue(loggerOf(host_client) === logger, kind + ": the client of the host keeps its logger");
+        }
+    }
+
+    #! the host changes the logger of an object that it created for sandboxed code
+    hostTest() {
+        foreach string kind in (Governed) {
+            Pop3ClientDataProvider prov(Pop3Opts);
+            prov.setLogger(logger);
+            object client = pgms{kind}.callFunction("pop3_client", prov);
+            Logger other("other");
+            client.setLogger(other);
+            assertTrue(loggerOf(client) === other, kind + ": the host sets the logger itself");
+            LoggerWrapper::setLoggerOf(client, logger);
+            checkRestricted(kind + ": the host with setLoggerOf()", loggerOf(client));
+        }
+    }
+}

@@ -136,7 +136,7 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     setLogger(*LoggerInterface logger) {
         if (control) {
-            Logger::LoggerWrapper::setLoggerOf(control, logger);
+            Logger::LoggerWrapper::setLoggerOf(control, logger, self);
         }
         AwsRestClient::AwsRestClientIo::setLogger(logger);
     }
@@ -577,7 +577,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
     /** @param logger logger to use, or @ref nothing to clear logging */
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
     }
 
     #! Makes a REST call against the Bedrock runtime with retry on transient errors

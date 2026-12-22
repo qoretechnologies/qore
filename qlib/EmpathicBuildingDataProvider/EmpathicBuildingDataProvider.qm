@@ -34,7 +34,7 @@
 %requires(reexport) RestClientIo >= 1.3
 %requires RestClient >= 2.14
 %requires json
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 %try-module uuid
 %define NoUuid
 %endtry
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,16 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_8 EmpathicBuildingDataProvider v1.8
+    - a data provider reads its new REST client once when it passes its logger on, so that the client whose owner it
+      checks is the one that gets the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection empathicbuildingdataprovider_v1_7 EmpathicBuildingDataProvider v1.7
     - the \c updateConnectionObjects() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for

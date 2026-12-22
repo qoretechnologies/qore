@@ -227,7 +227,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(ws, logger);
+        Logger::LoggerWrapper::setLoggerOf(ws, logger, self);
     }
 
     #! Returns a DiscordWebSocketClient connection from the options

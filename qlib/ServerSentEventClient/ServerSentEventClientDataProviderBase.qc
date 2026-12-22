@@ -360,7 +360,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(client, logger);
+        Logger::LoggerWrapper::setLoggerOf(client, logger, self);
     }
 
     #! Regstiger a child data provider

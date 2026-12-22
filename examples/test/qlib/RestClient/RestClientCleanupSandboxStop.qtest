@@ -1,0 +1,559 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation, program interrupts and wall time limits of waits in code of a sandbox
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cleanup of the REST clients and of the logger changes runs no code that a sandbox supplies with thread
+# cancellation deferred, and waits with it deferred for no lock that such code can hold (qore#9623): a thread that
+# waits in such code while the cleanup runs is ended by cancel_thread(), by an interrupt of the sandbox and by its wall
+# time limit, also a thread of the host, and also for a sandbox whose code may use uncontrolled APIs (whose code keeps
+# a deferral that trusted code makes):
+# - the getLoggerForDelegation() of a subclass of LoggerWrapper of the sandbox, which the end of a logger change calls
+# - code of the sandbox that holds the lock of the logger changes of a client while the host's token request ends (the
+#   destructor of a logger that a logger change releases)
+# - the setURL() of a subclass of SalesforceRestClient of the sandbox, which its bulk API request calls when it points
+#   the client at the bulk API URL (setDerivedURL()), while a token request of the client ends: the lock of the TLS
+#   settings that follow the origin is not held while setURL() runs
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class RestClientCleanupSandboxStopTest
+
+#! the code of the sandbox
+const Code = "%modern
+%requires Logger
+%requires RestClient
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires SalesforceRestClient
+
+#! a logger whose destructor stops until the host releases it: a logger change of a client that releases it runs the
+#! destructor with the lock of the client's logger changes held
+class BlockingLogger inherits Logger {
+    public {
+        Counter entered;
+        Counter release;
+    }
+
+    constructor(Counter entered, Counter release) : Logger(\"blocking\") {
+        self.entered = entered;
+        self.release = release;
+    }
+
+    destructor() {
+        entered.dec();
+        release.waitForZero();
+    }
+}
+
+#! a logger wrapper whose getLoggerForDelegation() stops until the host releases it
+class BlockingWrapper inherits LoggerWrapper {
+    public {
+        Counter entered;
+        Counter release(1);
+    }
+
+    constructor(Counter entered) {
+        self.entered = entered;
+    }
+
+    private *LoggerInterface getLoggerForDelegation() {
+        entered.dec();
+        release.waitForZero();
+        # the logger of the parent class is private:internal for a class of a sandbox
+        return NOTHING;
+    }
+}
+
+#! a client whose setURL() and setConnectionPath() stop once they are armed and called again, until the host
+#! releases them, and whose getConnectionPath() stops in the thread given until the host releases it
+class OverridingClient inherits RestClient {
+    public {
+        bool armed;
+        int url_calls;
+        int path_calls;
+        Counter release(1);
+        #! the thread whose getConnectionPath() stops
+        int get_tid = -1;
+        *Counter get_entered;
+        #! the thread whose setConnectionPath() reports that it is called
+        int set_tid = -1;
+        *Counter set_entered;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    nothing setURL(string url) {
+        if (armed && ++url_calls > 1) {
+            release.waitForZero();
+        }
+        RestClient::setURL(url);
+    }
+
+    *string getConnectionPath() {
+        if (get_tid == gettid()) {
+            get_entered.dec();
+            release.waitForZero();
+        }
+        return RestClient::getConnectionPath();
+    }
+
+    setConnectionPath(*string path) {
+        if (set_tid == gettid()) {
+            set_entered.dec();
+        }
+        if (armed && ++path_calls > 1) {
+            release.waitForZero();
+        }
+        RestClient::setConnectionPath(path);
+    }
+}
+
+object sub overriding_client(hash<auto> opts) {
+    return new OverridingClient(opts);
+}
+
+#! resolves a request target, which calls getConnectionPath(); returns the error
+*string sub target_path(object rc) {
+    try {
+        rc.get_tid = gettid();
+        rc.getRequestTargetPath(<RestRequestTarget>{\"path\": \"x\"});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub blocking_wrapper(Counter entered) {
+    return new BlockingWrapper(entered);
+}
+
+#! a Salesforce client whose bulk API request, once it is armed, stops in the thread given after it reads the URL,
+#! until the host lets it go on, and in setURL(), until the host releases it
+class BulkClient inherits SalesforceRestClient {
+    public {
+        bool armed;
+        #! the thread whose calls stop
+        int block_tid = -1;
+        #! decremented when getURL() stops
+        Counter ready(1);
+        #! getURL() goes on when it is zero
+        Counter go(1);
+        #! decremented when setURL() stops
+        Counter entered(1);
+        #! setURL() goes on when it is zero
+        Counter release(1);
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    *string getURL(auto c) {
+        # the URL is read before the request stops: a token request of another thread sets the client's URL while it
+        # runs
+        *string url = SalesforceRestClient::getURL();
+        if (armed && gettid() == block_tid && ready.getCount()) {
+            ready.dec();
+            go.waitForZero();
+        }
+        return url;
+    }
+
+    nothing setURL(string url) {
+        if (armed && gettid() == block_tid) {
+            armed = False;
+            entered.dec();
+            release.waitForZero();
+        }
+        SalesforceRestClient::setURL(url);
+    }
+}
+
+object sub bulk_client(hash<auto> opts) {
+    return new BulkClient(opts);
+}
+
+#! makes a bulk API request that stops when it reads the URL and when it sets it; returns the error
+*string sub bulk_request(object rc) {
+    try {
+        rc.block_tid = gettid();
+        rc.armed = True;
+        rc.bulkJobAddBatch('1', 'a', 'CSV');
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! renews the token of the client; returns the error
+*string sub token(object rc) {
+    try {
+        rc.getNewToken();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a client of the sandbox with its validator and a logger of its own
+object sub client(hash<auto> opts, *object v) {
+    RestClient rc(opts, True);
+    if (v) {
+        rc.setValidator(v);
+    }
+    rc.setLogger(new Logger(\"mine\", LoggerLevel::getLevelInfo()));
+    return rc;
+}
+
+#! makes a request; returns the error
+*string sub request(object rc) {
+    try {
+        rc.get(\"/x\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets the logger of an object; returns the error
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"x\", LoggerLevel::getLevelInfo()));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets a logger of the sandbox whose destructor stops, and then another logger, so that the client releases the first
+#! one with the lock of its logger changes held; returns the error
+*string sub set_stopping_logger(object rc, Counter entered, Counter release) {
+    try {
+        rc.setLogger(new BlockingLogger(entered, release));
+        rc.setLogger(new Logger(\"x\", LoggerLevel::getLevelInfo()));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
+    private {
+        const Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+
+        #! the kinds of sandboxes: restricted, and one whose code may use uncontrolled APIs
+        const Kinds = ("sandboxed", "tenant");
+
+        #! the ways to stop a thread
+        const Stops = ("cancel", "interrupt", "limit");
+
+        #! the bound of a wait that ends unless the code is broken, after which the test fails
+        const Bound = 60s;
+
+        #! the bound of the wait for a stopped thread to end, after which the test fails and releases the thread
+        const StopBound = 15s;
+    }
+
+    constructor() : Test("RestClientCleanupSandboxStopTest", "1.0") {
+        foreach string stop in (Stops) {
+            addTestCase(sprintf("a thread of a sandbox is stopped (%s) in its getLoggerForDelegation() at the end of "
+                "a logger change", stop), \delegationLoggerTest(), stop);
+        }
+        addTestCase("a host thread is cancelled at the end of a token request while code of a sandbox holds the lock "
+            "of the client's logger changes", \lockTest());
+        addTestCase("the end of a token request restores the URL and the connection path with no method that a "
+            "subclass overrides", \overrideTest());
+        addTestCase("a host thread is cancelled at the end of a token request while code of a sandbox runs in its "
+            "getConnectionPath() from getRequestTargetPath()", \pathLockTest());
+        foreach string who in (("host", "sandbox")) {
+            addTestCase(sprintf("a thread of the %s is cancelled at the end of a token request while code of a sandbox "
+                "runs in its setURL() from a bulk API request", who), \derivedUrlLockTest(), who);
+        }
+        set_return_value(main());
+    }
+
+    #! a sandbox of the given kind with the given wall time limit
+    private static hash<auto> sandbox(string kind, *int limit_ms) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        if (kind == "tenant") {
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain(sprintf("cleanup-sandbox-stop-%d-%d", getpid(), gettid()));
+        }
+        if (limit_ms) {
+            sm.setWallTimeLimit(limit_ms);
+        }
+        p.setSandboxManager(sm);
+        p.parse(Code, "code-" + kind);
+        return {"pgm": p, "sm": sm};
+    }
+
+    #! a listener on the loopback address and the options of a client with OAuth2 for it
+    private static hash<auto> listener() {
+        Socket srv();
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        return {
+            "srv": srv,
+            "opts": {
+                "url": url + "/api",
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": url + "/token",
+                "data": "json",
+            },
+        };
+    }
+
+    #! runs the code in a thread; returns its TID; the thread decrements the counter when it ends
+    private static int run(code c, Counter done, reference<auto> res) {
+        return background sub () {
+            on_exit done.dec();
+            try {
+                res = c();
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+            clear_thread_cancel();
+        }();
+    }
+
+    #! stops the thread as given and checks that it ends; else releases the code that it waits in so that it ends
+    private stopAndCheck(string label, string stop, int tid, hash<auto> sb, Counter done, Counter release) {
+        switch (stop) {
+            case "cancel": cancel_thread(tid); break;
+            case "interrupt": sb.sm.requestInterrupt(); break;
+            # the wall time limit ends the call by itself
+        }
+        bool ended = !done.waitForZero(StopBound);
+        if (!ended) {
+            release.dec();
+            done.waitForZero(Bound);
+        }
+        assertTrue(ended, label + ": the thread ends");
+    }
+
+    #! releases the code of the sandbox that stops, unless it is released, and waits for the threads to end
+    private static finish(Counter release, list<Counter> dones) {
+        if (release.getCount()) {
+            release.dec();
+        }
+        map $1.waitForZero(Bound), dones;
+    }
+
+    #! a logger change of a sandbox of an object of its own class, whose getLoggerForDelegation() stops when the change
+    #! ends; the stop given (cancel_thread(), an interrupt of the sandbox or its wall time limit) ends the thread
+    delegationLoggerTest(string stop) {
+        foreach string kind in (Kinds) {
+            string label = kind + " " + stop;
+            hash<auto> sb = sandbox(kind, stop == "limit" ? 2000 : NOTHING);
+            Counter entered(1);
+            object w = sb.pgm.callFunction("blocking_wrapper", entered);
+            Counter done(1);
+            auto res;
+            # the code of the sandbox is released and the threads end also when an assertion fails (which raises an
+            # exception); the threads' closures share these variables: the objects of the sandbox are released here,
+            # before its Program
+            on_exit {
+                finish(w.release, (done,));
+                delete w;
+            }
+            int tid = run(auto sub () { return sb.pgm.callFunction("set_logger", w); }, done, \res);
+            assertEq(0, entered.waitForZero(Bound), label + ": the end of the change reads the logger");
+            stopAndCheck(label, stop, tid, sb, done, w.release);
+        }
+    }
+
+    #! a token request of a sandbox with a client of its own class, whose setURL() and setConnectionPath() stop when
+    #! they are called again: the end of the request restores the URL and the connection path without them, and the
+    #! thread ends
+    overrideTest() {
+        foreach string kind in (Kinds) {
+            string label = kind;
+            hash<auto> sb = sandbox(kind);
+            hash<auto> l = listener();
+            object rc = sb.pgm.callFunction("overriding_client", l.opts);
+            string url = rc.getURL();
+            *string path = rc.getConnectionPath();
+            rc.armed = True;
+            Counter done(1);
+            auto res;
+            # the code of the sandbox is released and the threads end also when an assertion fails (which raises an
+            # exception); the threads' closures share these variables: the objects of the sandbox are released here,
+            # before its Program
+            on_exit {
+                finish(rc.release, (done,));
+                delete rc;
+            }
+            run(auto sub () { return sb.pgm.callFunction("request", rc); }, done, \res);
+            Socket s = l.srv.accept();
+            s.readHTTPHeader();
+            s.close();
+            bool ended = !done.waitForZero(StopBound);
+            if (!ended) {
+                rc.release.dec();
+                done.waitForZero(Bound);
+            }
+            assertTrue(ended, label + ": the thread ends");
+            assertEq(1, rc.url_calls, label + ": the request sets the URL of the token endpoint only");
+            assertEq(1, rc.path_calls, label + ": the request clears the connection path only");
+            assertEq(url, rc.getURL(), label + ": the URL is restored");
+            assertEq(path, rc.getConnectionPath(), label + ": the connection path is restored");
+        }
+    }
+
+    #! the host's token request of a client of a sandbox whose getConnectionPath() stops in a thread of the sandbox that
+    #! resolves a request target (getRequestTargetPath()): the host's thread, cancelled when its request clears the
+    #! connection path, ends, as the restore of the path, which runs with the cancellation deferred, waits for no lock
+    #! that the sandbox's code holds; this case also passes on the code before the restore of the path waited for no
+    #! such lock (2fe7ad72f9), which called the setConnectionPath() of the subclass (not analysed further); it fails
+    #! when getRequestTargetPath() holds the lock while it calls getConnectionPath()
+    pathLockTest() {
+        foreach string kind in (Kinds) {
+            string label = kind;
+            hash<auto> sb = sandbox(kind);
+            hash<auto> l = listener();
+            object rc = sb.pgm.callFunction("overriding_client", l.opts);
+            Counter get_entered(1);
+            Counter set_entered(1);
+            rc.get_entered = get_entered;
+            rc.set_entered = set_entered;
+            Counter pdone(1);
+            auto pres;
+            Counter done(1);
+            auto res;
+            # the code of the sandbox is released and the threads end also when an assertion fails (which raises an
+            # exception); the threads' closures share these variables: the objects of the sandbox are released here,
+            # before its Program
+            on_exit {
+                finish(rc.release, (pdone, done));
+                delete rc;
+            }
+            run(auto sub () { return sb.pgm.callFunction("target_path", rc); }, pdone, \pres);
+            assertEq(0, get_entered.waitForZero(Bound), label + ": the sandbox's getConnectionPath() runs");
+            int tid = run(sub () {
+                rc.set_tid = gettid();
+                rc.get("/x");
+            }, done, \res);
+            assertEq(0, set_entered.waitForZero(Bound), label + ": the token request clears the connection path");
+            stopAndCheck(label, "cancel", tid, sb, done, rc.release);
+            assertEq("THREAD-CANCELLED", res, label + ": the request is cancelled");
+            finish(rc.release, (pdone,));
+            assertEq(NOTHING, pres, label + ": the sandbox resolves the target");
+        }
+    }
+
+    #! the host's token request of a client of a sandbox ends while code of the sandbox holds the lock of the client's
+    #! logger changes (the destructor of a logger of the sandbox that a logger change releases stops);
+    #! cancel_thread() ends the host's thread, and the validator gets back its place
+    lockTest() {
+        foreach string kind in (Kinds) {
+            string label = kind;
+            hash<auto> sb = sandbox(kind);
+            hash<auto> l = listener();
+            AbstractRestSchemaValidator v = OpenApi3Loader::fromString(Spec, True);
+            object rc = sb.pgm.callFunction("client", l.opts, v);
+            Counter entered(1);
+            Counter release(1);
+            Counter done(1);
+            auto res;
+            Counter pdone(1);
+            auto pres;
+            # the code of the sandbox is released and the threads end also when an assertion fails (which raises an
+            # exception); the threads' closures share these variables: the objects of the sandbox are released here,
+            # before its Program
+            on_exit {
+                finish(release, (done, pdone));
+                delete rc;
+            }
+            int tid = run(sub () { rc.get("/x"); }, done, \res);
+            Socket s = l.srv.accept();
+            s.readHTTPHeader();
+            # the sandbox's code stops in the destructor of its logger with the lock held
+            run(auto sub () { return sb.pgm.callFunction("set_stopping_logger", rc, entered, release); }, pdone, \pres);
+            assertEq(0, entered.waitForZero(Bound), label + ": the sandbox's logger holds the lock");
+            # the token request fails, and its end runs while the lock is held
+            s.close();
+            stopAndCheck(label, "cancel", tid, sb, done, release);
+            assertTrue(rc.getValidator() === v, label + ": the validator gets back its place");
+        }
+    }
+
+    #! a token request (of the host or of the sandbox) of a Salesforce client of the sandbox ends while a bulk API
+    #! request of the sandbox, in another thread, stops in the setURL() of the sandbox's subclass, which it calls when
+    #! it points the client at the bulk API URL: the thread of the token request, cancelled, ends, as the restore of the
+    #! URL, which runs with the cancellation deferred, waits for no lock that the bulk API request holds
+    derivedUrlLockTest(string who) {
+        foreach string kind in (Kinds) {
+            string label = kind + " " + who;
+            hash<auto> sb = sandbox(kind);
+            hash<auto> l = listener();
+            # the URL of the server, without the path of the client's URL
+            string url = l.opts.url.substr(0, -4);
+            object rc = sb.pgm.callFunction("bulk_client", l.opts + {
+                "username": "u",
+                "password": "p",
+                "token": "t",
+                "instance_url": url,
+                "id_service_url": url,
+                "oauth2_auth_url": url + "/a",
+                "oauth2_logout_url": url + "/l",
+                # the bulk API request fails when the server does not answer, also when an assertion fails before the
+                # test closes its connection
+                "timeout": 10s,
+            });
+            Counter pdone(1);
+            auto pres;
+            Counter done(1);
+            auto res;
+            # the code of the sandbox is released and the threads end also when an assertion fails (which raises an
+            # exception); the threads' closures share these variables: the objects of the sandbox are released here,
+            # before its Program
+            on_exit {
+                if (rc.go.getCount()) {
+                    rc.go.dec();
+                }
+                finish(rc.release, (pdone, done));
+                delete rc;
+            }
+            run(auto sub () { return sb.pgm.callFunction("bulk_request", rc); }, pdone, \pres);
+            assertEq(0, rc.ready.waitForZero(Bound), label + ": the bulk API request reads the URL");
+            int tid = run(auto sub () {
+                if (who == "host") {
+                    rc.getNewToken();
+                    return;
+                }
+                return sb.pgm.callFunction("token", rc);
+            }, done, \res);
+            *Socket s = l.srv.accept(Bound);
+            assertTrue(exists s, label + ": the token request");
+            s.readHTTPHeader();
+            # the bulk API request points the client at the bulk API URL while the token request runs
+            rc.go.dec();
+            assertEq(0, rc.entered.waitForZero(Bound), label + ": the setURL() of the subclass runs");
+            # the token request fails, and its end restores the URL while the bulk API request is in setURL()
+            s.close();
+            stopAndCheck(label, "cancel", tid, sb, done, rc.release);
+            # the bulk API request goes on at the bulk API URL, which it was given, and succeeds
+            if (rc.release.getCount()) {
+                rc.release.dec();
+            }
+            *Socket bs = l.srv.accept(Bound);
+            assertTrue(exists bs, label + ": the bulk API request");
+            on_exit bs.close();
+            hash<auto> hdr = bs.readHTTPHeader();
+            assertEq("/api/job/1/batch", hdr.path, label + ": the bulk API request");
+            bs.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/json"}, '{"id": "b"}');
+            assertEq(0, pdone.waitForZero(Bound), label + ": the bulk API request ends");
+            assertEq(NOTHING, pres, label + ": the bulk API request succeeds");
+        }
+    }
+}
