@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.18
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.8
+%requires(reexport) HttpClientIo >= 1.10
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
@@ -259,6 +259,17 @@ resp = rc.restGet("/api/data");
     - added @ref RestClientIo::RestClientIo::getValidatorBasePath() "RestClientIo::getValidatorBasePath()", which returns
       the base path that the client uses with a schema validator
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - @ref RestClientIo::RestClientIo::setValidator() "setValidator()",
+      @ref RestClientIo::RestClientIo::setAltTokenSigner() "setAltTokenSigner()",
+      @ref RestClientIo::RestClientIo::clearAltTokenSigner() "clearAltTokenSigner()", and
+      @ref RestClientIo::RestClientIo::setOAuth2Options() "setOAuth2Options()" with the
+      \c oauth2_client_assertion_provider option now raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose
+      sandbox did not create the client (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - added @ref RestClientIo::RestClientIo::copyWithValidator() "copyWithValidator()", which returns a copy of the
+      client with another schema validator (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - a copy of a client has the token signer of the client, so that its token requests are signed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_8 Version 1.8
     - a connection manager that sandboxed code or a tenant created or declared gets the logger of the client only in a
@@ -399,6 +410,13 @@ resp = rc.restGet("/api/data");
     the copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
 thread_local *hash<auto> rest_io_other_origin_copy;
+
+#! The copy with another validator that copyWithValidator() is making on the thread, through the virtual copyWithUrl()
+/** \c src: the client that is copied; \c validator: the validator of the copy; \c done: set by the first
+    RestClientIo::copyWithUrl() of \c src, which creates the copy with the validator; \c copy: that copy, which
+    copyWithValidator() must return (qore#9686)
+*/
+thread_local *hash<auto> rest_io_validator_copy;
 
 #! The connection manager that the copy for another origin is constructed with instead of the manager of its original
 /** \c orig: the manager of the original, which copySelf() gives the constructor of the copy; \c other: the copy of that
@@ -2115,6 +2133,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             @return @ref True if the code was set, @ref False if the client uses a shared connection manager
 
+            @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+            @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the manager
+
             @since RestClientIo 1.0
         */
         bool setFirstConnectionCallback(*code<nothing()> cb, *HttpClientIo::HttpClientCreatorProof proof) {
@@ -2322,7 +2343,52 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 rest_io_other_origin_copy.copy = rv;
                 return rv;
             }
+            # the first call for copyWithValidator() of this client, as above (qore#9686)
+            if (rest_io_validator_copy.src && rest_io_validator_copy.src == self && !rest_io_validator_copy.done) {
+                rest_io_validator_copy.done = True;
+                RestClient::AbstractRestClient rv = copyWithUrlIntern(new_url, False,
+                    rest_io_validator_copy.validator);
+                rest_io_validator_copy.copy = rv;
+                return rv;
+            }
             return copyWithUrlIntern(new_url, False);
+        }
+
+        #! Returns a copy of this client that uses another REST schema validator
+        /** The copy is the client that @ref copyWithUrl() returns for the URL of this client, except that it is created
+            with \a new_validator, which uses its own base path.  This client does not change, so code that was lent it,
+            and that cannot set its validator (see @ref setValidator()), can use the copy with a validator of its own.
+
+            The copy is made by copyWithUrl(), so that the override of a subclass gives the copy its state as for any
+            other copy; an override must return the copy that the first call of the copyWithUrl() of this class in it
+            makes
+
+            @param new_validator the validator of the copy
+
+            @return a new client of the class of this client
+
+            @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
+            copyWithUrl() of this class in it made, or the class of this client does not use the \c validator option
+
+            @par Example:
+            @code{.py}
+RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWithValidator(schema));
+            @endcode
+
+            @since RestClientIo 1.9
+        */
+        RestClient::AbstractRestClient copyWithValidator(
+                RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+            *hash<auto> old = rest_io_validator_copy;
+            rest_io_validator_copy = {"src": self, "validator": new_validator, "done": False, "copy": NOTHING};
+            on_exit rest_io_validator_copy = old;
+            RestClient::AbstractRestClient rv = copyWithUrl(url);
+            if (!rest_io_validator_copy.copy || rest_io_validator_copy.copy != rv
+                    || rv.getValidator() != new_validator) {
+                throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy with the given validator "
+                    "that RestClientIo::copyWithUrl() made", self.className());
+            }
+            return rv;
         }
 
         #! Returns a new RestClientIo pointed at a URL that may be on another origin than this client
@@ -2368,7 +2434,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Returns a new RestClientIo pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
-        private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
+        private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin,
+                *RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
@@ -2384,6 +2451,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "url": new_url,
                 "skip_login": True,
             };
+            if (new_validator) {
+                # the options that give this client its validator and its base path do not apply to another one
+                opts -= ("swagger", "openapi3", "swagger_base_path", "swagger_lax_parsing", "validator_base_path");
+                opts.validator = new_validator;
+            }
             # the manager of a copy for another origin, with its owner, which closes it
             *HttpClientIo::HttpClientConnectionManager other_mgr;
             *RestClientIoConnectionManagerOwner other_mgr_owner;
@@ -2456,6 +2528,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             copy.setOwnerProgramId(owner_pgm_id);
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
+            # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
+            hash<auto> signer = self{"alt_token_signer", "alt_token_signer_header"};
+            if (signer.alt_token_signer) {
+                copy.alt_token_signer = signer.alt_token_signer;
+                copy.alt_token_signer_header = signer.alt_token_signer_header;
+            }
             return copy;
         }
 
@@ -2930,9 +3008,38 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
         /** The \c swagger_base_path option applies only to the validator that the options of the client give: another
             validator uses its own base path, and the same validator keeps the one of the option.
 
+            The validator runs in the requests of every user of the client, so code that is sandboxed, or that acts for
+            sandboxed code, sets it only on a client that its sandbox created.  Such code uses a client that it was
+            lent with another validator in a copy (@ref copyWithValidator()) or in a client that it creates with the
+            \c validator option (see @ref getConstructorOptions()).
+
             @param new_validator the new validator to use for request/response processing
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
         setValidator(RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+            SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
+            setValidatorIntern(new_validator);
+        }
+
+        #! Sets the REST schema validator, for the code of this module (qore#9686)
+        /** Reserved for the code of this module, which sets a validator that it created on a client that a connection
+            created for it, also while it serves sandboxed code
+
+            @param access the token of the module
+            @param new_validator the validator
+
+            @throw PERMISSION-DENIED the object is not the token
+
+            @since RestClientIo 1.9
+        */
+        final setValidatorFor(object access, RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+            RestClientIoCookieAccess::check(access);
+            setValidatorIntern(new_validator);
+        }
+
+        #! The body of setValidator(), for the callers that were checked
+        private:internal setValidatorIntern(RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
             AutoWriteLock al(config_lock);
             # the base path of the options was given for the validator replaced; a new one uses its own
             if (new_validator !== validator) {
@@ -6353,11 +6460,21 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets OAuth2 options
-        /** @param new_opts a hash of OAuth2 options to set
+        /** The \c oauth2_client_assertion_provider callback runs in the token requests of every user of the client, so
+            code that is sandboxed, or that acts for sandboxed code, sets it only on a client that its sandbox created;
+            nothing is changed if it is refused.  The other options are data, which a borrower may change (see
+            @ref sandbox_lending_policy).
+
+            @param new_opts a hash of OAuth2 options to set
 
             @throw OAUTH2-ERROR if the options are invalid
+            @throw SANDBOX-OBJECT-ACCESS-ERROR \a new_opts has the \c oauth2_client_assertion_provider option, and the
+            caller is sandboxed and its sandbox did not create the client
         */
         setOAuth2Options(hash<auto> new_opts) {
+            if (new_opts.oauth2_client_assertion_provider) {
+                SandboxManager::checkObjectOwnedByCaller(self, "change the client assertion provider of");
+            }
             if (exists new_opts.oauth2_sealed_credentials) {
                 setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
             }
@@ -6505,18 +6622,35 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** When set, the signer is called for token requests to the \c oauth2_alt_token_url (proxy),
             and the return value is set in the specified header.
 
+            The callback runs in the token requests of every user of the client, so code that is sandboxed, or that acts
+            for sandboxed code, sets or clears it only on a client that its sandbox created.  A copy of a lent client
+            belongs to no sandbox, so such code gives a signer to a client that it creates itself.
+
             @param signer the signer callback; receives a hash with \c method, \c path, \c body, and \c hdr keys
             @param signer_header the header name for the signature
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
         setAltTokenSigner(code signer, string signer_header) {
+            SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
+            setAltTokenSignerIntern(signer, signer_header);
+            forgetConnectionSigner();
+        }
+
+        #! The body of setAltTokenSigner(), for the callers that were checked
+        private setAltTokenSignerIntern(code signer, string signer_header) {
             alt_token_signer = signer;
             alt_token_signer_header = signer_header;
         }
 
         #! Clears the alt token signer callback and header
+        /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+        */
         clearAltTokenSigner() {
+            SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
             remove alt_token_signer;
             remove alt_token_signer_header;
+            forgetConnectionSigner();
         }
 
         #! Forces acquisition of a new OAuth2 token
@@ -8060,6 +8194,11 @@ class RestClientIoCookieAccess {
     #! Stores the cookies of a response for the code that makes the request
     static storeClientCookies(RestClientIo client, string url, string path, *hash<auto> resp_headers) {
         client.storeClientCookiesFor(token, url, path, resp_headers);
+    }
+
+    #! Sets the validator of a client that a connection created for the code of this module (qore#9686)
+    static setValidator(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator) {
+        client.setValidatorFor(token, validator);
     }
 }
 
@@ -9768,7 +9907,15 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         }
 
         if (schema_validator) {
-            rcio.setValidator(schema_validator);
+            if (!SandboxManager::isFromSandboxedProgram(conn)) {
+                # the connection created the client for the ping; the caller can be sandboxed code that was lent it
+                RestClientIoCookieAccess::setValidator(rcio, schema_validator);
+            } else if (SandboxManager::isObjectOwnedByCaller(rcio)) {
+                rcio.setValidator(schema_validator);
+            } else {
+                # the connection class of sandboxed code can return a client that it was lent (qore#9686)
+                rcio = cast<RestClientIo>(rcio.copyWithValidator(schema_validator));
+            }
         }
         ping_context = rcio.resolveRequestTarget(target, ping_method);
 

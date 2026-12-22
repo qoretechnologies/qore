@@ -37,7 +37,7 @@
 %requires(reexport) RestSchemaActions
 
 module BflRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Black Forest Labs (FLUX) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -109,6 +109,12 @@ binary image = job.media.data;
     variables.
 
     @section BflRestClientRelnotes Release Notes
+
+    @subsection BflRestClientv1_4 BflRestClient v1.4
+    - \c BflRestClientIo::setSleeper() now raises
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection BflRestClientv1_3 BflRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -366,8 +372,12 @@ public class BflRestClientIo inherits RestClientIo::RestClientIo, BflRestClientB
     }
 
     #! Sets the sleeper captured by subsequently started waits
-    /** @param s test sleeper; production defaults to a cancelable millisecond delay */
+    /** @param s test sleeper; production defaults to a cancelable millisecond delay
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     setSleeper(code<nothing(timeout)> s) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the sleeper of");
         AutoLock lock(sleeper_lock);
         sleeper = s;
     }

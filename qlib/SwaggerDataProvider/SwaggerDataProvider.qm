@@ -83,6 +83,13 @@ module SwaggerDataProvider {
       published with @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"
       when the provider or its schema is published (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - a \c RestClientIo client without a schema is used in a copy with the schema, and is not changed, if it is given with
+      the \c url option or by sandboxed code whose sandbox did not create it; a synchronous REST client that such code
+      gives without a schema is refused with \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - only the owner of a data provider sets its client with \c setRestClient(): sandboxed code that was lent it gets a
+      \c SANDBOX-OBJECT-ACCESS-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection swaggerdataprovider_v1_5 SwaggerDataProvider v1.5
     - a REST client that sandboxed code or a tenant created or declared, also one given with \c setRestClient(), gets

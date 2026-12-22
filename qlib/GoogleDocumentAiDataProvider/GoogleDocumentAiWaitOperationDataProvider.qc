@@ -49,15 +49,21 @@ public class GoogleDocumentAiWaitOperationDataProvider inherits GoogleDocumentAi
     /** The wait deadline is measured with this clock; by default it is @ref Qore::now_us() "now_us()"
 
         @param c callback returning the current time
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     setClock(code<date()> c) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the clock of");
         clock = c;
     }
 
     #! Sets a deterministic sleeper for tests before the provider is shared
     /** @param s callback receiving the bounded wait between status requests
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     setSleeper(code<nothing(timeout)> s) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the sleeper of");
         sleeper = s;
     }
 

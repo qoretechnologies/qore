@@ -33,7 +33,7 @@
 %requires QoreAsyncJobUtils
 
 module AzureDocumentIntelligenceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Azure Document Intelligence REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -96,6 +96,13 @@ module AzureDocumentIntelligenceRestClient {
     variables.
 
     @section AzureDocumentIntelligenceRestClientRelnotes Release Notes
+
+    @subsection AzureDocumentIntelligenceRestClientv1_2 AzureDocumentIntelligenceRestClient v1.2
+    - \c AzureDocumentIntelligenceRestClientIo::setSleeper() and
+      \c AzureDocumentIntelligenceRestClientIo::setClock() now raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection AzureDocumentIntelligenceRestClientv1_1 AzureDocumentIntelligenceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -298,8 +305,12 @@ public class AzureDocumentIntelligenceRestClientIo
     }
 
     #! Sets a deterministic sleeper for tests before the client is shared
-    /** @param s callback receiving the bounded sleep duration */
+    /** @param s callback receiving the bounded sleep duration
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     setSleeper(code<nothing(timeout)> s) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the sleeper of");
         sleeper = s;
     }
 
@@ -308,8 +319,11 @@ public class AzureDocumentIntelligenceRestClientIo
         @ref Qore::now_us() "now_us()"
 
         @param c callback returning the current time
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setClock(code<date()> c) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the clock of");
         clock = c;
     }
 

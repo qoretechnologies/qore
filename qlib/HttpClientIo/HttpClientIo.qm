@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.9";
+    version = "1.10";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,11 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_10 Version 1.10
+    - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the manager, also if the sandbox
+      allows uncontrolled APIs (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection httpclientio_v1_9 Version 1.9
     - refused TCP connects (\c ECONNREFUSED) are no longer retried immediately, identical consecutive attempt errors

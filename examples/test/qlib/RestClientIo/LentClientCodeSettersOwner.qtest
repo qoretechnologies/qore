@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+
+%exec-class LentClientCodeSettersOwnerTest
+
+#! Only the owner of a REST client gives it code that runs in the requests of its other users (qore#9686)
+/** A schema validator, an alt token signer and an OAuth2 client assertion provider run in the requests of every user of
+    the client, so a sandboxed borrower cannot set or clear them on a client that its sandbox did not create.  The host,
+    an unsandboxed %Program and the sandbox that created a client set them, and the settings that are data stay the
+    borrower's to change (see @ref sandbox_lending_policy).
+*/
+
+#! the code of the borrowers; each function returns "ok" or the exception
+const BorrowerCode = "%modern
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+
+class PlantedValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+}
+
+string sub attempt(code c) {
+    try {
+        c();
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub setValidator(object c) {
+    return attempt(sub () { c.setValidator(new PlantedValidator()); });
+}
+
+string sub setSigner(object c) {
+    return attempt(sub () { c.setAltTokenSigner(string sub (hash<auto> h) { return 'planted'; }, 'X-Planted'); });
+}
+
+string sub clearSigner(object c) {
+    return attempt(sub () { c.clearAltTokenSigner(); });
+}
+
+string sub setFirstConnection(object c) {
+    return attempt(sub () { c.setFirstConnectionCallback(sub () { }); });
+}
+
+string sub setAssertionProvider(object c) {
+    return attempt(sub () {
+        c.setOAuth2Options({
+            'oauth2_client_id': 'planted',
+            'oauth2_client_assertion_type': 'urn:test',
+            'oauth2_client_assertion_provider': string sub () { return 'planted'; },
+        });
+    });
+}
+
+string sub setData(object c) {
+    return attempt(sub () {
+        c.setOAuth2Options({'oauth2_client_id': 'borrower'});
+        c.addDefaultHeaders({'X-Borrower': '1'});
+        c.setConnectionPath('borrower');
+    });
+}
+
+object sub create(string cls, hash<auto> opts) {
+    return cls == 'RestClient' ? new RestClient::RestClient(opts, True) : new RestClientIo::RestClientIo(opts);
+}
+";
+
+class LentClientCodeSettersOwnerTest inherits QUnit::Test {
+    private {
+        const Url = "http://127.0.0.1:1";
+
+        const Options = {
+            "url": Url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "host",
+            "oauth2_client_secret": "host-secret",
+            "oauth2_token_url": "http://127.0.0.1:1/token",
+            "skip_login": True,
+        };
+
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+    }
+
+    constructor() : QUnit::Test("LentClientCodeSettersOwner", "1.0", \ARGV) {
+        addTestCase("the validator of a lent client", \validatorTest());
+        addTestCase("the alt token signer of a lent client", \signerTest());
+        addTestCase("the client assertion provider of a lent client", \assertionProviderTest());
+        addTestCase("the first connection callback of a lent client", \firstConnectionTest());
+        addTestCase("the data settings of a lent client stay the borrower's", \dataTest());
+        addTestCase("a sandbox sets the code of its own client only", \ownClientTest());
+        addTestCase("the host and an unsandboxed Program", \trustedTest());
+        set_return_value(main());
+    }
+
+    #! A client of each class that the host creates
+    private hash<string, object> hostClients() {
+        return {
+            "RestClientIo": new RestClientIo(Options),
+            "RestClient": new RestClient(Options - "skip_login", True),
+        };
+    }
+
+    #! A tenant: sandboxed with an isolation domain of its own
+    private Program tenant(string domain = "tenant-a") {
+        Program p = plain();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain(domain);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private Program plain() {
+        Program p(PO_NEW_STYLE);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    validatorTest() {
+        Program p = tenant();
+        foreach hash<auto> i in (hostClients().pairIterator()) {
+            AbstractRestSchemaValidator v = i.value.getValidator();
+            assertEq(Refused, p.callFunction("setValidator", i.value), i.key);
+            assertTrue(i.value.getValidator() === v, i.key + ": the validator is unchanged");
+        }
+    }
+
+    signerTest() {
+        Program p = tenant();
+        foreach hash<auto> i in (hostClients().pairIterator()) {
+            assertEq(Refused, p.callFunction("setSigner", i.value), i.key + ": set");
+            assertEq(Refused, p.callFunction("clearSigner", i.value), i.key + ": clear");
+        }
+    }
+
+    assertionProviderTest() {
+        RestClientIo rest(Options);
+        assertEq(Refused, tenant().callFunction("setAssertionProvider", rest));
+        hash<auto> opts = rest.getOAuth2Options();
+        assertNothing(opts.oauth2_client_assertion_provider);
+        # nothing of the refused hash is set
+        assertEq("host", opts.oauth2_client_id);
+    }
+
+    firstConnectionTest() {
+        RestClientIo rest(Options);
+        Program p = tenant();
+        assertEq(Refused, p.callFunction("setFirstConnection", rest), "client");
+        assertEq(Refused, p.callFunction("setFirstConnection", rest.getConnectionManager()), "manager");
+        assertEq("ok", plain().callFunction("setFirstConnection", rest), "unsandboxed");
+        object own = p.callFunction("create", "RestClientIo", {"url": Url});
+        assertEq("ok", p.callFunction("setFirstConnection", own), "own");
+        assertEq(Refused, tenant("tenant-b").callFunction("setFirstConnection", own), "of another tenant");
+    }
+
+    dataTest() {
+        Program p = tenant();
+        foreach hash<auto> i in (hostClients().pairIterator()) {
+            assertEq("ok", p.callFunction("setData", i.value), i.key);
+            assertEq("borrower", i.value.getConnectionPath(), i.key);
+            assertEq("1", i.value.getDefaultHeaders()."X-Borrower", i.key);
+        }
+    }
+
+    ownClientTest() {
+        Program a = tenant("tenant-a");
+        Program b = tenant("tenant-b");
+        foreach string cls in ("RestClientIo", "RestClient") {
+            object c = a.callFunction("create", cls, {"url": Url});
+            foreach string f in ("setValidator", "setSigner", "clearSigner") {
+                assertEq("ok", a.callFunction(f, c), cls + ": own: " + f);
+                assertEq(Refused, b.callFunction(f, c), cls + ": of another tenant: " + f);
+            }
+        }
+        object c = a.callFunction("create", "RestClientIo", {"url": Url});
+        assertEq("ok", a.callFunction("setAssertionProvider", c), "own: assertion provider");
+        assertEq(Refused, b.callFunction("setAssertionProvider", c), "of another tenant: assertion provider");
+    }
+
+    trustedTest() {
+        Program p = plain();
+        foreach hash<auto> i in (hostClients().pairIterator()) {
+            foreach string f in ("setValidator", "setSigner", "clearSigner") {
+                assertEq("ok", p.callFunction(f, i.value), i.key + ": unsandboxed: " + f);
+            }
+            NullRestSchemaValidator v();
+            i.value.setValidator(v);
+            assertTrue(i.value.getValidator() === v, i.key + ": the host");
+            i.value.setAltTokenSigner(string sub (hash<auto> h) { return "sig"; }, "X-Sig");
+            i.value.clearAltTokenSigner();
+        }
+        RestClientIo rest(Options);
+        assertEq("ok", p.callFunction("setAssertionProvider", rest), "unsandboxed: assertion provider");
+        rest.setOAuth2Options({"oauth2_client_assertion_type": "urn:test",
+            "oauth2_client_assertion_provider": string sub () { return "host"; }});
+        assertEq("host", rest.getOAuth2Options().oauth2_client_assertion_provider());
+    }
+}

@@ -1,0 +1,504 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestSchemaValidator
+%requires Swagger
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaDataProvider
+%requires SwaggerDataProvider
+%requires OpenApi3DataProvider
+%requires GroqRestClient
+%requires GroqDataProvider
+
+%exec-class LentClientCodeLibraryPathsTest
+
+#! What a sandboxed borrower of a REST client or connection still does through library code (qore#9686)
+/** Only the owner of a client gives it code (see LentClientCodeSettersOwner.qtest), but library code that serves a
+    borrower gives code of its own, or of the host, to a client that it creates: the token signer of a connection, the
+    schema of a ping and the validator of a file download.  A borrower uses a validator of its own in a copy of the
+    client or in a client of its own.
+*/
+
+const SwaggerSource = '{"swagger":"2.0","info":{"title":"t","version":"1"},"basePath":"/api",'
+    '"produces":["application/json"],"paths":{"/x":{"get":{"operationId":"x","responses":{"200":'
+    '{"description":"ok","schema":{"type":"object"}}}}}}}';
+const OpenApi3Source = '{"openapi":"3.0.0","info":{"title":"t","version":"1"},"servers":[{"url":"/api"}],'
+    '"paths":{"/x":{"get":{"operationId":"x","responses":{"200":{"description":"ok"}}}}}}';
+
+const BorrowerCode = "%modern
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaDataProvider
+%requires SwaggerDataProvider
+%requires OpenApi3DataProvider
+
+class PlantedValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+}
+
+# a connection that gives the library a client that it was lent, or one that it creates
+class PlantingConnection inherits RestClient::RestConnection {
+    public {
+        *object target;
+    }
+
+    constructor(string url, hash<auto> opts, *object target)
+            : RestConnection({'name': 'planting', 'desc': 'planting', 'url': url, 'opts': opts}) {
+        self.target = target;
+    }
+
+    private RestClient::RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return target ? cast<RestClient::RestClient>(target) : RestConnection::getImpl(connect, rtopts);
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return target ?? RestConnection::getAsyncImpl(connect, rtopts);
+    }
+
+    setup(object client) {
+        setupRestClientConfig(client);
+    }
+}
+
+string sub plantSigner(string how, string url, object lent) {
+    try {
+        PlantingConnection conn(url, {}, lent);
+        conn.setAltTokenSigner(string sub (hash<auto> h) { return 'planted'; }, 'X-Sig');
+        switch (how) {
+            case 'get': conn.get(False); break;
+            case 'getAsync': conn.getAsync(False); break;
+            case 'getPollImpl': conn.getPollImpl(); break;
+            case 'setup': conn.setup(lent); break;
+        }
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the signer of the borrower's own connection is given to the clients that the connection creates
+object sub getOwnClient(string url, hash<auto> opts, bool async) {
+    PlantingConnection conn(url, opts);
+    conn.setAltTokenSigner(string sub (hash<auto> h) { return 'own-signature'; }, 'X-Sig');
+    return async ? conn.getAsync(False) : conn.get(False);
+}
+
+# the connection has no schema; the ping has
+object sub plantPing(string url, hash<auto> opts, *object lent) {
+    return new RestClientIo::RestClientIoPingPollOperation(new PlantingConnection(url, {}, lent), opts);
+}
+
+string sub setConnectionSigner(object conn, bool clear) {
+    try {
+        if (clear) {
+            conn.clearAltTokenSigner();
+        } else {
+            conn.setAltTokenSigner(string sub (hash<auto> h) { return 'planted'; }, 'X-Planted');
+        }
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub useReserved(object client, string method, list<auto> args) {
+    try {
+        call_object_method_args(client, method, (new Mutex(),) + args);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub getClient(object conn, bool async) {
+    return async ? conn.getAsync(False) : conn.get(False);
+}
+
+auto sub getToken(object client) {
+    # the first request gets the token
+    client.restDoRequest('GET', '/x');
+    return client.getToken();
+}
+
+object sub startPing(object conn) {
+    return conn.startPollConnect();
+}
+
+bool sub usesCopy(object client, string path) {
+    PlantedValidator v();
+    object copy = client.copyWithValidator(v);
+    copy.restGet(path);
+    return copy.getValidator() === v;
+}
+
+string sub tryProvider(string cls, hash<auto> opts) {
+    try {
+        create_object(cls, opts);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+hash<auto> sub ownClientOptions(string how, object lent, string schema, object schema_object) {
+    hash<auto!> rv = {'schema': schema};
+    hash<auto!> opts = lent.getConstructorOptions();
+    switch (how) {
+        case 'own':
+            rv.restclient = lent instanceof RestClient::RestClient
+                ? new RestClient::RestClient(opts, True) : new RestClientIo::RestClientIo(opts);
+            break;
+        case 'copy':
+            rv.schema = schema_object;
+            rv.restclient = lent.copyWithValidator(schema_object);
+            break;
+        case 'options':
+            rv.url = remove opts.url;
+            rv.restclient_options = opts;
+            break;
+    }
+    return rv;
+}
+
+string sub tryOwnClient(string cls, string how, object lent, string schema, object schema_object) {
+    return tryProvider(cls, ownClientOptions(how, lent, schema, schema_object));
+}
+
+auto sub download(object provider) {
+    return provider.doRequest({'file_id': 'file-1'});
+}
+";
+
+#! Records the requests; answers a token request with a token, and any other request with a JSON body
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<hash<auto>> requests;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(lck);
+            requests += {"path": hdr.path, "signature": hdr."x-sig"};
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": hdr.path =~ /token/ ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}'
+                : hdr.path == "schema" ? SwaggerSource : '{"a":1}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<hash<auto>> take() {
+        AutoLock al(lck);
+        return remove requests ?? ();
+    }
+}
+
+#! A client that gives its copies its state, as the REST clients of the providers do
+class StatefulClient inherits RestClientIo::RestClientIo {
+    public {
+        string state = "initial";
+        #! returned by copyWithUrl() instead of the copy, if set
+        *RestClient::AbstractRestClient other;
+        #! copyWithUrl() makes two copies and returns the second one
+        bool twice = False;
+        #! the copy does not get the validator option
+        bool drop_validator = False;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
+            : RestClientIo(opts, shared_mgr) {
+    }
+
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        if (other) {
+            return other;
+        }
+        if (twice) {
+            RestClientIo::copyWithUrl(new_url);
+        }
+        StatefulClient rv = cast<StatefulClient>(RestClientIo::copyWithUrl(new_url));
+        rv.state = state;
+        return rv;
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return RestClientIo::copySelf(drop_validator ? opts - "validator" : opts);
+    }
+}
+
+class LentClientCodeLibraryPathsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        string url;
+
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+    }
+
+    constructor() : QUnit::Test("LentClientCodeLibraryPaths", "1.0", \ARGV) {
+        addTestCase("the token signer of a lent connection", \connectionSignerTest());
+        addTestCase("a lent client in a connection of the borrower", \plantedClientTest());
+        addTestCase("a ping of a lent connection with a schema", \pingTest());
+        addTestCase("methods reserved for the modules", \reservedTest());
+        addTestCase("a copy of a lent client with another validator", \copyWithValidatorTest());
+        addTestCase("schema data providers with a lent client", \schemaProviderTest());
+        addTestCase("a file download with a lent Groq client", \groqDownloadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("recorder", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE);
+        p.parse(BorrowerCode, "borrower");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    connectionSignerTest() {
+        RestConnection conn({
+            "name": "lent",
+            "desc": "lent",
+            "url": url,
+            "opts": {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret",
+                "oauth2_token_url": url + "/token",
+                "oauth2_alt_token_url": url + "/alt-token",
+            },
+        });
+        conn.setAltTokenSigner(string sub (hash<auto> h) { return "host-signature"; }, "X-Sig");
+        Program p = tenant();
+        assertEq(Refused, p.callFunction("setConnectionSigner", conn, False));
+        assertEq(Refused, p.callFunction("setConnectionSigner", conn, True));
+        # the clients that the connection creates for the borrower have the signer of the host
+        foreach bool async in ((True, False)) {
+            handler.take();
+            object client = p.callFunction("getClient", conn, async);
+            assertEq("t1", p.callFunction("getToken", client), sprintf("async: %y", async));
+            assertEq(({"path": "alt-token", "signature": "host-signature"}, {"path": "x", "signature": NOTHING}),
+                handler.take(), sprintf("async: %y", async));
+        }
+    }
+
+    #! OAuth2 options with an alt token URL, whose requests are signed
+    private hash<auto> signedOptions() {
+        return {
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "oauth2_alt_token_url": url + "/alt-token",
+        };
+    }
+
+    plantedClientTest() {
+        Program p = tenant();
+        HttpClientIo::HttpClientConnectionManager mgr();
+        hash<string, list<string>> ways = {
+            "RestClientIo": ("getAsync",),
+            "RestClient": ("get", "getPollImpl", "setup"),
+        };
+        foreach hash<auto> i in (ways.pairIterator()) {
+            foreach string how in (i.value) {
+                hash<auto> opts = signedOptions() + {"url": url};
+                # a client with a shared connection manager has no first connection callback, whose check would refuse
+                # the call first
+                object lent = i.key == "RestClient" ? new RestClient(opts, True)
+                    : new RestClientIo(opts + {"skip_login": True}, mgr);
+                lent.setAltTokenSigner(string sub (hash<auto> h) { return "host-signature"; }, "X-Sig");
+                assertEq(Refused, p.callFunction("plantSigner", how, url, lent), how);
+                handler.take();
+                lent.restDoRequest("GET", "/x");
+                assertEq("host-signature", handler.take()[0].signature, how);
+            }
+        }
+        foreach bool async in ((True, False)) {
+            object own = p.callFunction("getOwnClient", url, signedOptions(), async);
+            handler.take();
+            p.callFunction("getToken", own);
+            assertEq("own-signature", handler.take()[0].signature, sprintf("async: %y", async));
+        }
+
+        # a ping with a schema uses it in its requests, and does not give it to the client that the connection returns
+        hash<auto> ping_opts = {"swagger": url + "/schema", "ping_path": "x", "ping_method": "GET"};
+        RestClientIo lent({"url": url}, mgr);
+        AbstractRestSchemaValidator v = lent.getValidator();
+        foreach *object target in ((NOTHING, lent)) {
+            string label = target ? "lent" : "own";
+            # before the operation is created, as it can send its request at once
+            handler.take();
+            object op = p.callFunction("plantPing", url, ping_opts, target);
+            assertTrue(op instanceof RestClientIoPingPollOperation, label);
+            poll(op);
+            # the base path of the schema
+            assertEq("api/x", handler.take().last().path, label);
+            assertTrue(lent.getValidator() === v, label);
+        }
+    }
+
+    private poll(object op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    }
+
+    pingTest() {
+        RestConnection conn({
+            "name": "lent-ping",
+            "desc": "lent-ping",
+            "url": url,
+            "opts": {
+                "swagger": url + "/schema",
+                "ping_path": "x",
+                "ping_method": "GET",
+            },
+        });
+        handler.take();
+        # the ping sets the validator when it is created, in the borrower's call
+        AbstractPollOperation op = tenant().callFunction("startPing", conn);
+        assertTrue(op instanceof RestClientIoPingPollOperation, "premise: the RestClientIo ping");
+        poll(op);
+        # the client of the ping uses the base path of the schema
+        assertEq("api/x", handler.take().last().path);
+    }
+
+    reservedTest() {
+        Program p = tenant();
+        code signer = string sub (hash<auto> h) { return "planted"; };
+        foreach object lent in ((new RestClientIo({"url": url}), new RestClient({"url": url}, True))) {
+            assertEq("PERMISSION-DENIED", p.callFunction("useReserved", lent, "setAltTokenSignerFor",
+                (signer, "X-Sig")), lent.className());
+            if (lent instanceof RestClientIo) {
+                assertEq("PERMISSION-DENIED", p.callFunction("useReserved", lent, "setValidatorFor",
+                    (new NullRestSchemaValidator(),)));
+            }
+            assertEq("PERMISSION-DENIED", p.callFunction("useReserved", lent, "hasAltTokenSignerFor", (signer,)),
+                lent.className());
+        }
+    }
+
+    copyWithValidatorTest() {
+        RestClientIo rest({
+            "url": url,
+            "validator": SwaggerLoader::fromString(SwaggerSource),
+            "swagger_base_path": "/v9",
+            "headers": {"X-Host": "1"},
+        });
+        AbstractRestSchemaValidator v = rest.getValidator();
+        handler.take();
+        assertTrue(tenant().callFunction("usesCopy", rest, "/plain"));
+        # the base path of the client's schema does not apply to the validator of the copy
+        assertEq("plain", handler.take()[0].path);
+        assertTrue(rest.getValidator() === v, "the lent client is unchanged");
+        assertEq("/v9", rest.getValidatorBasePath(v), "the lent client is unchanged");
+
+        # another schema in the copy uses its own base path
+        SwaggerSchema own = SwaggerLoader::fromString(SwaggerSource);
+        RestClientIo copy = cast<RestClientIo>(rest.copyWithValidator(own));
+        assertTrue(copy.getValidator() === own);
+        assertEq("/api", copy.getValidatorBasePath(own));
+        assertEq("1", copy.getDefaultHeaders()."X-Host");
+
+        # the copyWithUrl() of a subclass gives the copy its state
+        StatefulClient stateful({"url": url});
+        stateful.state = "set";
+        StatefulClient stateful_copy = cast<StatefulClient>(stateful.copyWithValidator(own));
+        assertEq("set", stateful_copy.state);
+        assertTrue(stateful_copy.getValidator() === own);
+        # it cannot give the validator to a client that is not the copy
+        foreach RestClientIo other in ((stateful, rest)) {
+            stateful.other = other;
+            AbstractRestSchemaValidator before = other.getValidator();
+            assertThrows("REST-COPY-ERROR", \stateful.copyWithValidator(), own);
+            assertTrue(other.getValidator() === before);
+        }
+        # nor return another client that has the validator already, a second copy or a copy without the validator
+        stateful.other = copy;
+        assertThrows("REST-COPY-ERROR", \stateful.copyWithValidator(), own);
+        stateful.other = NOTHING;
+        stateful.twice = True;
+        assertThrows("REST-COPY-ERROR", \stateful.copyWithValidator(), own);
+        stateful.twice = False;
+        stateful.drop_validator = True;
+        assertThrows("REST-COPY-ERROR", \stateful.copyWithValidator(), own);
+        stateful.drop_validator = False;
+        # the validator is not left for a later copy
+        assertFalse(cast<RestClientIo>(stateful.copyWithUrl(url)).getValidator() === own);
+    }
+
+    schemaProviderTest() {
+        Program p = tenant();
+        hash<string, string> sources = {
+            "RestSchemaDataProvider": OpenApi3Source,
+            "SwaggerDataProvider": SwaggerSource,
+            "OpenApi3DataProvider": OpenApi3Source,
+        };
+        foreach hash<auto> i in (sources.pairIterator()) {
+            object schema = i.key == "SwaggerDataProvider"
+                ? SwaggerLoader::fromString(i.value) : OpenApi3Loader::fromString(i.value);
+            foreach bool async in ((True, False)) {
+                object lent = async ? new RestClientIo({"url": url}) : new RestClient({"url": url}, True);
+                string label = sprintf("%s, async: %y", i.key, async);
+                string err = p.callFunction("tryProvider", i.key, {"schema": i.value, "restclient": lent} + {});
+                if (async) {
+                    # used in a copy, also with another URL
+                    assertEq("ok", err, label);
+                    assertEq("ok", p.callFunction("tryProvider", i.key,
+                        {"schema": i.value, "restclient": lent, "url": url + "/other"} + {}), label);
+                } else {
+                    assertRegex("^" + Refused + ": .*restclient_options", err, label);
+                }
+                assertTrue(lent.getValidator() instanceof NullRestSchemaValidator, label);
+                foreach string how in (async ? ("own", "copy", "options") : ("own", "options")) {
+                    assertEq("ok", p.callFunction("tryOwnClient", i.key, how, lent, i.value, schema),
+                        label + ": " + how);
+                }
+                assertTrue(lent.getValidator() instanceof NullRestSchemaValidator, label);
+                if (async) {
+                    # the client given with another URL does not change for the host either
+                    create_object(i.key, {"schema": i.value, "restclient": lent, "url": url + "/other"} + {});
+                    assertTrue(lent.getValidator() instanceof NullRestSchemaValidator, label);
+                }
+                # the host sets the schema of its client as before
+                create_object(i.key, {"schema": i.value, "restclient": lent} + {});
+                assertFalse(lent.getValidator() instanceof NullRestSchemaValidator, label);
+            }
+        }
+    }
+
+    groqDownloadTest() {
+        GroqRestClientIo rest({"url": url, "apikey": "key", "http_version": "1.1"});
+        AbstractDataProvider provider = new GroqDataProvider(rest).getChildProvider("download-file");
+        # the content is returned as it is, and not deserialized
+        assertEq(binary('{"a":1}'), tenant().callFunction("download", provider));
+    }
+}

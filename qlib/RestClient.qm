@@ -361,6 +361,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - added @ref RestClient::RestClient::setValidatorOf() "RestClient::setValidatorOf()" to use the validator of another
       client with the base path that the other client gives it
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of a client and of a connection now raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object (see
+      @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - a copy of a client for another URL has the token signer of the client, so that its token requests are signed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_17 RestClient v2.17
     - a REST schema validator or a REST client of the ping of a connection that sandboxed code or a tenant created or
@@ -3722,6 +3727,35 @@ public hashdecl RestResponseInfo {
     *list<hash<HttpRedirectInfo>> redirects;
 }
 
+#! Gives the clients that this module creates the token signer of their connection (qore#9686)
+/** The token stays in this class and in AbstractRestClient, whose method that takes it is final
+*/
+class RestClientSignerAccess {
+    private:internal {
+        #! the token
+        static object token = new Mutex();
+    }
+
+    #! Raises an exception if the given object is not the token
+    /** @throw PERMISSION-DENIED the object is not the token
+    */
+    static check(object access) {
+        if (access !== token) {
+            throw "PERMISSION-DENIED", "this method of a REST client is reserved for the code of the RestClient module";
+        }
+    }
+
+    #! Sets the token signer of a client that the code of this module created
+    static setSigner(AbstractRestClient client, code signer, string signer_header) {
+        client.setAltTokenSignerFor(token, signer, signer_header);
+    }
+
+    #! Returns @ref True if a connection gave the client the given signer
+    static bool hasSigner(AbstractRestClient client, code signer) {
+        return client.hasAltTokenSignerFor(token, signer);
+    }
+}
+
 #! Abstract interface for REST clients
 /** This class defines a common API for REST clients that can be implemented by both
     @ref RestClient (synchronous HTTP/1.x transport, built on @ref Qore::HTTPClient "HTTPClient")
@@ -3830,7 +3864,65 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     abstract RestSchemaValidator::AbstractRestSchemaValidator getValidator();
 
     #! Sets the REST schema validator for this client
+    /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     abstract setValidator(RestSchemaValidator::AbstractRestSchemaValidator validator);
+
+    #! Sets the alt token signer of a client that a connection creates, for the code of this module (qore#9686)
+    /** Reserved for the code of this module, which gives a client that it created the signer of the connection, also
+        while it serves sandboxed code.  The method is final, so that the token is given only to the code of this class.
+
+        @param access the token of the module
+        @param signer the signer callback
+        @param signer_header the header for the signature
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since RestClient 2.18
+    */
+    final setAltTokenSignerFor(object access, code signer, string signer_header) {
+        RestClientSignerAccess::check(access);
+        setAltTokenSignerIntern(signer, signer_header);
+        connection_signer = signer;
+    }
+
+    #! Returns @ref True if a connection gave the client the given alt token signer with setAltTokenSignerFor()
+    /** @param access the token of the module
+        @param signer the signer callback
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since RestClient 2.18
+    */
+    final bool hasAltTokenSignerFor(object access, code signer) {
+        RestClientSignerAccess::check(access);
+        return exists connection_signer && connection_signer === signer;
+    }
+
+    private:internal {
+        #! the signer that the connection that created the client gave it
+        transient *code connection_signer;
+    }
+
+    #! Sets the alt token signer without a caller check
+    /** Clients that support a signer override this method; the default implementation calls \c setAltTokenSigner(), if
+        the class has it
+
+        @since RestClient 2.18
+    */
+    private setAltTokenSignerIntern(code signer, string signer_header) {
+        call_object_method(self, "setAltTokenSigner", signer, signer_header);
+    }
+
+    #! Records that the signer of the client is no longer the one that its connection gave it
+    /** Called when the owner sets or clears the signer, so that a connection that returns the client again gives it the
+        signer of the connection again
+
+        @since RestClient 2.18
+    */
+    private forgetConnectionSigner() {
+        remove connection_signer;
+    }
 
     #! Returns the base path that the client uses with a schema validator
     /** A client does not set its own base path (the \c swagger_base_path option) in its validator, which can be shared:
@@ -6884,6 +6976,12 @@ hash<auto> ans = rest.del("/orders/1");
             if (mask) {
                 rc.setUrlPathMaskIntern(mask);
             }
+            # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
+            hash<auto> signer = self{"alt_token_signer", "alt_token_signer_header"};
+            if (signer.alt_token_signer) {
+                rc.alt_token_signer = signer.alt_token_signer;
+                rc.alt_token_signer_header = signer.alt_token_signer_header;
+            }
         }
         return copy;
     }
@@ -7895,9 +7993,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Sets alt token signer code and the header for it
-    /** @since %RestClient 2.2
+    /** The code runs in the token requests of every user of the object, so code that is sandboxed, or that acts for
+        sandboxed code, sets or clears it only on an object that its sandbox created.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
+
+        @since %RestClient 2.2
+        @since %RestClient 2.18 the exception for sandboxed callers
     */
     setAltTokenSigner(code signer, string signer_header) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
+        setAltTokenSignerIntern(signer, signer_header);
+        forgetConnectionSigner();
+    }
+
+    #! The body of setAltTokenSigner(), for the callers that were checked
+    private setAltTokenSignerIntern(code signer, string signer_header) {
         # the signature authenticates the token request to its origin
         HTTPClient::addSensitiveHeaders(signer_header);
         alt_token_signer = signer;
@@ -7905,10 +8016,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Clears alt token signer code and the header for it
-    /** @since %RestClient 2.2
+    /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
+
+        @since %RestClient 2.2
+        @since %RestClient 2.18 the exception for sandboxed callers
     */
     clearAltTokenSigner() {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
         remove self{"alt_token_signer", "alt_token_signer_header"};
+        forgetConnectionSigner();
     }
 
     #! Sets options from the OAuth2 login response on the local object
@@ -11022,8 +11138,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
         # options (qore#7327)
-        return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts)));
+        RestClient client = cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
+            .getImpl(False, new_opts));
+        signReturnedClient(client);
+        return setupRestClientConfig(client);
     }
 
     #! gets options
@@ -11533,17 +11651,28 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Sets alt token signer code and the header for it
-    /** @since %RestClient 2.2
+    /** The code runs in the token requests of every user of the object, so code that is sandboxed, or that acts for
+        sandboxed code, sets or clears it only on an object that its sandbox created.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
+
+        @since %RestClient 2.2
+        @since %RestClient 2.18 the exception for sandboxed callers
     */
     setAltTokenSigner(code signer, string signer_header) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
         alt_token_signer = signer;
         alt_token_signer_header = signer_header;
     }
 
     #! Clears alt token signer code and the header for it
-    /** @since %RestClient 2.2
+    /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
+
+        @since %RestClient 2.2
+        @since %RestClient 2.18 the exception for sandboxed callers
     */
     clearAltTokenSigner() {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
         remove self{"alt_token_signer", "alt_token_signer_header"};
     }
 
@@ -11554,7 +11683,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         object client = HttpBasedConnection::get(connect, rtopts);
         # the client of a REST connection is a RestClient; a subclass can return another client (see the class
         # documentation)
-        return client instanceof RestClient ? setupRestClientConfig(cast<RestClient>(client)) : client;
+        if (!(client instanceof RestClient)) {
+            return client;
+        }
+        signReturnedClient(client);
+        return setupRestClientConfig(cast<RestClient>(client));
     }
 
     private:internal {
@@ -12120,10 +12253,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         # RestClientIo supports the same options, including the URL encoding options
         hash<auto> opts = getClientCreationOptions(rtopts);
         hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
-        if (credentials.cert || credentials.key) {
-            return create_object("RestClientIo::RestClientIo", opts, NOTHING, credentials);
-        }
-        return create_object("RestClientIo::RestClientIo", opts);
+        AbstractRestClient rc = credentials.cert || credentials.key
+            ? create_object("RestClientIo::RestClientIo", opts, NOTHING, credentials)
+            : create_object("RestClientIo::RestClientIo", opts);
+        signCreatedClient(rc);
+        return rc;
     }
 
     #! Returns an async-I/O-capable connection object with alt token signer applied
@@ -12148,18 +12282,52 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             rtopts.skip_login = True;
         }
         object o = AbstractConnection::getAsync(connect, rtopts);
-        if (alt_token_signer) {
-            call_object_method(o, "setAltTokenSigner", alt_token_signer, alt_token_signer_header);
-        }
+        signReturnedClient(o);
         return o;
+    }
+
+    #! Gives a client that the calling method of this class has just created the alt token signer (qore#9686)
+    /** The caller can be sandboxed code that was lent the connection, or whose connection class inherits the method
+    */
+    private:internal signCreatedClient(AbstractRestClient client) {
+        if (alt_token_signer) {
+            RestClientSignerAccess::setSigner(client, alt_token_signer, alt_token_signer_header);
+        }
+    }
+
+    #! Gives a client that getImpl() or getAsyncImpl() returned the alt token signer (qore#9686)
+    /** A connection class that sandboxed code declares can return any client, also one that it was lent, so its clients
+        get the signer only with the caller check of their \c setAltTokenSigner() method, unless they have it already
+        (see signCreatedClient()); every other connection class returns a client that it created
+    */
+    private:internal signReturnedClient(object client) {
+        if (!alt_token_signer) {
+            return;
+        }
+        if (client instanceof AbstractRestClient) {
+            AbstractRestClient rest = cast<AbstractRestClient>(client);
+            if (RestClientSignerAccess::hasSigner(rest, alt_token_signer)) {
+                return;
+            }
+            if (!SandboxManager::isFromSandboxedProgram(self)) {
+                RestClientSignerAccess::setSigner(rest, alt_token_signer, alt_token_signer_header);
+                return;
+            }
+        }
+        call_object_method(client, "setAltTokenSigner", alt_token_signer, alt_token_signer_header);
     }
 
     #! Sets the alt token signer code and header on a RestClient object if applicable
     /** @param rest the RestClient object to set the alt token signer on
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, its sandbox did not create the client, and the
+        connection did not give the client the signer when it created it
+
         @since %RestClient 2.2
     */
     private RestClient setupRestClientConfig(RestClient rest) {
-        if (alt_token_signer) {
+        # subclasses can call this method with any client
+        if (alt_token_signer && !RestClientSignerAccess::hasSigner(rest, alt_token_signer)) {
             rest.setAltTokenSigner(alt_token_signer, alt_token_signer_header);
         }
         return rest;

@@ -3078,7 +3078,13 @@ SandboxManager::checkPublishedObjects({"entry": h});
       @ref sandbox_lent_object_private_access).  For lent connections, clients and SqlUtil objects themselves, lending
       grants mutation of the lent object's own mutable state: a borrower can change a lent connection's target (unless
       restricted from the \c NETWORK functional domain) and ping state, and a lent SqlUtil table's name, description
-      and SQL callback, and every other holder of that same object sees the change.  Hosts must therefore lend each
+      and SQL callback, and every other holder of that same object sees the change.  The methods that set code
+      which a REST, server-sent event or WebSocket client or a REST connection calls for each of its users (its schema
+      validator, token signer, client assertion provider, first connection callback, AsyncAPI validator, sleeper or
+      clock) are only for the code that owns the object, as is the method that sets the REST client of a schema data
+      provider.  A borrower uses a validator of its own in a copy (see
+      @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"); a copy of a client,
+      also one for another URL, signs its token requests with the client's token signer.  Hosts must therefore lend each
       tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
       shared between tenants or with the host's own later use.  Lending a REST connection or client also lends the
       \c update_options callback that persists the options that the connection's creator stores for it: every

@@ -62,7 +62,13 @@ public class SwaggerDataProviderCommon inherits DataProvider::AbstractDataProvid
     }
 
     #! Sets the REST client
+    /** @param rest the client for the requests of all users of the data provider
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code is sandboxed, or acts for sandboxed code, and does not own
+        the data provider (see @ref sandbox_object_ownership; qore#9686)
+    */
     setRestClient(RestClient::AbstractRestClient rest) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");
         self.rest = rest;
     }
 }

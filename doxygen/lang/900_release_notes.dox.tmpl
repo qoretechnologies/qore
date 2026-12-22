@@ -4201,9 +4201,18 @@
       - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client
         (see @ref restclientv2_15)
-      - see @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of REST clients and connections raise
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
+        (see @ref restclientv2_18)
+      - see @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13,
+        @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
+
+    - @ref swaggerdataproviderintro "SwaggerDataProvider" module
+      - the \c setRestClient() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose
+        sandbox did not create the provider (see @ref sandbox_object_ownership;
+        <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     - @ref resthandlerintro "RestHandler" module
       - cached masked request argument log strings across multi-hop REST class dispatch so large bodies are not
