@@ -9,7 +9,8 @@
     @section logger_bin_3_0 logger_bin Module Version 3.0
 
     The new @ref Qore::Logger::RestrictedLogger "RestrictedLogger" class logs through a
-    @ref Qore::Logger::Logger "Logger" without giving access to its configuration, for a host that gives a logger to
+    @ref Qore::Logger::Logger "Logger" or any other @ref Qore::Logger::LoggerInterface "LoggerInterface" (a logger
+    wrapper, a logger of the user's class) without giving access to its configuration, for a host that gives a logger to
     code that may not change it (see @ref sandbox_logger_restricted).
 
     The \c %%h (hostname), \c %%P (PID) and \c %%E (environment variable) fields of a

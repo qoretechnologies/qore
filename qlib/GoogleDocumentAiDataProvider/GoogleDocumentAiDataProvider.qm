@@ -37,7 +37,7 @@
 module GoogleDocumentAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Google Document AI";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -194,6 +194,10 @@ GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider dp({
     @endcode
 
     @section GoogleDocumentAiDataProviderRelnotes Release Notes
+
+    @subsection GoogleDocumentAiDataProviderv1_2 GoogleDocumentAiDataProvider v1.2
+    - \c GoogleDocumentAiDataProviderCommon forwards the host's \c logger only in a \c Logger::RestrictedLogger to a client built for a borrower
+      (sandboxed, or restricted from any functional domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
 
     @subsection GoogleDocumentAiDataProviderv1_1 GoogleDocumentAiDataProvider v1.1
     - initial release

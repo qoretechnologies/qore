@@ -36,6 +36,45 @@
 #include "QC_LoggerEvent.h"
 #include "QoreLogger.h"
 
+//! The private data of a RestrictedLogger: the logger that it logs through
+/** The wrapped logger is held by the \c logger internal member of the RestrictedLogger object, where the garbage
+    collector follows the reference, and \c obj points to it; \c l is the private data of the wrapped logger if it is
+    a @ref Qore::Logger::Logger "Logger" (also of a subclass).  An object of the class Logger itself is logged to
+    directly (\c direct); the methods of any other wrapped object are called by name, so that a logger of a subclass of
+    Logger that overrides a logging method, a masking LoggerWrapper and a logger of the user's class see the calls that
+    they would see from the code that holds them.
+*/
+class QoreRestrictedLogger : public AbstractPrivateData {
+public:
+    //! the members are set by the constructor of the class, after this object holds nothing that it must release
+    DLLLOCAL QoreRestrictedLogger(QoreObject* obj) : obj(obj) {
+    }
+
+    using AbstractPrivateData::deref;
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+        if (ROdereference()) {
+            if (l) {
+                l->deref(xsink);
+            }
+            delete this;
+        }
+    }
+
+    //! the wrapped logger object, which the RestrictedLogger object holds
+    QoreObject* obj;
+    //! the private data of the wrapped logger if it is a Logger (a reference), otherwise null
+    QoreLogger* l = nullptr;
+    //! True if the wrapped object is of the class Logger itself and is logged to directly through \c l
+    bool direct = false;
+
+protected:
+    DLLLOCAL virtual ~QoreRestrictedLogger() {
+    }
+};
+
+//! the private data visitor of the RestrictedLogger class: what a registration walk checks besides the wrapped logger
+DLLLOCAL QoreListNode* qore_restricted_logger_check_values(AbstractPrivateData* pd);
+
 DLLEXPORT extern qore_classid_t CID_RESTRICTEDLOGGER;
 DLLLOCAL extern QoreClass* QC_RESTRICTEDLOGGER;
 

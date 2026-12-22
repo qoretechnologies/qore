@@ -260,7 +260,7 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
 
             hash<auto> sub test_lent_copy(RestClientIo lent) {
                 RestClientIo copy = cast<RestClientIo>(lent.copyWithUrl('http://127.0.0.1:1/lent-b'));
-                *Logger lg = copy.getLogger();
+                *LoggerInterface lg = copy.getLogger();
                 string set_lg_err = '';
                 try {
                     copy.setLogger(new Logger('t', LoggerLevel::getLevelInfo()));
@@ -299,7 +299,7 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
                 }
 
                 # Verify lent_copy stayed unowned; its token is the borrower's to read
-                *Logger lg_after = lent_copy.getLogger();
+                *LoggerInterface lg_after = lent_copy.getLogger();
                 string tok_after = '';
                 try {
                     tok_after = lent_copy.getToken() ?? 'NONE';
@@ -386,7 +386,9 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
         # copy of a lent host client: the core owner rules keep the copy the host's (logger, delete), and lending the
         # client authorizes the borrower to its token and options, also in the copy
         hash<auto> lent_res = p.callFunction("test_lent_copy", host_client);
-        assertNothing(lent_res.logger, "lent copy hides host logger");
+        # the borrower gets the host's logger only in a RestrictedLogger (A2)
+        assertTrue(lent_res.logger instanceof RestrictedLogger && lent_res.logger != host_logger,
+            "lent copy gives the host logger only in a RestrictedLogger");
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", lent_res.del_err);
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", lent_res.set_lg_err);
         assertEq("super-secret-host-token", lent_res.tok, "the borrower reads the token of the copy");
@@ -395,7 +397,8 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
         # Security: a copySelf() override cannot pass off an existing client as the copy (freshness, qore#8630)
         hash<auto> l_res = p.callFunction("test_launder", host_client, host_factory);
         assertEq("REST-COPY-ERROR", l_res.err_lent_copy);
-        assertNothing(l_res.lg_after, "laundered lent copy still hides host logger");
+        assertTrue(l_res.lg_after instanceof RestrictedLogger && l_res.lg_after != host_logger,
+            "laundered lent copy gives the host logger only in a RestrictedLogger");
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", l_res.del_after);
         assertEq("super-secret-host-token", l_res.tok_after, "the borrower reads the token of the lent copy");
         assertEq("super-secret-host-token", l_res.opt_after, "the borrower reads the options of the lent copy");

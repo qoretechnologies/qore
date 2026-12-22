@@ -49,13 +49,14 @@ public class UpdateOptionsInterface inherits Qore::Serializable {
     /** The closure or call reference must have the following signature:
         <tt>update_options(hash&lt;auto&gt; options)</tt>
 
-        The callback persists the options that the creator of the object stores: code that was lent the object and
-        that may not change them cannot replace or clear it (see checkUpdateOptionsCaller()); the check is made before
-        anything changes, also by the overrides of this method, which call it first
+        The callback persists the options that the creator of the object stores.  Code that was lent the object may
+        call the callback (see @ref sandbox_lending_policy), but code that may not change the stored options through
+        the methods of the object cannot replace or clear it (see checkUpdateOptionsCaller()); the check is made
+        before anything changes, also by the overrides of this method, which call it first
 
         @param update_options the callback to set, or @ref nothing to clear it
 
-        @throw PERMISSION-DENIED the calling code may not change the stored options of the object (see
+        @throw PERMISSION-DENIED the calling code may not replace the callback of the object (see
         @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
         "AbstractConnection::callerMayUpdateStoredOptions()" for a connection)
     */
@@ -73,7 +74,7 @@ public class UpdateOptionsInterface inherits Qore::Serializable {
         \c RestClientIo::setUpdateOptionsCode() with its own check); any other class whose callback persists the
         options that the creator of a connection stores must override it to refuse code that was lent the object
 
-        @throw PERMISSION-DENIED the calling code may not change the stored options of the object
+        @throw PERMISSION-DENIED the calling code may not replace the callback of the object
 
         @since ConnectionProvider 3.6
     */

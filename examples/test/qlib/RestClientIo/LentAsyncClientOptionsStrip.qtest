@@ -12,6 +12,10 @@
 %requires RestClientIo
 %requires EmpathicBuildingDataProvider
 %requires ServerSentEventClient
+%requires UnstructuredRestClient
+%requires AwsRestClient
+%requires BedrockDataProvider
+%requires reflection
 
 %exec-class LentAsyncClientOptionsStripTest
 
@@ -30,19 +34,27 @@ class CountingAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Tests that provider getAsyncClient() helpers strip host-wide logger and update_options callback when called
-#! by a borrower, while preserving them for trusted host callers (Option C S3)
+#! Tests that provider getAsyncClient() helpers, UnstructuredRestConnection::getPlatformClient(), and
+#! BedrockDataProvider client wrappers give a borrower's client the host-wide logger only in a RestrictedLogger while
+#! preserving update_options, and preserve both for trusted host callers (Option C S3 + A2)
 class LentAsyncClientOptionsStripTest inherits QUnit::Test {
     private {
         const BorrowerCode = "%modern
 %requires EmpathicBuildingDataProvider
 %requires ServerSentEventClient
+%requires UnstructuredRestClient
+%requires BedrockDataProvider
 
 hash<auto> sub test_eb(object rc) {
     object async_c = EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase::getAsyncClient(rc);
     hash<auto> opts = async_c.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({\"source\": \"eb\"});
+    }
     return {
-        \"has_logger\": exists opts.logger,
+        \"client\": async_c,
+        \"borrower_logger\": async_c.getLogger(),
+        \"logger_class\": opts.logger ? opts.logger.className() : NOTHING,
         \"has_update_options\": exists opts.update_options,
         \"url\": opts.url,
     };
@@ -52,13 +64,69 @@ nothing sub test_sse_log(object sse) {
     object async_c = ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient(sse);
     async_c.info(\"borrower-log-probe\");
 }
+
+hash<auto> sub test_unstructured_platform(object conn) {
+    object pc = conn.getPlatformClient();
+    hash<auto> opts = pc.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({\"source\": \"unstructured\"});
+    }
+    return {
+        \"client\": pc,
+        \"borrower_logger\": pc.getLogger(),
+        \"logger_class\": opts.logger ? opts.logger.className() : NOTHING,
+        \"has_update_options\": exists opts.update_options,
+        \"url\": opts.url,
+    };
+}
+
+hash<auto> sub test_bedrock_direct(object aws_rc) {
+    BedrockDataProvider::BedrockDataProvider dp(aws_rc);
+    object c = dp.getRestClient();
+    hash<auto> opts = c.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({\"source\": \"bedrock_direct\"});
+    }
+    return {
+        \"client\": c,
+        \"borrower_logger\": c.getLogger(),
+        \"logger_class\": opts.logger ? opts.logger.className() : NOTHING,
+        \"has_update_options\": exists opts.update_options,
+    };
+}
+
+hash<auto> sub test_bedrock_opts(object aws_rc) {
+    BedrockDataProvider::BedrockDataProvider dp({\"restclient\": aws_rc});
+    object c = dp.getRestClient();
+    hash<auto> opts = c.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({\"source\": \"bedrock_opts\"});
+    }
+    return {
+        \"client\": c,
+        \"borrower_logger\": c.getLogger(),
+        \"logger_class\": opts.logger ? opts.logger.className() : NOTHING,
+        \"has_update_options\": exists opts.update_options,
+    };
+}
 ";
     }
 
     constructor() : QUnit::Test("LentAsyncClientOptionsStripTest", "1.0", \ARGV) {
-        addTestCase("getAsyncClient strips logger and update_options for borrowers and keeps them for host",
+        addTestCase("getAsyncClient wraps the logger but keeps update_options for borrowers and keeps both for host",
             \stripForBorrowersTest());
+        addTestCase("UnstructuredRestConnection::getPlatformClient wraps the logger, keeps update_options",
+            \unstructuredPlatformClientStripTest());
+        addTestCase("BedrockDataProvider wraps the logger, keeps update_options when wrapping a lent AwsRestClientIo",
+            \bedrockDataProviderStripTest());
         set_return_value(main());
+    }
+
+    #! the logger that an asynchronous REST client holds in its options, read with the reflection API (the methods
+    #! of a client created for a borrower answer the host as the borrower)
+    private auto heldLogger(object c) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("saved_opts")).getValue(c).logger;
     }
 
     private hash<string, Program> makeBorrowers() {
@@ -90,6 +158,9 @@ nothing sub test_sse_log(object sse) {
             p.parse(BorrowerCode, "s3-borrower-tenant");
             rv.tenant = p;
         }
+        # code that is restricted only by parse options from other functional domains (PO_NO_FILESYSTEM,
+        # PO_NO_DATABASE) is not sandboxed and gets the host's logger itself (12-20 rule): see
+        # Logger/ParseOptionRestrictedLogger.qtest
         return rv;
     }
 
@@ -98,7 +169,10 @@ nothing sub test_sse_log(object sse) {
         app.open();
         Logger host_logger("s3-host-logger", LoggerLevel::getLevelInfo());
         host_logger.addAppender(app);
-        code update_cb = sub (hash<auto> opts) {};
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
 
         RestClient rc({
             "url": "http://127.0.0.1:1",
@@ -125,16 +199,25 @@ nothing sub test_sse_log(object sse) {
             assertEq(before + 1, app.count, "host SSE getAsyncClient keeps logger");
         }
 
-        # Borrowers get neither logger nor update_options
+        # Borrowers get update_options and the host logger only in a RestrictedLogger
         foreach hash<auto> i in (makeBorrowers().pairIterator()) {
+            int upd_before = updates.size();
             hash<auto> r_eb = i.value.callFunction("test_eb", rc);
-            assertFalse(r_eb.has_logger, i.key + " EB: no host logger");
-            assertFalse(r_eb.has_update_options, i.key + " EB: no host update_options");
+            assertTrue(r_eb.borrower_logger instanceof RestrictedLogger && r_eb.borrower_logger != host_logger,
+                i.key + " EB: getLogger() returns a RestrictedLogger");
+            assertEq("RestrictedLogger", r_eb.logger_class, i.key + " EB: the logger option is a RestrictedLogger");
+            assertTrue(r_eb.has_update_options, i.key + " EB: borrower receives update_options");
+            assertEq(upd_before + 1, updates.size(), i.key + " EB: borrower invoked update_options");
+            assertEq("eb", updates.last().source, i.key + " EB: update_options payload delivered");
+            hash<auto> host_view = r_eb.client.getConstructorOptions();
+            assertTrue(heldLogger(r_eb.client) instanceof RestrictedLogger,
+                i.key + " EB: the client created for the borrower holds a RestrictedLogger");
+            assertTrue(exists host_view.update_options, i.key + " EB: host view confirms update_options kept");
             assertEq("http://127.0.0.1:1", r_eb.url, i.key + " EB: url preserved");
 
             int before = app.count;
             i.value.callFunction("test_sse_log", sse);
-            assertEq(before, app.count, i.key + " SSE: borrower async client does not log to host logger");
+            assertEq(before + 1, app.count, i.key + " SSE: borrower async client logs through its RestrictedLogger");
         }
 
         # PO_NO_NETWORK borrower is refused creating a new HttpClientConnectionManager
@@ -144,6 +227,109 @@ nothing sub test_sse_log(object sse) {
             assertThrows("PERMISSION-DENIED", sub () {
                 p.callFunction("test_eb", rc);
             }, NOTHING, "PO_NO_NETWORK: getAsyncClient cannot create a new connection manager");
+        }
+    }
+
+    unstructuredPlatformClientStripTest() {
+        Logger host_logger("s3-unstructured-host-logger", LoggerLevel::getLevelInfo());
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
+
+        UnstructuredRestClient::UnstructuredRestConnection conn("unstructured-s3", "desc",
+            "unstructured://127.0.0.1:1", {}, {
+                "apikey": "test-api-key",
+                "platform_url": "http://127.0.0.1:1/platform",
+            });
+        conn.setLogger(host_logger);
+        conn.setUpdateOptionsCode(update_cb);
+
+        # Host keeps logger and update_options
+        {
+            object host_pc = conn.getPlatformClient();
+            assertTrue(host_pc.getLogger() == host_logger, "host Unstructured getPlatformClient keeps logger");
+            hash<auto> host_opts = host_pc.getConstructorOptions();
+            assertTrue(host_opts.logger == host_logger, "host Unstructured getPlatformClient opts has logger");
+            assertTrue(exists host_opts.update_options, "host Unstructured getPlatformClient opts has update_options");
+        }
+
+        # Borrowers get update_options and the host logger only in a RestrictedLogger
+        foreach hash<auto> i in (makeBorrowers().pairIterator()) {
+            int upd_before = updates.size();
+            hash<auto> r = i.value.callFunction("test_unstructured_platform", conn);
+            assertTrue(r.borrower_logger instanceof RestrictedLogger && r.borrower_logger != host_logger,
+                i.key + " Unstructured: getLogger() returns a RestrictedLogger");
+            assertEq("RestrictedLogger", r.logger_class,
+                i.key + " Unstructured: the logger option is a RestrictedLogger");
+            assertTrue(r.has_update_options, i.key + " Unstructured: borrower receives update_options");
+            assertEq(upd_before + 1, updates.size(), i.key + " Unstructured: borrower invoked update_options");
+            assertEq("unstructured", updates.last().source, i.key + " Unstructured: update_options payload delivered");
+            hash<auto> host_view = r.client.getConstructorOptions();
+            assertTrue(heldLogger(r.client) instanceof RestrictedLogger,
+                i.key + " Unstructured: the client created for the borrower holds a RestrictedLogger");
+            assertTrue(exists host_view.update_options,
+                i.key + " Unstructured: host view confirms update_options kept");
+            assertEq("http://127.0.0.1:1/platform", r.url, i.key + " Unstructured: platform url preserved");
+        }
+
+        # PO_NO_NETWORK borrower is refused creating a new HttpClientConnectionManager
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_NO_NETWORK);
+            p.parse(BorrowerCode, "s3-borrower-unstructured-nonet");
+            assertThrows("PERMISSION-DENIED", sub () {
+                p.callFunction("test_unstructured_platform", conn);
+            }, NOTHING, "PO_NO_NETWORK: getPlatformClient cannot create a new connection manager");
+        }
+    }
+
+    bedrockDataProviderStripTest() {
+        Logger host_logger("s3-bedrock-host-logger", LoggerLevel::getLevelInfo());
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
+
+        AwsRestClient::AwsRestClientIo aws_rc({
+            "url": "http://127.0.0.1:1",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+            "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+            "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws_imds_disabled": True,
+            "logger": host_logger,
+            "update_options": update_cb,
+        });
+
+        # Host keeps logger and update_options in both BedrockDataProvider constructors
+        foreach string variant in (("direct", "opts")) {
+            BedrockDataProvider::BedrockDataProvider dp = variant == "direct"
+                ? new BedrockDataProvider::BedrockDataProvider(aws_rc)
+                : new BedrockDataProvider::BedrockDataProvider({"restclient": aws_rc});
+            object host_c = dp.getRestClient();
+            assertTrue(host_c.getLogger() == host_logger, "host Bedrock " + variant + " keeps logger");
+            hash<auto> host_opts = host_c.getConstructorOptions();
+            assertTrue(host_opts.logger == host_logger, "host Bedrock " + variant + " opts has logger");
+            assertTrue(exists host_opts.update_options, "host Bedrock " + variant + " opts has update_options");
+        }
+
+        # Borrowers get update_options and the host logger only in a RestrictedLogger in either constructor
+        foreach hash<auto> i in (makeBorrowers().pairIterator()) {
+            foreach string fn in (("test_bedrock_direct", "test_bedrock_opts")) {
+                int upd_before = updates.size();
+                hash<auto> r = i.value.callFunction(fn, aws_rc);
+                assertTrue(r.borrower_logger instanceof RestrictedLogger && r.borrower_logger != host_logger,
+                    i.key + " " + fn + ": getLogger() returns a RestrictedLogger");
+                assertEq("RestrictedLogger", r.logger_class,
+                    i.key + " " + fn + ": the logger option is a RestrictedLogger");
+                assertTrue(r.has_update_options, i.key + " " + fn + ": borrower receives update_options");
+                assertEq(upd_before + 1, updates.size(), i.key + " " + fn + ": borrower invoked update_options");
+                hash<auto> host_view = r.client.getConstructorOptions();
+                assertTrue(heldLogger(r.client) instanceof RestrictedLogger,
+                    i.key + " " + fn + ": the object created for the borrower holds a RestrictedLogger");
+                assertTrue(exists host_view.update_options,
+                    i.key + " " + fn + ": host view confirms update_options kept");
+            }
         }
     }
 }

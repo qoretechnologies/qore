@@ -33,7 +33,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.15
+%requires(reexport) RestClient >= 2.16
 %requires(reexport) RestClientIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,12 @@ stream.close();
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_4 AnthropicRestClient v1.4
+    - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
+      call (see @ref sandbox_lending_policy), and the host's logger only in a \c Logger::RestrictedLogger; requires RestClient 2.16
+    - \c AnthropicSseStream forwards the host's \c logger only in a \c Logger::RestrictedLogger when creating its asynchronous client for a borrower
+      (sandboxed, or restricted from any functional domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
 
     @subsection AnthropicRestClientv1_3 AnthropicRestClient v1.3
     - code that was lent a client opens its event streams
@@ -279,7 +285,8 @@ public class AnthropicSseStream inherits RestClientIo::RestClientSyncSseStream {
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
     */
     constructor(AnthropicRestClient rest, string path, *auto body, *hash<auto> hdr, *timeout to)
-            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(rest.getConstructorOptions()
+            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(
+                Logger::LoggerWrapper::restrictLogger(rest.getConstructorOptions())
                 + {"url_path_mask_source": rest}), "POST",
                 path, body, hdr, to) {
     }

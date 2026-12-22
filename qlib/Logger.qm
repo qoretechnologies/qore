@@ -319,6 +319,17 @@ if (laq.isFull()) {
       string without a scheme; \c http_is_sensitive_key(), \c http_mask_value() and \c http_mask_url() of the
       \c HttpServerUtil module, which they implement, follow them
       (<a href="https://github.com/qoretechnologies/qore/issues/9193">issue 9193</a>)
+    - restricted code gets, in place of the logger that an object holds, a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (a class of the \c logger binary module, which logs with
+      a logger but cannot change it; see @ref sandbox_host_wide_objects), and
+      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()",
+      @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()" and
+      @ref Logger::LoggerWrapper::restrictLogger() "LoggerWrapper::restrictLogger()", which give it, and
+      @ref Logger::LoggerWrapper::callerMayReceiveHostLoggers() "LoggerWrapper::callerMayReceiveHostLoggers()", which
+      tells whether the caller may be given the loggers of the host
+    - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
+      \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
+      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
 
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
@@ -3111,6 +3122,129 @@ public class LoggerWrapper inherits LoggerInterface {
         self.logger = logger;
     }
 
+    #! Returns @ref True if the calling code may receive the given logger object itself
+    /** A logger can change what the whole host logs (its level, its appenders), so restricted code that gets the
+        logger that an object holds (such as code that is lent the object, see @ref sandbox_host_wide_objects) gets it
+        only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger: an object of a subclass of
+        this class with a public method or option that returns its logger returns it itself only if this method returns
+        @ref True, and in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" otherwise (see getLoggerForCaller() and restrictLogger()).
+
+        The logger itself is given to:
+        - the code of a library module that is not restricted (\a caller, see
+          @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which creates other
+          objects that hold the logger
+        - code that may receive the host's secrets
+          (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()",
+          @ref False for all sandboxed code) and that is not restricted from
+          @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO", also as the code that a lent object was lent to
+          (@ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()"); code that is
+          restricted only by parse options from other functional domains (for example with
+          @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and not
+          sandboxed is not given a @ref Qore::Logger::RestrictedLogger "RestrictedLogger": only sandboxed code needs
+          protection from a logger that changes what the whole host logs
+
+        All other code, which is sandboxed code (and code that acts for it) and code restricted from external
+        information, gets a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also for a logger that it created
+        itself and gave the object, of which it keeps its own
+        reference.
+
+        The level methods of this class (setLevel(), decLevel() and incLevel()) refuse code that may not receive the
+        logger of the object in the same way, as they change the logger itself.
+
+        @param logger the logger
+        @param caller the immediate caller of the method that returns the logger, which that method reads itself with
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()", as the result depends
+        on the frame of its caller
+
+        @return @ref True if the calling code may receive \a logger itself
+
+        @since Logger 1.5
+    */
+    static bool callerMayReceiveLogger(LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
+        # unrestricted library code holds the logger in the objects that it creates
+        if (caller && caller.library && !caller.restricted) {
+            return True;
+        }
+        return LoggerWrapper::callerMayReceiveHostLoggers();
+    }
+
+    #! Returns @ref True if the calling code may receive the logger of a host object itself, whichever object it is
+    /** The rule of callerMayReceiveLogger() without the immediate caller: sandboxed code and code that acts for it
+        (also a borrower of a lent object) may not, nor may code restricted from
+        @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO", the boundary of the host's secrets
+        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()");
+        code that is restricted only by parse options from other functional domains (for example with
+        @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") may
+
+        @return @ref True if the calling code may receive the logger of a host object itself
+
+        @since Logger 1.5
+    */
+    static bool callerMayReceiveHostLoggers() {
+        # callerMayReceiveHostSecrets() is False for code restricted from external information, also for the borrower
+        # of a lent object (isLentToRestricted()), and for sandboxed code
+        return SandboxManager::callerMayReceiveHostSecrets();
+    }
+
+    #! Returns the given logger if the calling code may receive it itself, otherwise a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it
+    /** @param logger the logger, if any
+        @param caller the immediate caller of the method that returns the logger (see callerMayReceiveLogger())
+
+        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING", \a logger if the calling code may
+        receive it itself (see callerMayReceiveLogger()) or if it is a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", otherwise a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for \a logger
+
+        @par Example:
+        @code{.py}
+*LoggerInterface getLogger() {
+    return LoggerWrapper::getLoggerForCaller(logger, SandboxManager::getImmediateCaller());
+}
+        @endcode
+
+        @since Logger 1.5
+    */
+    static *LoggerInterface getLoggerForCaller(*LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
+        if (!logger || logger instanceof RestrictedLogger || LoggerWrapper::callerMayReceiveLogger(logger, caller)) {
+            return logger;
+        }
+        return new RestrictedLogger(logger);
+    }
+
+    #! Returns the given options with their \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive that logger itself
+    /** Library code that creates an object for the calling code from the options of an object that holds a logger,
+        or that returns such options, uses this method, so that the calling code gets the logger only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if it may not receive it itself (see getLoggerForCaller(), which this method calls without
+        an immediate caller: the calling code decides, not the library code)
+
+        @param opts the options
+
+        @return \a opts, with its \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if callerMayReceiveLogger() refuses the
+        calling code that logger
+
+        @par Example:
+        @code{.py}
+hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
+        @endcode
+
+        @since Logger 1.5
+    */
+    static hash<auto> restrictLogger(hash<auto> opts) {
+        return (opts.logger instanceof LoggerInterface)
+            ? opts + {"logger": LoggerWrapper::getLoggerForCaller(opts.logger, NOTHING)}
+            : opts;
+    }
+
+    #! Raises an exception if the calling code may not change the level of the logger of the object
+    private:internal checkLevelChange() {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
+        # the immediate caller of the level method, as the nested calls of this module are not frames
+        if (logger && !LoggerWrapper::callerMayReceiveLogger(logger, SandboxManager::getImmediateCaller())) {
+            throw "PERMISSION-DENIED", sprintf("restricted code cannot change the level of the logger of an object "
+                "of class %y", self.className());
+        }
+    }
+
     #! Logs a message using the provided logging level if a logger is set
     /**
         @param level The logging level.
@@ -3502,9 +3636,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
+        @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(*LoggerLevel level) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        checkLevelChange();
         *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
@@ -3517,9 +3653,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
+        @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(string level) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        checkLevelChange();
         *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
@@ -3532,9 +3670,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
+        @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     setLevel(int level) {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        checkLevelChange();
         *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
@@ -3547,9 +3687,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
+        @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     *LoggerLevel decLevel() {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        checkLevelChange();
         *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.decLevel();
@@ -3562,9 +3704,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
         of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
+        @throw PERMISSION-DENIED the calling code may not receive the logger of the object (see
+        callerMayReceiveLogger(); since Logger 1.5)
     */
     *LoggerLevel incLevel() {
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        checkLevelChange();
         *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.incLevel();

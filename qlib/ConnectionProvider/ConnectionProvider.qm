@@ -374,6 +374,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       at once, and such code can change the cache as unrestricted code can; the code of a sandboxed %Program that a
       trusted initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the documented contract of
+      @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+      "AbstractConnection::callerMayUpdateStoredOptions()" and of
+      @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()" changed: code
+      that is lent a connection may call the \c update_options callback that it receives (see
+      @ref sandbox_lending_policy), and the method decides only who may change the stored options through the
+      methods of the connection, replace or clear the callback, and get the host's logger with the options of a REST
+      connection
 
     @section connectionprovider_3_11 ConnectionProvider 3.11
     - security fix: the safe URL of a connection

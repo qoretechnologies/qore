@@ -1,0 +1,420 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires DiscordRestClient
+%requires DiscordDataProvider
+%requires FhirRestClient
+%requires FhirRestDataProvider
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+%requires FileLocationHandler
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires OpenAiRestClient
+%requires PerplexityRestClient
+
+%exec-class LentDerivedClientOptionsTest
+
+#! counts the events logged to the host's logger
+class CountingAppender inherits LoggerAppenderWithLayout {
+    public {
+        int count = 0;
+    }
+
+    constructor() : LoggerAppenderWithLayout("counting", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++count;
+        }
+    }
+}
+
+#! the server of the clients: an OAuth2 token endpoint, a file and an event stream
+class DerivedClientHandler inherits AbstractHttpRequestHandler {
+    public {
+        const Token = "DERIVED-CLIENT-TOKEN";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.url.path ?? "";
+        if (path =~ /token$/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"access_token": Token, "token_type": "Bearer", "expires_in": 3600}),
+            };
+        }
+        if (hdr.method == "GET") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeText},
+                "body": "file-data",
+            };
+        }
+        # the Content-Type has a charset parameter: HttpServer handles a response with exactly text/event-stream as
+        # a live stream that requires a server-sent event handler
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+            "body": "data: one\n\n",
+        };
+    }
+}
+
+#! The options of the clients that library code derives from a lent client for a borrower (Option C)
+/** Pins the derived-client sites that LentAsyncClientOptionsStrip.qtest does not reach:
+    - the \c getAsyncClient() helpers of the Cds, Discord, Fhir and ServiceNow data providers, and the client of a
+      FileLocationHandler REST handler bound to a lent client;
+    - the client that GoogleDocumentAiDataProvider re-creates from a lent client;
+    - the asynchronous clients of the SSE streams of the Anthropic, Gemini, Grok, OpenAI and Perplexity clients.
+
+    Lending a client lends its \c update_options callback: the derived client keeps it, so the borrower can call it
+    and the token that the derived client gets is persisted with the host's callback.  The host's logger is given
+    to the derived client of a borrower only in a Logger::RestrictedLogger, with which it can log but not change the
+    logger; the host's own derived clients keep the logger itself (the premise that the wrapping, not the absence of
+    the logger, is what is checked).  The borrower restricted from external information by parse
+    options matters most: library code that acts for it is not restricted, so the options of a lent client that the
+    library reads still have the host's logger itself, and only the wrapping of the site removes it.
+
+    The borrowers that run each site: the sandboxed borrower, the borrower restricted from external information and
+    the tenant for the provider helpers and the FileLocationHandler client; only the borrower restricted from
+    external information for GoogleDocumentAiDataProvider (a class that sandboxed code declares cannot read the
+    private member that holds the re-created client) and for the SSE streams (sandboxed code cannot open the stream
+    of a lent client, see internalClientTest()).
+*/
+class LentDerivedClientOptionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        # the code of the borrowers that call the provider helpers
+        const ProviderCode = "%modern
+%requires CdsRestDataProvider
+%requires DiscordDataProvider
+%requires FhirRestDataProvider
+%requires ServiceNowRestDataProvider
+
+# returns the client that the site derives from rc
+object sub derive(string site, object rc) {
+    switch (site) {
+        case 'Cds': return CdsRestDataProvider::CdsRestDataProviderBase::getAsyncClient(rc);
+        case 'Discord': return DiscordDataProvider::DiscordDataProviderBase::getAsyncClient(rc);
+        case 'Fhir': return FhirRestDataProvider::FhirRestDataProviderBase::getAsyncClient(rc);
+        case 'ServiceNow': return ServiceNowRestDataProvider::ServiceNowRestDataProviderBase::getAsyncClient(rc);
+    }
+    throw 'UNKNOWN-SITE', site;
+}
+
+# derives a client from rc and calls the update_options callback of its options; returns what it saw
+hash<auto> sub test_derive(string site, object rc) {
+    object c = derive(site, rc);
+    hash<auto> opts = c.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({'source': site});
+    }
+    return {
+        'client': c,
+        'borrower_logger': c.getLogger(),
+        'has_update_options': exists opts.update_options,
+    };
+}
+";
+
+        # the code of the borrowers that read the client that GoogleDocumentAiDataProvider re-creates from a lent
+        # client: a class that sandboxed code declares cannot use the private members of a trusted class, so only
+        # the borrower that is restricted by parse options runs it
+        const DocAiCode = "%modern
+%requires GoogleDocumentAiDataProvider
+
+# gives the test the client that the provider re-creates
+class DocAiProbe inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider {
+    constructor(hash<auto> opts) : GoogleDocumentAiDataProvider(opts) {
+    }
+
+    object client() {
+        return rest;
+    }
+}
+
+# re-creates rc with another quota project and calls the update_options callback of the options of the new client;
+# returns what it saw
+hash<auto> sub test_derive(string site, object rc) {
+    object c = (new DocAiProbe({'restclient': rc, 'gcp_project_id': 'p1', 'gcp_quota_project_id': 'q1'})).client();
+    hash<auto> opts = c.getConstructorOptions();
+    if (exists opts.update_options) {
+        opts.update_options({'source': site});
+    }
+    return {
+        'client': c,
+        'borrower_logger': c.getLogger(),
+        'has_update_options': exists opts.update_options,
+    };
+}
+";
+
+        # the code of the borrowers that use the clients that library code derives internally
+        const StreamCode = "%modern
+%requires FileLocationHandler
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires OpenAiRestClient
+%requires PerplexityRestClient
+
+# makes a request with the client that the site derives from rc
+nothing sub use_derived(string site, object rc) {
+    if (site == 'FileLocationHandler') {
+        FileLocationHandler::AbstractFileLocationHandler h
+            = FileLocationHandler::FileLocationHandler::getRestHandlerForClient(rc);
+        string data = h.getTextFile('rest', '/file');
+        if (data != 'file-data') {
+            throw 'TEST-ERROR', sprintf('unexpected file data %y', data);
+        }
+        return;
+    }
+    object stream;
+    hash<auto> req = {'model': 'm1', 'stream': True};
+    switch (site) {
+        case 'Anthropic': stream = rc.openMessagesStream(req); break;
+        case 'Gemini': stream = rc.openStreamingConnection('m1', req); break;
+        case 'Grok': stream = rc.openResponsesStream(req); break;
+        case 'OpenAi': stream = rc.openResponsesStream(req); break;
+        case 'Perplexity': stream = rc.openChatStream(req); break;
+        default: throw 'UNKNOWN-SITE', site;
+    }
+    on_exit stream.close();
+    *hash<auto> ev = stream.readEvent();
+    if (ev.data != 'one') {
+        throw 'TEST-ERROR', sprintf('unexpected event %y', ev);
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("LentDerivedClientOptions", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("derived", new DerivedClientHandler());
+        url = "http://127.0.0.1:" + port;
+
+        addTestCase("provider helpers keep update_options and give borrowers the host's logger only in a RestrictedLogger",
+            \providerTest());
+        addTestCase("GoogleDocumentAiDataProvider re-creates a lent client with update_options and with the "
+            "host's logger only in a RestrictedLogger for a borrower", \docAiTest());
+        addTestCase("internally derived clients keep update_options and hold the host's logger only in a "
+            "RestrictedLogger for borrowers", \internalClientTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! returns the borrowers that may create clients: label -> Program; all of them or those of labels
+    private hash<string, Program> makeBorrowers(string code, string name, *list<string> labels) {
+        hash<string, Program> rv;
+        if (!labels || inlist("sandboxed", labels)) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            p.setSandboxManager(sm);
+            p.parse(code, name + "-sandboxed");
+            rv.sandboxed = p;
+        }
+        if (!labels || inlist("PO_NO_EXTERNAL_INFO", labels)) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION
+                | PO_NO_EXTERNAL_INFO);
+            p.parse(code, name + "-noext");
+            rv.PO_NO_EXTERNAL_INFO = p;
+        }
+        if (!labels || inlist("tenant", labels)) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            sm.setIsolationDomain("derived-client-tenant");
+            p.setSandboxManager(sm);
+            p.parse(code, name + "-tenant");
+            rv.tenant = p;
+        }
+        return rv;
+    }
+
+    #! returns the host's clients of the provider sites, created with its logger and callback
+    private hash<string, object> getProviderClients(Logger logger, code cb) {
+        hash<auto> opts = {"url": url, "token": "tok", "logger": logger, "update_options": cb};
+        return {
+            "Cds": new CdsRestClient::CdsRestClient(opts + {"oauth2_client_id": "id", "oauth2_client_secret": "cs"},
+                True),
+            "Discord": new DiscordRestClient::DiscordRestClient(opts, True),
+            "Fhir": new FhirRestClient::FhirRestClient(opts, True),
+            "ServiceNow": new ServiceNowRestClient::ServiceNowRestClient(opts, True),
+        };
+    }
+
+    providerTest() {
+        Logger host_logger("derived-provider-host-logger", LoggerLevel::getLevelInfo());
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
+        hash<string, object> clients = getProviderClients(host_logger, update_cb);
+        checkDerived(ProviderCode, "derived-provider", clients, host_logger, \updates,
+            ("sandboxed", "PO_NO_EXTERNAL_INFO", "tenant"));
+    }
+
+    #! the client that GoogleDocumentAiDataProvider re-creates from a lent client, for the borrower restricted from
+    #! external information by parse options
+    docAiTest() {
+        Logger host_logger("derived-docai-host-logger", LoggerLevel::getLevelInfo());
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
+        hash<string, object> clients = {
+            "GoogleDocumentAi": new GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo({
+                "url": "https://us-documentai.googleapis.com",
+                "logger": host_logger,
+                "update_options": update_cb,
+            }),
+        };
+        checkDerived(DocAiCode, "derived-docai", clients, host_logger, \updates, ("PO_NO_EXTERNAL_INFO",));
+    }
+
+    #! checks the clients that the borrowers derive from the host's clients with test_derive() in code
+    private checkDerived(string code, string name, hash<string, object> clients, Logger host_logger,
+            reference<list<hash<auto>>> updates, list<string> borrower_labels) {
+        # the host's derived clients keep both
+        {
+            Program host_code(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            host_code.parse(code, name + "-host");
+            foreach hash<auto> c in (clients.pairIterator()) {
+                hash<auto> r = host_code.callFunction("test_derive", c.key, c.value);
+                hash<auto> host_view = r.client.getConstructorOptions();
+                assertTrue(host_view.logger == host_logger, c.key + ": premise: the host's derived client has the "
+                    "host's logger");
+                assertTrue(r.has_update_options, c.key + ": the host's derived client has update_options");
+                assertEq(c.key, updates.last().source, c.key + ": the host's update_options called");
+            }
+        }
+
+        hash<string, Program> borrowers = makeBorrowers(code, name, borrower_labels);
+        assertEq(borrower_labels.size(), borrowers.size(), name + ": premise: the borrowers");
+        foreach hash<auto> i in (borrowers.pairIterator()) {
+            foreach hash<auto> c in (clients.pairIterator()) {
+                string label = i.key + " " + c.key;
+                int before = updates.size();
+                hash<auto> r = i.value.callFunction("test_derive", c.key, c.value);
+                # update_options: lent with the client
+                assertTrue(r.has_update_options, label + ": the borrower's derived client has update_options");
+                assertEq(before + 1, updates.size(), label + ": the borrower called the host's update_options");
+                assertEq(c.key, updates.last().source, label + ": the host's update_options got the borrower's "
+                    "options");
+                hash<auto> host_view = r.client.getConstructorOptions();
+                assertTrue(exists host_view.update_options, label + ": host view: the derived client keeps "
+                    "update_options");
+                # logger: never the host's own logger object, only the restricted wrapper
+                assertFalse(host_view.logger == host_logger, label + ": host view: the derived client does not hold "
+                    "the host's logger");
+                assertTrue(host_view.logger instanceof Logger::RestrictedLogger, label + ": host view: the derived "
+                    "client holds the logger in a RestrictedLogger");
+                assertFalse(r.borrower_logger == host_logger, label + ": the borrower does not get the host's "
+                    "logger");
+            }
+        }
+    }
+
+    #! returns the host's clients of the internal sites, created with its logger and OAuth2 options and callback
+    private hash<string, object> getInternalClients(Logger logger, code cb) {
+        hash<auto> opts = {
+            "url": url,
+            "logger": logger,
+            "update_options": cb,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+        };
+        return {
+            "FileLocationHandler": new RestClient::RestClient(opts + {"data": "json"}, True),
+            "Anthropic": new AnthropicRestClient::AnthropicRestClient(opts + {"apikey": "x"}, True),
+            "Gemini": new GeminiRestClient::GeminiRestClient(opts + {"apikey": "x"}, True),
+            "Grok": new GrokRestClient::GrokRestClient(opts, True),
+            "OpenAi": new OpenAiRestClient::OpenAiRestClient(opts, True),
+            "Perplexity": new PerplexityRestClient::PerplexityRestClient(opts, True),
+        };
+    }
+
+    internalClientTest() {
+        CountingAppender app();
+        app.open();
+        Logger host_logger("derived-internal-host-logger", LoggerLevel::getLevelAll());
+        host_logger.addAppender(app);
+        list<hash<auto>> updates = ();
+        code update_cb = sub (hash<auto> opts) {
+            updates += opts;
+        };
+
+        # the host's derived clients log to the host's logger and persist their token with the host's callback
+        {
+            Program host_code(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            host_code.parse(StreamCode, "derived-internal-host");
+            foreach hash<auto> c in (getInternalClients(host_logger, update_cb).pairIterator()) {
+                int logged = app.count;
+                int before = updates.size();
+                host_code.callFunction("use_derived", c.key, c.value);
+                assertGt(logged, app.count, c.key + ": premise: the host's derived client logs to the host's logger");
+                assertEq(before + 1, updates.size(), c.key + ": the host's derived client persists its token");
+                assertEq(DerivedClientHandler::Token, updates.last().token, c.key + ": the host's token");
+            }
+        }
+
+        foreach hash<auto> i in (makeBorrowers(StreamCode, "derived-internal").pairIterator()) {
+            # new clients for each borrower, as the clients keep the token that they get
+            foreach hash<auto> c in (getInternalClients(host_logger, update_cb).pairIterator()) {
+                # sandboxed code (also a tenant) cannot open the SSE stream of a lent client: the stream gives its
+                # new asynchronous client the URL path mask of the lent client, which code acting for sandboxed code
+                # may not do for a client that its sandbox did not create (SANDBOX-OBJECT-ACCESS-ERROR)
+                if (i.key != "PO_NO_EXTERNAL_INFO" && c.key != "FileLocationHandler") {
+                    continue;
+                }
+                string label = i.key + " " + c.key;
+                int logged = app.count;
+                int before = updates.size();
+                i.value.callFunction("use_derived", c.key, c.value);
+                # update_options: lent with the client, so the token is persisted for the host
+                assertEq(before + 1, updates.size(), label + ": the borrower's derived client persists its token "
+                    "with the host's update_options");
+                assertEq(DerivedClientHandler::Token, updates.last().token, label + ": the token");
+                # logger: the borrower's derived client holds the host's logger only in a RestrictedLogger, which
+                # forwards its log messages (the borrower may log, not change the logger)
+                assertGt(logged, app.count, label + ": the borrower's derived client logs to the host's logger "
+                    "through its RestrictedLogger");
+            }
+        }
+    }
+}

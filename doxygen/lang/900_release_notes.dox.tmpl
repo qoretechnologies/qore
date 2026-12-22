@@ -197,9 +197,16 @@
     every frame (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
-    A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its
-    secrets, options and datasource, while functional domains, the sandbox's own policies, masking and pinning still
-    apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
+    A lent connection, client, data provider or SqlUtil object gives restricted code its secrets, options (with the
+    \c update_options callback of a REST connection, which the borrower may call to change the options that the host
+    stores) and datasource, while functional domains, the sandbox's own policies, masking and pinning still apply
+    (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
+
+    @par Restricted Code Gets the Logger of a Client or Connection Only in a RestrictedLogger
+    Sandboxed code and code restricted from external information get the logger of a REST client or connection
+    (also one it supplied) only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (declare it as
+    \c LoggerInterface, not \c Logger), and the level methods of the object refuse it
+    (see @ref sandbox_host_wide_objects).
 
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
@@ -4133,8 +4140,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - under tenant isolation the clients give their logger only to their owner
-        (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - restricted code, also a tenant that holds a client of another tenant, gets the logger of a client only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", which can log and read but not change the logger
+        (see @ref sandbox_host_wide_objects; <a href="https://github.com/qoretechnologies/qore/issues/7034">issue
+        7034</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -4150,7 +4159,10 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client
+        (see @ref restclientv2_15)
+      - see @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
 

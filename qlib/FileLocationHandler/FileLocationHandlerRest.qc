@@ -544,9 +544,12 @@ class RestIoSupport {
         }
         # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
         hash<auto> opts = client.getConstructorOptions() + {"url_path_mask_source": client};
-        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= ("logger", "update_options");
+        # the client of restricted calling code holds the logger in a RestrictedLogger, as the calling code could not
+        # be given the logger itself (the calling code decides, not this library code)
+        if (opts.logger) {
+            # the Logger module is required by the client's module, which this module loads when it is used
+            load_module("Logger");
+            opts.logger = call_static_method("Logger::LoggerWrapper", "getLoggerForCaller", opts.logger, NOTHING);
         }
         object rest = RestIoSupport::createClient(opts);
         rest.setConnectionPath(client.getConnectionPath());
