@@ -197,6 +197,11 @@ class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
             return makeResponse(500, sprintf('{"err":"SERVER-CRED-ERROR","desc":%y}', msg),
                 {"Content-Type": "application/json"});
         }
+        if (hdr.path =~ /^\/?fail-sig-echo/) {
+            # a response that echoes the signature of the request
+            return makeResponse(500, "invalid signature: " + (hdr."x-signature" ?? "<none>"),
+                {"Content-Type": "text/plain"});
+        }
         if (hdr.path =~ /^\/?fail-echo/) {
             # a response that has the value of the Accept-Profile header option, which has no credential
             return makeResponse(500, "unsupported profile application/vnd.test+json",
@@ -346,7 +351,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         addTestCase("the exception of a failed RestClientIo request redacts credential header options",
             \asyncExceptionTest());
         addTestCase("the ping debug log redacts credential ping header options", \pingDebugLogTest());
-        addTestCase("a redirect to another origin sends the redacted headers without a credential",
+        addTestCase("a redirect to another origin sends the headers that hold no credential, but not the token",
             \crossOriginRedirectTest());
         addTestCase("a failed ping of the connection redacts credential ping header options",
             \connectionPingTest());
@@ -379,6 +384,8 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
             addTestCase(sprintf("echoed credentials are redacted for a secret whose tail %y decodes to %s", i.key,
                 i.value), \echoedCredentialDecodedTailTest(), i.key);
         }
+        addTestCase("a RestClient without redacted headers redacts the signature of a failed signed request",
+            \signedPlainClientTest());
 
         set_return_value(main());
     }
@@ -902,6 +909,44 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
                 assertEq(-1, sprintf("%y", ex).find(sig), "the signature is not in the " + what + " exception");
             }
         }
+    }
+
+    #! a RestClient not made by a connection (without the redacted_headers option, whose redaction of the request
+    #! information also covers the signature header) redacts the signature of a failed signed request in its request
+    #! information, in its exception, where the server echoes it, and in its debug log; the name of the signature
+    #! header is not a credential header's; the request information and the exception check the redaction with the
+    #! client's sensitive headers, the debug log the one of its signed request line (qore#8748)
+    signedPlainClientTest() {
+        assertFalse(HTTPClient::isCredentialHeader("X-Signature"), "premise: the signature header is not a credential "
+            "header");
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("signed-plain", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        RestClient rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json"});
+        rc.setLogger(logger);
+
+        handler.clear();
+        string sig = "signature-" + get_random_string(16);
+        hash<auto> info;
+        string ex_text;
+        try {
+            rc.doSignedRequest("X-Signature", string sub (hash<auto> req) { return sig; }, "GET", "fail-sig-echo",
+                NOTHING, \info);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+        assertEq(sig, handler.getRequests().last()."x-signature", "premise: the request is signed");
+        assertNeq(-1, ex_text.find("invalid signature: "), "premise: the exception has the response body");
+        assertEq(-1, ex_text.find(sig), "the echoed signature is redacted in the exception");
+        string info_text = sprintf("%y", info);
+        assertNeq(-1, info_text.lwr().find("x-signature"), "premise: the request information gives the signature header");
+        assertEq(-1, info_text.find(sig), "the signature is redacted in the request information");
+        string logs = appender.getText();
+        assertRegex("sending \\(signed\\) \"GET\": path:", logs, "premise: the signed request debug line is logged");
+        assertEq(-1, logs.find(sig), "the signature is redacted in the debug log");
     }
 
     #! the error of a stream request whose response is not an event stream gives the request headers redacted
