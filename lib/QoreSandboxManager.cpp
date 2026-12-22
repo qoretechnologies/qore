@@ -3005,6 +3005,22 @@ const std::string* QoreSandboxComposition::governingIsolationDomain(const QoreSa
     return domain.empty() ? nullptr : &domain;
 }
 
+bool QoreSandboxComposition::hasIsolationDomain(const QoreSandboxManager* sm) {
+    auto has_domain = [] (const QoreSandboxManager* m) -> bool {
+        std::lock_guard<std::mutex> lck(m->fs_mgr.priv->domain_lock);
+        return !m->fs_mgr.priv->isolation_domain.empty();
+    };
+    if (const auto* managers = members(sm)) {
+        for (const QoreSandboxManager* member : *managers) {
+            if (has_domain(member)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return has_domain(sm);
+}
+
 void QoreSandboxComposition::setGoverns(QoreSandboxManager* sm) {
     // after a concurrent setIsolationDomain() has written the domain
     std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
@@ -5841,6 +5857,46 @@ static bool qore_provenance_records_restrictions_only(const QoreSandboxContext& 
         && (ctx.origin_restrictions || ctx.program_creation.carries());
 }
 
+//! true if \a ctx, the provenance or the detached creator of an object, is the code of a trusted sandbox: code that is
+//! not restricted, neither by its sandbox nor by its parse options, under no isolation domain (qore#6948)
+/** The isolation domain is that of each sandbox that governed the creating code; QoreSandboxContext::isolation is only
+    that of a trusted build that the code ran in.  A composition with a member that has a domain, or with members of
+    different domains (the mixed domain), has a domain here, and a context that names a sandbox but records none of its
+    managers is refused, as its domain is not known (fails closed).  Allocates nothing
+*/
+static bool qore_provenance_is_trusted_sandbox(const QoreSandboxContext& ctx) {
+    if (ctx.restricted || ctx.policy_restricted || ctx.isolation || qore_provenance_records_restrictions_only(ctx)
+        || ctx.origin_restrictions.hasAny(qore_restricting_domain_options())) {
+        return false;
+    }
+    bool known = false;
+    for (const QoreSandboxManager* sm : {ctx.manager, ctx.policy_manager, ctx.provenance_manager,
+            ctx.provenance_policy_manager}) {
+        if (sm) {
+            if (QoreSandboxComposition::hasIsolationDomain(sm)) {
+                return false;
+            }
+            known = true;
+        }
+    }
+    return known;
+}
+
+//! true if the code of a trusted sandbox created \a obj: a publication of code that no sandbox governs judges it by
+//! its class and what it holds, not by its origin (ruling (b) of qore#6948)
+/** An object that the code created in SandboxManager::callDetached() records no provenance: the sandboxes that governed
+    its creation are judged instead.  The check of a publication and its marking walk both use this rule, so that they
+    agree on every object
+*/
+static bool qore_object_is_trusted_sandbox_made(const QoreObject* obj) {
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    const QoreSandboxContext* made_by = opriv->sandbox_provenance;
+    if (!made_by && opriv->createdDetached()) {
+        made_by = opriv->getDetachedCreator();
+    }
+    return made_by && qore_provenance_is_trusted_sandbox(*made_by);
+}
+
 //! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
 //! walks follow from a reference that the value holds (qore#9043)
 constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
@@ -6022,10 +6078,10 @@ public:
     }
 
     //! Returns true if \a obj itself passes the test that the check makes of every object, not of what it holds
-    /** Refused: an object that records the provenance of a sandbox, that runs the code of a class of a sandboxed
-        Program, which that Program's sandbox governs whoever calls it, or that describes a class (a reflection
-        object of a class) declared by sandboxed code, whose code a registry that
-        creates objects of it runs for every later user (fails closed for one whose class is not known).  Allocates
+    /** Refused: an object that records the provenance of a sandbox (but for one of a class of the host or a module
+        that the code of a trusted sandbox created; qore#6948), that runs the code of a class of a sandboxed Program,
+        which that Program's sandbox governs whoever calls it, or that describes a class (a reflection object of a
+        class) declared by sandboxed code, whose code a registry that creates objects of it runs for every later user (fails closed for one whose class is not known).  Allocates
         nothing.  The marking walk of a publication of host code applies it to each object before it marks it, so that
         a refused publication never marks an object that it refuses itself (qore#9012).  The restrictions (parse
         options) of the code that created the object, without a sandbox, refuse nothing (qore#8245)
@@ -6034,7 +6090,13 @@ public:
         // only a provenance that names a sandbox refuses it, as in checkObject(): one that records only the
         // restrictions of the creating code refuses nothing (qore#8245)
         const QoreSandboxContext* prov_ctx = qore_object_private::get(*obj)->sandbox_provenance;
-        if ((prov_ctx && qore_provenance_names_sandbox(*prov_ctx)) || qore_object_program_is_sandboxed(obj)) {
+        if (qore_object_is_trusted_sandbox_made(obj)) {
+            // only the class of an object that the code of a trusted sandbox created refuses it, as in checkObject()
+            // (qore#6948)
+            if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)) {
+                return false;
+            }
+        } else if ((prov_ctx && qore_provenance_names_sandbox(*prov_ctx)) || qore_object_program_is_sandboxed(obj)) {
             return false;
         }
         if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
@@ -6666,16 +6728,7 @@ private:
             // options) of the creating code, and the restrictions of the code that created it or declared its class,
             // are recorded but refuse nothing, as code restricted only by parse options, with no sandbox, needs no
             // protection (qore#8245)
-            const QoreSandboxContext* made_by = prov_ctx;
-            if (!made_by && publication && pub_host) {
-                const qore_object_private* opriv = qore_object_private::get(*obj);
-                if (opriv->createdDetached()) {
-                    made_by = opriv->getDetachedCreator();
-                }
-            }
-            bool host_trusted_made = publication && pub_host && made_by && !made_by->restricted
-                && !made_by->policy_restricted && !made_by->isolation
-                && !qore_provenance_records_restrictions_only(*made_by);
+            bool host_trusted_made = publication && pub_host && qore_object_is_trusted_sandbox_made(obj);
             if (host_trusted_made || !strict_governed) {
                 // the code of a class that sandboxed code declared, which that sandbox governs whoever calls it; the
                 // cause is the provenance of the sandbox if the object records it, as below (qore#8245)

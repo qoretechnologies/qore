@@ -112,6 +112,11 @@ public:
     */
     DLLLOCAL static const std::string* governingIsolationDomain(const QoreSandboxManager* sm);
 
+    //! Returns true if a manager, or a member of a composite, has an isolation domain (qore#6948)
+    /** For a manager that governed code; the domain is read under its lock, and nothing is allocated
+    */
+    DLLLOCAL static bool hasIsolationDomain(const QoreSandboxManager* sm);
+
     //! Marks the manager as governing code: its isolation domain is fixed from then on (qore#6536)
     DLLLOCAL static void setGoverns(QoreSandboxManager* sm);
 

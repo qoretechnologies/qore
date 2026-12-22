@@ -4032,8 +4032,8 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
     that records the provenance of a sandbox (see @ref sandbox_provenance), an object of a class that sandboxed code
     declared (also a subclass of a selected class that a sandboxed %Program declared), and code or a callback that
     records the provenance of a sandbox or runs the code of a sandboxed %Program are refused.  For code that no sandbox
-    governs, an object of a class of the host or a module that the code of a trusted sandbox created (code that is not
-    restricted, in a sandbox without an isolation domain) is not refused for its origin: what it holds is checked, as
+    governs, an object of a class of the host or a module that the code of a trusted sandbox created (code that
+    neither its sandbox nor its parse options restrict, in a sandbox without an isolation domain) is not refused for its origin: what it holds is checked, as
     by checkProcessWideRegistrationOf() (qore#6948).  Only a sandbox refuses a
     value for its origin: the restrictions (parse options) of the code that created a value or declared its class,
     without a sandbox, are recorded but refuse nothing, as code restricted only by parse options needs no protection
@@ -4087,8 +4087,8 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
-    sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
+    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
     that cannot be checked, or the check was stopped by a limit or a cancellation, or with \a strict, the value
     reaches an object that the publication does not freeze and that is not frozen
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
@@ -4173,8 +4173,8 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     publish
 
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
-    sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
+    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
     that cannot be checked, or the check
     was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
@@ -4215,7 +4215,8 @@ static nothing SandboxManager::checkPublication(auto value) {
     hold it.
 
     The value is walked as a publication of the calling code walks it before its first mark (see
-    freezePublishedObjects()), with the same refusals and limits: the objects that it holds, through lists, hashes,
+    freezePublishedObjects()), with the same refusals and limits (also the same exception for an object that the code of
+    a trusted sandbox created, for code that no sandbox governs): the objects that it holds, through lists, hashes,
     the members of objects at every access level, what closures captured and the private data that the visitors of
     builtin classes read.  The contents of a @ref Qore::Thread::Queue "Queue" (channel data) are checked for their
     origin, but need not be frozen; for code that no sandbox governs, the same applies to what a builtin object holds
@@ -4254,8 +4255,8 @@ static nothing SandboxManager::checkPublication(auto value) {
     @param value the value to check; a list or hash for several values
 
     @throw SANDBOX-REGISTRATION-ERROR the value reaches an object that is neither frozen nor a constant of the process,
-    or an object or callback that records a sandbox or runs the code of a sandboxed %Program, or one that cannot be
-    checked, or the check was stopped by a limit or a cancellation
+    or an object or callback that records a sandbox (except as described above) or runs the code of a sandboxed
+    %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
 
     @par Example:

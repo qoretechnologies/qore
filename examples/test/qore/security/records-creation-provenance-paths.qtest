@@ -99,8 +99,43 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
         return rv;
     }
 
+    #! only what the code of a trusted sandbox created, of a class of the host or a module, is accepted: neither its
+    #! sandbox nor its own parse options restrict the code that creates it, and no sandbox that governs that code has an
+    #! isolation domain
+    private checkEdges(string mode, hash<auto> edges) {
+        assertEq(68, edges.size(), mode + ": the creators at the limits of the rule");
+        foreach hash<auto> i in (edges.pairIterator()) {
+            (*string creator, *string what) = (i.key =~ x/^([^:]+): (.*)$/);
+            string exp = "refused";
+            if (creator == "trusted") {
+                if (!inlist(what, ("its class", "TreeMap", "Queue with its closure"))) {
+                    exp = "accepted";
+                }
+            } else if (creator == "parse options"
+                && what =~ /^(code of the host|a library method|closure called by trusted|composed with trusted),/) {
+                # the code that creates the object is the host's or a library's, which no parse option restricts: the
+                # parse options of the code that called it are not recorded with the object
+                exp = "accepted";
+            }
+            foreach string f in (("checkPublication", "freezePublishedObjects", "freezePublishedObjects, strict",
+                    "checkPublishedObjects")) {
+                assertEq(exp, i.value{f}, sprintf("%s: %s: %s", mode, i.key, f));
+            }
+        }
+    }
+
     private checkMode(string mode, string out) {
         hash<auto> results = parse_json(out);
+        checkEdges(mode, remove results.edges);
+        assertEq({
+            "isolated: detached": "SANDBOX-CAPABILITY-ERROR",
+            "isolated: detached library method": "SANDBOX-CAPABILITY-ERROR",
+            "untrusted: detached": "SANDBOX-CAPABILITY-ERROR",
+            "untrusted: detached library method": "SANDBOX-CAPABILITY-ERROR",
+        }, remove results.no_detached, mode + ": the creators that cannot call callDetached()");
+        # the publication registered the object that it accepted: the sandbox can store no code in it afterwards
+        assertEq({"registered": True, "store": "refused", "holds": False}, remove results.kept_object,
+            mode + ": an object that the sandbox that created it keeps");
         hash<string, hash<auto>> exp = RecordsCreationProvenancePathsTest::expected();
         assertEq(sort(keys exp), sort(keys results), mode + ": the paths");
         foreach hash<auto> i in (results.pairIterator()) {
