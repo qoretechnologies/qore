@@ -28,12 +28,14 @@ the expression.
   (`lowerBackgroundHelper()`); it returns the expression's value, which the new thread releases.
 - `helper_params` are the helper's parameters, local variables that the new thread instantiates on its own local
   variable stack before calling the helper, as a call instantiates its parameters
-  (`LocalVar::instantiate()`); they are pre-instantiated locals of the helper.
+  (`LocalVar::instantiateIntern()`); they are pre-instantiated locals of the helper. A parameter whose value is
+  NOTHING is instantiated unassigned: the unboxed storage of an `int`, `float` or `bool` variable would take NOTHING
+  as 0, and a variable without a value must have none in the new thread either.
 - the operands are the parameters' values, evaluated by the starting code.
 
 A parameter is either:
 
-- a local variable of the starting code that the expression uses: the helper refers to the same `LocalVar`, so every
+- a local variable of a function of the starting code that the expression uses: the helper refers to the same `LocalVar`, so every
   lowering path of the helper, including the fused local-variable paths that do not go through `lowerExpression()`,
   reads the value the new thread instantiated; the starting code loads it (`load.local`, or `load.closure` for a
   closure-bound variable), so the variable stays an ordinary frame local of the starting code and is never made
@@ -50,6 +52,17 @@ A parameter is either:
   uses a reference to that parameter (a `ParseReferenceNode` over a `VarRefNode` to it, made thread-safe as the parser
   makes a referenced local), which refers to the same lvalue, as a reference to a reference parameter does. The
   parameter is closure-bound, so a reference that the called code keeps outlives the helper's frame.
+- A top-level local variable is also held by a synthetic local, of the variable's type (issue #9669). Every function can
+  name such a variable, and each thread has its own, without a value until the thread assigns it: if the helper used the
+  variable itself, every function called in the new thread would see the starting thread's value, which the AST
+  interpreter does not do. The helper is therefore lowered from a copy of the expression
+  (`copy_background_with_top_level_params()`, `lib/AbstractQoreNode.cpp`): the copy that the AST interpreter makes,
+  with nothing evaluated, in which each reference to a top-level local is a reference to its parameter. No lowering
+  path, fused or not, can then name the variable. Closures, references (`\lvalue`) and find
+  expressions are replaced with their parameters in the copy as well: the starting code evaluates them, so that a
+  captured or referenced variable is shared, and the variables that they name must not become parameters of the helper.
+  The instruction owns the copy (`helper_expr`), as the helper's instructions refer to its nodes. An
+  expression with none of these is lowered without a copy.
 
 The helper's parameters are the locals in its `local_var_slots` (the starting code's locals, in slot order), followed
 by the synthetic ones in the order recorded. A background expression declares no local variables of its own. An
@@ -157,5 +170,9 @@ swaps its values out), so each evaluation uses a copy of the list (`getEvalTmpAr
   of an argument and of the target are exceptions of the new thread (call stack checked); with `--ir-dump`, a local
   used in a hot loop and a background call stays `store.local` and `add.assign.local.int`, the helper evaluates the
   argument expression, and a closure capturing the local is the control (`store.closure`).
+- `examples/test/qore/operators/background-top-level-locals/background-top-level-locals.qtest`: 145 expressions, each
+  started from the top-level code and from a function, print the same in each execution mode and in a compiled program as
+  with the AST interpreter; no function called in the new thread sees a top-level local that the thread did not
+  assign, a captured or referenced one is shared, and a variable without a value has none in the new thread.
 - The existing background tests in `examples/test/qore/{operators,threads,classes,closures}` and
   `examples/test/ir/BackgroundOperator.qtest` in each execution mode.

@@ -1801,9 +1801,9 @@ private:
 
     //! The state of the lowering of a background helper function; see lowerBackgroundHelper()
     struct BackgroundHelperLowering {
-        //! the values other than local variables that the expression takes when the thread starts
-        /** Implicit arguments of the starting code, member reads, find expressions, closures and references; each is
-            held by the parameter with the same index in \a params
+        //! the values other than local variables of a function that the expression takes when the thread starts
+        /** Implicit arguments of the starting code, member reads, find expressions, closures, references and top-level
+            local variables; each is held by the parameter with the same index in \a params
         */
         std::vector<QoreValue> leaves;
         //! the parameter that holds each value in \a leaves
@@ -1849,7 +1849,28 @@ private:
 
     //! Returns the parameter of the background helper being lowered that holds a value the expression takes when the
     //! thread starts, created for the key if it does not exist yet (see lowerBackgroundLeaf())
-    LocalVar* backgroundLeafParam(std::string key, const QoreValue& expr);
+    /** @param key the key of the value
+        @param expr the expression that gives the value
+        @param type_info the type of the parameter; the default type is auto
+    */
+    LocalVar* backgroundLeafParam(std::string key, const QoreValue& expr, const QoreTypeInfo* type_info = nullptr);
+
+    //! Returns a reference to a new parameter of the background helper being lowered that holds a reference
+    /** The reference is taken when the thread starts; a reference to the parameter refers to the same lvalue
+
+        @param expr the reference (a ParseReferenceNode)
+
+        @return the reference to the parameter, owned by the caller
+    */
+    QoreValue backgroundReferenceParam(const QoreValue& expr);
+
+    //! Returns the expression for a value that a background expression takes when the thread starts, in the copy of the
+    //! expression that its helper is lowered from (see copy_background_with_top_level_params())
+    /** @param expr a reference to a top-level local variable, a closure, a reference or a find expression
+
+        @return the reference to the parameter that holds the value, owned by the caller
+    */
+    QoreValue backgroundStartValueParam(const QoreValue& expr);
 
     //! Extracts the access path of an lvalue (the file-level extractLValuePath() function)
     /** In a background helper, the root of a path that is a member of the object of the code that starts the thread is

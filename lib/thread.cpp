@@ -4723,7 +4723,9 @@ public:
                 // helper no longer holds it
                 QoreValue v = values[i];
                 values[i] = QoreValue();
-                params[i]->instantiate(v);
+                // a variable that has no value has none in the new thread either, whatever its type is: the storage of
+                // an int, float or bool variable would take NOTHING as 0 (issue #9669)
+                params[i]->instantiateIntern(v, !v.isNothing());
                 ++param_uninstantiator.bound;
             }
         } catch (const std::bad_alloc&) {

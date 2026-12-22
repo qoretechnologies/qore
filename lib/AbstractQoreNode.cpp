@@ -554,6 +554,9 @@ int64 getMicroSecZeroInt64(QoreValue a) {
     return a.getAsBigInt();
 }
 
+//! Set while copy_background_with_top_level_params() copies an expression in this thread
+static thread_local constinit const background_top_level_param_t* background_top_level_param = nullptr;
+
 // RuntimeConfig versions - primary implementations
 static QoreListNode* crlr_list_copy(RuntimeConfig& rc, const QoreListNode* n, ExceptionSink* xsink) {
     assert(xsink);
@@ -614,6 +617,10 @@ static AbstractQoreNode* crlr_selfcall_copy(RuntimeConfig& rc, const SelfFunctio
         if (*xsink) {
             return nullptr;
         }
+    }
+    // no object is taken for a copy that is compiled: the call is made on the object of the helper's thread
+    if (background_top_level_param) {
+        return qore_make_function_call<SelfFunctionCallNode>(n->getSemanticPolicy(), *n, na);
     }
     // the copy of a background copy of a self call, made by a background expression nested in another one in the
     // thread of the outer one, keeps the object of the copied call: the thread has no object of its own (qore#5971)
@@ -860,8 +867,8 @@ private:
 }
 
 QoreValue copy_value_and_resolve_lvar_refs_bound_implicit(const QoreValue& n, ExceptionSink* xsink) {
-    // a background expression is copied only by the background operator (do_op_background())
-    assert(background_closure_capture_helper);
+    // a background expression is copied only by the background operator (do_op_background()), or to compile it
+    assert(background_closure_capture_helper || background_top_level_param);
     BackgroundBoundImplicitHelper bh(background_closure_capture_helper);
     return copy_value_and_resolve_lvar_refs(n, xsink);
 }
@@ -909,9 +916,83 @@ void ParseNode::bindSemanticPolicy(QoreValue value, LexicalSemanticPolicy policy
     }
 }
 
+namespace {
+//! Sets the function that gives the variables of a copy that is compiled, for as long as it exists
+/** The code can be compiled while the thread copies another background expression to run it, whose state does not
+    apply to this copy
+*/
+class BackgroundTopLevelParamHelper {
+public:
+    BackgroundTopLevelParamHelper(const background_top_level_param_t& get_param)
+            : prev_param(background_top_level_param), prev_capture(background_closure_capture_helper) {
+        background_top_level_param = &get_param;
+        background_closure_capture_helper = nullptr;
+    }
+
+    ~BackgroundTopLevelParamHelper() {
+        background_top_level_param = prev_param;
+        background_closure_capture_helper = prev_capture;
+    }
+
+    BackgroundTopLevelParamHelper(const BackgroundTopLevelParamHelper&) = delete;
+    BackgroundTopLevelParamHelper& operator=(const BackgroundTopLevelParamHelper&) = delete;
+
+private:
+    const background_top_level_param_t* prev_param;
+    BackgroundClosureCaptureHelper* prev_capture;
+};
+}
+
+QoreValue copy_background_with_top_level_params(const QoreValue& n, const background_top_level_param_t& get_param,
+        ExceptionSink* xsink) {
+    BackgroundTopLevelParamHelper ph(get_param);
+    ValueHolder rv(copy_value_and_resolve_lvar_refs(n, xsink), xsink);
+    return *xsink ? QoreValue() : rv.release();
+}
+
+//! Copies an expression that is taken when the thread starts, for a copy that is compiled
+/** @return true if \a n is such an expression, false if it is copied as any other one
+*/
+static bool qore_copy_background_start_value(const QoreValue& n, QoreValue& rv) {
+    switch (n.getType()) {
+        case NT_VARREF: {
+            const VarRefNode* var_ref = n.get<const VarRefNode>();
+            qore_var_t type = var_ref->getType();
+            if ((type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) && var_ref->ref.id
+                    && var_ref->ref.id->isTopLevel()) {
+                rv = (*background_top_level_param)(n);
+                return true;
+            }
+            break;
+        }
+        case NT_FIND:
+        case NT_PARSEREFERENCE:
+        case NT_CLOSURE:
+            // the variables that it names are not variables of the copy
+            rv = (*background_top_level_param)(n);
+            return true;
+        case NT_SELF_VARREF:
+        case NT_IMPLICIT_ARG:
+        case NT_IMPLICIT_ELEMENT:
+        case NT_RUNTIME_CLOSURE:
+            break;
+        default:
+            return false;
+    }
+    rv = n.refSelf();
+    return true;
+}
+
 static QoreValue copy_value_and_resolve_lvar_refs_impl(RuntimeConfig& rc, const QoreValue& n, ExceptionSink* xsink) {
     if (!n.hasNode()) {
         return n.refSelf();
+    }
+
+    if (background_top_level_param) {
+        QoreValue rv;
+        if (qore_copy_background_start_value(n, rv)) {
+            return rv;
+        }
     }
 
     // the access path of the lvalue of an lvalue operator (issue #5723)
@@ -1016,6 +1097,11 @@ QoreValue copy_value_and_resolve_lvar_refs(RuntimeConfig& rc, const QoreValue& n
         if (auto* target = dynamic_cast<ParseNode*>(copy.getInternalNode())) {
             if (const auto* source = dynamic_cast<const ParseNode*>(n.getInternalNode())) {
                 target->copySemanticPolicy(*source);
+                // a copy that is compiled is lowered with what the parser knows of the original; the expression that
+                // stands for a value taken when the thread starts has its analysis from the lowering
+                if (background_top_level_param && !target->isParseInitialized()) {
+                    target->setParseAnalysis(source->getParseAnalysis());
+                }
             }
         }
     }

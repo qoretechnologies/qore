@@ -200,9 +200,10 @@ code c = sub () { f(x); };
         string out = dumpIR(tmp.path, "bg.q", DumpScript);
         assertRegex("store\\.local @x ", out);
         assertRegex("add\\.assign\\.local\\.int", out);
-        # the starting code takes the value of x, and the helper evaluates x + 1 in the new thread
-        assertRegex("background\\.int helper @background_helper_[0-9]+ params\\(@x\\)", out);
-        assertRegex("func @background_helper_[0-9]+\n(.*\n)*  load\\.local @x .*\n  const\\.int [^\n]*\n  add\\.int", out);
+        # the starting code takes the value of x, and the helper evaluates x + 1 in the new thread; x is a top-level
+        # variable, so its value is in a parameter of the helper's own (issue #9669)
+        assertRegex("background\\.int helper @background_helper_[0-9]+ params\\(@%background_0_0\\)", out);
+        assertRegex("func @background_helper_[0-9]+\n(.*\n)*  load\\.local @%background_0_0 .*\n  const\\.int [^\n]*\n  add\\.int", out);
         assertNRegex("store\\.closure @x", out);
         assertNRegex("load\\.closure @x", out);
         assertNRegex("lvalue\\.path\\.compound", out);

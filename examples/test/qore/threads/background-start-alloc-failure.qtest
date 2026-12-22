@@ -65,6 +65,10 @@ int sub f(Arg a, Arg b, Arg c) {
     return 1;
 }
 
+int sub fr(Arg a, reference<Arg> b, Arg c) {
+    return 1;
+}
+
 Arg sub id(Arg a) {
     return a;
 }
@@ -85,12 +89,20 @@ int sub start_locals() {
     return background f(a1, a2, id(a3));
 }
 
-# the helper's parameter a2 is a closure variable: the closure in the expression captures it
+# the closure is a parameter of the helper: the starting code creates it, with the variable a2 that it captures
 int sub start_closure() {
     Arg a1();
     Arg a2();
     Arg a3();
     return background f(a1, (Arg sub () { return a2; })(), a3);
+}
+
+# the helper's parameter for the reference is a closure variable, as the reference can outlive the helper
+int sub start_reference() {
+    Arg a1();
+    Arg a2();
+    Arg a3();
+    return background fr(a1, \\a2, id(a3));
 }
 
 int sub start_holder() {
@@ -133,7 +145,7 @@ int sub start_holder() {
 
             # each parameter of the helper fails in turn, until a parameter past the last one, when none fails and
             # the code of the helper, which instantiates the parameters of f(), runs
-            foreach string func in (("start_locals", "start_closure")) {
+            foreach string func in (("start_locals", "start_closure", "start_reference")) {
                 int failed = 0;
                 int closure_failures = 0;
                 for (int n = 1; n <= 8; ++n) {
@@ -167,7 +179,7 @@ int sub start_holder() {
                     # the helper has a parameter for each of the three variables at least
                     assertGe(3, failed, label + ": the parameters of the helper");
                     assertLt(8, failed, label + ": a parameter past the last one");
-                    assertEq(func == "start_closure" ? 1 : 0, closure_failures, label + ": closure variables");
+                    assertEq(func == "start_reference" ? 1 : 0, closure_failures, label + ": closure variables");
                 }
             }
         }
@@ -185,6 +197,7 @@ int sub start_holder() {
                 "start_call": (3, 3),
                 "start_locals": (3, 3),
                 "start_closure": (3, 3),
+                "start_reference": (3, 3),
                 "start_holder": (2, 4),
             }.pairIterator()) {
                 string label = sprintf("%s: %s", i.key, c.key);
