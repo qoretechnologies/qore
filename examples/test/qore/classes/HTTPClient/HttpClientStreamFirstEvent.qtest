@@ -1,0 +1,823 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientStreamFirstEvent.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+/** The body of a streamed response is read whole, also the part that the client received together with the response
+    header (qore#9718)
+
+    The expected results do not depend on how the data arrives, so no case can fail because of the timing of the
+    peer; the servers send the header with what follows it, so that the client finds them together.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientStreamFirstEventTest
+
+#! The limit of every wait; no case waits for it when it passes
+const Guard = 60s;
+
+#! The same limit for the methods that take an integer number of milliseconds
+const GuardMs = 60000;
+
+#! The time after which a read that gets no more data gives up, where a case needs a read that times out
+const ShortRead = 100ms;
+
+const FrameData = RawHttp2TestServer::FrameData;
+const FrameHeaders = RawHttp2TestServer::FrameHeaders;
+const EndStream = RawHttp2TestServer::FlagEndStream;
+const EndHeaders = RawHttp2TestServer::FlagEndHeaders;
+
+#! HPACK: the status codes, and the trailer field "x-t: 1"
+const Status200 = <88>;
+const Status302 = <0803333032>;
+const Status404 = <8d>;
+const Trailer = <0003782d740131>;
+
+#! Text that does not fit in one datagram, also when it is compressed
+const BigText = get_big_text(20000);
+
+#! Events that do not fit in one datagram, also when they are compressed
+const BigEvents = map sprintf("%d %s", $1, BigText.substr($1 * 2000, 2000)), xrange(0, 9);
+
+string sub get_big_text(int size) {
+    string rv;
+    for (int i = 0; rv.size() < size; ++i) {
+        rv += SHA256("text" + i);
+    }
+    return rv.substr(0, size);
+}
+
+string sub get_event_stream(list<string> events) {
+    return foldl $1 + $2, (map sprintf("data: %s\n\n", $1), events);
+}
+
+#! Answers the requests over HTTP/3
+class ResponseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path;
+        path =~ s/^\///;
+        switch (path) {
+            case "small":
+                return makeResponse(200, "second", {"Content-Type": "text/plain"});
+            case "missing":
+                return makeResponse(404, "second", {"Content-Type": "text/plain"});
+            case "big":
+                return makeResponse(200, BigText, {"Content-Type": "text/plain"});
+            case "gzip":
+                return makeResponse(200, gzip(BigText), {"Content-Type": "text/plain", "Content-Encoding": "gzip"});
+            case "small-gzip":
+                return makeResponse(200, gzip("second"), {"Content-Type": "text/plain", "Content-Encoding": "gzip"});
+            case "events":
+                return makeResponse(200, get_event_stream(BigEvents), {"Content-Type": "text/event-stream"});
+            case "gzip-events":
+                return makeResponse(200, gzip(get_event_stream(BigEvents)),
+                    {"Content-Type": "text/event-stream", "Content-Encoding": "gzip"});
+        }
+        return makeResponse(400, "unknown path " + path);
+    }
+}
+
+#! Accepts extended CONNECT requests; the test sends the data of the tunnel
+class TunnelHandler inherits AbstractHttpSocketHandler {
+    public {
+        #! the "send_stream_data" closure of each tunnel
+        Queue tunnels();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "streaming": True};
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        Counter done(1);
+        tunnels.push({"send": cx."header-info".send_stream_data, "done": done});
+        # the tunnel is used until the test has sent its data
+        done.waitForZero(Guard);
+        return False;
+    }
+}
+
+#! A client of a raw HTTP/2 server, whose answers a thread of the test sends
+class H2Peer {
+    public {
+        HTTPClient client;
+    }
+
+    private {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        RawHttp2TestServer::RawHttp2Connection conn;
+        #! connections that were replaced; they are kept open until the end
+        list<RawHttp2TestServer::RawHttp2Connection> old_conns = ();
+        Queue results();
+    }
+
+    constructor(*hash<auto> opts, bool tunnel = False) {
+        client = new HTTPClient({
+            "url": listener.getUrl(),
+            "timeout": Guard,
+            "connect_timeout": Guard,
+        } + opts);
+        client.setHttp2Mode("h2c");
+        run(sub () {
+            conn = listener.accept(Guard, tunnel);
+        });
+        client.connect();
+        wait();
+    }
+
+    #! Runs code for the server's side in another thread
+    run(code c) {
+        background sub () {
+            try {
+                c();
+                results.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"ex": ex});
+            }
+        }();
+    }
+
+    #! Waits for the code given to run(), and raises its error
+    wait() {
+        hash<auto> h = results.get(Guard);
+        if (h.ex) {
+            throw h.ex.err, h.ex.desc, h.ex.arg;
+        }
+    }
+
+    #! Answers the next request with frames sent in one write
+    /** @param frames gets the stream ID and returns the frames
+    */
+    answer(code frames) {
+        run(sub () {
+            conn.sendFrames(frames(conn.readRequest(Guard)));
+        });
+    }
+
+    #! Answers the next extended CONNECT request with frames sent in one write
+    /** @param frames gets the stream ID and returns the frames
+        @param new_connection the request comes on a new connection: a connection has one tunnel at a time, so the
+        client opens another one while it has a tunnel
+    */
+    answerConnect(code frames, bool new_connection) {
+        run(sub () {
+            if (new_connection) {
+                old_conns += conn;
+                conn = listener.accept(Guard, True);
+            }
+            hash<auto> f;
+            do {
+                f = conn.readFrame(Guard);
+            } while (f.type != FrameHeaders);
+            conn.sendFrames(frames(f.stream_id));
+        });
+    }
+
+    #! Sends frames
+    send(list<binary> frames) {
+        conn.sendFrames(frames);
+    }
+
+    #! Returns the end of the connection to both sides
+    close() {
+        client.disconnect();
+        conn.close();
+        map $1.close(), old_conns;
+        listener.close();
+    }
+}
+
+binary sub frame(int type, int flags, int stream_id, binary payload = binary()) {
+    return RawHttp2TestServer::RawHttp2Connection::makeFrame(type, flags, stream_id, payload);
+}
+
+#! A response header with the given status and media type, and the gzip content coding if requested
+binary sub header_block(binary status, string type = "text/plain", bool compressed = False) {
+    binary rv = status + parse_hex_string(sprintf("0f10%02x", type.size())) + binary(type);
+    if (compressed) {
+        rv += <0f0b04> + binary("gzip");
+    }
+    return rv;
+}
+
+#! A whole response: the header, the body in the given parts, and a trailer field if requested
+list<binary> sub response(int id, binary header, list<data> parts, bool trailer = False) {
+    list<binary> rv = (frame(FrameHeaders, EndHeaders | (parts || trailer ? 0 : EndStream), id, header),);
+    for (int i = 0; i < parts.size(); ++i) {
+        rv += frame(FrameData, !trailer && i == parts.size() - 1 ? EndStream : 0, id, binary(parts[i]));
+    }
+    if (trailer) {
+        rv += frame(FrameHeaders, EndHeaders | EndStream, id, Trailer);
+    }
+    return rv;
+}
+
+class HttpClientStreamFirstEventTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TunnelHandler tunnels();
+        string h3_url;
+
+        const Methods = ("GET", "POST");
+    }
+
+    constructor() : Test("HttpClientStreamFirstEvent", "1.0", \ARGV) {
+        addTestCase("HTTP/2: every read gives the whole body", \h2ReadersTest());
+        addTestCase("HTTP/2: the trailer fields are given with the end", \h2TrailersTest());
+        addTestCase("HTTP/2: the body arrives after the header", \h2LaterBodyTest());
+        addTestCase("HTTP/2: statuses", \h2StatusTest());
+        addTestCase("HTTP/2: compressed bodies", \h2CompressedTest());
+        addTestCase("HTTP/2: the maximum response body size", \h2LimitTest());
+        addTestCase("HTTP/2: a read that timed out", \h2TimeoutTest());
+        addTestCase("HTTP/2: unread data is not given for another response", \h2StateTest());
+        addTestCase("HTTP/2: a tunnel", \h2TunnelTest());
+        addTestCase("HTTP/3: every read gives the whole body", \h3ReadersTest());
+        addTestCase("HTTP/3: compressed bodies", \h3CompressedTest());
+        addTestCase("HTTP/3: the maximum response body size", \h3LimitTest());
+        addTestCase("HTTP/3: unread data is not given for another response", \h3StateTest());
+        addTestCase("HTTP/3: a tunnel", \h3TunnelTest());
+        addTestCase("HTTP/1.1", \h1Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("first-event", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("response", new ResponseHandler());
+        server.setHandler("tunnel", "/tunnel", NOTHING, tunnels);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        h3_url = sprintf("https://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private HTTPClient getH3Client(*hash<auto> opts) {
+        return new HTTPClient({
+            "url": h3_url,
+            "http3_mode": "required",
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+            "connect_timeout": Guard,
+        } + opts);
+    }
+
+    #! Sends a request and checks that the response given has no body and no trailer fields
+    private hash<auto> start(HTTPClient client, string method, string path, string label) {
+        hash<auto> info;
+        hash<auto> h = client.sendAndStream(method, path, method == "POST" ? "abc" : NOTHING,
+            {"Accept-Encoding": "identity"}, \info);
+        foreach string key in ("body", "trailers") {
+            assertFalse(h.hasKey(key), sprintf("%s: no %y in the hash returned", label, key));
+            assertFalse(info."response-headers".hasKey(key), sprintf("%s: no %y in info", label, key));
+        }
+        assertFalse(info.hasKey("response-body"), label + ": no body in info");
+        return h;
+    }
+
+    #! Reads all chunks; returns the body, and the hash that reported the end
+    private static hash<auto> readChunks(HTTPClient client) {
+        binary body;
+        while (True) {
+            hash<auto> h = client.readHTTPChunk(Guard);
+            if (!h.hasKey("body")) {
+                return {"body": body, "end": h};
+            }
+            if (h.body.typeCode() != NT_BINARY) {
+                throw "TEST-ERROR", sprintf("a chunk has type %y", h.body.type());
+            }
+            body += h.body;
+        }
+        return {};
+    }
+
+    private static list<string> readEvents(HTTPClient client, *string encoding) {
+        list<string> rv = ();
+        while (*hash<SseMessageInfo> h = client.readServerSentEvent(encoding, Guard)) {
+            rv += h.data;
+        }
+        return rv;
+    }
+
+    #! The reads of a whole body; each returns the body as a binary value
+    private static hash<string, code> getReaders() {
+        return {
+            "readHTTPChunk": binary sub (HTTPClient c) { return readChunks(c).body; },
+            "readHTTPChunkedBody": binary sub (HTTPClient c) { return binary(c.readHTTPChunkedBody(Guard).body); },
+            "readHTTPChunkedBodyBinary": binary sub (HTTPClient c) { return c.readHTTPChunkedBodyBinary(Guard).body; },
+            "recvBinary": binary sub (HTTPClient c) { return c.recvBinary(0, Guard); },
+            # the size is not used for a streamed response, as documented
+            "recvBinary with a size": binary sub (HTTPClient c) { return c.recvBinary(3, Guard); },
+        };
+    }
+
+    h2ReadersTest() {
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        foreach string method in (Methods) {
+            foreach list<string> parts in ((("second",), ("sec", "ond"))) {
+                foreach hash<auto> i in (getReaders().pairIterator()) {
+                    string label = sprintf("%s, %d parts, %s", method, parts.size(), i.key);
+                    peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), parts); });
+                    assertEq(200, start(client, method, "/x", label).status_code, label);
+                    peer.wait();
+                    assertEq(binary("second"), i.value(client), label);
+                }
+            }
+            string label = method + ", events";
+            peer.answer(list<binary> sub (int id) {
+                return response(id, header_block(Status200, "text/event-stream"),
+                    (get_event_stream(("one", "two")),));
+            });
+            start(client, method, "/x", label);
+            peer.wait();
+            assertEq(("one", "two"), readEvents(client), label);
+
+            # the data that came with the header is available at once, and is given once
+            peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), ("second",)); });
+            start(client, method, "/x", method);
+            peer.wait();
+            assertTrue(client.isDataAvailable(0), "data is available");
+            assertEq({"body": binary("second")}, client.readHTTPChunk(0));
+            assertEq({}, client.readHTTPChunk(Guard));
+        }
+    }
+
+    h2TrailersTest() {
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        foreach string method in (Methods) {
+            foreach list<string> parts in ((("second",), ())) {
+                string label = sprintf("%s, %d parts", method, parts.size());
+                binary body = parts ? binary("second") : binary();
+                code answer = list<binary> sub (int id) {
+                    return response(id, header_block(Status200), parts, True);
+                };
+                peer.answer(answer);
+                start(client, method, "/x", label);
+                peer.wait();
+                hash<auto> h = readChunks(client);
+                assertEq(body, h.body ?? binary(), label);
+                assertEq({"trailers": {"x-t": "1"}}, h.end, label);
+
+                peer.answer(answer);
+                start(client, method, "/x", label);
+                peer.wait();
+                assertEq({"body": body, "trailers": {"x-t": "1"}}, client.readHTTPChunkedBodyBinary(Guard), label);
+            }
+            # no body and no trailer fields
+            peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), ()); });
+            start(client, method, "/x", method);
+            peer.wait();
+            assertEq({}, client.readHTTPChunk(Guard), method);
+        }
+    }
+
+    h2LaterBodyTest() {
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        int stream_id;
+        peer.answer(list<binary> sub (int id) {
+            stream_id = id;
+            return (frame(FrameHeaders, EndHeaders, id, header_block(Status200)),);
+        });
+        start(client, "GET", "/x", "header only");
+        peer.wait();
+        assertFalse(client.isDataAvailable(0), "no data has arrived");
+        peer.send((frame(FrameData, EndStream, stream_id, binary("second")),));
+        assertEq("second", client.readHTTPChunkedBody(Guard).body);
+
+        # the stream is reset after the body: the data is given before the error
+        peer.answer(list<binary> sub (int id) {
+            return (frame(FrameHeaders, EndHeaders, id, header_block(Status200)),
+                frame(FrameData, 0, id, binary("second")),
+                frame(RawHttp2TestServer::FrameRstStream, 0, id, <00000008>));
+        });
+        start(client, "GET", "/x", "reset");
+        peer.wait();
+        assertEq({"body": binary("second")}, client.readHTTPChunk(Guard));
+        assertThrows("HTTP2-STREAM-RESET", \client.readHTTPChunk(), Guard);
+    }
+
+    h2StatusTest() {
+        {
+            H2Peer peer({"error_passthru": True, "redirect_passthru": True});
+            on_exit peer.close();
+            foreach hash<auto> i in (({"code": 404, "status": Status404}, {"code": 302, "status": Status302})) {
+                peer.answer(list<binary> sub (int id) { return response(id, header_block(i.status), ("second",)); });
+                assertEq(i.code, start(peer.client, "GET", "/x", string(i.code)).status_code);
+                peer.wait();
+                assertEq("second", peer.client.readHTTPChunkedBody(Guard).body, string(i.code));
+            }
+        }
+        # the error for the status gives the body that has been received
+        H2Peer peer();
+        on_exit peer.close();
+        peer.answer(list<binary> sub (int id) { return response(id, header_block(Status404), ("second",)); });
+        *hash<auto> arg;
+        hash<auto> info;
+        try {
+            peer.client.sendAndStream("GET", "/x", NOTHING, NOTHING, \info);
+            fail("no error for status 404");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            arg = ex.arg;
+        }
+        peer.wait();
+        assertEq(404, arg.status_code);
+        assertEq(binary("second"), arg.body);
+        assertFalse(info.hasKey("response-body"));
+    }
+
+    h2CompressedTest() {
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        binary body = gzip(BigText);
+        binary events = gzip(get_event_stream(BigEvents));
+
+        # the whole body with the header
+        peer.answer(list<binary> sub (int id) {
+            return response(id, header_block(Status200, "text/plain", True), (body,));
+        });
+        assertEq("gzip", start(client, "GET", "/x", "gzip")."content-encoding");
+        peer.wait();
+        assertEq(BigText, gunzip_to_string(client.readHTTPChunkedBodyBinary(Guard).body));
+        peer.answer(list<binary> sub (int id) {
+            return response(id, header_block(Status200, "text/event-stream", True), (events,));
+        });
+        start(client, "GET", "/x", "gzip events");
+        peer.wait();
+        assertEq(BigEvents, readEvents(client, "gzip"));
+
+        # a part of the body is kept by a read that times out, and the rest comes later
+        foreach bool sse in ((False, True)) {
+            binary all = sse ? events : body;
+            int stream_id;
+            peer.answer(list<binary> sub (int id) {
+                stream_id = id;
+                return (frame(FrameHeaders, EndHeaders, id,
+                    header_block(Status200, sse ? "text/event-stream" : "text/plain", True)),
+                    frame(FrameData, 0, id, all.substr(0, 1000)));
+            });
+            start(client, "GET", "/x", "gzip in parts");
+            peer.wait();
+            assertTrue(client.isDataAvailable(Guard));
+            assertThrows("SOCKET-TIMEOUT", \client.readHTTPChunkedBodyBinary(), ShortRead);
+            peer.send((frame(FrameData, EndStream, stream_id, all.substr(1000)),));
+            if (sse) {
+                assertEq(BigEvents, readEvents(client, "gzip"));
+            } else {
+                assertEq(BigText, gunzip_to_string(client.readHTTPChunkedBodyBinary(Guard).body));
+            }
+        }
+    }
+
+    h2LimitTest() {
+        foreach string name in (("readHTTPChunkedBody", "readHTTPChunkedBodyBinary", "recvBinary")) {
+            code reader = getReaders(){name};
+            # a body of exactly the maximum size is read: the data that came with the header counts once
+            H2Peer peer({"max_response_body_size": 6});
+            on_exit peer.close();
+            peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), ("second",)); });
+            start(peer.client, "GET", "/x", name);
+            peer.wait();
+            assertEq(binary("second"), reader(peer.client), name);
+        }
+        # a limit set after the response was received applies to the data that came with the header
+        H2Peer peer();
+        on_exit peer.close();
+        peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), ("second",)); });
+        start(peer.client, "GET", "/x", "limit");
+        peer.wait();
+        peer.client.setMaxResponseBodySize(5);
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "at least 6 bytes", \peer.client.recvBinary(),
+            (0, Guard));
+        # the response was abandoned with all its data
+        assertThrows("SOCKET-NOT-OPEN", \peer.client.readHTTPChunk(), Guard);
+    }
+
+    h2TimeoutTest() {
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        foreach string reader in (("readHTTPChunk", "readHTTPChunkedBody", "readHTTPChunkedBodyBinary")) {
+            int stream_id;
+            peer.answer(list<binary> sub (int id) {
+                stream_id = id;
+                return (frame(FrameHeaders, EndHeaders, id, header_block(Status200)),
+                    frame(FrameData, 0, id, binary("sec")));
+            });
+            start(client, "GET", "/x", reader);
+            peer.wait();
+            assertTrue(client.isDataAvailable(Guard), reader);
+            # repeated: the data is kept each time
+            for (int i = 0; i < 2; ++i) {
+                assertThrows("SOCKET-TIMEOUT", \client.readHTTPChunkedBody(), ShortRead, reader);
+                assertTrue(client.isDataAvailable(0), reader + ": the data kept is available");
+                assertTrue(client.isDataAvailable(Guard), reader + ": the data kept is available");
+            }
+            if (reader == "readHTTPChunk") {
+                # the data kept is given without a wait for more, also by a read without a timeout
+                assertEq({"body": binary("sec")}, client.readHTTPChunk(0));
+                assertFalse(client.isDataAvailable(0), "the data was read");
+                assertThrows("SOCKET-TIMEOUT", \client.readHTTPChunk(), ShortRead);
+            }
+            peer.send((frame(FrameData, EndStream, stream_id, binary("ond")),));
+            switch (reader) {
+                case "readHTTPChunk": assertEq(binary("ond"), readChunks(client).body); break;
+                case "readHTTPChunkedBody": assertEq("second", client.readHTTPChunkedBody(Guard).body); break;
+                default: assertEq(binary("second"), client.readHTTPChunkedBodyBinary(Guard).body); break;
+            }
+        }
+    }
+
+    h2StateTest() {
+        code first = list<binary> sub (int id) {
+            return response(id, header_block(Status200), ("unread",), True);
+        };
+        foreach bool persistent in ((False, True)) {
+            H2Peer peer();
+            on_exit peer.close();
+            HTTPClient client = peer.client;
+            if (persistent) {
+                client.setPersistent();
+            }
+            foreach list<string> parts in ((("second",), ())) {
+                string label = sprintf("persistent: %y, parts: %d", persistent, parts.size());
+                peer.answer(first);
+                start(client, "GET", "/1", label);
+                peer.wait();
+                peer.answer(list<binary> sub (int id) { return response(id, header_block(Status200), parts); });
+                start(client, "GET", "/2", label);
+                peer.wait();
+                assertEq({"body": parts ? "second" : ""}, client.readHTTPChunkedBody(Guard), label);
+            }
+        }
+        # each ends the response with the data that was not read
+        hash<string, code> ends = {
+            "disconnect()": sub (HTTPClient c) { c.disconnect(); },
+            "setURL()": sub (HTTPClient c) { c.setURL(c.getURL()); },
+        };
+        foreach hash<auto> i in (ends.pairIterator()) {
+            H2Peer peer();
+            on_exit peer.close();
+            peer.answer(first);
+            start(peer.client, "GET", "/1", i.key);
+            peer.wait();
+            i.value(peer.client);
+            assertThrows("SOCKET-NOT-OPEN", \peer.client.readHTTPChunk(), Guard, i.key);
+        }
+        # a client is deleted with data that was not read
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient other({"url": peer.client.getURL(), "timeout": Guard});
+        delete other;
+        peer.answer(first);
+        start(peer.client, "GET", "/1", "deleted");
+        peer.wait();
+        assertThrows("HTTPCLIENT-COPY-ERROR", sub () { peer.client.copy(); });
+        delete peer.client;
+        peer.client = new HTTPClient({"url": "http://127.0.0.1:1"});
+    }
+
+    h2TunnelTest() {
+        H2Peer peer(NOTHING, True);
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        code answer = code sub (string text, bool end) {
+            return list<binary> sub (int id) {
+                return (frame(FrameHeaders, EndHeaders, id, Status200),
+                    frame(FrameData, end ? EndStream : 0, id, binary(text)));
+            };
+        };
+        foreach bool end in ((True, False)) {
+            string label = sprintf("end: %y", end);
+            # the second tunnel is opened while the client has the first one
+            peer.answerConnect(answer("first", end), !end);
+            int id = client.sendHttp2Connect("/x", NOTHING, "test").stream_id;
+            peer.wait();
+            assertTrue(client.isHttp2DataAvailable(id, Guard), label);
+            assertTrue(client.hasHttp2StreamData(id), label);
+            assertFalse(client.isHttp2StreamClosed(id), label + ": the data was not read");
+            assertEq(binary("first"), client.readHttp2StreamData(id, GuardMs), label);
+            if (end) {
+                assertNothing(client.readHttp2StreamData(id, GuardMs), label);
+                assertTrue(client.isHttp2StreamClosed(id), label);
+            } else {
+                assertFalse(client.hasHttp2StreamData(id), label);
+                peer.send((frame(FrameData, 0, id, binary("next")),));
+                assertEq(binary("next"), client.readHttp2StreamData(id, GuardMs), label);
+            }
+        }
+        # data that was not read is not given for the next tunnel
+        peer.answerConnect(answer("unread", True), True);
+        client.sendHttp2Connect("/x", NOTHING, "test");
+        peer.wait();
+        peer.answerConnect(answer("second", True), True);
+        int id = client.sendHttp2Connect("/x", NOTHING, "test").stream_id;
+        peer.wait();
+        assertEq(binary("second"), client.readHttp2StreamData(id, GuardMs));
+        assertNothing(client.readHttp2StreamData(id, GuardMs));
+    }
+
+    h3ReadersTest() {
+        HTTPClient client = getH3Client({"error_passthru": True});
+        on_exit client.disconnect();
+        foreach string method in (Methods) {
+            foreach hash<auto> r in (({"path": "/small", "code": 200, "body": "second"},
+                    {"path": "/missing", "code": 404, "body": "second"},
+                    {"path": "/big", "code": 200, "body": BigText})) {
+                foreach hash<auto> i in (getReaders().pairIterator()) {
+                    string label = sprintf("%s %s, %s", method, r.path, i.key);
+                    assertEq(r.code, start(client, method, r.path, label).status_code, label);
+                    assertEq(binary(r.body), i.value(client), label);
+                }
+            }
+            start(client, method, "/events", method + " events");
+            assertEq(BigEvents, readEvents(client), method + " events");
+        }
+    }
+
+    h3CompressedTest() {
+        HTTPClient client = getH3Client();
+        on_exit client.disconnect();
+        foreach hash<auto> i in ({"/small-gzip": "second", "/gzip": BigText}.pairIterator()) {
+            assertEq("gzip", start(client, "GET", i.key, i.key)."content-encoding", i.key);
+            assertEq(i.value, gunzip_to_string(client.readHTTPChunkedBodyBinary(Guard).body), i.key);
+        }
+        start(client, "GET", "/gzip-events", "gzip events");
+        assertEq(BigEvents, readEvents(client, "gzip"), "gzip events");
+    }
+
+    h3LimitTest() {
+        foreach string name in (("readHTTPChunkedBody", "readHTTPChunkedBodyBinary", "recvBinary")) {
+            # a body of exactly the maximum size is read: the data that came with the header counts once
+            HTTPClient client = getH3Client({"max_response_body_size": BigText.size()});
+            on_exit client.disconnect();
+            start(client, "GET", "/big", name);
+            assertEq(binary(BigText), getReaders(){name}(client), name);
+
+            start(client, "GET", "/big", name);
+            client.setMaxResponseBodySize(BigText.size() - 1);
+            assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () { getReaders(){name}(client); }, NOTHING,
+                name);
+        }
+    }
+
+    h3StateTest() {
+        HTTPClient client = getH3Client();
+        on_exit client.disconnect();
+        start(client, "GET", "/big", "unread");
+        start(client, "GET", "/small", "next");
+        assertEq("second", client.readHTTPChunkedBody(Guard).body);
+        start(client, "GET", "/small", "unread");
+        client.disconnect();
+        assertThrows("SOCKET-NOT-OPEN", \client.readHTTPChunk(), Guard);
+        # deleted with data that was not read
+        HTTPClient other = getH3Client();
+        start(other, "GET", "/small", "deleted");
+        delete other;
+    }
+
+    h3TunnelTest() {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_client_hold_outputs()");
+        }
+        HTTPClient client = getH3Client();
+        on_exit client.disconnect();
+        on_exit call_function("dbg_http_client_hold_outputs", False);
+        # the first round leaves its data unread: it is not given for the next tunnel
+        foreach bool unread in ((True, False)) {
+            # the client keeps what it receives until the hold is released: the response header and the data are then
+            # found together
+            call_function("dbg_http_client_hold_outputs", True);
+            Queue result();
+            background sub () {
+                try {
+                    result.push(client.sendHttp3Connect("/tunnel", NOTHING, "test"));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+                }
+            }();
+            hash<auto> tunnel = tunnels.tunnels.get(Guard);
+            on_exit tunnel.done.dec();
+            code send = tunnel.send;
+            send(binary(unread ? "unread" : "first"), False);
+            # one entry for the header and one for the data
+            assertTrue(call_function("dbg_http_client_wait_held_outputs", 2, Guard), "the client has the data");
+            call_function("dbg_http_client_hold_outputs", False);
+            # the arrival of more data starts the read pass that finds the stream
+            send(binary(","), False);
+            hash<auto> resp = result.get(Guard);
+            assertEq(200, resp.status_code, resp.error ?? "status");
+            if (unread) {
+                send(NOTHING, True);
+                continue;
+            }
+            send(binary("second"), True);
+            assertFalse(client.isHttp3StreamClosed(resp.stream_id), "the data was not read");
+            binary data;
+            while (!client.isHttp3StreamClosed(resp.stream_id)) {
+                *binary b = client.readHttp3StreamData(resp.stream_id, GuardMs);
+                if (b) {
+                    data += b;
+                }
+            }
+            assertEq("first,second", data.toString());
+        }
+    }
+
+    h1Test() {
+        hash<string, hash<auto>> cases = {
+            "length": {"hdr": "Content-Length: 6\r\n\r\nsecond", "body": "second"},
+            "chunked": {"hdr": "Transfer-Encoding: chunked\r\n\r\n6\r\nsecond\r\n0\r\n\r\n", "body": "second"},
+            "trailer": {"hdr": "Transfer-Encoding: chunked\r\n\r\n6\r\nsecond\r\n0\r\nX-T: 1\r\n\r\n",
+                "body": "second", "trailers": {"x-t": "1"}},
+            "close": {"hdr": "Connection: close\r\n\r\nsecond", "body": "second"},
+            "empty": {"hdr": "Content-Length: 0\r\n\r\n", "body": ""},
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            Socket listener();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            HTTPClient client({
+                "url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+                "timeout": Guard,
+                "connect_timeout": Guard,
+            });
+            on_exit client.disconnect();
+            Queue result();
+            background sub () {
+                try {
+                    Socket s = TestConnectionCount::acceptOwn(listener, Guard);
+                    s.readHTTPHeader(Guard);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n" + i.value.hdr);
+                    # the connection is kept until the client has read the response
+                    result.push({"socket": s});
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+                }
+            }();
+            start(client, "GET", "/x", i.key);
+            hash<auto> h = result.get(Guard);
+            assertNothing(h.error, i.key);
+            if (i.key == "close") {
+                h.socket.close();
+            }
+            hash<auto!> exp = {"body": binary(i.value.body)};
+            if (i.value.trailers) {
+                exp += {"trailers": i.value.trailers};
+            }
+            assertEq(exp, client.readHTTPChunkedBodyBinary(Guard), i.key);
+            h.socket.close();
+        }
+    }
+}

@@ -2382,6 +2382,9 @@ if (resp.status_code == 200) {
     @note
     - The response body is NOT read by this method; use @ref readHTTPChunk() or @ref readServerSentEvent()
       to read the body incrementally
+    - Body data and trailer fields that arrive together with the response header are given by the reads of the body like
+      the rest of the response; the hash returned and \a info have neither.  The argument of the exception for an
+      error status holds the body data that arrived with the header, if any
     - For possible exceptions when implicitly establishing a connection, see the Socket::connect() method
 
     @since %Qore 3.0
@@ -2422,7 +2425,8 @@ bool HTTPClient::isOpen() [flags=CONSTANT] {
 
 //! Checks the conn_mgr streaming channel (if any) for pending data; overrides Socket::isDataAvailable
 /** When a conn_mgr streaming channel is active (e.g. from a prior sendAndStream call for SSE),
-    reports whether the channel has any pending message.  The 0-timeout form is non-blocking;
+    reports whether the channel has any pending message, or whether body data that was received earlier has not been
+    read yet (see readHTTPChunk()).  The 0-timeout form is non-blocking;
     non-zero timeouts fall through to Socket::isDataAvailable when no streaming channel is held.
 
     @param timeout_ms 0 for a non-blocking check; non-zero for a timed wait on the raw socket
@@ -2439,7 +2443,8 @@ bool HTTPClient::isDataAvailable(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     reads the next body chunk from the channel: the data of the body that has arrived, also of a body that ends when
     the server closes the connection (no \c Content-Length, not chunked).  The data that a read of the whole body
     (recvBinary(), readHTTPChunkedBody(), readHTTPChunkedBodyBinary()) received before it timed out is returned
-    first (qore#8991).  Otherwise delegates to Socket::readHTTPChunk.
+    first (qore#8991), and so is the data that arrived together with the response header (qore#9718).  Otherwise
+    delegates to Socket::readHTTPChunk.
 
     @param timeout_ms timeout for the read operation
 

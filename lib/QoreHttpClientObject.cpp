@@ -1334,6 +1334,62 @@ static QoreHashNode* transformConnMgrResponse(QoreHashNode* src, ExceptionSink* 
     return result.release();
 }
 
+//! The part of a response event that belongs after the response header (qore#9718)
+/** The I/O thread can give the header of a streamed response in one event with body data, the end of the response and
+    its trailer fields: HTTP/2 when the whole response arrived before the header was given, and HTTP/3 whenever body
+    data arrived with the header.  A caller that takes only the header from the event keeps the rest with this class for
+    the reads that follow, which give it before what the channel holds.
+
+    The end of the response is not kept: the channel is closed after the event that ends the response, and a read finds
+    the end there.  An event with an error has no header (AbstractAsyncAction::executeError()); it is raised.
+*/
+class ResponseEventRest {
+public:
+    //! The body data; nullptr if there is none
+    SimpleRefHolder<BinaryNode> body;
+    //! The trailer fields; nullptr if there are none
+    ReferenceHolder<QoreHashNode> trailers;
+
+    DLLLOCAL ResponseEventRest() : trailers(nullptr) {
+    }
+
+    //! Takes references of the values in the event, or in a response hash made from it, in place of those held
+    /** The event is only read, as the I/O thread can still hold a reference to it.  All memory is allocated here, so
+        that the values can be stored later without an error in between.
+    */
+    DLLLOCAL void set(const QoreHashNode& event) {
+        body = nullptr;
+        trailers = nullptr;
+        QoreValue v = event.getKeyValue("body");
+        if (v.getType() == NT_BINARY) {
+            if (v.get<const BinaryNode>()->size()) {
+                body = v.get<const BinaryNode>()->binRefSelf();
+            }
+        } else if (v.getType() == NT_STRING) {
+            // the string can be an inline short string, which has no node (issue #7038); the reads give binary data
+            QoreStringDataHelper str(v);
+            if (str.size()) {
+                body = new BinaryNode;
+                body->append(str.c_str(), str.size());
+            }
+        }
+        v = event.getKeyValue("trailers");
+        if (v.getType() == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
+            trailers = v.get<const QoreHashNode>()->hashRefSelf();
+        }
+    }
+
+    //! Returns a new reference to the body data, or nullptr; raises no error
+    DLLLOCAL BinaryNode* refBody() const {
+        return body ? body->binRefSelf() : nullptr;
+    }
+
+    //! Returns a new reference to the trailer fields, or nullptr; raises no error
+    DLLLOCAL QoreHashNode* refTrailers() const {
+        return trailers ? trailers->hashRefSelf() : nullptr;
+    }
+};
+
 // Removes the "headers" and "trailers" sub-hashes from info."response-headers", as consumers of
 // info."response-headers" read it as the header fields of the response (qore#6811)
 /* info."response-headers" is the response hash made by transformConnMgrResponse() itself while the response is
@@ -2151,24 +2207,30 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     */
     QoreHashNode* streaming_trailers = nullptr;
 
-    //! The data of the response body received from streaming_recv_channel that a read of the whole body received
-    //! before it timed out
-    /** The next read from the channel returns it first, so that a read that times out loses no data (qore#8991);
-        cleared by clearStreamingChannel()
+    //! The data of the response body received from streaming_recv_channel that no read has returned yet
+    /** The data that came in one event with the response header (qore#9718), or the data that a read of the whole body
+        received before it timed out (qore#8991); the next read from the channel returns it first.  nullptr if there is
+        none; released by clearStreamingChannel()
     */
-    std::string streaming_pending_body;
+    BinaryNode* streaming_pending_body = nullptr;
 
     //! Active conn_mgr-backed HTTP/2 extended CONNECT stream state.
     HttpClientConnectionBase* h2_connect_conn = nullptr;
     QoreChannel* h2_connect_channel = nullptr;
     int32_t h2_connect_stream_id = 0;
     bool h2_connect_stream_closed = false;
+    //! The tunnel data that came in one event with the response header; the next read of the tunnel returns it first
+    //! (qore#9718)
+    BinaryNode* h2_connect_pending = nullptr;
 
     //! Active conn_mgr-backed HTTP/3 extended CONNECT stream state.
     HttpClientConnectionBase* h3_connect_conn = nullptr;
     QoreChannel* h3_connect_channel = nullptr;
     int64_t h3_connect_stream_id = 0;
     bool h3_connect_stream_closed = false;
+    //! The tunnel data that came in one event with the response header; the next read of the tunnel returns it first
+    //! (qore#9718)
+    BinaryNode* h3_connect_pending = nullptr;
 
     //! Data received on the streaming channel that has not been processed yet
     std::string sse_recv_buffer;
@@ -3600,7 +3662,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return 0;
     }
 
-    //! Clears the streaming receive channel, closing it if open
     //! Returns the end of the body read from the streaming receive channel and clears the channel
     /** @return an empty hash, or one with the trailer fields of the response under \c "trailers" (qore#6811)
 
@@ -3619,6 +3680,27 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         return rv.release();
     }
 
+    //! Keeps the channel of a streamed response for the reads of its body, in place of the one held
+    /** @param channel the channel of the response
+        @param content_type the Content-Type that the body is decoded with; taken over
+        @param rest what the event with the response header held after it (qore#9718)
+
+        Nothing that can raise an error is done after the old channel is released, so that a channel is never kept
+        without the rest of its first event.
+
+        Must be called with the client lock held.
+    */
+    DLLLOCAL void keepStreamingChannel(QoreChannel& channel, std::string& content_type,
+            const ResponseEventRest& rest) {
+        clearStreamingChannel();
+        channel.ref();
+        streaming_recv_channel = &channel;
+        streaming_content_type.swap(content_type);
+        streaming_pending_body = rest.refBody();
+        streaming_trailers = rest.refTrailers();
+    }
+
+    //! Clears the streaming receive channel, closing it if open, with everything that belongs to its response
     DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr) {
         if (expected && streaming_recv_channel != expected) {
             return;
@@ -3635,23 +3717,30 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             streaming_trailers->deref(&xsink);
             streaming_trailers = nullptr;
         }
-        streaming_pending_body.clear();
+        if (streaming_pending_body) {
+            streaming_pending_body->deref();
+            streaming_pending_body = nullptr;
+        }
         sse_recv_buffer.clear();
         sse_decoder.reset();
         sse_framer.reset();
     }
 
     //! Keeps the data of a read of the whole streamed body that timed out for the next read (qore#8991)
-    /** Nothing is kept if the read failed otherwise, or if the stream is gone: the response was abandoned then.
+    /** Nothing is kept if the read failed otherwise, or if the stream is gone: the response was abandoned then.  The
+        read has taken the data kept before, so its body starts with it.
 
         Must be called with the client lock held.
     */
-    DLLLOCAL void keepTimedOutStreamedBody(const BinaryNode& body, ExceptionSink& xsink) {
-        if (!streaming_recv_channel || !body.size()
+    DLLLOCAL void keepTimedOutStreamedBody(SimpleRefHolder<BinaryNode>& body, ExceptionSink& xsink) {
+        if (!streaming_recv_channel || !body->size()
                 || QoreStringDataHelper(xsink.getExceptionErr()) != "SOCKET-TIMEOUT") {
             return;
         }
-        streaming_pending_body.assign(static_cast<const char*>(body.getPtr()), body.size());
+        if (streaming_pending_body) {
+            streaming_pending_body->deref();
+        }
+        streaming_pending_body = body.release();
     }
 
     //! Clears the conn_mgr-backed HTTP/2 extended CONNECT stream state.
@@ -3671,6 +3760,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         xsink.clear();
         h2_connect_stream_id = 0;
         h2_connect_stream_closed = false;
+        if (h2_connect_pending) {
+            h2_connect_pending->deref();
+            h2_connect_pending = nullptr;
+        }
     }
 
     //! Clears the conn_mgr-backed HTTP/3 extended CONNECT stream state.
@@ -3690,6 +3783,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         xsink.clear();
         h3_connect_stream_id = 0;
         h3_connect_stream_closed = false;
+        if (h3_connect_pending) {
+            h3_connect_pending->deref();
+            h3_connect_pending = nullptr;
+        }
     }
 
     DLLLOCAL int setNoDelay(bool nd) {
@@ -6677,6 +6774,10 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             return nullptr;
         }
 
+        // the tunnel data that came with the response header is given by the first read (qore#9718)
+        ResponseEventRest event_rest;
+        event_rest.set(*h);
+
         {
             SafeLocker sl(priv->m);
             http_priv->clearH2ConnectStream();
@@ -6686,6 +6787,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             http_priv->h2_connect_channel = channel_raw;
             http_priv->h2_connect_stream_id = stream_id;
             http_priv->h2_connect_stream_closed = false;
+            http_priv->h2_connect_pending = event_rest.refBody();
             http_priv->http2_active = true;
             http_priv->last_url_protocol = 0;
             http_priv->setActiveH2StreamId(stream_id);
@@ -6939,6 +7041,10 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             return nullptr;
         }
 
+        // the tunnel data that came with the response header is given by the first read (qore#9718)
+        ResponseEventRest event_rest;
+        event_rest.set(*h);
+
         {
             SafeLocker sl(priv->m);
             http_priv->clearH2ConnectStream();
@@ -6948,6 +7054,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             http_priv->h3_connect_channel = channel_raw;
             http_priv->h3_connect_stream_id = stream_id;
             http_priv->h3_connect_stream_closed = false;
+            http_priv->h3_connect_pending = event_rest.refBody();
             // the client's protocol state changes only while the request's manager is still the client's: a request
             // whose copy of the client's settings became older, or whose manager another thread replaced or
             // disconnect() or setProxyURL() detached meanwhile, does not put the client back on HTTP/3 (qore#9509)
@@ -7010,6 +7117,11 @@ BinaryNode* QoreHttpClientObject::readHttp2StreamData(int32_t stream_id, int tim
                 xsink->raiseException("HTTP2-ERROR",
                     "HTTP/2 stream id %d is not active on this HTTPClient", stream_id);
                 return nullptr;
+            }
+            if (http_priv->h2_connect_pending) {
+                BinaryNode* pending = http_priv->h2_connect_pending;
+                http_priv->h2_connect_pending = nullptr;
+                return pending;
             }
             if (http_priv->h2_connect_stream_closed) {
                 return nullptr;
@@ -7109,7 +7221,7 @@ int32_t QoreHttpClientObject::getHttp2StreamId() const {
 bool QoreHttpClientObject::hasHttp2StreamData(int32_t stream_id) const {
     SafeLocker sl(priv->m);
     if (http_priv->h2_connect_channel && stream_id == http_priv->h2_connect_stream_id) {
-        return !http_priv->h2_connect_channel->empty();
+        return http_priv->h2_connect_pending || !http_priv->h2_connect_channel->empty();
     }
     if (!http_priv->http2_active || !http_priv->getH2Session()) {
         return false;
@@ -7148,6 +7260,9 @@ bool QoreHttpClientObject::isHttp2DataAvailable(int32_t stream_id, int timeout_m
     {
         SafeLocker sl(priv->m);
         if (http_priv->h2_connect_channel && stream_id == http_priv->h2_connect_stream_id) {
+            if (http_priv->h2_connect_pending) {
+                return true;
+            }
             if (http_priv->h2_connect_stream_closed) {
                 return false;
             }
@@ -7220,6 +7335,11 @@ BinaryNode* QoreHttpClientObject::readHttp3StreamData(int64_t stream_id, int tim
                     "HTTP/3 stream id " QLLD " is not active on this HTTPClient",
                     (int64)stream_id);
                 return nullptr;
+            }
+            if (http_priv->h3_connect_pending) {
+                BinaryNode* pending = http_priv->h3_connect_pending;
+                http_priv->h3_connect_pending = nullptr;
+                return pending;
             }
             if (http_priv->h3_connect_stream_closed) {
                 return nullptr;
@@ -7886,12 +8006,30 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // the headers of the last response with lower-case names, as received
     ReferenceHolder<QoreHashNode> resp_headers(xsink);
     ValueHolder response_protocol(xsink);
+    // what the event with the header of a streamed response held after it (qore#9718)
+    ResponseEventRest stream_rest;
     auto set_response = [&](QoreHashNode* raw) {
         // Only the manager's response metadata identifies the transport. Keep it across the
         // redirect loop independently of the response hash exposed to the caller.
         response_protocol = raw->getKeyValue("protocol").refSelf();
         resp_headers = get_response_headers_ref(raw);
         ans = transformConnMgrResponse(raw, xsink);
+        if (streaming) {
+            // the reads of the body give them (keep_streaming_channel()); the response hash has no other reference yet
+            stream_rest.set(**ans);
+            ans->removeKey("body", xsink);
+            ans->removeKey("trailers", xsink);
+        }
+    };
+    // keeps the channel of a streamed response and the rest of its first event for the reads of the body (qore#9718)
+    auto keep_streaming_channel = [&](QoreChannel& channel) {
+        QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
+        if (ct.getType() != NT_STRING) {
+            ct = ans->getKeyValue("content-type");
+        }
+        std::string content_type = getBodyContentType(**ans, ct);
+        AutoLocker al(msock->m);
+        keepStreamingChannel(channel, content_type, stream_rest);
     };
     int code = 0;
 
@@ -8445,17 +8583,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         // sendAndStream mode: store channel for later reads,
                         // don't drain the body
                         if (streaming) {
-                            AutoLocker al(msock->m);
-                            clearStreamingChannel();
-                            channel->ref();
-                            streaming_recv_channel = *channel;
-                            {
-                                QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
-                                if (ct.getType() != NT_STRING) {
-                                    ct = ans->getKeyValue("content-type");
-                                }
-                                streaming_content_type = getBodyContentType(**ans, ct);
-                            }
+                            keep_streaming_channel(**channel);
                             keep_channel_open = true;
                             // the caller owns the rest of this stream now
                             ss_guard.disarm();
@@ -9260,21 +9388,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         channel->close();
                         channel_done = true;
                     } else {
-                        // the body is read from the channel later
-                        abandon_guard.disarm();
                         // Store the channel for later reads via
                         // readHTTPChunk / readServerSentEvent
-                        AutoLocker al(msock->m);
-                        clearStreamingChannel();
-                        channel->ref();
-                        streaming_recv_channel = *channel;
-                        if (ans) {
-                            QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
-                            if (ct.getType() != NT_STRING) {
-                                ct = ans->getKeyValue("content-type");
-                            }
-                            streaming_content_type = getBodyContentType(**ans, ct);
-                        }
+                        keep_streaming_channel(**channel);
+                        // the body is read from the channel later
+                        abandon_guard.disarm();
                     }
                     break;
                 }
@@ -9666,6 +9784,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         assert(!*xsink);
         // the response is given as the caller gets one, without the fields at its top level if the option is off
         // (qore#6811)
+        if (stream_rest.body || stream_rest.trailers) {
+            // the error gives what was received of a streamed response; info can hold a reference to the response hash
+            ReferenceHolder<QoreHashNode> full(ans->copy(), xsink);
+            if (stream_rest.body) {
+                full->setKeyValue("body", stream_rest.refBody(), xsink);
+            }
+            if (stream_rest.trailers) {
+                full->setKeyValue("trailers", stream_rest.refTrailers(), xsink);
+            }
+            ans = full.release();
+        }
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
         // the headers can hold a URL with credentials, also in a header that is not a URL header (qore#9392)
@@ -12773,13 +12902,22 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     }
 
     QoreChannel* ch_raw = nullptr;
-    std::string pending;
     {
         SafeLocker sl(priv->m);
         if (http_priv->streaming_recv_channel) {
+            // the data that came with the response header (qore#9718), or that a read of the whole body received before
+            // it timed out (qore#8991), comes first
+            if (http_priv->streaming_pending_body) {
+                // the data is taken after the hash for it is made, so that it stays for the next read if there is no
+                // memory for the hash
+                ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
+                result->setKeyValue("body", http_priv->streaming_pending_body->binRefSelf(), xsink);
+                http_priv->streaming_pending_body->deref();
+                http_priv->streaming_pending_body = nullptr;
+                return result.release();
+            }
             ch_raw = http_priv->streaming_recv_channel;
             ch_raw->ref();
-            pending.swap(http_priv->streaming_pending_body);
         }
     }
     if (!ch_raw) {
@@ -12787,15 +12925,6 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         return nullptr;
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
-
-    // the data that a read of the whole body received before it timed out comes first (qore#8991)
-    if (!pending.empty()) {
-        SimpleRefHolder<BinaryNode> b(new BinaryNode);
-        b->append(pending.data(), pending.size());
-        ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
-        result->setKeyValue("body", b.release(), xsink);
-        return result.release();
-    }
 
     HttpClientEventSink* event_sink = http_priv->getEventSink();
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
@@ -13017,7 +13146,7 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
         if (*xsink) {
             // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
             SafeLocker sl(priv->m);
-            http_priv->keepTimedOutStreamedBody(**body, *xsink);
+            http_priv->keepTimedOutStreamedBody(body, *xsink);
             return nullptr;
         }
         if (!chunk) {
@@ -13089,7 +13218,7 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
         if (*xsink) {
             // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
             SafeLocker sl(priv->m);
-            http_priv->keepTimedOutStreamedBody(**body, *xsink);
+            http_priv->keepTimedOutStreamedBody(body, *xsink);
             return nullptr;
         }
         if (!chunk) {
@@ -13154,6 +13283,10 @@ bool QoreHttpClientObject::isDataAvailable(int timeout_ms, ExceptionSink* xsink)
         // Consider buffered SSE text as immediately-pending — matches
         // readServerSentEventConnMgr which drains this buffer first.
         if (http_priv->hasSseData()) {
+            return true;
+        }
+        // the next read returns this data at once (qore#8991, qore#9718)
+        if (http_priv->streaming_pending_body) {
             return true;
         }
         if (http_priv->streaming_recv_channel) {
