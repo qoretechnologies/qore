@@ -70,14 +70,16 @@ Publication mode of `QoreDetachedValueCheck`:
   private data of a builtin class with no rule is not read; governed mode refuses both, as the registration check
   does; the object that a call reference or closure is bound to is skipped by the rule of the
   host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
-  `QoreRegisteredGraphMarker::skipsBoundObject()`), and the contents of a `Queue` are not read (the marking walk does
-  not read them), so the check covers exactly the graph that the marking walk registers: the host's own registry
-  object behind a callback is neither checked, registered nor frozen
+  `QoreRegisteredGraphMarker::skipsBoundObject()`): the host's own registry object behind a callback is neither
+  checked, registered nor frozen. The contents of a `Queue`, and the private data that a visitor makes readable only
+  for the check of host code (a class whose visitor is not registrable: the event queue and the observer of a
+  `Datasource`, the global variables of a `Program`, the values of a `TreeMap`, ...), are checked and registered, also
+  where the marking walk does not reach them (`qore_host_recheck_marked()`, qore#6948)
 - the walk is deep: it follows lists, hashes, the members of every object at every access level (also
   `private:internal`), closures' captured values and bound objects, and private data through registered visitors only,
   so a selected object under an object of a class that is not selected is frozen too. Queue contents are channel data:
-  never collected or frozen; governed mode checks them. A node that the collecting walk reaches first in a Queue's
-  contents is walked again, and its objects collected, when the walk reaches it outside them (the #7882 F1 fix in
+  they are checked for their origin, and need not be frozen (see the strict publication below). A node that the
+  collecting walk reaches first in a Queue's contents is walked again, and its objects collected, when the walk reaches it outside them (the #7882 F1 fix in
   `QoreDetachedValueCheck::seen()`), so the order of the edges does not decide what is frozen
 - governed selection: code that a sandbox governs (and the commit of a lazy value that such code created,
   `governed_creator`) freezes only the objects created detached (`qore_object_private::createdDetached()`, created in
@@ -145,8 +147,10 @@ object that a published value reaches must be frozen (shared) or a constant of t
   class, and, in a governed publication, an object of a selected class that it leaves unfrozen (the host's, or another
   tenant's, #8574). `select()` runs before `share()`, so a refusal marks nothing as shared (the registered marks stay,
   as for every refusal after the marking walk started); a non-strict governed publication still registers such objects
-  without freezing them. Queue contents and, in host mode, the object that a host callback is bound to are
-  not collected by the walk, so they are not part of the published graph here either.
+  without freezing them. Queue contents and the values of a visitor that is not registrable (host mode only, as
+  governed code cannot publish an object of such a class) are checked for their origin, but not collected by this
+  check, so an object that only they hold need not be frozen (qore#6948); one that the value also holds in another way
+  must be. In host mode the object that a host callback is bound to is not collected either.
 - `qore_check_published_objects_intern()` is for a registry that freezes its values itself (`shareObject()`, or the
   `freeze()` of `DataProvider` types): it makes the check walk of a publication of the calling code
   (`qore_publication_check()`, governed or host mode by `qore_caller_is_sandboxed()`), collecting the objects that it

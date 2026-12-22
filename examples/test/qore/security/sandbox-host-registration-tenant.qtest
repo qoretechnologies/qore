@@ -34,6 +34,11 @@ TreeMap sub host_treemap() {
     return new TreeMap();
 }
 
+#! the host creates a list iterator
+ListIterator sub host_iterator() {
+    return new ListIterator((1, 2));
+}
+
 #! What a registration of code that no sandbox governs accepts stays protected after it, or is refused (qore#6948)
 /** The tenant is a Program that a trusted sandbox governs; the host is this Program, which no sandbox governs.  The
     host registers values that the tenant made or still holds; the tenant then tries to give them code of its own,
@@ -181,6 +186,7 @@ string sub register_detached_queue(string k) {
         }
         pgm.parse(TenantCode, "tenant-6948t");
 
+        addTestCase("an object made by a sandboxed Program that no manager governs", \noManagerTest());
         addTestCase("the contents of a Queue are marked (B1)", \queueTest());
         addTestCase("a governed registration marks the contents of a Queue (G1)", \governedQueueTest());
         addTestCase("a weak reference to a tenant's hash is refused (B2)", \weakHashTest());
@@ -208,6 +214,54 @@ string sub register_detached_queue(string k) {
         string k = sprintf("q6948t-%s-%d", name, getpid());
         reg_keys{k} = True;
         return k;
+    }
+
+    #! an object that the host makes for the code of a sandboxed Program that no manager governs records no provenance,
+    #! but is an object of sandboxed code all the same: it is refused where an object of a managed Program is, with and
+    #! without restricting parse options (qore#6948)
+    noManagerTest() {
+        # a trusted sandbox's parse in a Program of the host makes that Program a sandboxed one with no manager
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse("sub touch(Program x) { x.parsePending(\"sub f() {}\", \"t\"); x.parseRollback(); }", "tenant");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        string src = "
+TreeMap sub make_treemap() { return host_treemap(); }
+ListIterator sub make_iterator() { return host_iterator(); }
+HostHolder6948t sub make_holder() { return host_holder(); }
+";
+        foreach int po in ((0, PO_NO_FILESYSTEM)) {
+            foreach bool sandboxed in ((True, False)) {
+                Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE | po);
+                if (sandboxed) {
+                    tenant.callFunction("touch", p);
+                }
+                p.importClass("HostHolder6948t");
+                map p.importFunction($1), ("host_holder", "host_treemap", "host_iterator");
+                p.parse(src, "no-manager");
+                foreach string f in (("make_treemap", "make_iterator", "make_holder")) {
+                    string label = sprintf("%s, sandboxed: %y, parse options: %d", f, sandboxed, po);
+                    object o = p.callFunction(f);
+                    assertEq(sandboxed, SandboxManager::isGovernedObject(o), label);
+                    assertEq(!sandboxed, SandboxManager::isProcessWideRegistrationAllowedFor(o), label);
+                    # the changes of these builtin objects are not checked after the registration
+                    if (f != "make_holder") {
+                        string key = sprintf("no-manager-6948-%d-%s-%y-%d", getpid(), f, sandboxed, po);
+                        reg_keys{key} = True;
+                        code reg = sub () { set_app_registry(key, o); };
+                        if (sandboxed) {
+                            assertThrows("SANDBOX-REGISTRATION-ERROR", reg);
+                        } else {
+                            reg();
+                            assertTrue(exists get_app_registry(key), label);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #! a weak reference to a hash or a list is accepted only if the value also holds the hash or list through a strong

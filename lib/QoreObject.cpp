@@ -4989,7 +4989,9 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
         // before the source's provenance replaces its own below; else the source's (none: no governed publication
         // freezes the copy)
         if (!detached_creator) {
-            QoreSandboxContext* creator = sandbox_provenance ? sandbox_provenance : getSandboxOwner();
+            // (a record of restrictions alone names no sandbox: qore#6948)
+            QoreSandboxContext* creator = sandbox_provenance && qore_provenance_is_sandbox_made(*sandbox_provenance)
+                ? sandbox_provenance : getSandboxOwner();
             if (!creator) {
                 creator = source.detached_creator;
             }

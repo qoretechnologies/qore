@@ -58,6 +58,11 @@ list<auto> sub host_value(bool shared) {
     return (m, h);
 }
 
+#! the host's function that a tenant uses to create a queue in a detached call
+Queue sub host_queue() {
+    return new Queue();
+}
+
 #! the builder of a lazy value that the check of a published value reaches (qore#8992)
 Holder sub lazy_holder() {
     return new Holder();
@@ -282,6 +287,19 @@ string sub publish_strict(bool shared, bool strict) {
     });
 }
 
+# a queue that the tenant creates in a detached call
+object sub make_detached_queue() {
+    return SandboxManager::callDetached(sub () { return host_queue(); });
+}
+
+# publishes a queue strictly
+string sub publish_strict_queue(object q) {
+    return run(sub () {
+        SandboxManager::freezePublishedObjects(q, ('Queue',), True);
+        return SandboxManager::isSharedObject(q);
+    });
+}
+
 # publishes strictly a model that the tenant built in a detached call and that holds the host's object
 string sub publish_strict_host_object() {
     return run(sub () {
@@ -392,6 +410,9 @@ string sub check_published(bool shared) {
         addTestCase("strict publication: governed, selected objects it does not freeze", \governedSelectedTest());
         addTestCase("check of published values", \checkTest());
         addTestCase("check: channel data and bound objects", \checkBoundaryTest());
+        addTestCase("check: values that a builtin object of the host holds", \checkBuiltinValuesTest());
+        addTestCase("strict publication: a copy of a detached object made by code with parse options only",
+            \detachedCopyCreatorTest());
         addTestCase("check: governed", \checkGovernedTest());
         addTestCase("check and strict publication: a checked object is a leaf", \checkedLeafTest());
         addTestCase("check: a change after a check makes its marks invalid", \markInvalidationTest());
@@ -618,6 +639,157 @@ string sub check_published(bool shared) {
             SandboxManager::checkPublishedObjects(NOTHING);
             SandboxManager::checkPublishedObjects((1, "x", {"y": 2}));
         }
+    }
+
+    #! Returns a builtin object of the host whose private data holds \a v; \a refs holds what it needs
+    private static object builtinHolder(string kind, auto v, reference<list<auto>> refs) {
+        Queue q();
+        q.push(v);
+        refs += q;
+        switch (kind) {
+            case "Datasource queue": {
+                Datasource ds("dbitest:u/p@db");
+                ds.setEventQueue(q);
+                return ds;
+            }
+            case "Datasource observer": {
+                Datasource ds("dbitest:u/p@db");
+                ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e) { keep(v); });
+                return ds;
+            }
+            case "DatasourcePool queue":
+                return new DatasourcePool("dbitest:u/p@db{min=1,max=2}", q);
+            case "HTTPClient queue": {
+                HTTPClient c();
+                c.setEventQueue(q);
+                return c;
+            }
+            case "Socket queue": {
+                Socket s();
+                s.setEventQueue(q);
+                return s;
+            }
+            case "FtpClient queue": {
+                FtpClient c("ftp://127.0.0.1");
+                c.setEventQueue(q);
+                return c;
+            }
+            case "Program global": {
+                Program p(PO_NEW_STYLE);
+                p.parse("our auto g; sub set(auto v) { g = v; }", "builtin-holder");
+                p.callFunction("set", v);
+                return p;
+            }
+            case "TreeMap": {
+                TreeMap t();
+                t.put("k", v);
+                return t;
+            }
+            case "ListIterator":
+                return new ListIterator((v,));
+            case "ListReverseIterator":
+                return new ListReverseIterator((v,));
+            case "ListHashIterator":
+                return new ListHashIterator(({"a": v},));
+            case "ListHashReverseIterator":
+                return new ListHashReverseIterator(({"a": v},));
+            case "HashIterator":
+                return new HashIterator({"a": v});
+            case "HashReverseIterator":
+                return new HashReverseIterator({"a": v});
+            case "HashKeyIterator":
+                return new HashKeyIterator({"a": v});
+            case "HashKeyReverseIterator":
+                return new HashKeyReverseIterator({"a": v});
+            case "HashPairIterator":
+                return new HashPairIterator({"a": v});
+            case "HashPairReverseIterator":
+                return new HashPairReverseIterator({"a": v});
+            case "HashListIterator":
+                return new HashListIterator({"a": (v,)});
+            case "HashListReverseIterator":
+                return new HashListReverseIterator({"a": (v,)});
+            case "ObjectIterator":
+            case "ObjectReverseIterator":
+            case "ObjectKeyIterator":
+            case "ObjectKeyReverseIterator":
+            case "ObjectPairIterator":
+            case "ObjectPairReverseIterator": {
+                # the object that is iterated is not frozen, and holds the value
+                Holder ih();
+                ih.v = v;
+                return create_object("Qore::" + kind, ih);
+            }
+            case "SingleValueIterator":
+                return new SingleValueIterator(v);
+            case "RangeIterator":
+                return new RangeIterator(0, 1, 1, v);
+            case "Promise": {
+                Promise p();
+                p.set(v);
+                return p;
+            }
+            case "Future": {
+                Promise p();
+                p.set(v);
+                refs += p;
+                return p.getFuture();
+            }
+            case "ThreadPool": {
+                ThreadPool tp(1);
+                tp.setTaskErrorCallback(sub (hash<ExceptionInfo> ex) { keep(v); });
+                return tp;
+            }
+        }
+        throw "TEST-ERROR", kind;
+    }
+
+    #! what the private data of a frozen builtin object of the host holds is checked for its origin, but need not be
+    #! frozen: such a value is published as before the check could read it (qore#6948)
+    checkBuiltinValuesTest() {
+        Program p = tenant(manager("trusted"));
+        list<string> kinds = ("Datasource queue", "Datasource observer", "DatasourcePool queue", "HTTPClient queue",
+            "Socket queue", "FtpClient queue", "Program global", "TreeMap", "ListIterator", "ListReverseIterator",
+            "ListHashIterator", "ListHashReverseIterator", "HashIterator", "HashReverseIterator", "HashKeyIterator",
+            "HashKeyReverseIterator", "HashPairIterator", "HashPairReverseIterator", "HashListIterator",
+            "HashListReverseIterator", "ObjectIterator", "ObjectReverseIterator", "ObjectKeyIterator",
+            "ObjectKeyReverseIterator", "ObjectPairIterator", "ObjectPairReverseIterator", "SingleValueIterator",
+            "RangeIterator", "Promise", "Future", "ThreadPool");
+        list<auto> refs = ();
+        foreach string kind in (kinds) {
+            Holder h();
+            object o = builtinHolder(kind, h, \refs);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(o); }),
+                kind + ": the object itself must be frozen");
+            SandboxManager::shareObject(o);
+            assertEq("OK", err(sub () { SandboxManager::checkPublishedObjects({"o": o}); }), kind + ": check");
+            assertEq("OK", err(sub () { SandboxManager::freezePublishedObjects({"o": o}, (), True); }),
+                kind + ": strict publication");
+            assertFalse(SandboxManager::isSharedObject(h), kind + ": the object that it holds is not frozen");
+            # an object that the value also holds itself must be frozen, wherever the check finds it first
+            foreach auto v in (({"o": o, "h": h}, {"h": h, "o": o})) {
+                assertRegex("object of class 'Holder'.*not frozen",
+                    errDesc(sub () { SandboxManager::checkPublishedObjects(v); }), kind);
+                assertRegex("object of class 'Holder'.*not frozen",
+                    errDesc(sub () { SandboxManager::freezePublishedObjects(v, (), True); }), kind);
+            }
+            # the code of a sandboxed Program is refused
+            object to = builtinHolder(kind, p.callFunction("channel_code"), \refs);
+            SandboxManager::shareObject(to);
+            assertRegex("sandbox", errDesc(sub () { SandboxManager::checkPublishedObjects({"o": to}); }), kind);
+        }
+    }
+
+    #! a copy that code with only parse option restrictions makes of an object that a sandbox created detached keeps
+    #! the record of that sandbox, which can then publish it strictly (qore#6948)
+    detachedCopyCreatorTest() {
+        Program p = tenant(manager("trusted"));
+        Program copier(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        copier.parse("object sub copy_it(object o) { return o.copy(); }", "po-copier");
+        object q = p.callFunction("make_detached_queue");
+        assertEq("True", p.callFunction("publish_strict_queue", q.copy()), "the control: a copy made by the host");
+        assertEq("True", p.callFunction("publish_strict_queue", copier.callFunction("copy_it", q)),
+            p.callFunction("get_last_desc") ?? "");
     }
 
     #! the contents of a Queue and the object that a callback of the host is bound to need not be frozen
@@ -1490,7 +1662,7 @@ string sub check_published(bool shared) {
     #! returns a new tenant Program with the host's functions and \a sm
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_value", "host_model", "keep", "get_host_holder", "get_ref_model",
+        foreach string f in (("host_value", "host_model", "host_queue", "keep", "get_host_holder", "get_ref_model",
                 "get_host_shared")) {
             p.importFunction(f);
         }
