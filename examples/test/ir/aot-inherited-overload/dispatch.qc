@@ -116,6 +116,49 @@ string sub outside(auto v) {
     }
 }
 
+class ClosureBase {
+    static string access(*auto v, ...) { return "base"; }
+}
+
+class ClosureChild inherits ClosureBase {
+    private:internal static string access() { return "own"; }
+    static code exported() {
+        return string sub () {
+            code nested = string sub () { return ClosureChild::access(); };
+            return nested();
+        };
+    }
+    static string invoke(code c) { return c(); }
+    static string direct() {
+        code nested = string sub () { return ClosureChild::access(); };
+        return nested();
+    }
+}
+
+class Outsider {
+    static string test() {
+        code nested = string sub () { return ClosureChild::access(); };
+        return nested() + "/" + ClosureChild::invoke(nested);
+    }
+}
+
+string sub fromOutside() {
+    code nested = string sub () { return ClosureChild::access(); };
+    code exported = ClosureChild::exported();
+    return nested() + "/" + exported();
+}
+
+class PrivatePath inherits private:internal ClosureBase {
+    static string access(int i) { return "own"; }
+    static string nested() {
+        code outer = string sub () {
+            code inner = string sub () { return PrivatePath::access(); };
+            return inner();
+        };
+        return outer();
+    }
+}
+
 public class Check {
     static string foreign(auto v) {
         try {
@@ -130,6 +173,8 @@ public class Check {
         printf("access %s %s %s %s %s\n", AccessChild::fromStatic(s), g.fromMethod(s), g.fromSubclass(s),
             AccessChild::plain("x" + s), TwoBases::test(s));
         printf("errors %s / %s\n", foreign(s), outside(s));
+        printf("closures %s %s %s %s\n", PrivatePath::nested(), ClosureChild::direct(), Outsider::test(),
+            fromOutside());
         Child c();
         code f = \Child::reply();
         code m = \c.method();

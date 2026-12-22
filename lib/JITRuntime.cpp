@@ -12235,7 +12235,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_get_object_class(uint64_t obj_bits) {
 //! entry into it takes no count of its own (ProgramThreadCountContextHelper::setHeld())
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
         int nargs, const uint64_t* args, ExceptionSink* xsink,
-        uint64_t** arg_cleanups = nullptr, bool held = false);
+        uint64_t** arg_cleanups = nullptr, bool held = false,
+        const qore_class_private* static_class = nullptr);
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // also used by the code of the calls that give the references of their arguments to the callee
@@ -19786,7 +19787,8 @@ extern "C" DLLEXPORT int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, cons
 */
 template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
     // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
@@ -19853,7 +19855,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     std::optional<CalleeProgramContextHelper> closure_context;
     if (!self) {
         // the call Program context of the closure's frame is set as a call of the closure sets it (qore#7079)
-        closure_context.emplace(get_thread_data_for_native_calls(), cb ? cb->getClassCtx() : nullptr, xsink);
+        closure_context.emplace(get_thread_data_for_native_calls(), cb ? cb->getClassCtx() : static_class, xsink);
     }
 
     // For object closures, establish the captured self in both TLS stores so that
@@ -20029,23 +20031,26 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_DEFS
 //! defined in JITRuntimeGivenArgs.cpp (see qore_rt_call_fast_consume_impl())
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
-    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
+    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
 }
 #else
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class);
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
-        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
     }
-    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
 }
 
 static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* cn,
@@ -20076,7 +20081,9 @@ static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* 
                         arg_cleanups, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups);
+            // The immediate call omits the closure object, but the body still has its lexical class
+            // for private overloads and for closures it creates (qore#9756).
+            return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups, false, cn->getStaticClass());
         }
     }
     if (*xsink) {
