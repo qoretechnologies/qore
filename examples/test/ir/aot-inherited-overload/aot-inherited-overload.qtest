@@ -1,0 +1,63 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - exercises the program and the compiled module in child processes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+%exec-class InheritedOverloadTest
+
+#! A deferred overload must try the child's variants before the parent's in every execution mode (qore#9756).
+class InheritedOverloadTest inherits QUnit::Test {
+    private {
+        const Expected = "static body body body body\ninstance method/method/body method\n"
+            "references body method value\nparents string visible multi concrete 0\n"
+            "constructors string string function string\n";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string libs = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", lib_dir, lib_dir);
+    }
+
+    constructor() : QUnit::Test("InheritedOverload", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("source " + mode, \source(), mode);
+        }
+        foreach int opt in (0, 3) {
+            addTestCase("compiled program and module -O" + opt, \compiled(), (opt,));
+        }
+        set_return_value(main());
+    }
+
+    source(string mode) {
+        assertEq(Expected, ExecModeHarness::run(sprintf("%s '%s' -b --enable-debug --exec-mode=%s '%s/program.q'",
+            libs, qore_bin, mode, get_script_dir()), ExecModeHarness::NativeCheck::None));
+    }
+
+    compiled(int opt) {
+        TmpDir dir("qore-inherited-overload-");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string name in ("program.q", "InheritedDispatch.qm") {
+            bool mod = name.endsWith(".qm");
+            string target = join_paths(dir.path, mod ? "InheritedDispatch.qmod" : "program");
+            int rc;
+            string output = backquote(sprintf("%s '%s' -O%d %s -o '%s' '%s/%s' 2>&1", libs, qcc, opt,
+                mod ? "-m" : "", target, get_script_dir(), name), \rc);
+            assertEq(0, rc, output);
+            assertTrue(is_file(target), output);
+        }
+        assertEq(Expected, ExecModeHarness::run_any(sprintf("%s '%s/program'", libs, dir.path),
+            ExecModeHarness::NativeCheck::None));
+        # Run away from the source module so a failed load cannot silently fall back to source.
+        copy_file(get_script_dir() + "/use.q", join_paths(dir.path, "use.q"));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 "
+                "'%s' -b --enable-debug --exec-mode=%s '%s/use.q'", libs, dir.path, qore_bin, mode, dir.path),
+                ExecModeHarness::NativeCheck::None), mode);
+        }
+    }
+}

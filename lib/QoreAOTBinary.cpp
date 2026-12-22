@@ -3858,28 +3858,21 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         return nullptr;
     }
 
-    // Only argument types — not a resolved variant — were serialized because the
-    // parser deferred variant selection: the method is overloaded and selection
-    // depends on runtime argument types.  Runtime type-vector matching here is
-    // stricter than value-based dispatch and, for an overloaded method where a
-    // more-specific variant matches only via a defaulted trailing parameter (e.g.
-    // a (string, hash<auto>, X, *bool) overload alongside a less-specific
-    // (string, auto, X) overload, called with 3 args), it can select the
-    // less-specific exact-arg-count variant that the parser and interpreter would
-    // never pick.  For an overloaded method, defer variant selection to
-    // value-based runtime dispatch (matching the interpreter and develop's AOT
-    // path) rather than risk pre-binding the wrong variant.  Returning nullptr
-    // leaves the call node without a pre-bound variant, so it dispatches by value
-    // at call time.  This also avoids taking the program parse lock at AOT-load
-    // time (the single-variant fallback below would otherwise require it), which
-    // can invert lock order against a concurrent parse waiting on AOT init.
+    // Only argument types were serialized. With several local variants the type-vector search can
+    // prefer an exact argument count over a more specific overload with a defaulted parameter.
+    // Keep these calls unbound for value-based dispatch, as in the interpreter.
     if (func->numVariants() > 1) {
         return nullptr;
     }
 
+    // numVariants() counts only the variants declared here. The type-vector search requires equal arity,
+    // so it can skip a child that accepts an omitted argument and bind the parent instead (qore#9756).
+    // For inherited overloads use only the parser's check below. If another variant can match, leave the
+    // choice to the same value-based dispatch as the interpreter.
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, arg_types, class_ctx,
-        receiver_type_info, type_param_instantiation);
+    const AbstractQoreFunctionVariant* variant = func->hasOnlyOwnVariants()
+        ? func->runtimeFindVariant(&xsink, arg_types, class_ctx, receiver_type_info, type_param_instantiation)
+        : nullptr;
     if (xsink) {
         xsink.clear();
     }
@@ -3896,10 +3889,8 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         return variant;
     }
 
-    // Single variant only: runtime type-vector matching is stricter than the
-    // parser and can reject valid parse-time calls such as a hashdecl value
-    // passed to an optional hashdecl parameter.  Fall back to parse-equivalent
-    // matching (which can only resolve to that single variant here).
+    // The parser also accepts calls that the type-vector search rejects, such as a hashdecl value
+    // passed to an optional hashdecl parameter. It leaves the call unbound if the choice depends on values.
     //
     // That matching reads only committed variants, their signatures, and the
     // current Program's parse options -- the same committed data
