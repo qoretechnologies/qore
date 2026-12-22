@@ -32,6 +32,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ManagedDatasource.h"
 #include "qore/intern/qore_ds_private.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -317,6 +318,14 @@ int ManagedDatasource::startDBAction(ExceptionSink *xsink, bool &new_transaction
 
     // save previous trans lock status
     new_transaction = (lockTid() != q_gettid());
+
+    // the cleanup of the datasource as a thread resource rolls the transaction back, which runs the mutation observer
+    // (Qore code), and that can start a transaction in another datasource each time when the thread ends (qore#9699);
+    // an action that makes no connection, such as the close of a statement, is never refused
+    if (new_transaction && open && qore_check_set_thread_resource(xsink)) {
+        new_transaction = false;
+        return -1;
+    }
 
     // first grab the transaction lock
     if (grabLock(xsink))

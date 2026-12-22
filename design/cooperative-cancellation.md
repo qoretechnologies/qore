@@ -1389,7 +1389,7 @@ A cancellation request applies to the code it was aimed at, and no further.  Onc
 returned, `end_thread_cancellation()` clears the request outright — deferring it would be wrong,
 because there is nothing left that should observe it, and leaving it set breaks two things:
 
-1. **Teardown is Qore code.** `purge_thread_resources()`, `ThreadData::del()` (which discards
+1. **Teardown is Qore code.** `purge_thread_resources()`, `end_thread_data()` (which discards
    `thread_local` values, running their destructors), and the debugger detach handlers all hit
    cancellation points.  With the flag still set, a destructor that takes a lock to release
    ownership throws instead — the same leak, moved into thread teardown.

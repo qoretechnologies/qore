@@ -5562,6 +5562,13 @@ DLLLOCAL void clear_all_program_thread_local_data();
 //! Returns true while the thread's thread-local data of the Programs is released for the last time between two tasks
 //! of a pool worker: save_thread_data() saves nothing then (qore#7398)
 DLLLOCAL bool thread_data_saves_refused();
+//! Checks that the current thread can take a thread resource whose cleanup can run Qore code
+/** An ending thread that was given resources or data again in each round of their release refuses such a resource (see
+    end_thread_data()).  To be called before the resource is taken.
+
+    @return 0 = OK, -1 = refused: an exception was raised in \a xsink
+*/
+DLLLOCAL int qore_check_set_thread_resource(ExceptionSink* xsink);
 DLLLOCAL void parse_cond_push(bool mark = false);
 DLLLOCAL bool parse_cond_else();
 DLLLOCAL bool parse_cond_can_else(const QoreProgramLocation* loc);

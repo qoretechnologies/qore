@@ -80,8 +80,9 @@ public:
     // returns: -1 if there are still thread resources left, 0 = all thread resources purged
     DLLLOCAL void purge(const QoreProgram* pgm, ExceptionSink* xsink);
 
+    //! Returns true if the list holds no resource of either kind
     DLLLOCAL bool empty() const {
-        return trset.empty();
+        return trset.empty() && crmap.empty();
     }
 };
 

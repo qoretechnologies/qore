@@ -514,7 +514,7 @@ hashdecl ProgramThreadEvent {
     //! the number of exceptions that ended the thread's code (\c "FINISHED")
     *int exception_count;
 
-    //! the first exception raised when the thread released its resources after its code ended, for example by a destructor (\c "FINISHED"); it does not change the \c outcome
+    //! the first exception raised when the thread released its resources after its code ended, for example by a destructor (\c "FINISHED"); it does not change the \c outcome; an exception raised by the destructor of a value of another exception of the thread is only reported as an unhandled exception
     *hash<ExceptionInfo> cleanup_error;
 
     //! the reason given with the cancellation request, if any (\c "CANCEL_REQUESTED")

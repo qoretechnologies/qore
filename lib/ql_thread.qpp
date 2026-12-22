@@ -502,6 +502,12 @@ save_thread_data(h);
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
     family had been released before (since %Qore 3.0; issue #7398)
 
+    @note At the end of a thread, data saved by the destructors of the thread's data is released too, until no data is
+    left: a destructor that saves data again each time (ex: a new object of its own class) keeps the thread from
+    ending.  If other code run at the end of a thread (ex: the cleanup of @ref thread_resources "thread resources")
+    still leaves data or thread resources after 15 rounds of their release, data is not saved any more (without an
+    exception; since %Qore 3.0)
+
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
     are freed
 */
@@ -537,6 +543,12 @@ save_thread_data("key1", value);
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
     family had been released before (since %Qore 3.0; issue #7398)
+
+    @note At the end of a thread, data saved by the destructors of the thread's data is released too, until no data is
+    left: a destructor that saves data again each time (ex: a new object of its own class) keeps the thread from
+    ending.  If other code run at the end of a thread (ex: the cleanup of @ref thread_resources "thread resources")
+    still leaves data or thread resources after 15 rounds of their release, data is not saved any more (without an
+    exception; since %Qore 3.0)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
@@ -1197,6 +1209,9 @@ set_thread_resource(obj);
 
     @param resource the thread resource to set
 
+    @throw THREAD-RESOURCE-ERROR the thread is ending, and its code still set thread resources or saved thread-local
+    data after 15 rounds of their release (see @ref thread_resources)
+
     @see
     - @ref thread_resources
     - mark_thread_resources()
@@ -1211,6 +1226,9 @@ nothing set_thread_resource(AbstractThreadResource[AbstractQoreThreadResource] r
     // the expression of the background operator does not give the new thread code of a Program that may not control
     // threads, which it would run when it ends (qore#7087)
     if (qore_check_background_direct_callable(get_param_value(args, 0), xsink)) {
+        return QoreValue();
+    }
+    if (qore_check_set_thread_resource(xsink)) {
         return QoreValue();
     }
     set_thread_resource(*resource);
@@ -1249,6 +1267,9 @@ set_thread_resource(\func(), code);
     @param resource the thread resource handler to set
     @param argument an argument to use when calling the thread resource handler
 
+    @throw THREAD-RESOURCE-ERROR the thread is ending, and its code still set thread resources or saved thread-local
+    data after 15 rounds of their release (see @ref thread_resources)
+
     @see
     - @ref thread_resources
     - mark_thread_resources()
@@ -1263,6 +1284,9 @@ nothing set_thread_resource(code resource, auto argument) [flags=NAMED_ARGS;dom=
     // the expression of the background operator does not give the new thread code of a Program that may not control
     // threads, which it would run when it ends (qore#7087)
     if (qore_check_background_direct_callable(get_param_value(args, 0), xsink)) {
+        return QoreValue();
+    }
+    if (qore_check_set_thread_resource(xsink)) {
         return QoreValue();
     }
     set_thread_resource(resource, argument);

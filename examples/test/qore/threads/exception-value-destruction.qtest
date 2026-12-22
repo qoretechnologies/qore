@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - threads, thread-local data and destructors at the end of a thread; AOT executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ExceptionValueDestructionTest
+
+#! The destructors of the values of the exceptions that a thread ends with run Qore code (qore#9699)
+/** The exceptions of an ending thread were reported, and so destroyed, after the thread had dropped its data in its
+    Programs: the destructor of an object in the argument of such an exception entered its Program without it, and the
+    process crashed.  The values are now destroyed while the thread still has that data, and what their destructors
+    leave (exceptions, thread-local data, thread resources) is released too, until nothing is left or the thread
+    refuses more.
+
+    Each case of exception-value-destruction/cases.q ends a thread in a process of its own, in each execution mode and
+    as a qcc-compiled executable.  The process ends normally, which waits for its threads, so no case waits for a time.
+*/
+class ExceptionValueDestructionTest inherits QUnit::Test {
+    public {
+        #! the exception for a destructor of a class of a deleted Program, which is not run
+        const DeletedProgram = "PROGRAM-ERROR: the Program accessed has already been deleted and therefore cannot be "
+            "accessed at runtime";
+
+        #! the exception for a thread resource that an ending thread refuses
+        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource: the thread is ending, and its "
+            "code set thread resources or saved thread-local data again each time that they were released";
+
+        #! the exception for a lock that the thread held at its end
+        const LockReleased = "LOCK-ERROR: TID <n> terminated while holding a Mutex lock; the lock will be "
+            "automatically released";
+
+        #! the output of each case that shows what ran, in order: "~": destroyed, "+": started, "ERR: desc": reported
+        const Expected = {
+            "object": (
+                "CODE: object",
+                "~argument",
+            ),
+            "containers": (
+                "CODE: containers",
+                "~in a hash",
+                "~in a list",
+            ),
+            "code-and-data": (
+                "CODE: code-and-data",
+                "~argument",
+                "DESTRUCTOR: data",
+                "~data inner",
+            ),
+            "destructor-throws": (
+                "CODE: destructor-throws",
+                "DESTRUCTOR: thrower",
+                "DESTRUCTOR: thrower+",
+                "DESTRUCTOR: thrower++",
+                "~thrower++ inner",
+            ),
+            "destructor-saves": (
+                "CODE: destructor-saves",
+                "DESTRUCTOR: saved",
+                "~saved inner",
+            ),
+            "destructor-starts": (
+                "CODE: destructor-starts",
+                "+started",
+            ),
+            "destructor-takes": (
+                "CODE: destructor-takes",
+                "RESOURCE: late resource",
+                "~late resource",
+            ),
+            "thread-data": (
+                "DESTRUCTOR: data",
+                "DESTRUCTOR: data+",
+                "~data+ inner",
+            ),
+            "thread-data-takes": (
+                "RESOURCE: late resource",
+                "~late resource",
+            ),
+            "thread-local": (
+                "DESTRUCTOR: local",
+                "DESTRUCTOR: local+",
+                "~local+ inner",
+            ),
+            "return-value": (
+                "DESTRUCTOR: returned",
+                "~returned inner",
+            ),
+            "resource": (
+                "CODE: resource",
+                "~argument",
+                "RESOURCE: resource",
+                "~resource",
+            ),
+            "captured": (
+                "+touched captured",
+                "DESTRUCTOR: captured",
+                "~captured inner",
+            ),
+            "resource-renews": (
+                ResourceRefused,
+            ),
+            "object-renews": (
+                ResourceRefused,
+            ),
+            "pool-renews": (
+                "+refused THREAD-RESOURCE-ERROR",
+            ),
+            "lock-taken": (
+                LockReleased,
+            ),
+            # the handler takes the lock, which is released, until it is refused; the last lock is released too
+            "lock-renews": (map LockReleased, xrange(16)) + (ResourceRefused, LockReleased),
+            "data-renews": (
+                "CODE: data-renews",
+                "+refused",
+            ),
+            "nested-resources": (
+                "RESOURCE: outer resource",
+                "~outer resource",
+            ),
+            "last-program": (
+                "CODE: last-program",
+                "~global",
+            ),
+            "own-program": (
+                "CODE: own-program",
+                "~global",
+            ),
+            "foreign-thread": (
+                "RESOURCE: foreign resource",
+                "~foreign resource",
+                "DESTRUCTOR: foreign data",
+                "DESTRUCTOR: foreign data+",
+                "~foreign data+ inner",
+            ),
+            "exit-handler": (
+                "caught EXIT",
+                "~exit handler",
+                "CODE: child",
+                "~child argument",
+                "EXIT: handler",
+                "~exit handler",
+            ),
+            "deleted-program": (
+                "CODE: child",
+                "~child argument",
+                "BLOCKER: the Program has been deleted",
+                DeletedProgram,
+            ),
+            "thread-pool": (
+                "CODE: thread-pool",
+                "~argument",
+                "DESTRUCTOR: pool data",
+                "DESTRUCTOR: pool data+",
+                "~pool data+ inner",
+            ),
+            "call-async": (
+                "~argument",
+                "DESTRUCTOR: async data",
+                "DESTRUCTOR: async data+",
+                "~async data+ inner",
+            ),
+            "main-thread": (
+                "RESOURCE: main resource",
+                "DESTRUCTOR: main data",
+                DeletedProgram,
+                DeletedProgram,
+            ),
+        };
+    }
+
+    private {
+        string cases;
+    }
+
+    constructor() : QUnit::Test("ExceptionValueDestruction", "1.0", \ARGV) {
+        cases = get_script_dir() + DirSep + "exception-value-destruction" + DirSep + "cases.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("the values of a thread's exceptions are destroyed at its end: " + mode, \testMode(), mode);
+        }
+        addTestCase("the values of a thread's exceptions are destroyed at its end: qcc", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! checks each case in one execution mode
+    testMode(string mode) {
+        string command = sprintf("%s -b --exec-mode=%s %s", TestInterpreter::qore_interpreter(), mode, cases);
+        checkCases(command, mode);
+    }
+
+    #! checks each case in a compiled executable
+    testCompiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-exception-value-destruction-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "cases" + opt;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", qcc, opt,
+                exe, cases));
+            assertEq(0, r.rc, "qcc " + opt + ": " + r.stderr);
+            checkCases(exe + " -b", "qcc " + opt);
+        }
+    }
+
+    #! runs each case with the given command and checks its exit status and what ran
+    private checkCases(string command, string label) {
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            # only a debug build can run code in a foreign thread
+            if (i.key == "foreign-thread" && !Option::HAVE_LIBRARY_DEBUGGING) {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command + " " + i.key);
+            string name = sprintf("%s: %s", label, i.key);
+            # the exceptions of the main thread at its end give the exit status 3
+            assertEq(i.key == "main-thread" ? 3 : 0, r.rc, name + ": exit status: " + r.stderr);
+            assertEq("end\n", r.stdout, name + ": the main thread ended");
+            list<string> events = map regex_subst($1.split(", arg: ")[0], "TID [0-9]+", "TID <n>"),
+                r.stderr.split("\n"), $1 =~ /^([~+]|caught |[A-Z-]+: )/;
+            assertEq(i.value, events, name);
+        }
+    }
+}

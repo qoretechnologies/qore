@@ -4830,6 +4830,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a thread that ended with an unhandled exception whose argument held an object with a destructor crashed; the
+      destructors of the values of a thread's exceptions now run before the thread's data is deleted (see also
+      @ref thread_resources for resources set at the end of a thread)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
