@@ -18,6 +18,7 @@
 %requires OpenApi3DataProvider
 %requires RestSchemaDataProvider
 %requires json
+%requires SalesforceRestClient
 
 %exec-class RestClientSwaggerBasePathTest
 
@@ -28,6 +29,8 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         Queue requests();
         #! called for each token request before it is answered
         *code on_token;
+        #! called for each other request before it is answered
+        *code on_request;
         #! the status code of the answers to token requests
         int token_code = 200;
     }
@@ -41,6 +44,9 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
             return cast<hash<HttpHandlerResponseInfo>>(makeResponse(token_code, make_json(token_code == 200
                 ? {"access_token": "t", "token_type": "Bearer", "expires_in": 3600}
                 : {"error": "invalid_client"}), {"Content-Type": "application/json"}));
+        }
+        if (on_request) {
+            on_request();
         }
         return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json("OK"),
             {"Content-Type": "application/json"}));
@@ -66,6 +72,123 @@ class NoValidatorCopyClient inherits RestClient {
     }
 }
 
+#! A client whose copies have a validator of their own
+class OwnValidatorCopyClient inherits RestClient {
+    public {
+        AbstractRestSchemaValidator copy_validator;
+    }
+
+    constructor(hash<auto> opts, AbstractRestSchemaValidator v, bool do_not_connect = False)
+            : RestClient(opts, do_not_connect) {
+        copy_validator = v;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new OwnValidatorCopyClient(opts - "swagger_base_path" + {"validator": copy_validator}, copy_validator,
+            True);
+    }
+}
+
+#! A client that tells when a data provider has got the base path for its request
+class SignalingClient inherits RestClient {
+    public {
+        Queue base_paths();
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    string getValidatorBasePath(AbstractRestSchemaValidator v) {
+        string rv = RestClient::getValidatorBasePath(v);
+        base_paths.push(rv);
+        return rv;
+    }
+}
+
+#! A validator that records the logger that it has in the view of a client
+class LoggerValidator inherits NullRestSchemaValidator {
+    public {
+        *object seen;
+    }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        seen = view.logger;
+        return NullRestSchemaValidator::runInView(view, code);
+    }
+}
+
+#! A poller that has finished with a response
+class FinishedPoller inherits Qore::AbstractPollOperation<auto> {
+    private {
+        hash<auto> resp;
+    }
+
+    constructor(hash<auto> resp) {
+        self.resp = resp;
+    }
+
+    auto getOutput() {
+        return resp;
+    }
+
+    string getGoal() {
+        return "response";
+    }
+
+    string getState() {
+        return "complete";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return NOTHING;
+    }
+}
+
+#! A Salesforce client that records the APIs that it is given
+class ApisClient inherits SalesforceRestClient {
+    public {
+        *list<auto> apis;
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    processApis(*list<auto> apis) {
+        self.apis = apis;
+    }
+}
+
+#! A Salesforce ping that has got the response with the APIs
+class ApisPing inherits SalesforceRestPingPollOperation {
+    public {
+        bool started = False;
+    }
+
+    constructor(RestConnection conn, RestClient rc, hash<auto> opts)
+            : SalesforceRestPingPollOperation(conn, rc, opts) {
+    }
+
+    apisReceived(string path, hash<auto> resp) {
+        state = SPS_GET_APIS;
+        method = "GET";
+        self.path = path;
+        poller = new FinishedPoller(resp);
+        checkOtherStates();
+    }
+
+    private doStartPing() {
+        started = True;
+    }
+
+    # the test gives the response itself
+    private doStartGetToken() {
+    }
+}
+
 #! The swagger_base_path option applies to the validator that it was given for, and only to it (qore#6947)
 class RestClientSwaggerBasePathTest inherits QUnit::Test {
     private {
@@ -84,9 +207,14 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         addTestCase("a token request does not use the base path", \tokenRequestTest());
         addTestCase("a failed token request restores the validator with its base path", \failedTokenRequestTest());
         addTestCase("a validator set during a token request uses its own base path", \setDuringTokenRequestTest());
+        addTestCase("other threads use the base path during a token request", \concurrentTokenRequestTest());
         addTestCase("setValidator() replaces the validator and its base path", \setValidatorTest());
         addTestCase("a copy uses the validator of the original with its base path", \copyTest());
+        addTestCase("a copy with a validator of its own", \ownValidatorCopyTest());
         addTestCase("RestClientIo", \asyncClientTest());
+        addTestCase("a validator replaced during a request", \replacedDuringRequestTest());
+        addTestCase("setValidatorOf() keeps the restrictions of the clients", \setValidatorOfTest());
+        addTestCase("the Salesforce ping", \salesforcePingTest());
         addTestCase("the base path that a client uses with a validator", \basePathTest());
         addTestCase("data providers use the base path of the client", \dataProviderTest());
         set_return_value(main());
@@ -149,8 +277,162 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         assertEq(("POST token", "GET x"), handler.take());
     }
 
+    concurrentTokenRequestTest() {
+        # the token request can succeed or fail
+        foreach int code in ((200, 401)) {
+            SignalingClient rc(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": "/token"});
+            AbstractRestSchemaValidator v = rc.getValidator();
+            AbstractDataProvider dp = v.getDataProvider(rc).getChildProviderEx("x").getChildProviderEx("GET");
+            RestClient other({"url": url}, True);
+            hash<auto> seen;
+            Counter done();
+            handler.token_code = code;
+            handler.on_token = sub () {
+                # only the first token request
+                remove handler.on_token;
+                seen.base_path = rc.getValidatorBasePath(v);
+                rc.base_paths.clear();
+                other.setValidatorOf(rc);
+                # a request of another thread composes its path while the token request is in progress
+                done.inc();
+                background sub () {
+                    on_exit done.dec();
+                    # later requests get a token
+                    try {
+                        seen.body = dp.doRequest(NOTHING).body;
+                    } catch (hash<ExceptionInfo> ex) {
+                        seen.err = ex.err;
+                    }
+                }();
+                seen.request_base_path = rc.base_paths.get(30s);
+            };
+            on_exit {
+                remove handler.on_token;
+                handler.token_code = 200;
+            }
+            if (code == 200) {
+                assertEq("OK", rc.get("/x").body);
+            } else {
+                assertThrows("HTTP-CLIENT-RECEIVE-ERROR", \rc.get(), "/x");
+            }
+            assertEq(0, done.waitForZero(60s));
+            assertEq("/v9", seen.base_path, string(code));
+            assertEq("/v9", seen.request_base_path, string(code));
+            assertEq("/v9", other.getValidatorBasePath(v), string(code));
+            assertTrue(other.getValidator() === v);
+            # the client has the validator with its base path again
+            assertTrue(rc.getValidator() === v);
+            assertEq("/v9", rc.getValidatorBasePath(v), string(code));
+            list<string> requests = select handler.take(), $1 !~ /POST/;
+            if (code == 200) {
+                assertEq("OK", seen.body);
+                assertEq(("GET v9/x", "GET v9/x"), requests);
+            } else {
+                # the request of the other thread can be sent without a token, but not to another path
+                assertEq((), (select requests, $1 != "GET v9/x"));
+            }
+        }
+
+        # the same validator set during the token request keeps its base path; a copy made meanwhile gets it too
+        NoValidatorCopyClient rc(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": url + "/token"}, True);
+        AbstractRestSchemaValidator v = rc.getValidator();
+        *RestClient copy;
+        handler.on_token = sub () {
+            copy = cast<RestClient>(rc.copyWithUrl(url));
+            rc.setValidator(v);
+        };
+        on_exit remove handler.on_token;
+        assertEq("OK", rc.get("/x").body);
+        assertEq(("POST token", "GET v9/x"), handler.take());
+        assertTrue(copy.getValidator() === v);
+        assertEq("/v9", copy.getValidatorBasePath(v));
+    }
+
+    replacedDuringRequestTest() {
+        RestClientIo rcio(getOptions("/v9"));
+        handler.on_request = sub () {
+            rcio.setValidator(getValidator("/other"));
+        };
+        on_exit remove handler.on_request;
+        # the response is parsed with the validator and the base path of the request
+        assertEq("OK", rcio.restGet("/x").body);
+        remove handler.on_request;
+        assertEq("OK", rcio.restGet("/x").body);
+        assertEq(("GET v9/x", "GET other/x"), handler.take());
+    }
+
+    setValidatorOfTest() {
+        # a validator that code which may not receive the host's loggers set gets only a RestrictedLogger, also in the
+        # client that takes it over
+        foreach bool restricted in ((False, True)) {
+            LoggerValidator v();
+            RestClient rc({"url": url}, True);
+            if (restricted) {
+                Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                p.parse("sub plant(object rc, object v) { rc.setValidator(v); }", "restricted");
+                p.callFunction("plant", rc, v);
+            } else {
+                rc.setValidator(v);
+            }
+            RestClient rc2({"url": url}, True);
+            rc2.setValidatorOf(rc);
+            assertTrue(rc2.getValidator() === v);
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            rc2.setLogger(logger);
+            rc2.runInValidatorView(sub () {});
+            assertTrue(exists v.seen);
+            assertEq(restricted, v.seen instanceof RestrictedLogger, sprintf("restricted: %y", restricted));
+        }
+
+        # sandboxed code cannot change the validator of a client that the host lends it
+        RestClient rc(getOptions("/v9"), True);
+        RestClient lent({"url": url}, True);
+        AbstractRestSchemaValidator v = lent.getValidator();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("sub take(object lent, object rc) { lent.setValidatorOf(rc); }", "sandboxed");
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \p.callFunction(), ("take", lent, rc));
+        assertTrue(lent.getValidator() === v);
+    }
+
+    salesforcePingTest() {
+        hash<auto> opts = getOptions("/v9") + {
+            # the response is a list of APIs
+            "validator": getValidator("/api", {"type": "array", "items": {"type": "object"}}),
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "username": "user",
+            "password": "pass",
+        };
+        ApisClient rc(opts);
+        SalesforceRestConnection conn({"name": "sf", "url": "sfrests://login.salesforce.com", "opts": {
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "username": "user",
+            "password": "pass",
+        }}, {});
+        ApisPing ping(conn, rc, {"url": url, "ping_method": "GET", "ping_path": "/v9/x"});
+        # the path of the request has the base path of the client: the response is parsed in its view
+        ping.apisReceived("/v9/x", {
+            "code": 200,
+            "response-body": make_json(({"version": "60.0"},)),
+            "info": {
+                "body-content-type": "application/json",
+                "response-headers": {"content-type": "application/json"},
+            },
+        });
+        assertEq(({"version": "60.0"},), rc.apis);
+        assertTrue(ping.started);
+        assertEq((), handler.take());
+    }
+
     setValidatorTest() {
         RestClient rc(getOptions("/v9"));
+        rc.get("/x");
+        assertEq(("GET v9/x",), handler.take());
+
+        # the same validator keeps the base path of the option
+        rc.setValidator(rc.getValidator());
         rc.get("/x");
         assertEq(("GET v9/x",), handler.take());
 
@@ -166,17 +448,27 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
 
     copyTest() {
         NoValidatorCopyClient rc(getOptions("/v9"));
-        AbstractRestClient copy = rc.copyWithUrl(url);
+        RestClient copy = cast<RestClient>(rc.copyWithUrl(url));
         assertEq(rc.getValidator(), copy.getValidator());
         copy.get("/x");
         assertEq(("GET v9/x",), handler.take());
 
         # a validator set on the original has its own base path in the copy too
         rc.setValidator(getValidator("/other"));
-        copy = rc.copyWithUrl(url);
+        copy = cast<RestClient>(rc.copyWithUrl(url));
         assertEq(rc.getValidator(), copy.getValidator());
         copy.get("/x");
         assertEq(("GET other/x",), handler.take());
+    }
+
+    ownValidatorCopyTest() {
+        # a copy that has a validator of its own does not get the base path of the original
+        OwnValidatorCopyClient rc(getOptions("/v9"), getValidator("/own"));
+        RestClient copy = cast<RestClient>(rc.copyWithUrl(url));
+        assertTrue(copy.getValidator() === rc.copy_validator);
+        copy.get("/x");
+        rc.get("/x");
+        assertEq(("GET own/x", "GET v9/x"), handler.take());
     }
 
     asyncClientTest() {
@@ -187,6 +479,11 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         }
 
         RestClientIo rcio(getOptions("/v9"));
+        assertEq("OK", rcio.restGet("/x").body);
+        # the same validator keeps the base path of the option
+        rcio.setValidator(rcio.getValidator());
+        assertEq("OK", rcio.restGet("/x").body);
+        assertEq(("GET v9/x", "GET v9/x"), handler.take());
         assertEq("OK", rcio.restGet("/x").body);
         # a request keeps its validator with the base path given with it when the client gets another one
         hash<RestRequestContext> ctx = rcio.resolveRequestTarget(<RestRequestTarget>{"path": "/x"});
@@ -275,7 +572,9 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
         } + (base_path ? {"swagger_base_path": base_path} : NOTHING);
     }
 
-    private static AbstractRestSchemaValidator getValidator(string base_path) {
+    #! returns a Swagger schema with a base path
+    private static AbstractRestSchemaValidator getValidator(string base_path,
+            hash<auto> response_schema = {"type": "string"}) {
         return SwaggerLoader::fromString(make_json({
             "swagger": "2.0",
             "info": {"title": "t", "version": "1"},
@@ -285,7 +584,7 @@ class RestClientSwaggerBasePathTest inherits QUnit::Test {
                     "get": {
                         "operationId": "x",
                         "produces": ("application/json",),
-                        "responses": {"200": {"description": "ok", "schema": {"type": "string"}}},
+                        "responses": {"200": {"description": "ok", "schema": response_schema}},
                     },
                 },
             },

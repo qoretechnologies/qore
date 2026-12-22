@@ -89,6 +89,9 @@ module Swagger {
     \c RestClientIo::getValidator(), and then call
     @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()" on the validator object.
 
+    If the client has the \c swagger_base_path option, the option overrides the base path of the schema in the
+    requests of the client, and calling this method has no effect on them.
+
     @par Client Example
     @code{.py}
 %modern

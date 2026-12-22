@@ -622,7 +622,8 @@ busy).
     by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
   - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
     (`RunGoverned`) on the own thread of a reader that may not publish what it builds (`initPending()` with
-    `mayPublishBuiltValue()`, which is `DataProviderSandboxState::mayPublishShared()`, qore#8804): none; the trusted
+    `mayPublishBuiltValue()`: `DataProviderSandboxState::mayPublishShared()` for a caller whose own code nothing
+    restricts, qore#8804): none; the trusted
     ones go to a catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted
     code and what they create has the provenance of trusted code.  A reader may not publish what it builds when a
     sandbox governs it (`SandboxManager::isSandboxed()`), when it may not change a process-wide registry

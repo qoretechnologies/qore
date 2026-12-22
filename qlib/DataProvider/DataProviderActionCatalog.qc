@@ -7612,12 +7612,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         revision, so retrying it does not invalidate a discovery snapshot.
 
         A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
-        trusted (governed) sandbox, that may not change a process-wide registry, whose creations record
-        restrictions, also as code that a restricted Program calls, or whose code is restricted, also only with parse
-        options; see mayResolveOutputTypes()) calls no callback:
+        trusted (governed) sandbox, that may not change a process-wide registry, whose creations record the
+        provenance of a sandbox, also as code that a sandboxed Program calls, or whose own code is restricted, also only
+        with parse options, unlike the host's code that such a reader calls; see mayResolveOutputTypes()) calls no
+        callback:
         every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
         the output type of an action when it registers it, see registerAction()), and the type that a callback builds
-        on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
+        on the reader's thread would record the reader's sandbox (qore#7745), and be published for
         every reader of the catalog (qore#8804).
         The catalog worker resolves and publishes the output types for it, as it runs deferred registrations (see
         initPending()), and the reader waits for it.  The worker attempts the callbacks that have not been attempted

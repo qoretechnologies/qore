@@ -256,6 +256,9 @@ resp = rc.restGet("/api/data");
       and immutable: the validator uses it in the client's view of it (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - added @ref RestClientIo::RestClientIo::getValidatorBasePath() "RestClientIo::getValidatorBasePath()", which returns
+      the base path that the client uses with a schema validator
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection restclientio_v1_8 Version 1.8
     - a connection manager that sandboxed code or a tenant created or declared gets the logger of the client only in a
@@ -2924,13 +2927,18 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
         }
 
         #! Sets the REST schema validator
-        /** @param new_validator the new validator to use for request/response processing
+        /** The \c swagger_base_path option applies only to the validator that the options of the client give: another
+            validator uses its own base path, and the same validator keeps the one of the option.
+
+            @param new_validator the new validator to use for request/response processing
         */
         setValidator(RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
             AutoWriteLock al(config_lock);
+            # the base path of the options was given for the validator replaced; a new one uses its own
+            if (new_validator !== validator) {
+                remove validator_view_base_path;
+            }
             validator = new_validator;
-            # the base path of the options was given for the validator replaced; the new one uses its own
-            remove validator_view_base_path;
         }
 
         #! Returns the base path that the client uses with a schema validator; see @ref RestClient::AbstractRestClient::getValidatorBasePath()

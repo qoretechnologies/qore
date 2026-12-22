@@ -4907,6 +4907,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! log_mask_lock
         *string validator_base_path;
 
+        #! The validator that a token request in progress took out of the client, with its base path, which other
+        #! threads still get from the client; changed under log_mask_lock (qore#6947)
+        transient *AbstractRestSchemaValidator token_validator;
+        #! The base path of token_validator
+        transient *string token_validator_base_path;
+
         #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
         /** @since %RestClient 2.7
         */
@@ -6867,9 +6873,10 @@ hash<auto> ans = rest.del("/orders/1");
             *string base_path;
             {
                 AutoLock al(log_mask_lock);
-                v = validator;
+                # also while a token request has it
+                v = token_validator ?? validator;
                 restricted = validator_logger_restricted;
-                base_path = validator_base_path;
+                base_path = token_validator ? token_validator_base_path : validator_base_path;
             }
             rc.inheritValidator(v, restricted, base_path);
             # the copy masks as this client does (see setUrlPathMask())
@@ -7042,8 +7049,9 @@ hash<auto> ans = rest.del("/orders/1");
         code which may not receive the host's loggers set gets the client's logger only in a
         @ref Qore::Logger::RestrictedLogger "RestrictedLogger".
 
-        The \c swagger_base_path option applies only to the validator that the options of the client give: the new
-        validator uses its own base path.
+        The \c swagger_base_path option applies only to the validator that the options of the client give: another
+        validator uses its own base path, and the same validator keeps the one of the option.  To use the validator of
+        another client with the base path that the other client gives it, call setValidatorOf().
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
 
@@ -7057,10 +7065,18 @@ hash<auto> ans = rest.del("/orders/1");
         # before anything changes)
         bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
         AutoLock al(log_mask_lock);
-        self.validator = validator;
         validator_logger_restricted = restricted;
-        # the base path of the options was given for the validator replaced; the new one uses its own (qore#6947)
+        # the same validator keeps the base path of the options; one that a token request took out is restored with it
+        # when the request ends, whose response it must not parse (qore#6947)
+        if (validator === self.validator || validator === token_validator) {
+            return;
+        }
+        # the base path was given for the validator replaced; a new one uses its own, and a token request does not
+        # restore the validator that it took out
         remove validator_base_path;
+        remove token_validator;
+        remove token_validator_base_path;
+        self.validator = validator;
     }
 
     #! Returns the base path that the client uses with a schema validator; see AbstractRestClient::getValidatorBasePath()
@@ -7072,6 +7088,8 @@ hash<auto> ans = rest.del("/orders/1");
             AutoLock al(log_mask_lock);
             if (validator === self.validator) {
                 base_path = validator_base_path;
+            } else if (validator === token_validator) {
+                base_path = token_validator_base_path;
             }
         }
         # the base path is normalized in the view as setBasePath() normalizes it
@@ -7098,12 +7116,15 @@ hash<auto> ans = rest.del("/orders/1");
         *string base_path;
         {
             AutoLock al(client.log_mask_lock);
-            v = client.validator;
+            # also while a token request has it
+            v = client.token_validator ?? client.validator;
             restricted = client.validator_logger_restricted;
-            base_path = client.validator_base_path;
+            base_path = client.token_validator ? client.token_validator_base_path : client.validator_base_path;
         }
         restricted = restricted || !LoggerWrapper::callerMayReceiveHostLoggers();
         AutoLock al(log_mask_lock);
+        remove token_validator;
+        remove token_validator_base_path;
         validator = v;
         validator_logger_restricted = restricted;
         validator_base_path = base_path;
@@ -9276,9 +9297,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # (the swap and the restore are made under the lock, as setValidator() changes the validator and its logger
         # restriction under it: a validator that the host sets meanwhile is kept and the one that was swapped out is
         # dropped, so a validator is never restored with the logger restriction of another one; the base path that the
-        # client gives its validator is taken out and restored with it, as the token request is not one of the schema)
+        # client gives its validator is taken out and restored with it, as the token request is not one of the schema;
+        # other threads get both from token_validator meanwhile)
         AbstractRestSchemaValidator v;
-        *string v_base_path;
         *AbstractRestSchemaValidator placeholder;
         {
             AutoLock al(log_mask_lock);
@@ -9287,7 +9308,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # client with its validator
                 placeholder = new NullRestSchemaValidator(log_masker ?? logger);
                 v = self.validator;
-                v_base_path = remove validator_base_path;
+                token_validator = v;
+                token_validator_base_path = remove validator_base_path;
                 self.validator = placeholder;
             }
         }
@@ -9297,7 +9319,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # view of it (runInValidatorView(); qore#6947)
             if (self.validator === placeholder) {
                 self.validator = v;
-                validator_base_path = v_base_path;
+                validator_base_path = remove token_validator_base_path;
+                remove token_validator;
             }
         }
 
