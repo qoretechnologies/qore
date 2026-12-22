@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Swagger
+%requires OpenApi3
+%requires RestSchemaDataProvider
+%requires json
+
+%exec-class SwaggerArrayItemsTest
+
+class SwaggerArrayItemsTest inherits QUnit::Test {
+    constructor() : Test("Swagger array items", "1.0", \ARGV) {
+        foreach bool swagger in ((True, False)) {
+            string label = swagger ? "Swagger" : "OpenAPI";
+            addTestCase(label + " array properties", \properties(), (swagger,));
+            addTestCase(label + " array constraints and examples", \examples(), (swagger,));
+            addTestCase(label + " request and response arrays", \operation(), (swagger,));
+        }
+        addTestCase("Swagger parameter locations", \parameters());
+        addTestCase("recursive Swagger array references", \recursive());
+        addTestCase("missing items in a nested Swagger array", \missingItems());
+        addTestCase("nullable Swagger array and object items", \nullableItems());
+        set_return_value(main());
+    }
+
+    private object document(bool swagger, hash<auto> defs, hash<auto> paths = {}) {
+        hash<auto> base = {"info": {"title": "Arrays", "version": "1"}, "paths": paths};
+        if (swagger) {
+            return Swagger::SwaggerLoader::fromString(make_json(base + {"swagger": "2.0", "definitions": defs}));
+        }
+        return OpenApi3Loader::fromString(make_json(base + {"openapi": "3.0.3", "components": {"schemas": defs}}));
+    }
+
+    private properties(bool swagger) {
+        foreach hash<auto> row in ((
+            {"schema": {"type": "integer"}, "value": 7},
+            {"schema": {"type": "integer", "format": "int64"}, "value": 10000000000},
+            {"schema": {"type": "number"}, "value": 1.5},
+            {"schema": {"type": "boolean"}, "value": False},
+            {"schema": {"type": "string"}, "value": "text"},
+            {"schema": {"type": "string", "format": "date"}, "value": 2024-01-02T00:00:00Z},
+            {"schema": {"type": "string", "format": "date-time"}, "value": 2024-01-02T03:04:05Z},
+            {"schema": {"type": "array", "items": {"type": "integer"}}, "value": (1, 2)},
+            {"schema": {"type": "object", "properties": {"x": {"type": "integer"}}}, "value": {"x": 1}},
+        )) {
+            object doc = document(swagger, {"A": {"type": "object", "required": ("single",), "properties": {
+                "single": row.schema, "many": {"type": "array", "items": row.schema},
+            }}});
+            object schema = swagger ? doc.definitions.A : doc.components.schemas.A;
+            AbstractDataProviderType t = schema.getDataType();
+            AbstractDataProviderType scalar = t.getField("single").getType();
+            AbstractDataProviderType item = t.getField("many").getType().getElementType();
+            string label = make_json(row.schema);
+            assertEq(scalar.getBaseTypeCode(), item.getBaseTypeCode(), label);
+            if (row.schema.type != "object") {
+                assertEq(scalar.getName(), item.getName(), label);
+            }
+            hash<auto> result = t.acceptsValue({"single": row.value, "many": (row.value,)});
+            assertEq((result.single,), result.many, label);
+        }
+    }
+
+    private examples(bool swagger) {
+        hash<auto> intType = {"type": "integer"};
+        hash<auto> defs = {
+            "Choice": intType + {"enum": (7, 9)},
+            "Values": {"type": "array", "items": {"$ref": swagger ? "#/definitions/Choice"
+                : "#/components/schemas/Choice"}, "example": (7, 9)},
+            "Optional": {"type": "array", "items": intType + (swagger ? {"x-nullable": True} : {"nullable": True})},
+            "Matrix": {"type": "array", "items": {"type": "array", "items": intType, "minItems": 2},
+                "example": ((2, 3),)},
+            "Dates": {"type": "array", "items": intType + {"format": "unix-time"}, "example": (1726733382,)},
+        };
+        object doc = document(swagger, defs);
+        hash<auto> s = swagger ? doc.definitions : doc.components.schemas;
+        assertEq((7, 9), s.Values.getExampleValue());
+        assertEq(((2, 3),), s.Matrix.getExampleValue());
+        assertEq((1726733382,), s.Dates.getExampleValue());
+        AbstractDataProviderType matrix = s.Matrix.getField("matrix", NOTHING).getType();
+        assertThrows("TYPE-VALUE-ERROR", sub () { matrix.acceptsValue(((2,),)); });
+        AbstractDataProviderType values = s.Values.getField("values", NOTHING).getType();
+        assertEq((7, 9), values.acceptsValue((7, 9)));
+        assertThrows("TYPE-VALUE-ERROR", sub () { values.acceptsValue((7, 8)); });
+        assertThrows("TYPE-VALUE-ERROR", sub () { values.acceptsValue(({},)); });
+        assertEq((1, NOTHING), s.Optional.getField("optional", NOTHING).getType().acceptsValue((1, NOTHING)));
+    }
+
+    private operation(bool swagger) {
+        hash<auto> arr = {"type": "array", "items": {"type": "integer"}};
+        hash<auto> query = {"in": "query", "name": "ids"};
+        hash<auto> content = {"application/json": {"schema": arr}};
+        hash<auto> op = swagger ? {"parameters": (query + arr, {"in": "body", "name": "body", "schema": arr}),
+            "responses": {"200": {"description": "OK", "schema": arr}}}
+            : {"parameters": (query + {"schema": arr},), "requestBody": {"content": content},
+                "responses": {"200": {"description": "OK", "content": content}}};
+        object doc = document(swagger, {}, {"/items": {"post": op}});
+        RestSchemaDataProvider root(doc);
+        AbstractDataProvider p = root.getChildProviderPath("items/POST");
+        AbstractDataProviderType req = p.getRequestType();
+        foreach AbstractDataProviderType t in ((req.getField("body").getType(),
+                req.getField("query").getType().getField("ids").getType(),
+                p.getResponseType().getField("body").getType())) {
+            assertEq(NT_INT, t.getElementType().getBaseTypeCode());
+            assertEq((1, 2), t.acceptsValue((1, 2)));
+        }
+    }
+
+    private missingItems() {
+        hash<auto> schema = {"swagger": "2.0", "info": {"title": "Arrays", "version": "1"}, "paths": {},
+            "definitions": {"B": {"type": "object", "properties": {
+                "many": {"type": "array", "items": {"type": "array"}}, "other": {"type": "string"},
+            }}}};
+        foreach int flags in ((0, Swagger::LM_ALL)) {
+            Swagger::SwaggerSchema doc = Swagger::SwaggerLoader::fromString(make_json(schema), True,
+                {"parse_flags": flags});
+            AbstractDataProviderType t = doc.definitions.B.getDataType();
+            assertEq({"other": "x"}, t.acceptsValue({"other": "x"}));
+            assertEq((), t.acceptsValue({"many": ()}).many);
+            assertEq((({"a": 1},),), t.acceptsValue({"many": ({"a": 1},)}).many);
+            assertEq((("a",),), t.acceptsValue({"many": (("a",),)}).many);
+        }
+    }
+
+    private nullableItems() {
+        object doc = document(True, {
+            "Lists": {"type": "array", "items": {"type": "array", "x-nullable": True,
+                "items": {"type": "integer"}}},
+            "Objects": {"type": "array", "items": {"type": "object", "x-nullable": True, "required": ("a",),
+                "properties": {"a": {"type": "integer"}}}},
+        });
+        AbstractDataProviderType lists = doc.definitions.Lists.getField("lists", NOTHING).getType();
+        AbstractDataProviderType objects = doc.definitions.Objects.getField("objects", NOTHING).getType();
+        assertTrue(lists.getElementType().isOrNothingType());
+        assertTrue(objects.getElementType().isOrNothingType());
+        assertEq(((1,), NOTHING), lists.acceptsValue(((1,), NOTHING)));
+        assertEq(({"a": 1}, NOTHING), objects.acceptsValue(({"a": 1}, NOTHING)));
+    }
+
+    private recursive() {
+        object doc = document(True, {
+            "JToken": {"type": "array", "items": {"$ref": "#/definitions/JToken"}},
+            "A": {"type": "array", "items": {"$ref": "#/definitions/B"}},
+            "B": {"type": "array", "items": {"$ref": "#/definitions/A"}},
+        });
+        foreach string key in (("JToken", "A", "B")) {
+            AbstractDataProviderType t = doc.definitions{key}.getField("value", NOTHING).getType();
+            assertEq(NT_LIST, t.getElementType().getBaseTypeCode());
+            assertEq((((),),), t.acceptsValue((((),),)));
+        }
+    }
+
+    private parameters() {
+        hash<auto> arr = {"type": "array", "items": {"type": "integer"}};
+        hash<auto> op = {"parameters": (arr + {"name": "ids", "in": "path", "required": True},
+            arr + {"name": "h", "in": "header"}, arr + {"name": "f", "in": "formData"}),
+            "consumes": ("application/x-www-form-urlencoded",), "responses": {"200": {"description": "OK"}}};
+        object doc = document(True, {}, {"/items/{ids}": {"post": op}});
+        object operation = doc.paths.match("/items/1").getOperation("post", "/items/1");
+        foreach object param in ((operation.parameters.ids, operation.parameters.h, operation.formData.f)) {
+            AbstractDataProviderType t = doc.getType(param.inLoc, param.type, param.format, param.items);
+            assertEq(NT_INT, t.getElementType().getBaseTypeCode());
+            assertEq((1, 2), t.acceptsValue((1, 2)));
+        }
+    }
+}
