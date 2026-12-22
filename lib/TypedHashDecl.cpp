@@ -1485,6 +1485,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
                 if (needs_scan(v)) {
                     h_priv->incScanCount(1);
                 }
+                // the hash is a new owner of a list or hash that it shares with the initializer, which this store
+                // does not test (qore#7342); it is recorded (qore#9615)
+                qore_weak_source_share(v);
                 initialized = true;
                 break;
             }
@@ -1547,6 +1550,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             if (needs_scan(v)) {
                 h_priv->incScanCount(1);
             }
+            // the hash is a new owner of a list or hash that the default value expression gives it, which this store
+            // does not test (qore#7342); it is recorded (qore#9615)
+            qore_weak_source_share(v);
         }
     }
 

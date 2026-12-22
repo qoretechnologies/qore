@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class WeakAssignmentSourceCountsTest
+
+#! Tests that each weak assignment from a variable releases the count of the weak references to its container that it
+#! holds while it makes its weak reference (QoreWeakSourceHold, qore#9615)
+/** In the compiled modes the count of a weak assignment from an untyped local that keeps its storage is taken by the
+    unique step (qore_rt_unique_container()) and released by the source step (qore_rt_weak_assignment_source()) that
+    follows it; a count that is not released keeps the container designated and makes every later share of it a copy.
+    The checks are in weak-assignment-source-counts-worker.qr, which reads the counts with dbg_weak_source_word() (a
+    library debug build) and is run in each execution mode through ExecModeHarness, which compiles every function at
+    its first call with JIT and tiered execution and checks that native code ran.
+*/
+class WeakAssignmentSourceCountsTest inherits QUnit::Test {
+    public {
+        #! the counts of the list and of the hash: 3 with the two weak references and the holder's, 1 after the
+        #! weak references were released
+        const Expected = "list:3,1,hash:3,1";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("WeakAssignmentSourceCountsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_weak_source_word() needs a library debug build");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, get_script_dir() + DirSep + "weak-assignment-source-counts-worker.qr"));
+            assertEq("counts=" + Expected + "\n", out, mode + ": the counts in every call");
+        }
+    }
+}

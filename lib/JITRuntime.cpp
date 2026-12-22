@@ -1368,12 +1368,26 @@ extern "C" DLLEXPORT int64_t qore_rt_is_null_or_nothing(uint64_t val) {
 // --- Refcount helpers ---
 
 extern "C" DLLEXPORT uint64_t qore_rt_weak_assignment_source(uint64_t val, ExceptionSink* xsink) {
-    return toBits(qore_weak_assignment_source_borrowed(fromBits(val), xsink));
+    QoreValue v = fromBits(val);
+    // the count that qore_rt_unique_container() took for a hash or a list, released once the weak reference is made
+    // (qore#9615)
+    QoreWeakSourceHold hold;
+    qore_type_t t = v.getType();
+    if (t == NT_HASH || t == NT_LIST) {
+        hold.adopt(v.getInternalNode());
+    }
+    return toBits(qore_weak_assignment_source_borrowed(v, xsink));
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_unique_container(uint64_t val) {
+extern "C" DLLEXPORT uint64_t qore_rt_unique_container(uint64_t val, int32_t held) {
     bool copied = false;
-    QoreValue unique = qore_ir_unique_container(fromBits(val), copied);
+    QoreWeakSourceHold hold;
+    QoreValue unique = qore_ir_unique_container(fromBits(val), copied, hold);
+    if (held) {
+        // released by qore_rt_weak_assignment_source(), which follows; nothing in between can raise an exception
+        // that skips it (qore#9615)
+        hold.leave();
+    }
     return copied ? toBits(unique) : val;
 }
 
@@ -2506,8 +2520,10 @@ const QoreJITObjectLayout* qore_jit_object_layout() {
 }
 
 static_assert(std::is_same<decltype(qore_list_private::weak_holders), std::atomic<unsigned>>::value
-    && sizeof(std::atomic<unsigned>) == sizeof(uint32_t),
-    "the inline weak share test reads qore_list_private::weak_holders as a 32-bit int");
+    && std::is_same<decltype(qore_hash_private::weak_holders), std::atomic<unsigned>>::value
+    && sizeof(std::atomic<unsigned>) == sizeof(uint32_t) && alignof(std::atomic<unsigned>) == 4
+    && std::atomic<unsigned>::is_always_lock_free,
+    "the inline weak share test reads the weak_holders word as an aligned atomic 32-bit int");
 static_assert(std::is_same<decltype(qore_list_private::valid), bool>::value
     && std::is_same<decltype(qore_hash_private::valid), bool>::value && sizeof(bool) == 1,
     "the inline live-value check reads valid as a byte");
@@ -21967,7 +21983,8 @@ extern "C" DLLEXPORT LocalVar* qore_rt_aot_local_var(QoreAOTContext* ctx, int32_
     return ctx->locals[idx];
 }
 
-extern "C" DLLEXPORT void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink) {
+extern "C" DLLEXPORT void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t idx, int32_t held,
+        ExceptionSink* xsink) {
     assert(ctx && idx >= 0 && idx < ctx->num_locals);
     LocalVar* var = ctx->locals[idx];
     if (!var || var->closureUse()) {
@@ -21985,15 +22002,20 @@ extern "C" DLLEXPORT void qore_rt_unique_local_aot(QoreAOTContext* ctx, int32_t 
         return;
     }
     bool copied = false;
-    QoreValue unique = qore_ir_unique_container(lvar->val.getValue(), copied);
-    if (!copied) {
-        return;
+    QoreWeakSourceHold hold;
+    QoreValue unique = qore_ir_unique_container(lvar->val.getValue(), copied, hold);
+    if (copied) {
+        // the variable takes the copy; the container it held is shared, so releasing the variable's reference cannot
+        // destroy it
+        AbstractQoreNode* old = lvar->val.assign(unique);
+        if (old) {
+            old->deref(xsink);
+        }
     }
-    // the variable takes the copy; the container it held is shared, so releasing the variable's reference cannot
-    // destroy it
-    AbstractQoreNode* old = lvar->val.assign(unique);
-    if (old) {
-        old->deref(xsink);
+    // the count is released by qore_rt_weak_assignment_source_local_aot(), which the code calls next, also after an
+    // exception raised here, before it branches to a handler (qore#9615)
+    if (held) {
+        hold.leave();
     }
 }
 
@@ -22059,9 +22081,18 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_assignment_source_local_aot(QoreAOTCo
         case NT_WEAKREF:
         case NT_WEAKREF_HASH:
         case NT_WEAKREF_LIST:
-        case NT_REFERENCE:
+        case NT_REFERENCE: {
             // a node: QoreLValue::getValue() returns the value held, without a new node (qore#6094)
-            return toBits(qore_weak_assignment_source_borrowed(lvar->val.getValue(), xsink));
+            QoreValue v = lvar->val.getValue();
+            // the count that qore_rt_unique_local_aot() took for a hash or a list, released once the weak reference is
+            // made (qore#9615)
+            QoreWeakSourceHold hold;
+            qore_type_t t = v.getType();
+            if (t == NT_HASH || t == NT_LIST) {
+                hold.adopt(v.getInternalNode());
+            }
+            return toBits(qore_weak_assignment_source_borrowed(v, xsink));
+        }
         default:
             return toBits(lvar->val.getReferencedValue());
     }
@@ -24862,12 +24893,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
             case LVUnaryOp::PostDec:
                 qore_rt_apply_lvalue_incdec<LVUnaryOp::PostDec>(lvh, inst->ref_rv, res);
                 break;
-            case LVUnaryOp::EnsureUnique:
-                // the container of a variable that a weak reference is taken of (qore#5756)
+            case LVUnaryOp::EnsureUnique: {
+                // the container of a variable that a weak reference is taken of (qore#5756); the count of its weak
+                // references is held until the weak reference is made (qore#9615)
+                QoreWeakSourceHold hold;
                 if (lvh.getType() == NT_HASH || lvh.getType() == NT_LIST) {
                     // the weak reference designates it: it is pinned, and the helper writes the change of its state
                     // up the path (qore#7318); marked if it is part of a registered graph (qore#8936)
-                    lvh.pinWeakSource();
+                    hold = lvh.pinWeakSource();
                 }
                 // the value of the variable as it is read, taken under the lock of the variable (qore#5847); a weak
                 // reference to an object that the variable holds reads as its target; a list or a hash is held weakly
@@ -24888,6 +24921,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
                         break;
                 }
                 break;
+            }
             case LVUnaryOp::Shift:
                 // a weak reference to a list: its list is changed (qore#7297)
                 if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {

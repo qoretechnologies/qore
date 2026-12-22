@@ -4778,6 +4778,10 @@
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - a @ref weak_assignment_operator "weak assignment" from a variable whose hash or list weak references made from
+      it designate no longer copies it while another holder reads it, unless a copy of a container that holds it
+      shared it since, which left the earlier weak references, also of other threads, with a freed, empty container
+      (<a href="https://github.com/qoretechnologies/qore/issues/9615">issue 9615</a>)
 
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request

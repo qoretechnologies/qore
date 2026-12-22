@@ -24130,6 +24130,9 @@ load_local_done:
                     // the unique step of a weak assignment from an untyped local that keeps its IR storage
                     // (qore#5847): the value in the slot is the local's own, changed in place of the runtime stack
                     uint32_t sid = path_inst->lvalue_slot_id;
+                    // the count of the weak references to the local's container, released once the weak reference
+                    // is made, before an exception unwinds the frame and releases the local (qore#9615)
+                    QoreWeakSourceHold hold;
                     if (sid < locals_slot_cache.size()) {
                         // the interpreter's own references to the value (the slots of earlier loads of the local and
                         // the value of its initializer) are not owners of the container
@@ -24148,7 +24151,8 @@ load_local_done:
                         }
                         bool copied = false;
                         // raw slot: the value that the local holds is replaced by a unique copy of it
-                        QoreValue unique = qore_ir_unique_container(locals_slot_cache.storage(sid), copied);
+                        QoreValue unique = qore_ir_unique_container(locals_slot_cache.storage(sid), copied,
+                            hold);
                         if (copied) {
                             locals_slot_cache.release(sid, xsink);
                             locals_slot_cache.set(sid, unique);
@@ -24162,6 +24166,7 @@ load_local_done:
                             // reference to a list or a hash is kept as it is, and a reference is resolved
                             src = qore_weak_assignment_source_borrowed(locals_slot_cache.storage(sid), xsink);
                         }
+                        hold.release();
                         setValueSlot(values, path_inst->result.id, src, xsink);
                         if (src.needsRef()) {
                             cleanup.push_back(path_inst->result.id);
@@ -24528,11 +24533,14 @@ load_local_done:
                                 // the container of a variable that a weak reference is taken of (qore#5756); a weak
                                 // reference held by the variable and a value of another type are left as they are
                                 qore_type_t t = lvh.getType();
+                                // the count of the weak references to the container, held until the weak reference
+                                // is made (qore#9615)
+                                QoreWeakSourceHold hold;
                                 if (t == NT_HASH || t == NT_LIST) {
                                     // the weak reference designates it: it is pinned, and the helper writes the
                                     // change of its state up the path (qore#7318); marked if it is part of a
                                     // registered graph (qore#8936)
-                                    lvh.pinWeakSource();
+                                    hold = lvh.pinWeakSource();
                                 }
                                 // the value of the variable as it is read, taken under the lock of the variable: the
                                 // weak assignment assigns it, so that a variable that another thread assigns is not

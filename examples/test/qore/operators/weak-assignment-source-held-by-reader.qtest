@@ -1,0 +1,1652 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class WeakAssignmentSourceHeldByReaderTest
+
+#! a holder of a weak reference to a list or a hash
+class WeakSourceHolder {
+    public {
+        list<auto> lv = (1, "s");
+        hash<auto> hv = {"a": 1};
+    }
+}
+
+#! a holder of a list, a hash and a hash that holds a list, for the shallow copy cases
+class WeakSourceNested {
+    public {
+        list<auto> lv = (1, 2);
+        hash<auto> hv = {"a": 1};
+        hash<auto> nested = {"l": (1, 2)};
+    }
+}
+
+#! the hash whose list or hash member a weak assignment designates while another thread copies the hash through a weak
+#! reference to it (designatingShare())
+our hash<auto> g_parent;
+#! a weak reference to g_parent, which the cases read g_parent's member through (designatingHold()); a global, as a
+#! weak reference passed as an argument gives the parameter a copy of its own
+our hash<auto> g_wparent;
+
+#! the list that the default values of WeakSourceDefaultDecl and WeakSourceDefaultMember give
+our list<auto> g_init_list;
+
+#! a hashdecl with a list member
+hashdecl WeakSourceListDecl {
+    list<auto> l;
+}
+
+#! a hashdecl whose member's default value is the global list
+hashdecl WeakSourceDefaultDecl {
+    list<auto> l = g_init_list;
+}
+
+#! a class whose member's default value is the global list
+class WeakSourceDefaultMember {
+    public {
+        list<auto> l = g_init_list;
+    }
+}
+
+#! the list and the hash that the weak assignments are made from, which hold their containers the whole time
+our list<auto> g_list;
+our hash<auto> g_hash;
+#! the list that WeakSourceGate gives
+our list<auto> g_gated;
+
+#! the global hash that WeakSourceGate gives for the member \c "h"
+our hash<auto> g_gated_hash;
+#! a list that a reader stores, and a hash
+our list<auto> g_other_list;
+our hash<auto> g_other_hash;
+
+#! gives the global list (the global hash for the member \c "h") as a member that it does not hold, which a weak
+#! assignment reads as a value of its own
+class WeakSourceGate {
+    auto memberGate(string m) {
+        return m == "h" ? g_gated_hash : g_gated;
+    }
+}
+
+#! returns the global list that WeakSourceGate gives, as a call value that a weak assignment designates without a
+#! variable
+list<auto> sub weak_source_gated_list() {
+    return g_gated;
+}
+
+#! returns the global hash that WeakSourceGate gives for the member \c "h", as weak_source_gated_list() returns the list
+hash<auto> sub weak_source_gated_hash() {
+    return g_gated_hash;
+}
+
+#! returns its argument
+auto sub weak_source_id(auto v) {
+    return v;
+}
+
+#! makes weak references from untyped locals (which the compiled modes can keep in storage of their own) and returns
+#! the counts of the weak references to their list and hash, with two weak references and the holder's, then with the
+#! holder's alone (untypedWeakCountsReleased(); the same as in weak-assignment-source-counts-worker.qr)
+hash<auto> sub weak_count_untyped() {
+    auto l = (1, "s") + (2,);
+    auto h = {"a": 1} + {"b": 2};
+    list<auto!> lholder = (NOTHING,);
+    list<auto!> hholder = (NOTHING,);
+    lholder[0] := l;
+    hholder[0] := h;
+    list<int> lc;
+    list<int> hc;
+    {
+        auto w1 := l;
+        auto w2 := l;
+        auto hw1 := h;
+        auto hw2 := h;
+        push lc, call_function("dbg_weak_source_word", lholder).count;
+        push hc, call_function("dbg_weak_source_word", hholder).count;
+        # the weak references are used, so that they are kept until the end of the block
+        if (w1.size() != 3 || w2.size() != 3 || hw1.size() != 2 || hw2.size() != 2) {
+            throw "WEAK-ERROR", "a weak reference does not designate the container";
+        }
+    }
+    push lc, call_function("dbg_weak_source_word", lholder).count;
+    push hc, call_function("dbg_weak_source_word", hholder).count;
+    return {"list": lc, "hash": hc};
+}
+
+#! returns a new hash for g_parent, whose list and hash are made when it runs: a list or hash that the parser folds
+#! from constants is shared with the program, and the first weak assignment from a variable copies it
+hash<auto> sub weak_source_parent() {
+    list<auto> l = ();
+    push l, 1;
+    push l, 2;
+    push l, 3;
+    hash<auto> h = {};
+    h.a = 1;
+    h.b = 2;
+    return {"l": l, "h": h};
+}
+
+#! a weak assignment from a variable whose container another holder only reads designates the variable's container
+/** A weak assignment from a variable made the variable's container unique (a copy if its reference count was not
+    one) before it took the weak reference to it.  A reference that a reader of the container held meanwhile (the value
+    of another weak assignment from the same variable, a read through a weak reference to the container) made the
+    container shared, so the variable was given a copy, and every weak reference already made to the container
+    designated the container that the reader held, which was freed when the reader released it: the weak reference of
+    another thread read as an empty list or hash, although the variable still held its values (qore#9615).  A
+    container that weak references designate is not shared with another variable, which takes a copy of its own (see
+    the weak assignment operator's documentation), so a weak assignment from it now designates it as it is.
+
+    A container is designated as it is only while weak references made from a variable that held it alone designate
+    it continuously: once its last weak reference is released, another owner shares it as any other value, and a
+    weak reference made later from a variable gives the variable a copy of its own, also while weak references that
+    no variable made (to a call value, to the value of a member gate) designate it.  The weak assignment raises the
+    count of the container's weak references as it reads that state and holds it until its weak reference is made,
+    so that the release of the last weak reference by another thread meanwhile cannot let another owner share the
+    container before the weak reference designates it.
+
+    The cases park the reader with Counter objects at the point where it holds its reference, so that each one runs
+    the interleaving of the issue deterministically; the copy decision cases also hold the weak assignment with the
+    debug hook dbg_hold_weak_source_copy() (debug builds only) between its decision and the copy, while a reader raises
+    the count of references through its weak reference, and the release cases between its decision that the container
+    is designated and its weak reference, while the last weak reference is released and a reader shares the container;
+    the stress cases run the issue's program.
+
+    A container is designated as it is only while the variable has been its only owner since: a store that does not
+    test the share of its value (the stores of a shallow copy of a container that holds it, such as the copy-on-write
+    of a parent that two variables share, an object's copy(), +, sort() and reverse(), and the initialization of
+    hashdecl hashes and of members from a hash or from their default values) makes another owner, and clears the mark,
+    so that a weak assignment through either holder copies the container as before; the designating cases hold the
+    weak assignment with dbg_hold_weak_source_copy() after it found the container held by the variable alone and
+    before it marks it, while another thread copies the container's parent through a weak reference to it.
+*/
+class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
+    private {
+        const Iterations = 2000;
+    }
+
+    constructor() : QUnit::Test("WeakAssignmentSourceHeldByReaderTest", "1.0", \ARGV) {
+        addTestCase("list: the value of a weak assignment held by another thread", \listOperatorValue());
+        addTestCase("hash: the value of a weak assignment held by another thread", \hashOperatorValue());
+        addTestCase("list: a read through a weak reference held by another thread", \listWeakRead());
+        addTestCase("hash: a read through a weak reference held by another thread", \hashWeakRead());
+        addTestCase("list: a read through a weak reference in the same thread", \listSameThreadRead());
+        addTestCase("hash: a read through a weak reference in the same thread", \hashSameThreadRead());
+        addTestCase("untyped locals: a read through a weak reference in the same thread", \untypedSameThreadRead());
+        addTestCase("a container shared with another variable is still copied for a weak assignment",
+            \sharedVariableCopy());
+        addTestCase("list: a reader takes its reference while a weak assignment decides to copy",
+            \listCopyDecision());
+        addTestCase("hash: a reader takes its reference while a weak assignment decides to copy",
+            \hashCopyDecision());
+        addTestCase("a container that only a weak assignment in progress designates is still copied",
+            \inProgressCopy());
+        addTestCase("list: the last weak reference is released while a weak assignment holds its decision",
+            \listDesignatedRelease());
+        addTestCase("hash: the last weak reference is released while a weak assignment holds its decision",
+            \hashDesignatedRelease());
+        addTestCase("untyped locals: the last weak reference is released while a weak assignment holds its decision",
+            \untypedDesignatedRelease());
+        addTestCase("list: a container shared after its weak references were released, weak call value",
+            \listReleasedCallValue());
+        addTestCase("hash: a container shared after its weak references were released, weak call value",
+            \hashReleasedCallValue());
+        addTestCase("list: a container shared after its weak references were released, weak gate value",
+            \listReleasedGateValue());
+        addTestCase("hash: a container shared after its weak references were released, weak gate value",
+            \hashReleasedGateValue());
+        addTestCase("list: a container shared after its weak references were released, gate value in progress",
+            \listReleasedGateInProgress());
+        addTestCase("untyped locals: a list shared after its weak references were released", \untypedReleasedList());
+        addTestCase("untyped locals: a hash shared after its weak references were released", \untypedReleasedHash());
+        addTestCase("a designated container in a hash that two variables share", \nestedHashShare());
+        addTestCase("a designated container in a list that two variables share", \nestedListShare());
+        addTestCase("designated members of an object and its copy()", \objectCopyShare());
+        addTestCase("a designated list in a member hash that a variable shares", \memberHashShare());
+        addTestCase("a designated container in the result of + and of a hash +", \plusShare());
+        addTestCase("a designated container in the result of sort() and reverse()", \sortReverseShare());
+        addTestCase("untyped locals: a designated container in a container that two variables share",
+            \untypedNestedShare());
+        addTestCase("a designated container in a hashdecl hash made from a hash", \hashDeclInitShare());
+        addTestCase("a designated container as the default value of a hashdecl member", \hashDeclDefaultShare());
+        addTestCase("a designated container as the default value of a class member", \classDefaultShare());
+        addTestCase("copies that store their entries with the share test keep a designated container",
+            \shareTestedCopies());
+        addTestCase("list: a shallow copy of its parent while a weak assignment designates it",
+            \listDesignatingShare());
+        addTestCase("hash: a shallow copy of its parent while a weak assignment designates it",
+            \hashDesignatingShare());
+        addTestCase("list: an iterator of a read through a weak reference to its parent while a weak assignment "
+            "designates it", \listDesignatingIteratorRead());
+        addTestCase("hash: an iterator of a read through a weak reference to its parent while a weak assignment "
+            "designates it", \hashDesignatingIteratorRead());
+        addTestCase("hash: a key iterator of a read through a weak reference to its parent while a weak assignment "
+            "designates it", \hashDesignatingKeyIterator());
+        addTestCase("list: a foreach loop of another thread while a weak assignment designates it",
+            \listDesignatingForeach());
+        addTestCase("hash: a foreach loop of another thread while a weak assignment designates it",
+            \hashDesignatingForeach());
+        addTestCase("list: a shallow copy of its parent before a weak assignment pins it", \listUniqueShare());
+        addTestCase("hash: a shallow copy of its parent before a weak assignment pins it", \hashUniqueShare());
+        addTestCase("list: a store of a read through a weak reference to its parent before a weak assignment pins it",
+            \listUniqueStore());
+        addTestCase("hash: a store of a read through a weak reference to its parent before a weak assignment pins it",
+            \hashUniqueStore());
+        addTestCase("a container is designated again after the owner of a shallow copy released it",
+            \designatedAfterCopyReleased());
+        addTestCase("containers are designated again after each kind of transient shallow copy was released",
+            \transientCopiesRedesignated());
+        addTestCase("list: a shallow copy of its parent while a weak assignment designates the variable's copy",
+            \listDesignatingCopyShare());
+        addTestCase("hash: a shallow copy of its parent while a weak assignment designates the variable's copy",
+            \hashDesignatingCopyShare());
+        addTestCase("the counts that weak assignments from untyped locals hold are released",
+            \untypedWeakCountsReleased());
+        addTestCase("list: weak assignments of two threads (issue program)", \listStress());
+        addTestCase("hash: weak assignments of two threads (issue program)", \hashStress());
+        set_return_value(main());
+    }
+
+    #! sets the global list to a list of 3 that a weak reference designates, as the issue's program does
+    private resetList() {
+        WeakSourceHolder r();
+        list<auto> alias := r.lv;
+        list<auto> kept = remove r.lv;
+        push kept, 2;
+        g_list = kept;
+        assertEq(3, alias.size());
+    }
+
+    #! sets the global hash to a hash of 3 keys that a weak reference designates
+    private resetHash() {
+        WeakSourceHolder r();
+        hash<auto> alias := r.hv;
+        hash<auto> kept = remove r.hv;
+        kept.b = 2;
+        kept.c = 3;
+        g_hash = kept;
+        assertEq(3, alias.size());
+    }
+
+    listOperatorValue() {
+        resetList();
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        WeakSourceHolder o();
+        int size_after;
+        list<auto> read = ();
+        background sub () {
+            on_exit done.dec();
+            # the loop holds the value of the weak assignment, a reference to the container
+            foreach auto v in (o.lv := g_list) {
+                if (!$#) {
+                    held.dec();
+                    release.waitForZero();
+                }
+                push read, v;
+            }
+            size_after = o.lv.size();
+        }();
+        held.waitForZero();
+        WeakSourceHolder o2();
+        o2.lv := g_list;
+        release.dec();
+        done.waitForZero();
+        assertEq((1, "s", 2), read);
+        assertEq(3, size_after, "the weak reference of the parked thread");
+        assertEq(3, o.lv.size());
+        # both weak references and the variable designate the same container
+        o2.lv[0] = "changed";
+        assertEq("changed", o.lv[0]);
+        assertEq("changed", g_list[0]);
+    }
+
+    hashOperatorValue() {
+        resetHash();
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        WeakSourceHolder o();
+        int size_after;
+        list<auto> read = ();
+        background sub () {
+            on_exit done.dec();
+            # the loop holds the value of the weak assignment, a reference to the container
+            foreach hash<auto> v in ((o.hv := g_hash).pairIterator()) {
+                if (!$#) {
+                    held.dec();
+                    release.waitForZero();
+                }
+                push read, v.key;
+            }
+            size_after = o.hv.size();
+        }();
+        held.waitForZero();
+        WeakSourceHolder o2();
+        o2.hv := g_hash;
+        release.dec();
+        done.waitForZero();
+        assertEq(("a", "b", "c"), read);
+        assertEq(3, size_after, "the weak reference of the parked thread");
+        assertEq(3, o.hv.size());
+        o2.hv.a = 10;
+        assertEq(10, o.hv.a);
+        assertEq(10, g_hash.a);
+    }
+
+    listWeakRead() {
+        resetList();
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        WeakSourceHolder o();
+        o.lv := g_list;
+        list<auto> read = ();
+        background sub () {
+            on_exit done.dec();
+            # the loop holds a reference to the container that it read through the weak reference
+            foreach auto v in (o.lv) {
+                if (!$#) {
+                    held.dec();
+                    release.waitForZero();
+                }
+                push read, v;
+            }
+        }();
+        held.waitForZero();
+        WeakSourceHolder o2();
+        o2.lv := g_list;
+        release.dec();
+        done.waitForZero();
+        assertEq((1, "s", 2), read);
+        assertEq(3, o.lv.size(), "the weak reference that the reader read");
+        o2.lv[0] = "changed";
+        assertEq("changed", o.lv[0]);
+        assertEq("changed", g_list[0]);
+    }
+
+    hashWeakRead() {
+        resetHash();
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        WeakSourceHolder o();
+        o.hv := g_hash;
+        list<auto> read = ();
+        background sub () {
+            on_exit done.dec();
+            foreach hash<auto> v in (o.hv.pairIterator()) {
+                if (!$#) {
+                    held.dec();
+                    release.waitForZero();
+                }
+                push read, v.key;
+            }
+        }();
+        held.waitForZero();
+        WeakSourceHolder o2();
+        o2.hv := g_hash;
+        release.dec();
+        done.waitForZero();
+        assertEq(("a", "b", "c"), read);
+        assertEq(3, o.hv.size(), "the weak reference that the reader read");
+        o2.hv.a = 10;
+        assertEq(10, o.hv.a);
+        assertEq(10, g_hash.a);
+    }
+
+    listSameThreadRead() {
+        list<auto> l = (1, "s");
+        push l, 2;
+        list<auto> w1 := l;
+        list<auto> w2;
+        list<auto> read = ();
+        foreach auto v in (w1) {
+            if (!$#) {
+                w2 := l;
+            }
+            push read, v;
+        }
+        assertEq((1, "s", 2), read);
+        assertEq(3, w1.size());
+        w2[0] = "changed";
+        assertEq("changed", w1[0]);
+        assertEq("changed", l[0]);
+    }
+
+    hashSameThreadRead() {
+        hash<auto> h = {"a": 1};
+        h.b = 2;
+        hash<auto> w1 := h;
+        hash<auto> w2;
+        list<auto> read = ();
+        foreach hash<auto> v in (w1.pairIterator()) {
+            if (!$#) {
+                w2 := h;
+            }
+            push read, v.key;
+        }
+        assertEq(("a", "b"), read);
+        assertEq(2, w1.size());
+        w2.a = 10;
+        assertEq(10, w1.a);
+        assertEq(10, h.a);
+    }
+
+    untypedSameThreadRead() {
+        # untyped locals, which the compiled modes can keep in storage of their own: built by expressions, not changed
+        # by an lvalue operation
+        auto l = (1, "s") + (2,);
+        auto w1 := l;
+        auto w2;
+        list<auto> read = ();
+        foreach auto v in (w1) {
+            if (!$#) {
+                w2 := l;
+            }
+            push read, v;
+        }
+        assertEq((1, "s", 2), read);
+        assertEq(3, w1.size());
+        w2[0] = "changed";
+        assertEq("changed", w1[0]);
+        assertEq("changed", l[0]);
+
+        auto h = {"a": 1} + {"b": 2};
+        auto hw1 := h;
+        auto hw2;
+        read = ();
+        foreach hash<auto> v in (hw1.pairIterator()) {
+            if (!$#) {
+                hw2 := h;
+            }
+            push read, v.key;
+        }
+        assertEq(("a", "b"), read);
+        assertEq(2, hw1.size());
+        hw2.a = 10;
+        assertEq(10, hw1.a);
+        assertEq(10, h.a);
+    }
+
+    sharedVariableCopy() {
+        # a variable that shares a container that no weak reference designates yet gets a copy of its own
+        list<auto> a = (1, 2);
+        push a, 3;
+        list<auto> b = a;
+        list<auto> w := a;
+        w[0] = 10;
+        assertEq(10, a[0]);
+        assertEq(1, b[0]);
+        # a variable that is given a weakly designated container takes a copy of its own
+        list<auto> c = a;
+        w[1] = 20;
+        assertEq(20, a[1]);
+        assertEq(2, c[1]);
+
+        # a container whose weak references were all released is shared as any other value, and a weak assignment
+        # from a variable that shares it gives the variable a copy of its own again
+        list<auto> d = (1, 2);
+        push d, 3;
+        {
+            list<auto> tw := d;
+            assertEq(3, tw.size());
+        }
+        list<auto> e = d;
+        list<auto> w2 := d;
+        w2[0] = 10;
+        assertEq(10, d[0]);
+        assertEq(1, e[0]);
+    }
+
+    listCopyDecision() {
+        resetList();
+        WeakSourceHolder o();
+        o.lv := g_list;
+        WeakSourceHolder o2;
+        hash<auto> r = copyDecision("list", sub () { o2 = new WeakSourceHolder(); o2.lv := g_list; },
+            list<auto> sub (Counter holds, Counter release) {
+                list<auto> rv = ();
+                foreach auto v in (o.lv) {
+                    if (!$#) {
+                        holds.dec();
+                        release.waitForZero();
+                    }
+                    push rv, v;
+                }
+                return rv;
+            });
+        assertEq((1, "s", 2), r.read);
+        assertEq(3, o.lv.size(), "the weak reference of the reader");
+        o2.lv[0] = "changed";
+        assertEq("changed", o.lv[0]);
+        assertEq("changed", g_list[0]);
+        assertFalse(r.held, "the weak assignment decided to copy a container that a weak reference designates");
+    }
+
+    hashCopyDecision() {
+        resetHash();
+        WeakSourceHolder o();
+        o.hv := g_hash;
+        WeakSourceHolder o2;
+        hash<auto> r = copyDecision("hash", sub () { o2 = new WeakSourceHolder(); o2.hv := g_hash; },
+            list<auto> sub (Counter holds, Counter release) {
+                list<auto> rv = ();
+                foreach hash<auto> v in (o.hv.pairIterator()) {
+                    if (!$#) {
+                        holds.dec();
+                        release.waitForZero();
+                    }
+                    push rv, v.key;
+                }
+                return rv;
+            });
+        assertEq(("a", "b", "c"), r.read);
+        assertEq(3, o.hv.size(), "the weak reference of the reader");
+        o2.hv.a = 10;
+        assertEq(10, o.hv.a);
+        assertEq(10, g_hash.a);
+        assertFalse(r.held, "the weak assignment decided to copy a container that a weak reference designates");
+    }
+
+    #! runs a weak assignment from a variable whose container a weak reference designates, held by
+    #! dbg_hold_weak_source_copy() if it decides to make the container unique, while a reader takes a reference to the
+    #! container through its weak reference (qore#9615)
+    /** The weak assignment decides without the reference count of the container, which the reader can raise at any time
+        through its weak reference: a decision made with the count (the container is unique, so ensureUnique() is
+        called), followed by the reader's reference, made the container look shared to ensureUnique(), which gave the
+        variable a copy and left the reader's weak reference with the container that only the reader then held.  The
+        decision of the fix designates the container as it is, and the hold is not taken.
+
+        @return a hash with \c read: the values that the reader read; \c held: True if the hold was taken
+    */
+    private hash<auto> copyDecision(string type_name, code assign, code reader) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the weak assignment is held with dbg_hold_weak_source_copy(), which only a library debug build "
+                "has");
+        }
+        # decremented by the hold, or by the assigning thread when it was not held
+        Counter reached(1);
+        Counter release(1);
+        Counter assigned(1);
+        call_function("dbg_hold_weak_source_copy", type_name, reached, release);
+        bool held = True;
+        background sub () {
+            on_exit assigned.dec();
+            on_exit {
+                if (call_function("dbg_hold_weak_source_copy_disarm")) {
+                    held = False;
+                    reached.dec();
+                }
+            }
+            assign();
+        }();
+        reached.waitForZero();
+        # the reader takes its reference through its weak reference and keeps it while the assignment continues
+        Counter reader_holds(1);
+        Counter reader_release(1);
+        Counter reader_done(1);
+        list<auto> read;
+        background sub () {
+            on_exit reader_done.dec();
+            read = reader(reader_holds, reader_release);
+        }();
+        reader_holds.waitForZero();
+        release.dec();
+        assigned.waitForZero();
+        reader_release.dec();
+        reader_done.waitForZero();
+        return {"read": read, "held": held};
+    }
+
+    inProgressCopy() {
+        # the weak assignment holds the list that the member gate gives, which the global variable and another
+        # variable share, weakly while its target is resolved, without pinning it: a weak assignment from the global
+        # variable made meanwhile (by the key of the target) gives the variable a copy of its own, as for any shared
+        # container
+        g_gated = (1, 2) + (3,);
+        list<auto> other = g_gated;
+        list<auto> w;
+        code key = string sub () {
+            w := g_gated;
+            return "k";
+        };
+        auto gate = new WeakSourceGate();
+        hash<auto> h = {};
+        h.(key()) := gate.x;
+        w[0] = 10;
+        assertEq(10, g_gated[0]);
+        assertEq(1, other[0], "a variable that shared the list");
+    }
+
+    listDesignatedRelease() {
+        g_gated = (1, 2) + (3,);
+        WeakSourceHolder o();
+        o.lv := g_gated;
+        list<auto> w;
+        hash<auto> r = designatedRelease("list", o, "lv", sub () { w := g_gated; }, sub () {
+            g_other_list = readerList(o);
+        });
+        assertTrue(r.held, "the weak assignment found the list designated");
+        w[0] = 10;
+        assertEq(10, g_gated[0]);
+        assertEq(1, g_other_list[0], "the list that the reader stored after the last weak reference was released");
+    }
+
+    hashDesignatedRelease() {
+        g_gated_hash = {"a": 1} + {"b": 2};
+        WeakSourceHolder o();
+        o.hv := g_gated_hash;
+        hash<auto> w;
+        hash<auto> r = designatedRelease("hash", o, "hv", sub () { w := g_gated_hash; }, sub () {
+            g_other_hash = readerHash(o);
+        });
+        assertTrue(r.held, "the weak assignment found the hash designated");
+        w.a = 10;
+        assertEq(10, g_gated_hash.a);
+        assertEq(1, g_other_hash.a, "the hash that the reader stored after the last weak reference was released");
+    }
+
+    untypedDesignatedRelease() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the weak assignment is held with dbg_hold_weak_source_copy(), which only a library debug build "
+                "has");
+        }
+        # the local belongs to the thread that makes the weak assignments (an untyped local keeps its IR storage in
+        # the compiled modes); the weak reference that is released is held by an object that the test thread releases
+        g_other_list = ();
+        WeakSourceHolder o();
+        reader_holds = new Counter(1);
+        reader_release = new Counter(1);
+        Counter reader_done(1);
+        Counter reached(1);
+        Counter release(1);
+        Counter assigned(1);
+        list<auto> written;
+        bool held = True;
+        background sub () {
+            on_exit assigned.dec();
+            on_exit {
+                if (call_function("dbg_hold_weak_source_copy_disarm")) {
+                    held = False;
+                    reached.dec();
+                }
+            }
+            written = untypedDesignatedAssign(o, reader_done, reached, release);
+        }();
+        reached.waitForZero();
+        # the last weak reference made from a variable is released, and the reader stores the list
+        o.lv = ();
+        reader_release.dec();
+        reader_done.waitForZero();
+        release.dec();
+        assigned.waitForZero();
+        assertTrue(held, "the weak assignment found the list designated");
+        assertEq((10, 2, 3), written);
+        assertEq(1, g_other_list[0], "the list that the reader stored after the last weak reference was released");
+    }
+
+    #! makes the weak assignments of untypedDesignatedRelease() from a local of a method, which keeps its IR storage in
+    #! the compiled modes (a local of a closure does not); returns the value of the local
+    private list<auto> untypedDesignatedAssign(WeakSourceHolder o, Counter reader_done, Counter reached,
+            Counter release) {
+        auto l = (1, 2) + (3,);
+        o.lv := l;
+        # the reader takes its reference through the weak reference of the object
+        background sub () {
+            on_exit reader_done.dec();
+            g_other_list = readerList(o);
+        }();
+        reader_holds.waitForZero();
+        call_function("dbg_hold_weak_source_copy", "designated list", reached, release);
+        auto w := l;
+        w[0] = 10;
+        return l;
+    }
+
+    #! the Counters of the reader of designatedRelease(): decremented when it holds its reference, and waited for
+    private {
+        Counter reader_holds;
+        Counter reader_release;
+    }
+
+    #! called by the reader of designatedRelease() once it holds its reference
+    private int waitReader() {
+        reader_holds.dec();
+        reader_release.waitForZero();
+        return 0;
+    }
+
+    #! the reader of designatedRelease(): the value of the return statement, read through the weak reference of the
+    #! object, is held while the on_exit block waits, and stored by the caller after it (a list or an argument list
+    #! that a value read in an expression is stored in at once would take a copy while the weak reference exists)
+    private list<auto> readerList(WeakSourceHolder o) {
+        on_exit waitReader();
+        return o.lv;
+    }
+
+    #! readerList() for the hash member
+    private hash<auto> readerHash(WeakSourceHolder o) {
+        on_exit waitReader();
+        return o.hv;
+    }
+
+    #! runs a weak assignment from a variable whose container a weak reference made from a variable designates, held by
+    #! dbg_hold_weak_source_copy() after it found the container designated, while that weak reference is released and
+    #! a reader that took a reference to the container through it stores the container (qore#9615)
+    /** A weak assignment that found the container designated and made its weak reference without a count of the
+        container's weak references held since let the release of the last one clear the mark and the reader share the
+        container as any other value meanwhile: the new weak reference then designated a container that the reader's
+        variable shared, and a write through it changed that variable.  The count that the weak assignment holds keeps
+        the container weakly designated, and the reader's variable takes a copy of its own.
+
+        @param type_name \c "list" or \c "hash"
+        @param holder the object whose member holds the weak reference that is released
+        @param member the member of \a holder
+        @param assign makes the weak assignment
+        @param reader takes its reference through the weak reference of \a holder and stores it after waitReader()
+        returns (readerList(), readerHash())
+
+        @return a hash with \c held: True if the hold was taken
+    */
+    private hash<auto> designatedRelease(string type_name, WeakSourceHolder holder, string member, code assign,
+            code reader) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the weak assignment is held with dbg_hold_weak_source_copy(), which only a library debug build "
+                "has");
+        }
+        reader_holds = new Counter(1);
+        reader_release = new Counter(1);
+        Counter reader_done(1);
+        background sub () {
+            on_exit reader_done.dec();
+            reader();
+        }();
+        reader_holds.waitForZero();
+        # decremented by the hold, or by the assigning thread when it was not held
+        Counter reached(1);
+        Counter release(1);
+        Counter assigned(1);
+        call_function("dbg_hold_weak_source_copy", "designated " + type_name, reached, release);
+        bool held = True;
+        background sub () {
+            on_exit assigned.dec();
+            on_exit {
+                if (call_function("dbg_hold_weak_source_copy_disarm")) {
+                    held = False;
+                    reached.dec();
+                }
+            }
+            assign();
+        }();
+        reached.waitForZero();
+        # the last weak reference made from a variable is released, and the reader stores the container
+        holder{member} = type_name == "list" ? () : {};
+        reader_release.dec();
+        reader_done.waitForZero();
+        release.dec();
+        assigned.waitForZero();
+        return {"held": held};
+    }
+
+    listReleasedCallValue() {
+        # a weak reference to the value of a call designates the list while no weak reference made from a variable
+        # does: the variable that shares it is given a copy of its own by the weak assignment from the global variable
+        g_gated = (1, 2) + (3,);
+        {
+            list<auto> t := g_gated;
+            assertEq(3, t.size());
+        }
+        list<auto> other = g_gated;
+        list<auto> w0 := weak_source_gated_list();
+        list<auto> w := g_gated;
+        w[0] = 10;
+        assertEq(10, g_gated[0]);
+        assertEq(1, other[0], "a variable that shared the list");
+        assertEq((1, 2, 3), w0, "the weak reference to the call value");
+    }
+
+    hashReleasedCallValue() {
+        g_gated_hash = {"a": 1} + {"b": 2};
+        {
+            hash<auto> t := g_gated_hash;
+            assertEq(2, t.size());
+        }
+        hash<auto> other = g_gated_hash;
+        hash<auto> w0 := weak_source_gated_hash();
+        hash<auto> w := g_gated_hash;
+        w.a = 10;
+        assertEq(10, g_gated_hash.a);
+        assertEq(1, other.a, "a variable that shared the hash");
+        assertEq({"a": 1, "b": 2}, w0, "the weak reference to the call value");
+    }
+
+    listReleasedGateValue() {
+        # a weak reference to the value of a member gate, as for a call value
+        g_gated = (1, 2) + (3,);
+        {
+            list<auto> t := g_gated;
+            assertEq(3, t.size());
+        }
+        list<auto> other = g_gated;
+        auto gate = new WeakSourceGate();
+        hash<auto> h = {};
+        h.k := gate.l;
+        list<auto> w := g_gated;
+        w[0] = 10;
+        assertEq(10, g_gated[0]);
+        assertEq(1, other[0], "a variable that shared the list");
+        assertEq(1, h.k[0], "the weak reference to the gate value");
+    }
+
+    hashReleasedGateValue() {
+        g_gated_hash = {"a": 1} + {"b": 2};
+        {
+            hash<auto> t := g_gated_hash;
+            assertEq(2, t.size());
+        }
+        hash<auto> other = g_gated_hash;
+        auto gate = new WeakSourceGate();
+        hash<auto> h = {};
+        h.k := gate.h;
+        hash<auto> w := g_gated_hash;
+        w.a = 10;
+        assertEq(10, g_gated_hash.a);
+        assertEq(1, other.a, "a variable that shared the hash");
+        assertEq(1, h.k.a, "the weak reference to the gate value");
+    }
+
+    listReleasedGateInProgress() {
+        # the gate value is held weakly by the weak assignment in progress while the key of its target makes a weak
+        # assignment from the global variable
+        g_gated = (1, 2) + (3,);
+        {
+            list<auto> t := g_gated;
+            assertEq(3, t.size());
+        }
+        list<auto> other = g_gated;
+        list<auto> w;
+        code key = string sub () {
+            w := g_gated;
+            return "k";
+        };
+        auto gate = new WeakSourceGate();
+        hash<auto> h = {};
+        h.(key()) := gate.x;
+        w[0] = 10;
+        assertEq(10, g_gated[0]);
+        assertEq(1, other[0], "a variable that shared the list");
+    }
+
+    untypedReleasedList() {
+        # untyped locals keep their IR storage in the compiled modes
+        auto l = (1, 2) + (3,);
+        {
+            auto t := l;
+            assertEq(3, t.size());
+        }
+        auto other = l;
+        auto w0 := weak_source_id(l);
+        auto w := l;
+        w[0] = 10;
+        assertEq(10, l[0]);
+        assertEq(1, other[0], "a variable that shared the list");
+        assertEq((1, 2, 3), w0, "the weak reference to the call value");
+    }
+
+    untypedReleasedHash() {
+        auto h = {"a": 1} + {"b": 2};
+        {
+            auto t := h;
+            assertEq(2, t.size());
+        }
+        auto other = h;
+        auto w0 := weak_source_id(h);
+        auto w := h;
+        w.a = 10;
+        assertEq(10, h.a);
+        assertEq(1, other.a, "a variable that shared the hash");
+        assertEq({"a": 1, "b": 2}, w0, "the weak reference to the call value");
+    }
+
+    #! a list or hash that weak references made from a variable designate gains another owner when a container that
+    #! holds it is copied: the copy's stores do not test the share, so the copy clears the mark, and a weak
+    #! assignment through either holder copies the container (qore#9615)
+    nestedHashShare() {
+        hash<auto> h = {"l": (1, 2)};
+        list<auto> w := h.l;
+        hash<auto> h2 = h;
+        list<auto> w2 := h2.l;
+        push w2, 99;
+        assertEq((1, 2), h.l, "the list of the variable that did not change");
+        assertEq((1, 2, 99), h2.l);
+        # the first weak reference still designates the first variable's list
+        push w, 7;
+        assertEq((1, 2, 7), h.l);
+        assertEq((1, 2, 99), h2.l);
+
+        hash<auto> hh = {"c": {"a": 1}};
+        hash<auto> wh := hh.c;
+        hash<auto> hh2 = hh;
+        hash<auto> wh2 := hh2.c;
+        wh2.b = 2;
+        assertEq({"a": 1}, hh.c, "the hash of the variable that did not change");
+        assertEq({"a": 1, "b": 2}, hh2.c);
+        wh.x = 3;
+        assertEq({"a": 1, "x": 3}, hh.c);
+        assertEq({"a": 1, "b": 2}, hh2.c);
+    }
+
+    nestedListShare() {
+        list<auto> ol = ((1, 2), 3);
+        list<auto> w := ol[0];
+        list<auto> ol2 = ol;
+        list<auto> w2 := ol2[0];
+        push w2, 99;
+        assertEq((1, 2), ol[0], "the list of the variable that did not change");
+        assertEq((1, 2, 99), ol2[0]);
+        push w, 7;
+        assertEq((1, 2, 7), ol[0]);
+
+        list<auto> hl = ({"a": 1}, 3);
+        hash<auto> wh := hl[0];
+        list<auto> hl2 = hl;
+        hash<auto> wh2 := hl2[0];
+        wh2.b = 2;
+        assertEq({"a": 1}, hl[0], "the hash of the variable that did not change");
+        assertEq({"a": 1, "b": 2}, hl2[0]);
+    }
+
+    objectCopyShare() {
+        WeakSourceNested o();
+        list<auto> wl := o.lv;
+        hash<auto> wh := o.hv;
+        WeakSourceNested o2 = o.copy();
+        list<auto> wl2 := o2.lv;
+        hash<auto> wh2 := o2.hv;
+        push wl2, 99;
+        wh2.b = 2;
+        assertEq((1, 2), o.lv, "the list of the original object");
+        assertEq({"a": 1}, o.hv, "the hash of the original object");
+        assertEq((1, 2, 99), o2.lv);
+        assertEq({"a": 1, "b": 2}, o2.hv);
+        push wl, 7;
+        assertEq((1, 2, 7), o.lv);
+        assertEq((1, 2, 99), o2.lv);
+    }
+
+    memberHashShare() {
+        WeakSourceNested o();
+        list<auto> wl := o.nested.l;
+        hash<auto> hh = o.nested;
+        list<auto> wl2 := hh.l;
+        push wl2, 42;
+        assertEq((1, 2), o.nested.l, "the list of the object's member hash");
+        assertEq((1, 2, 42), hh.l);
+        push wl, 7;
+        assertEq((1, 2, 7), o.nested.l);
+        assertEq((1, 2, 42), hh.l);
+    }
+
+    plusShare() {
+        list<auto> ol = ((1, 2), 3);
+        list<auto> w := ol[0];
+        list<auto> x = ol + (4,);
+        list<auto> w2 := x[0];
+        push w2, 99;
+        assertEq((1, 2), ol[0], "the list of the operand of +");
+        assertEq((1, 2, 99), x[0]);
+
+        hash<auto> h = {"l": (1, 2)};
+        list<auto> hw := h.l;
+        hash<auto> hx = h + {"y": 1};
+        list<auto> hw2 := hx.l;
+        push hw2, 99;
+        assertEq((1, 2), h.l, "the list of the operand of the hash +");
+        assertEq((1, 2, 99), hx.l);
+    }
+
+    sortReverseShare() {
+        list<auto> ol = (3, (1, 2));
+        list<auto> w := ol[1];
+        list<auto> r = reverse(ol);
+        list<auto> w2 := r[0];
+        push w2, 99;
+        assertEq((1, 2), ol[1], "the list of the argument of reverse()");
+        assertEq((1, 2, 99), r[0]);
+
+        list<auto> sl = ((1, 2),);
+        list<auto> sw := sl[0];
+        list<auto> s = sort(sl);
+        list<auto> sw2 := s[0];
+        push sw2, 99;
+        assertEq((1, 2), sl[0], "the list of the argument of sort()");
+        assertEq((1, 2, 99), s[0]);
+    }
+
+    untypedNestedShare() {
+        untypedNestedShareIntern();
+    }
+
+    #! the locals of a method keep their IR storage, unlike the locals that a closure captures
+    private untypedNestedShareIntern() {
+        auto h = {"l": (1, 2)};
+        auto w := h.l;
+        auto h2 = h;
+        auto w2 := h2.l;
+        push w2, 99;
+        assertEq((1, 2), h.l, "the list of the variable that did not change");
+        assertEq((1, 2, 99), h2.l);
+
+        auto ol = ((1, 2), 3);
+        auto wl := ol[0];
+        auto ol2 = ol;
+        auto wl2 := ol2[0];
+        push wl2, 99;
+        assertEq((1, 2), ol[0], "the list of the variable that did not change");
+        assertEq((1, 2, 99), ol2[0]);
+        push wl, 7;
+        assertEq((1, 2, 7), ol[0]);
+    }
+
+    #! the initialization of a hashdecl hash from a hash stores its members without the share test: the hash is a new
+    #! owner of a designated container that it takes (qore#9615)
+    hashDeclInitShare() {
+        hash<auto> h = {"l": (1, 2)};
+        list<auto> w := h.l;
+        hash<WeakSourceListDecl> c = cast<hash<WeakSourceListDecl>>(h);
+        list<auto> w2 := c.l;
+        push w2, 99;
+        assertEq((1, 2), h.l, "the list of the hash cast");
+        assertEq((1, 2, 99), c.l);
+
+        # the cast's copy no longer shares the list: a new weak reference designates it again
+        list<auto> w1 := h.l;
+        hash<WeakSourceListDecl> d(h);
+        list<auto> w3 := d.l;
+        push w3, 98;
+        assertEq((1, 2), h.l, "the list of the hash that initialized the hashdecl hash");
+        assertEq((1, 2, 98), d.l);
+        push w1, 7;
+        assertEq((1, 2, 7), h.l);
+        assertEq((1, 2, 7), w);
+    }
+
+    #! the default value of a member is stored without the share test: the hash or object is a new owner of a
+    #! designated container that it takes (qore#9615)
+    hashDeclDefaultShare() {
+        g_init_list = (1, 2) + (3,);
+        list<auto> w := g_init_list;
+        hash<WeakSourceDefaultDecl> d();
+        list<auto> w2 := d.l;
+        push w2, 99;
+        assertEq((1, 2, 3), g_init_list, "the global list of the hashdecl member's default value");
+        assertEq((1, 2, 3, 99), d.l);
+        push w, 4;
+        assertEq((1, 2, 3, 4), g_init_list);
+    }
+
+    #! hashDeclDefaultShare() for a class member, with a list of its own
+    classDefaultShare() {
+        g_init_list = (1, 2) + (3,);
+        list<auto> w := g_init_list;
+        WeakSourceDefaultMember o();
+        list<auto> w2 := o.l;
+        push w2, 98;
+        assertEq((1, 2, 3), g_init_list, "the global list of the class member's default value");
+        assertEq((1, 2, 3, 98), o.l);
+        push w, 4;
+        assertEq((1, 2, 3, 4), g_init_list);
+    }
+
+    #! the copies that store their entries with the share test give a designated container a copy of its own, so the
+    #! mark stays, and a weak assignment through the copy does not change the original
+    shareTestedCopies() {
+        list<auto> ol = ((1, 2), 3);
+        list<auto> w := ol[0];
+        hash<auto> h = {"l": (1, 2), "x": 1};
+        list<auto> hw := h.l;
+        list<hash<auto>> cases = (
+            {"name": "list slice", "list": ol[0..1]},
+            {"name": "map", "list": map $1, ol},
+            {"name": "select", "list": select ol, True},
+            {"name": "hash slice", "list": (h{"l",}.l,)},
+            {"name": "values", "list": h.values()},
+        );
+        foreach hash<auto> c in (cases) {
+            list<auto> l = c.list;
+            list<auto> w2 := l[0];
+            push w2, 99;
+            assertEq((1, 2, 99), l[0], c.name);
+        }
+        list<auto> ol2 = ol;
+        list<auto> e = extract ol2, 0, 1;
+        list<auto> ew := e[0];
+        push ew, 99;
+        assertEq((1, 2, 99), e[0], "extract");
+        assertEq((1, 2), ol[0], "the list of the first variable");
+        assertEq((1, 2), h.l, "the list of the hash");
+        push w, 7;
+        push hw, 7;
+        assertEq((1, 2, 7), ol[0]);
+        assertEq((1, 2, 7), h.l);
+    }
+
+    listDesignatingShare() {
+        g_parent = {"l": (1, 2) + (3,), "h": {"a": 1} + {"b": 2}};
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("list", sub () { o.lv := g_parent.l; });
+        assertTrue(r.held, "the weak assignment was held before it marked the list");
+        list<auto> w2 := r.copy.l;
+        push w2, 99;
+        assertEq((1, 2, 3), g_parent.l, "the list of the variable");
+        assertEq((1, 2, 3), o.lv, "the weak reference made while the hash was copied");
+        assertEq((1, 2, 3, 99), r.copy.l);
+        push o.lv, 4;
+        assertEq((1, 2, 3, 4), g_parent.l);
+    }
+
+    hashDesignatingShare() {
+        g_parent = {"l": (1, 2) + (3,), "h": {"a": 1} + {"b": 2}};
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("hash", sub () { o.hv := g_parent.h; });
+        assertTrue(r.held, "the weak assignment was held before it marked the hash");
+        hash<auto> w2 := r.copy.h;
+        w2.c = 3;
+        assertEq({"a": 1, "b": 2}, g_parent.h, "the hash of the variable");
+        assertEq({"a": 1, "b": 2}, o.hv, "the weak reference made while the hash was copied");
+        assertEq({"a": 1, "b": 2, "c": 3}, r.copy.h);
+        o.hv.d = 4;
+        assertEq({"a": 1, "b": 2, "d": 4}, g_parent.h);
+    }
+
+    #! as listDesignatingShare(), with the member shared by another variable, so that the weak assignment gives
+    #! g_parent a copy of its own and is held before it marks the copy (designateCopy()), in every mode
+    listDesignatingCopyShare() {
+        g_parent = weak_source_parent();
+        # another owner: the weak assignment copies the list for g_parent
+        list<auto> other = g_parent.l;
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("list", sub () { o.lv := g_parent.l; });
+        assertTrue(r.held, "the weak assignment was held before it marked the copy");
+        list<auto> w2 := r.copy.l;
+        push w2, 99;
+        assertEq((1, 2, 3), g_parent.l, "the list of the variable");
+        assertEq((1, 2, 3), o.lv, "the weak reference made while the hash was copied");
+        assertEq((1, 2, 3, 99), r.copy.l);
+        assertEq((1, 2, 3), other, "the list of the other variable");
+        push o.lv, 4;
+        assertEq((1, 2, 3, 4), g_parent.l);
+        assertEq((1, 2, 3, 99), r.copy.l);
+        assertEq((1, 2, 3), other);
+    }
+
+    hashDesignatingCopyShare() {
+        g_parent = weak_source_parent();
+        hash<auto> other = g_parent.h;
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("hash", sub () { o.hv := g_parent.h; });
+        assertTrue(r.held, "the weak assignment was held before it marked the copy");
+        hash<auto> w2 := r.copy.h;
+        w2.c = 3;
+        assertEq({"a": 1, "b": 2}, g_parent.h, "the hash of the variable");
+        assertEq({"a": 1, "b": 2}, o.hv, "the weak reference made while the hash was copied");
+        assertEq({"a": 1, "b": 2, "c": 3}, r.copy.h);
+        assertEq({"a": 1, "b": 2}, other, "the hash of the other variable");
+        o.hv.d = 4;
+        assertEq({"a": 1, "b": 2, "d": 4}, g_parent.h);
+        assertEq({"a": 1, "b": 2, "c": 3}, r.copy.h);
+        assertEq({"a": 1, "b": 2}, other);
+    }
+
+    #! the count of the weak references to a container that weak assignments from untyped locals made, read with
+    #! dbg_weak_source_word() while they exist and after they were released: the count that each weak assignment holds
+    #! while it makes its weak reference (QoreWeakSourceHold) is released (qore#9615); this process does not compile
+    #! the function synchronously, so the native unique and source steps of the compiled modes
+    #! (qore_rt_unique_container(), qore_rt_weak_assignment_source()) are checked by
+    #! weak-assignment-source-counts/weak-assignment-source-counts.qtest, which runs the same function in child
+    #! processes that compile it at its first call
+    untypedWeakCountsReleased() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_weak_source_word() needs a library debug build");
+        }
+        list<auto> wrong = ();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> c = weak_count_untyped();
+            if (c != {"list": (3, 1), "hash": (3, 1)}) {
+                push wrong, {"call": i} + c;
+            }
+        }
+        assertEq((), wrong, "the counts held by the weak references, and after they were released");
+    }
+
+    #! runs a weak assignment from a member of g_parent, held by dbg_hold_weak_source_copy() after it found the member
+    #! held by g_parent alone and before it marks it as designated, while this thread copies g_parent's hash through
+    #! a weak reference to it (qore#9615)
+    /** The copy is a new owner of the member: a mark set after the copy's store took its reference would let a weak
+        assignment through the copy designate the member of g_parent as it is.  The store records the new owner in the
+        window of the designation, so that it does not complete.
+
+        @param type_name \c "list" or \c "hash"
+        @param assign makes the weak assignment
+
+        @return a hash with \c held: True if the hold was taken, and \c copy: the copy of g_parent
+    */
+    private hash<auto> designatingShare(string type_name, code assign, string point = "designating") {
+        hash<auto> r = designatingHold(type_name, assign, auto sub () {
+            # a shallow copy of the hash that holds the member, through a weak reference to it
+            return g_wparent + {};
+        }, point);
+        return {"held": r.held, "copy": r.result};
+    }
+
+    #! runs a weak assignment from a member of g_parent, held by dbg_hold_weak_source_copy() after it found the member
+    #! held by g_parent alone and before it marks it as designated, while this thread runs \a during (qore#9615)
+    /** @param type_name \c "list" or \c "hash"
+        @param assign makes the weak assignment
+        @param during called while the weak assignment is held; g_wparent is a weak reference to g_parent
+        @param point \c "designating" (before the mark) or \c "unique" (after the reference count was read, before
+        the pin)
+
+        @return a hash with \c held: True if the hold was taken, and \c result: the value that \a during returned
+    */
+    private hash<auto> designatingHold(string type_name, code assign, code during, string point = "designating") {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the weak assignment is held with dbg_hold_weak_source_copy(), which only a library debug build "
+                "has");
+        }
+        g_wparent := g_parent;
+        # decremented by the hold, or by the assigning thread when it was not held
+        Counter reached(1);
+        Counter release(1);
+        Counter assigned(1);
+        call_function("dbg_hold_weak_source_copy", point + " " + type_name, reached, release);
+        bool held = True;
+        background sub () {
+            on_exit assigned.dec();
+            on_exit {
+                if (call_function("dbg_hold_weak_source_copy_disarm")) {
+                    held = False;
+                    reached.dec();
+                }
+            }
+            assign();
+        }();
+        reached.waitForZero();
+        auto result;
+        {
+            # the weak assignment is released also if during() raises an exception
+            on_exit {
+                release.dec();
+                assigned.waitForZero();
+            }
+            result = during();
+        }
+        return {"held": held, "result": result};
+    }
+
+    listDesignatingIteratorRead() {
+        designatingReader("list", "a pseudo-method iterator", code sub () {
+            *AbstractIterator it = g_wparent.l.iterator();
+            return sub () {
+                it = NOTHING;
+            };
+        });
+    }
+
+    hashDesignatingIteratorRead() {
+        designatingReader("hash", "a pseudo-method iterator", code sub () {
+            *AbstractIterator it = g_wparent.h.iterator();
+            return sub () {
+                it = NOTHING;
+            };
+        });
+    }
+
+    hashDesignatingKeyIterator() {
+        designatingReader("hash", "a pseudo-method key iterator", code sub () {
+            *AbstractIterator it = g_wparent.h.keyIterator();
+            return sub () {
+                it = NOTHING;
+            };
+        });
+    }
+
+    listDesignatingForeach() {
+        designatingReader("list", "a foreach loop", code sub () {
+            return threadReader(sub (Counter inside, Counter leave) {
+                bool first = True;
+                foreach auto v in (g_wparent.l) {
+                    if (first) {
+                        first = False;
+                        inside.dec();
+                        leave.waitForZero();
+                    }
+                }
+            });
+        });
+    }
+
+    hashDesignatingForeach() {
+        designatingReader("hash", "a foreach loop", code sub () {
+            return threadReader(sub (Counter inside, Counter leave) {
+                bool first = True;
+                foreach hash<auto> v in (g_wparent.h.pairIterator()) {
+                    # the first pair is read while the reader holds the hash
+                    if (first && exists v.key) {
+                        first = False;
+                        inside.dec();
+                        leave.waitForZero();
+                    }
+                }
+            });
+        });
+    }
+
+    #! runs \a read in another thread, which decrements its first Counter once it holds its reference and releases it
+    #! once its second Counter reaches zero; returns the code that makes it release its reference and waits for it
+    private code threadReader(code read) {
+        Counter inside(1);
+        Counter leave(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            on_exit {
+                # the reader always signals, also if it fails before it holds its reference
+                if (inside.getCount()) {
+                    inside.dec();
+                }
+            }
+            read(inside, leave);
+        }();
+        inside.waitForZero();
+        return sub () {
+            leave.dec();
+            done.waitForZero();
+        };
+    }
+
+    #! a reader takes a reference to the member of g_parent through a weak reference to g_parent while a weak
+    #! assignment from the member, held after it found the member held by g_parent alone, designates it; a second weak
+    #! assignment from the member while the reader holds it designates it as well (qore#9615)
+    /** The reader is not a new owner: the second weak assignment does not copy the member, so the first weak
+        reference sees the change made through the second one, and keeps its container when the reader releases it.
+
+        @param type_name \c "list" or \c "hash"
+        @param desc the reader, for the messages
+        @param reader called while the weak assignment is held; takes the reference through g_wparent and returns the
+        code that releases it
+    */
+    private designatingReader(string type_name, string desc, code reader) {
+        # a parent whose containers the parser folds, which the weak assignment copies and marks as its copy, and one
+        # whose containers it marks as they are
+        designatingReaderIntern(type_name, desc + " (copy)", reader, {"l": (1, 2) + (3,), "h": {"a": 1} + {"b": 2}});
+        designatingReaderIntern(type_name, desc, reader, weak_source_parent());
+    }
+
+    private designatingReaderIntern(string type_name, string desc, code reader, hash<auto> parent) {
+        g_parent = parent;
+        remove parent;
+        WeakSourceNested o();
+        code release_reader;
+        {
+            on_exit {
+                if (release_reader) {
+                    release_reader();
+                }
+            }
+            hash<auto> r = designatingHold(type_name, type_name == "list"
+                ? sub () { o.lv := g_parent.l; }
+                : sub () { o.hv := g_parent.h; },
+                reader);
+            assertTrue(r.held, desc + ": the weak assignment was held before it marked the " + type_name);
+            release_reader = r.result;
+            if (type_name == "list") {
+                list<auto> w2 := g_parent.l;
+                push w2, 99;
+                assertEq((1, 2, 3, 99), g_parent.l, desc + ": the list of the variable");
+                assertEq((1, 2, 3, 99), o.lv, desc + ": the weak reference made while the reader held the list");
+            } else {
+                hash<auto> w2 := g_parent.h;
+                w2.c = 3;
+                assertEq({"a": 1, "b": 2, "c": 3}, g_parent.h, desc + ": the hash of the variable");
+                assertEq({"a": 1, "b": 2, "c": 3}, o.hv, desc + ": the weak reference made while the reader held the "
+                    "hash");
+            }
+        }
+        if (type_name == "list") {
+            assertEq((1, 2, 3, 99), o.lv, desc + ": the weak reference after the reader released the list");
+            push o.lv, 4;
+            assertEq((1, 2, 3, 99, 4), g_parent.l, desc + ": a change through the weak reference");
+        } else {
+            assertEq({"a": 1, "b": 2, "c": 3}, o.hv, desc + ": the weak reference after the reader released the "
+                "hash");
+            o.hv.d = 4;
+            assertEq({"a": 1, "b": 2, "c": 3, "d": 4}, g_parent.h, desc + ": a change through the weak reference");
+        }
+    }
+
+    #! a shallow copy of g_parent's hash, made after a weak assignment from its member read the reference count of the
+    #! member and before it pinned it, is a new owner of the member that keeps it from being designated (qore#9615)
+    listUniqueShare() {
+        g_parent = weak_source_parent();
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("list", sub () { o.lv := g_parent.l; }, "unique");
+        assertTrue(r.held, "the weak assignment was held before it pinned the list");
+        list<auto> w2 := g_parent.l;
+        push w2, 99;
+        assertEq((1, 2, 3), r.copy.l, "the list of the copy");
+        assertEq((1, 2, 3, 99), g_parent.l, "the list of the variable");
+        list<auto> w3 := r.copy.l;
+        push w3, 7;
+        assertEq((1, 2, 3, 7), r.copy.l, "the list of the copy after a weak assignment from it");
+        assertEq((1, 2, 3, 99), g_parent.l, "the list of the variable after a weak assignment from the copy");
+    }
+
+    hashUniqueShare() {
+        g_parent = weak_source_parent();
+        WeakSourceNested o();
+        hash<auto> r = designatingShare("hash", sub () { o.hv := g_parent.h; }, "unique");
+        assertTrue(r.held, "the weak assignment was held before it pinned the hash");
+        hash<auto> w2 := g_parent.h;
+        w2.c = 3;
+        assertEq({"a": 1, "b": 2}, r.copy.h, "the hash of the copy");
+        assertEq({"a": 1, "b": 2, "c": 3}, g_parent.h, "the hash of the variable");
+        hash<auto> w3 := r.copy.h;
+        w3.d = 4;
+        assertEq({"a": 1, "b": 2, "d": 4}, r.copy.h, "the hash of the copy after a weak assignment from it");
+        assertEq({"a": 1, "b": 2, "c": 3}, g_parent.h,
+            "the hash of the variable after a weak assignment from the copy");
+    }
+
+    #! a list that this thread stores a read of g_parent's member in, through a weak reference to g_parent, after a
+    #! weak assignment from the member read its reference count and before it pinned it, takes a copy: the weak
+    #! assignment then designates the member, which the list does not share (qore#9615)
+    listUniqueStore() {
+        g_parent = weak_source_parent();
+        WeakSourceNested o();
+        hash<auto> r = designatingHold("list", sub () { o.lv := g_parent.l; }, auto sub () {
+            list<auto> other = ();
+            push other, g_wparent.l;
+            return other;
+        }, "unique");
+        assertTrue(r.held, "the weak assignment was held before it pinned the list");
+        list<auto> w2 := g_parent.l;
+        push w2, 99;
+        assertEq((1, 2, 3, 99), g_parent.l, "the list of the variable");
+        assertEq((1, 2, 3, 99), o.lv, "the weak reference made while the list was stored");
+        assertEq((1, 2, 3), r.result[0], "the list stored");
+    }
+
+    hashUniqueStore() {
+        g_parent = weak_source_parent();
+        WeakSourceNested o();
+        hash<auto> r = designatingHold("hash", sub () { o.hv := g_parent.h; }, auto sub () {
+            list<auto> other = ();
+            push other, g_wparent.h;
+            return other;
+        }, "unique");
+        assertTrue(r.held, "the weak assignment was held before it pinned the hash");
+        hash<auto> w2 := g_parent.h;
+        w2.c = 3;
+        assertEq({"a": 1, "b": 2, "c": 3}, g_parent.h, "the hash of the variable");
+        assertEq({"a": 1, "b": 2, "c": 3}, o.hv, "the weak reference made while the hash was stored");
+        assertEq({"a": 1, "b": 2}, r.result[0], "the hash stored");
+    }
+
+    #! a shallow copy of a container that holds a designated list records its new owner; once the copy is released,
+    #! the next weak assignment from the variable designates the list again, so that a third one made while a reader
+    #! holds it does not copy it (qore#9615)
+    designatedAfterCopyReleased() {
+        g_parent = {"l": (1, 2) + (3,)};
+        list<auto> w1 := g_parent.l;
+        {
+            # a new owner of the list
+            hash<auto> copy = g_parent + {};
+            assertEq((1, 2, 3), copy.l);
+        }
+        list<auto> w2 := g_parent.l;
+        *AbstractIterator it = g_parent.l.iterator();
+        list<auto> w3 := g_parent.l;
+        push w3, 9;
+        assertEq((1, 2, 3, 9), g_parent.l, "the list of the variable");
+        assertEq((1, 2, 3, 9), w2, "the weak reference made after the copy was released");
+        assertEq((1, 2, 3, 9), w1, "the weak reference made before the copy");
+        it = NOTHING;
+        assertEq((1, 2, 3, 9), w2, "the weak reference made after the copy was released, without the reader");
+        assertEq((1, 2, 3, 9), w1, "the weak reference made before the copy, without the reader");
+    }
+
+    #! each kind of shallow copy of the parent that a new owner of its containers keeps (a store without the share
+    #! test), released before a weak assignment that finds the variable their only holder: that weak assignment
+    #! designates them again, so a reader at the next one does not give the variable a copy (qore#9615); while the
+    #! copy exists, or after it was released while a reader held a container at the next weak assignment, the
+    #! variable gets a copy instead, as the reference count cannot tell the owner from a reader (see the operators
+    #! documentation), which this case does not test
+    transientCopiesRedesignated() {
+        hash<string, code> hash_copies = {
+            "hash +": auto sub () { return g_parent + {}; },
+            "copy-on-write of a shared parent": auto sub () {
+                hash<auto> other = g_parent;
+                g_parent.x = 1;
+                return other;
+            },
+        };
+        foreach hash<auto> i in (hash_copies.pairIterator()) {
+            # the values are made before the references to them are taken
+            g_parent = {"l": (1, 2) + (3,), "h": {"a": 1} + {"b": 2}};
+            transientCopyIntern(i.key, i.value, \g_parent.l, \g_parent.h);
+        }
+        hash<string, code> list_copies = {
+            "list +": auto sub () { return g_list + (); },
+            "reverse()": auto sub () { return reverse(g_list); },
+            "sort() with a callback": auto sub () { return sort(g_list, int sub (auto a, auto b) { return 0; }); },
+        };
+        foreach hash<auto> i in (list_copies.pairIterator()) {
+            g_list = ((1, 2) + (3,), {"a": 1} + {"b": 2});
+            transientCopyIntern(i.key, i.value, \g_list[0], \g_list[1]);
+        }
+        WeakSourceNested o();
+        o.lv = (1, 2) + (3,);
+        o.hv = {"a": 1} + {"b": 2};
+        transientCopyIntern("object copy()", auto sub () { return o.copy(); }, \o.lv, \o.hv);
+    }
+
+    private transientCopyIntern(string kind, code make_copy, reference<list<auto>> lv, reference<hash<auto>> hv) {
+        list<auto> w1 := lv;
+        hash<auto> hw1 := hv;
+        {
+            # a new owner of the list and of the hash
+            auto copy = make_copy();
+            assertTrue(exists copy, kind + ": the copy");
+        }
+        # the variable holds them alone again
+        list<auto> w2 := lv;
+        hash<auto> hw2 := hv;
+        *AbstractIterator it = lv.iterator();
+        *AbstractIterator hit = hv.iterator();
+        list<auto> w3 := lv;
+        hash<auto> hw3 := hv;
+        push w3, 9;
+        hw3.c = 3;
+        assertEq((1, 2, 3, 9), lv, kind + ": the list of the variable");
+        assertEq((1, 2, 3, 9), w1, kind + ": the weak reference to the list made before the copy");
+        assertEq((1, 2, 3, 9), w2, kind + ": the weak reference to the list made after the copy was released");
+        assertEq({"a": 1, "b": 2, "c": 3}, hv, kind + ": the hash of the variable");
+        assertEq({"a": 1, "b": 2, "c": 3}, hw1, kind + ": the weak reference to the hash made before the copy");
+        assertEq({"a": 1, "b": 2, "c": 3}, hw2, kind + ": the weak reference to the hash made after the copy was "
+            "released");
+        it = NOTHING;
+        hit = NOTHING;
+        assertEq((1, 2, 3, 9), w1, kind + ": the weak reference to the list made before the copy, without the reader");
+        assertEq({"a": 1, "b": 2, "c": 3}, hw1, kind + ": the weak reference to the hash made before the copy, "
+            "without the reader");
+    }
+
+    listStress() {
+        resetList();
+        Counter go(1);
+        Counter done(2);
+        Mutex m();
+        int seen = 0;
+        int wrong = 0;
+        code worker = sub () {
+            on_exit done.dec();
+            go.waitForZero();
+            for (int i = 0; i < Iterations; ++i) {
+                WeakSourceHolder o();
+                o.lv := g_list;
+                int sz = o.lv.size();
+                AutoLock al(m);
+                ++seen;
+                if (sz != 3) {
+                    ++wrong;
+                }
+            }
+        };
+        background worker();
+        background worker();
+        go.dec();
+        done.waitForZero();
+        assertEq(Iterations * 2, seen);
+        assertEq(0, wrong, "weak references that read a wrong size");
+        assertEq(3, g_list.size());
+    }
+
+    hashStress() {
+        resetHash();
+        Counter go(1);
+        Counter done(2);
+        Mutex m();
+        int seen = 0;
+        int wrong = 0;
+        code worker = sub () {
+            on_exit done.dec();
+            go.waitForZero();
+            for (int i = 0; i < Iterations; ++i) {
+                WeakSourceHolder o();
+                o.hv := g_hash;
+                int sz = o.hv.size();
+                AutoLock al(m);
+                ++seen;
+                if (sz != 3) {
+                    ++wrong;
+                }
+            }
+        };
+        background worker();
+        background worker();
+        go.dec();
+        done.waitForZero();
+        assertEq(Iterations * 2, seen);
+        assertEq(0, wrong, "weak references that read a wrong size");
+        assertEq(3, g_hash.size());
+    }
+}
