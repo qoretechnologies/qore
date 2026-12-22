@@ -4398,6 +4398,9 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
+        inline data only and raises \c PARSE-ERROR for \c %EVAL= and the placeholders of files and URLs (see
+        @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
