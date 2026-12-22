@@ -59,6 +59,29 @@ class RootReinjectionTest inherits QUnit::Test {
             assertThrows("PARSE-EXCEPTION", "cannot be declared again", \inheritingProgram().parse(),
                 ("public typedef RootParentT = string;", "changed"));
         });
+        addTestCase("duplicate inherited constant in one parse", sub () {
+            checkDuplicate("public const RootParentK = 9;", "constant 'RootParentK' has already been defined");
+        });
+        addTestCase("duplicate inherited class in one parse", sub () {
+            checkDuplicate("public class RootParentC {}", "class 'RootParentC' already exists");
+        });
+        addTestCase("duplicate inherited enum in one parse", sub () {
+            checkDuplicate("public enum RootParentE : int { Two = 9, }", "enum 'RootParentE' is already defined");
+        });
+        addTestCase("duplicate inherited typedef in one parse", sub () {
+            checkDuplicate("public typedef RootParentT = int;", "typedef 'RootParentT' has already been defined");
+        });
+        addTestCase("duplicate equal module constant in one parse", sub () {
+            string decl = "public const RootModuleK = 4;";
+            load_module(writeModule("RootModuleConst", moduleHeader("RootModuleConst") + decl));
+            checkDuplicate(decl, "constant 'RootModuleK' has already been defined");
+        });
+        addTestCase("duplicate equal module enum in one parse", sub () {
+            string decl = "public enum RootModuleE : int { A = 4, }";
+            load_module(writeModule("RootModuleEnum", moduleHeader("RootModuleEnum") + decl));
+            checkDuplicate(decl, "enum 'RootModuleE' is already defined");
+        });
+        addTestCase("a module does not export its parent's root declarations", \parentExports());
         addTestCase("compare another module's root constant", sub () {
             checkOther("Const", "public const RootOwned = 3;", "public const RootOwned = 1 + 2;",
                 "public const RootOwned = 4;", "RootOwned", "another value");
@@ -74,6 +97,10 @@ class RootReinjectionTest inherits QUnit::Test {
                 + "public class RootForeignC {} public typedef RootForeignT = int;\n"));
             assertThrows("PARSE-EXCEPTION", "class 'RootForeignC' already exists", \inheritingProgram().parse(),
                 ("public class RootForeignC {}", "class"));
+            string other = "RootForeignOther";
+            string path = writeModule(other, moduleHeader(other) + "public class RootForeignC {}\n");
+            assertThrows("PARSE-EXCEPTION", "by module \"RootForeignApi\"; module \"RootForeignOther\"",
+                \inheritingProgram().loadApplyToUserModule(), (path, True));
             assertThrows("PARSE-EXCEPTION", "typedef 'RootForeignT' has already been defined",
                 \inheritingProgram().parse(), ("public typedef RootForeignT = int;", "typedef"));
         });
@@ -115,6 +142,31 @@ class RootReinjectionTest inherits QUnit::Test {
         assertThrows("PARSE-EXCEPTION", "enum 'RootDuplicate' is already defined",
             \inheritingProgram().loadApplyToUserModule(), (path, True));
         assertFalse(get_module_hash(){api}.reinjected);
+    }
+
+    private checkDuplicate(string decl, string error) {
+        Program child = inheritingProgram();
+        assertThrows("PARSE-EXCEPTION", error, \child.parse(), (decl + "\n" + decl, "duplicate"));
+        # The failed parse must not leave the declaration marked on retry.
+        child.parse(decl, "retry");
+    }
+
+    private parentExports() {
+        string api = "RootKeepParent";
+        string path = writeModule(api, moduleHeader(api)
+            + "public const RootParentK = 9; public class RootParentC {}\n"
+            + "public enum RootParentE : int { Two = 9, } public typedef RootParentT = int;\n"
+            + "public namespace RootKeepParent { public int sub value() { return RootParentK; } }\n");
+        inheritingProgram().loadApplyToUserModule(path, True);
+        Program user(PO_NEW_STYLE | PO_NO_USER_API);
+        user.loadModule(path);
+        user.parse("int sub value() { return RootKeepParent::value(); }", "consumer");
+        assertEq(5, user.callFunction("value"));
+        foreach string expr in ("RootParentK", "RootParentC::Value", "RootParentE::One", "cast<RootParentT>(8)") {
+            Program check(PO_NEW_STYLE | PO_NO_USER_API);
+            check.loadModule(path);
+            assertThrows("PARSE-EXCEPTION", \check.parse(), ("auto sub readIt() { return " + expr + "; }", "private"));
+        }
     }
 
     private checkParent(string decl, string expr, int expected) {

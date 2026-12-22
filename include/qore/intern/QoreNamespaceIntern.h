@@ -2017,6 +2017,11 @@ class qore_root_ns_private : public qore_ns_private {
     friend class qore_class_private;
 
 protected:
+    // Root declarations bypass namespace assimilation. KEEP and KEEP_IF_EQUAL leave the inherited
+    // entry unchanged, so remember its identity until this parse commits or rolls back (qore#9648).
+    // The root owns the entries for the whole parse. Never dereference these keys.
+    std::unordered_set<const void*> pending_root_redecls;
+
     //! The builtin variants of the namespace functions that the Program owns (not added to a namespace that no Program
     //! owns), referenced (qore#7540)
     /** Their references to the mortal declarations that they name are refreshed whenever a declaration of the Program
@@ -2618,6 +2623,7 @@ protected:
             }
             pend_fmap.clear();
 
+            pending_root_redecls.clear();
             qore_ns_private::parseCommit();
         }
         // exceptions can be thrown when performing runtime initialization
@@ -3648,6 +3654,7 @@ public:
 
         // With atomic_rollback (PO_ALLOW_REPARSE), preserve committed items and only remove pending items.
         // Without it, do a full destructive reset for backward compatibility.
+        pending_root_redecls.clear();
         qore_ns_private::parseRollback(xsink, atomic_rollback);
 
         // clear all lookup indices
