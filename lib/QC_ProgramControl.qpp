@@ -135,8 +135,10 @@ hashdecl StepInTargetInfo {
     @ref Qore::ProgramControl::getScriptPath() "getScriptPath()",
     @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" and
     @ref Qore::ProgramControl::getSourceLabels() "getSourceLabels()": every method that returns a source label or a
-    path) raise \c PROGRAM-ERROR.  The other getters give information only, as they give no value, code, label, path
-    or control of the %Program:
+    path) raise \c PROGRAM-ERROR; they do too, also when module code calls them, in a call of a %Program that allows
+    the debugger for sandboxed code that does not hold the \c DEBUGGER domain, which module code that it calls directly
+    is refused for the builtins that it calls by name (see @ref sandbox_lent_program_information).  The other getters
+    give information only, as they give no value, code, label, path or control of the %Program:
     @ref Qore::ProgramControl::getProgramId() "getProgramId()" (the ID that the caller's object has already),
     @ref Qore::ProgramControl::getParseOptions() "getParseOptions()" and
     @ref Qore::ProgramControl::getTimeZone() "getTimeZone()" (its settings),
@@ -153,7 +155,8 @@ hashdecl StepInTargetInfo {
     @ref Qore::ProgramControl::findFunctionVariants() "findFunctionVariants()" (they return the names of calls and
     their signatures, for a debugger, but no label or path).  In a lent call, the code of the lent %Program
     cannot use this class, which is of the \c DEBUGGER domain, unless every borrower holds that domain, so a borrower
-    that does not hold it reaches their information only through module code
+    that does not hold it reaches their information only through module code (and for a sandboxed borrower, only the
+    information of the getters that give no value, code, label, path or control)
 
     @see
         @ref Qore::Program "Program"
@@ -215,7 +218,8 @@ auto v = pgm.callFunction("eval");
     allow, given or from this Program (see @ref modern_option_consistency)
     @throw PROGRAM-ERROR this Program is being parsed, or has been deleted, or the restrictions of the calling code
     could not be resolved (see @ref program_creator_restrictions), or the calling code runs in a lent call (of any
-    Program: see @ref sandbox_lent_program_information)
+    Program) for code restricted from external information, or for sandboxed code that does not hold the \c DEBUGGER
+    domain (see @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in this %Program to the new %Program, the exception of the module
     is raised, and no %Program is created
@@ -316,8 +320,9 @@ int ProgramControl::getParseOptions() {
 //! Returns the current script directory as a string or @ref nothing if not set
 /** see Qore::Program::getScriptDir "Program::getScriptDir()"
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 *string ProgramControl::getScriptDir() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -335,8 +340,9 @@ int ProgramControl::getParseOptions() {
 //! Returns the current script name as a string or @ref nothing if not set
 /** see Qore::Program::getScriptPath "Program::getScriptPath()"
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 *string ProgramControl::getScriptName() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -354,8 +360,9 @@ int ProgramControl::getParseOptions() {
 //! Returns the current script directory and filename if known, otherwise returns @ref nothing
 /** see Qore::Program::getScriptPath "Program::getScriptPath()"
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 *string ProgramControl::getScriptPath() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -413,8 +420,9 @@ bool ProgramControl::isDefined(string parse_define) [flags=NAMED_ARGS] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -447,8 +455,9 @@ auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 *hash<auto> ProgramControl::getAllDefines() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -538,8 +547,9 @@ list<int> ProgramControl::getThreadList() [flags=CONSTANT] {
 
     @throw PROGRAM-THREAD-ERROR invalid ID or self-cancellation
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 3.0
 */
@@ -600,8 +610,9 @@ bool ProgramControl::existsFunction(string function_name) [flags=RET_VALUE_ONLY,
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> found) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -653,8 +664,9 @@ auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> fo
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -686,8 +698,9 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
     process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
     %Qore 3.0; see @ref sandbox_program_process_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -709,8 +722,9 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
 
 //! Assign @ref Breakpoint instance to @ref Qore::Program "Program". If breakpoint has been assigned to an program then is unassigned in the first step.
 /** @param breakpoint the breakpoint to assign to this program
-   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-   @ref sandbox_lent_program_information; since %Qore 3.0)
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+   sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+   %Qore 3.0)
  */
 nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -728,8 +742,9 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
 
 //! delete all breakpoints from instance
 /**
-   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-   @ref sandbox_lent_program_information; since %Qore 3.0)
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+   sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+   %Qore 3.0)
  */
 nothing ProgramControl::deleteAllBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -747,8 +762,9 @@ nothing ProgramControl::deleteAllBreakpoints() {
 
 //! get list of breakpoint assigned to program.
 /**
-   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-   @ref sandbox_lent_program_information; since %Qore 3.0)
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+   sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+   %Qore 3.0)
  */
 list<Breakpoint> ProgramControl::getBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -788,8 +804,9 @@ hash<auto> h = pc.getTopLevelLocalVars();
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 */
 hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -818,9 +835,9 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
 
    @return a hash of statement info
 
-   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, also without
-   \a list_breakpoints, as the result has the source label (the file) of the statement (see
-   @ref sandbox_lent_program_information; since %Qore 3.0)
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+   sandboxed code that does not hold the \c DEBUGGER domain, also without \a list_breakpoints, as the result has the
+   source label (the file) of the statement (see @ref sandbox_lent_program_information; since %Qore 3.0)
 
    @see
       @ref Qore::ProgramControl::findStatementId "ProgramControl::findStatementId()"
@@ -1091,8 +1108,9 @@ list<hash<auto>> ProgramControl::findFunctionVariants(string function_name) [fla
     @return a hash where keys are file names and the value is hash of labels, in this hash, the keys are label names
     and values are the label's section offset in the file.
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 0.8.13.3
 */
@@ -1119,8 +1137,9 @@ hash<string, hash<string, int>> ProgramControl::getSourceLabels() {
     @return a hash where keys are file names and the value is hash of labels, in this hash, the keys are label names
    and values are the label's section offset in the file.
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 0.8.13.3
 */

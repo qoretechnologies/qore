@@ -3646,7 +3646,11 @@ pgm.setTempDir(tmp);
     them are locked).  For a borrower that may read external information (such as a %Program restricted only with
     @ref PO_NO_PROCESS_CONTROL), the call decides only the debugger: the lent %Program answers the requests of
     information as itself, and the imports, the children and the methods that give the code, the data or the control of
-    a %Program described here are not refused in its call (qore#8782).  The callbacks of a debugger that a call of a
+    a %Program described here are not refused in its call (qore#8782), except for a sandboxed borrower: module code
+    that a sandboxed caller calls is refused the \c DEBUGGER domain for the builtins that it calls by name (such as
+    with @ref Qore::call_static_method() "call_static_method()"), and in a call for a sandboxed borrower that does not
+    hold it those methods raise \c PROGRAM-ERROR as below, also by module code that the lent %Program's code calls
+    (qore#9624).  The callbacks of a debugger that a call of a
     %Program that it debugs triggers are not a part of the call: they act for the debugger.  A closure or a call
     reference that the lent %Program's own code makes and gives to the borrower is the %Program's own grant, which uses
     its debugger also after the call: a %Program that allows the debugger must not give such code to

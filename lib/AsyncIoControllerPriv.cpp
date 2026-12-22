@@ -4580,7 +4580,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         const bool submitter_lent = async_item.sandbox_ctx && async_item.sandbox_ctx->lent;
         if (submitter_lent) {
             item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower,
-                async_item.sandbox_ctx->lent_debugger_only);
+                async_item.sandbox_ctx->lent_debugger_only, async_item.sandbox_ctx->lent_sandboxed_borrower);
         }
         // and whether the submitting code acted for a borrower that does not hold the DEBUGGER domain, also without a
         // record (qore#8782)

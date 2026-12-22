@@ -5196,8 +5196,9 @@ hash<auto> h = get_local_vars(0);
     a variable whose value only the native code has is returned with \c "unavailable" set instead of a value; see
     @ref aot_local_variables
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 0.8.13
  */
@@ -5234,8 +5235,9 @@ set_local_var_value(0, "var", 1);
       otherwise, it raises \c AOT-FRAME-ERROR for a variable that the native code would not read again; see
       @ref aot_local_variables
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 0.8.13
 */
@@ -5283,8 +5285,9 @@ hash<auto> h = get_thread_vars();
     - @ref Qore::Program::getThreadVars() "Program::getThreadVars()"
     - @ref Qore::ProgramControl::getTopLevelLocalVars() "ProgramControl::getTopLevelLocalVars()"
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 3.0
  */
@@ -5328,8 +5331,9 @@ set_thread_var_value("counter", 1);
     - @ref get_thread_vars()
     - @ref Qore::Program::setThreadVarValue() "Program::setThreadVarValue()"
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 3.0
 */

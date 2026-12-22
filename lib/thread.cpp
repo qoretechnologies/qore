@@ -1997,7 +1997,7 @@ public:
     //! a call into a host Program that a Program object lent to code restricted from external information names
     //! (qore#7678): the Program's code answers the requests of information of the host as the borrower would; or a
     //! debugger-only record, which only the DEBUGGER checks of the call read (QoreLentProgramRecord::debugger_only,
-    //! qore#8782)
+    //! qore#8782), and, for a sandboxed borrower, the ProgramControl operations (qore#9624)
     using LentProgramInfo = QoreLentProgramRecord;
     //! the active lent Program calls, innermost last (QoreLentProgramInfoHelper)
     std::vector<LentProgramInfo> lent_program_info;
@@ -14558,6 +14558,37 @@ static bool qore_lent_record_lacks_debugger(const ThreadData::LentProgramInfo& i
         || !qore_program_holds_debugger_domain(i.borrower, i.borrower && qore_program_is_sandboxed(i.borrower));
 }
 
+//! returns true if a record of a lent Program call on the thread is one of a sandboxed borrower or of a chain with
+//! one (QoreLentProgramRecord::sandboxed_borrower; qore#9624)
+static bool qore_lent_chain_has_sandboxed_borrower(ThreadData* td) {
+    for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
+        if (i.sandboxed_borrower) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! returns QoreLentProgramRecord::sandboxed_borrower for a record of a lent Program call for \a borrower that the
+//! calling code makes now (qore#9624)
+/** Decided while the borrower is alive, so that the record and its copies carried to other work never read it: true
+    if \a borrower is sandboxed, if it is not known and the calling code is sandboxed (module code with no Program of
+    the borrower on the stack runs for it; qore_caller_is_sandboxed() fails closed), if a record of the thread is one of
+    a sandboxed borrower or of a chain with one (the call is a part of that chain), or if the thread carries the
+    decision that it acts for a borrower that does not hold the DEBUGGER domain (ThreadData::thread_lent_lacks_debugger,
+    which such a borrower's code or work handed on can give a borrower found that holds it) and the calling code is
+    sandboxed
+*/
+static bool qore_lent_new_record_sandboxed(ThreadData* td, const QoreProgram* borrower) {
+    if (borrower ? qore_program_is_sandboxed(borrower) : qore_caller_is_sandboxed()) {
+        return true;
+    }
+    if (qore_lent_chain_has_sandboxed_borrower(td)) {
+        return true;
+    }
+    return borrower && td->thread_lent_lacks_debugger && qore_caller_is_sandboxed();
+}
+
 //! returns true if the thread was started, or its work handed on, in a chain of lent calls with a borrower that does
 //! not hold the DEBUGGER domain, and still carries a record of that chain (qore#8782)
 /** Only the innermost record of the chain is carried, so the Programs that were targets in the chain, whose code (a
@@ -14659,6 +14690,9 @@ struct QoreLentCarriedRecord {
     const QoreProgram* target = nullptr;
     const QoreProgram* borrower = nullptr;
     bool debugger_only = false;
+    //! true if a record of the thread is one of a sandboxed borrower or of a chain with one: the work handed on is a
+    //! part of that chain (QoreLentProgramRecord::sandboxed_borrower; qore#9624)
+    bool sandboxed_borrower = false;
 };
 
 //! returns true if work handed on from the calling code carries a record (qore#7693, qore#8782), in \a rec
@@ -14680,6 +14714,7 @@ static bool qore_lent_carried_record(ThreadData* td, QoreLentCarriedRecord& rec)
         rec.target = lpi->target;
         rec.borrower = lpi->borrower;
         rec.debugger_only = lpi->debugger_only;
+        rec.sandboxed_borrower = qore_lent_chain_has_sandboxed_borrower(td);
         return true;
     }
     if (!qore_thread_runs_for_lacking_chain(td)) {
@@ -14696,6 +14731,7 @@ static bool qore_lent_carried_record(ThreadData* td, QoreLentCarriedRecord& rec)
             rec.target = pgm ? pgm : i->target;
             rec.borrower = i->borrower;
             rec.debugger_only = true;
+            rec.sandboxed_borrower = qore_lent_chain_has_sandboxed_borrower(td);
             return true;
         }
     }
@@ -14774,13 +14810,28 @@ int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsin
         return 0;
     }
     ThreadData* td = thread_data.get();
-    if (!td || !qore_lent_call_record_applies(td, false)) {
+    if (!td) {
         return 0;
     }
-    xsink->raiseException("PROGRAM-ERROR", "cannot call %s() in a call of a Program for code "
-        "restricted from external information (see Program::callFunction()): it would give the code, the data or the "
-        "control of a Program to the code of the call", method);
-    return -1;
+    if (qore_lent_call_record_applies(td, false)) {
+        xsink->raiseException("PROGRAM-ERROR", "cannot call %s() in a call of a Program for code "
+            "restricted from external information (see Program::callFunction()): it would give the code, the data or "
+            "the control of a Program to the code of the call", method);
+        return -1;
+    }
+    // a debugger-only record of a sandboxed borrower, or of a chain with one, that applies to the calling code, module
+    // code included: the sandboxed borrower that calls the module directly is refused the operation where the module
+    // makes it by name (the DEBUGGER domain of a builtin found at run time), so the call may not give it more; a
+    // debugger-only record of a borrower that is not sandboxed refuses nothing here, as that borrower may call the
+    // module directly as well (qore#9624)
+    if (!td->lent_program_info.empty() && qore_lent_chain_has_sandboxed_borrower(td)
+            && qore_lent_call_record_applies(td, true)) {
+        xsink->raiseException("PROGRAM-ERROR", "cannot call %s() in a call of a Program for sandboxed code that "
+            "does not hold the DEBUGGER domain (see Program::callFunction()): it would give the code, the data or the "
+            "control of a Program to the code of the call", method);
+        return -1;
+    }
+    return 0;
 }
 
 int qore_lent_call_check_child_program(const QoreProgram* parent, ExceptionSink* xsink) {
@@ -16428,19 +16479,23 @@ int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionS
     if (!qore_lent_call_needs_record(t, target, borrower, debugger_only)) {
         return 0;
     }
+    // decided now, while the borrower is alive (qore#9624)
+    const bool sandboxed = qore_lent_new_record_sandboxed(t, borrower);
     // the record that the Program API made before the call entered the Program's context is this one when it names the
     // same borrower; the caller that re-enters the Program (an event bus that calls the closure of another tenant,
     // which calls the module again) is another borrower, and its call gets a record of its own (qore#8703); a
     // debugger-only record is not the record of a call that needs a full one, which decides information as well
-    // (qore#8782)
+    // (qore#8782); nor is a record that is not one of a sandboxed borrower the record of a call that needs one
+    // (qore#9624)
     if (dedupe && !t->lent_program_info.empty()) {
         const ThreadData::LentProgramInfo& last = t->lent_program_info.back();
-        if (last.target == target && last.borrower == borrower && (debugger_only || !last.debugger_only)) {
+        if (last.target == target && last.borrower == borrower && (debugger_only || !last.debugger_only)
+                && (!sandboxed || last.sandboxed_borrower)) {
             return 0;
         }
     }
     try {
-        t->lent_program_info.push_back({target, borrower, debugger_only});
+        t->lent_program_info.push_back({target, borrower, debugger_only, false, sandboxed});
     } catch (std::bad_alloc&) {
         // the call is refused: without the record, the Program would answer for the host (fails closed)
         xsink->outOfMemory();
@@ -16452,12 +16507,14 @@ int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionS
     return 1;
 }
 
-void QoreCarriedLentCall::setRecord(const QoreProgram* t, const QoreProgram* b, bool dbg_only, bool lacks_dbg) {
+void QoreCarriedLentCall::setRecord(const QoreProgram* t, const QoreProgram* b, bool dbg_only, bool lacks_dbg,
+        bool sandboxed) {
     clear();
     target = t;
     borrower = b;
     debugger_only = dbg_only;
     lacks_debugger = lacks_dbg;
+    sandboxed_borrower = sandboxed;
     set = true;
     if (target) {
         const_cast<QoreProgram*>(target)->depRef();
@@ -16481,12 +16538,13 @@ void QoreCarriedLentCall::clear() {
     }
     debugger_only = false;
     lacks_debugger = false;
+    sandboxed_borrower = false;
     set = false;
 }
 
 void QoreCarriedLentCall::assign(const QoreCarriedLentCall& other) {
     if (other.set) {
-        setRecord(other.target, other.borrower, other.debugger_only, other.lacks_debugger);
+        setRecord(other.target, other.borrower, other.debugger_only, other.lacks_debugger, other.sandboxed_borrower);
     } else {
         clear();
     }
@@ -16508,7 +16566,9 @@ bool QoreCarriedLentCall::captureInCall() {
         return false;
     }
     // with the chain of the call, which the calls of the reference keep for the DEBUGGER checks (qore#8782)
-    setRecord(rec.target, rec.borrower, rec.debugger_only, qore_lent_capture_lacks_debugger(t, false));
+    // (and with whether the chain has a sandboxed borrower; qore#9624)
+    setRecord(rec.target, rec.borrower, rec.debugger_only, qore_lent_capture_lacks_debugger(t, false),
+        rec.sandboxed_borrower);
     return true;
 }
 
@@ -16528,8 +16588,9 @@ bool QoreCarriedLentCall::captureFor(QoreProgram* target) {
     if (!qore_lent_call_needs_record(t, target, b, dbg_only)) {
         return false;
     }
-    // with the chain of the calling code, which the calls of the reference keep for the DEBUGGER checks (qore#8782)
-    setRecord(target, b, dbg_only, qore_lent_capture_lacks_debugger(t, false));
+    // with the chain of the calling code, which the calls of the reference keep for the DEBUGGER checks (qore#8782),
+    // and whether the borrower is sandboxed, decided now, as for the record of a call (qore#9624)
+    setRecord(target, b, dbg_only, qore_lent_capture_lacks_debugger(t, false), qore_lent_new_record_sandboxed(t, b));
     return true;
 }
 
@@ -16565,7 +16626,8 @@ void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void*
                 throw std::bad_alloc();
             }
 #endif
-            t->lent_program_info.push_back({rec.target, rec.borrower, rec.debugger_only, rec.lacks_debugger});
+            t->lent_program_info.push_back({rec.target, rec.borrower, rec.debugger_only, rec.lacks_debugger,
+                rec.sandboxed_borrower});
             pushed = true;
             tgt = rec.target;
         } catch (std::bad_alloc&) {
@@ -17518,6 +17580,7 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
             lent_target = rec.target;
             lent_borrower = rec.borrower;
             lent_debugger_only = rec.debugger_only;
+            lent_sandboxed_borrower = rec.sandboxed_borrower;
             if (lent_target) {
                 const_cast<QoreProgram*>(lent_target)->depRef();
             }
@@ -19930,7 +19993,7 @@ struct CaptureSavedRestrictionsLentHelper {
         if (ctx.lent_target) {
             try {
                 td->lent_program_info.push_back({ctx.lent_target, ctx.lent_borrower, ctx.lent_debugger_only,
-                    ctx.lent_lacks_debugger});
+                    ctx.lent_lacks_debugger, ctx.lent_sandboxed_borrower});
                 entry.lent_pushed = true;
             } catch (std::bad_alloc&) {
                 // counted below
@@ -22380,12 +22443,13 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
 }
 
 void QoreThreadRuntimeParseOptions::setLentCall(const QoreProgram* target, const QoreProgram* borrower,
-        bool debugger_only) {
+        bool debugger_only, bool sandboxed_borrower) {
     assert(!lent);
     lent = true;
     lent_target = target;
     lent_borrower = borrower;
     lent_debugger_only = debugger_only;
+    lent_sandboxed_borrower = sandboxed_borrower;
     if (lent_target) {
         const_cast<QoreProgram*>(lent_target)->depRef();
     }
@@ -22406,7 +22470,7 @@ void QoreThreadRuntimeParseOptions::addLentCall(const bool* lacks_debugger) {
     // (or the record of a chain without the DEBUGGER domain that the thread runs for; qore_lent_carried_record())
     QoreLentCarriedRecord rec;
     if (qore_lent_carried_record(td, rec)) {
-        setLentCall(rec.target, rec.borrower, rec.debugger_only);
+        setLentCall(rec.target, rec.borrower, rec.debugger_only, rec.sandboxed_borrower);
     }
     // and whether the code acts for a borrower that does not hold the DEBUGGER domain, also without a record (module
     // code that such a borrower called): only one record is carried (qore#8782); decided once for the work when the
@@ -22484,7 +22548,7 @@ QoreThreadRuntimeParseOptionsHelper::QoreThreadRuntimeParseOptionsHelper(const Q
         if (o->lent_target) {
             try {
                 td->lent_program_info.push_back({o->lent_target, o->lent_borrower, o->lent_debugger_only,
-                    o->lent_lacks_debugger});
+                    o->lent_lacks_debugger, o->lent_sandboxed_borrower});
                 lent_pushed = true;
                 lent_target = o->lent_target;
             } catch (std::bad_alloc&) {

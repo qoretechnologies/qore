@@ -5,12 +5,15 @@
 %modern
 # the test's own code holds the DEBUGGER domain: it may lift the restrictions of its children
 %no-child-restrictions
+# and resolve the ProgramControl of another Program
+%allow-debugger
 
 # the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
 # installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
 %requires cppapiuser
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 
 %exec-class CaptureLentDebuggerTest
 
@@ -39,6 +42,46 @@ int sub capture() {
 }
 ";
 
+        #! a module that writes the global variable of a Program: module code, which the DEBUGGER domain of a lent call
+        #! does not decide
+        const CapModCode = "%modern
+module CaptureLentMod9624 {
+    version = \"1.0\";
+    desc = \"writes the global variable of a Program (qore#9624)\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+}
+
+public namespace CaptureLentMod9624 {
+public string sub setG(ProgramControl target) {
+    try {
+        target.setGlobalVarValue(\"g\", \"set\");
+        return \"set\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+}
+";
+
+        #! the code of a host that allows the debugger, which makes a capture in a call and whose code calls the module
+        const CapturingHostCode = "%modern
+%requires cppapiuser
+int sub capture() {
+    return sb_capture();
+}
+string sub set_g(ProgramControl target) {
+    return CaptureLentMod9624::setG(target);
+}
+";
+
+        #! the code of the borrowers that call the capturing host
+        const BorrowerCode = "%modern
+int sub call_capture(Program h) {
+    return h.callFunction(\"capture\");
+}
+";
+
         #! the result of a refused DEBUGGER operation
         const DebuggerRefused = "INVALID-FUNCTION-ACCESS (DEBUGGER)";
     }
@@ -46,6 +89,8 @@ int sub capture() {
     constructor() : QUnit::Test("CaptureLentDebuggerTest", "1.0", \ARGV) {
         addTestCase("work of code that holds the DEBUGGER domain keeps the host's debugger", \holdsDomain());
         addTestCase("work of a locked Program is refused the host's debugger in a foreign thread", \lockedCapturer());
+        addTestCase("work captured in a debugger-only call of a sandboxed borrower is refused the control of a "
+            "Program (qore#9624)", \sandboxedBorrowerCall());
         set_return_value(main());
     }
 
@@ -88,5 +133,60 @@ int sub capture() {
             "the host's debugger for trusted code that applies the capture on its own thread");
         # nothing is left on the thread
         assertEq("hash", ref(), "the host's debugger for trusted code after the capture");
+    }
+
+    #! a capture made by the host's code in a debugger-only call of a sandboxed borrower carries the decision that the
+    #! borrower is sandboxed: module code that the work calls is refused the operations that give the control of a
+    #! Program, as in the call; for a locked borrower, the work makes them (qore#9624)
+    sandboxedBorrowerCall() {
+        TmpDir dir("capture-lent-9624-");
+        string mod_path = dir.path + "/CaptureLentMod9624.qm";
+        File f();
+        f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(CapModCode);
+        f.close();
+        Program h(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        h.loadModule(mod_path);
+        h.parse(CapturingHostCode, "capturing_host");
+        Program target_pgm(PO_NEW_STYLE);
+        target_pgm.parse("%modern\nour string g = \"orig\";\nstring sub get_g() { return g; }", "target");
+        # the test's own code holds the DEBUGGER domain
+        ProgramControl target = ProgramControl::resolveProgramId(target_pgm.getProgramId());
+        code set_g = h.getCallReference("set_g");
+        foreach string kind in (("sandboxed", "locked")) {
+            Program b(PO_NEW_STYLE);
+            b.disableParseOptions(ParseOptions::positiveOptions());
+            if (kind == "sandboxed") {
+                b.setSandboxManager(new SandboxManager());
+            } else {
+                b.lockOptions();
+            }
+            b.parse(BorrowerCode, kind + "_borrower");
+            assertFalse(b.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), kind + ": the borrower has no "
+                "PO_ALLOW_DEBUGGER");
+            target_pgm.setGlobalVarValue("g", "orig");
+            int handle = b.callFunction("call_capture", h);
+            on_exit sb_capture_free(handle);
+            if (kind == "sandboxed") {
+                assertEq("PROGRAM-ERROR", sb_capture_foreign_call(handle, set_g, target),
+                    "sandboxed: module code in the captured work is refused the control of another Program in a "
+                    "foreign thread");
+                assertEq("PROGRAM-ERROR", sb_capture_applied_call(handle, string sub () { return set_g(target); }),
+                    "sandboxed: module code in the captured work is refused the control of another Program on the "
+                    "applying thread");
+                assertEq("orig", target_pgm.callFunction("get_g"),
+                    "sandboxed: the target's global variable is unchanged");
+            } else {
+                assertEq("set", sb_capture_foreign_call(handle, set_g, target),
+                    "locked: module code in the captured work controls another Program in a foreign thread (no "
+                    "over-refusal)");
+                assertEq("set", target_pgm.callFunction("get_g"), "locked: the target's global variable was set");
+            }
+        }
+        # outside of a lent call, the host's code makes it
+        target_pgm.setGlobalVarValue("g", "orig");
+        assertEq("set", set_g(target), "module code controls another Program outside of a lent call");
+        assertEq("set", target_pgm.callFunction("get_g"), "the target's global variable was set outside of a lent "
+            "call");
     }
 }
