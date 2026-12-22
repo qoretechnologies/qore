@@ -2057,6 +2057,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     /** @param value the value to assign to the type
 
         @return the value to be assigned; can be converted by the type
+
+        @note The conversion to a type that uses a @ref hashdecl "hashdecl" can initialize the members that \a value
+        does not give: code that is given the type can have the member initializers run and can see their values, so
+        they must not compute confidential values or perform privileged actions (see
+        @ref sandbox_hashdecl_initializers).
     */
     abstract auto acceptsValue(auto value);
 

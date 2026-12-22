@@ -1,0 +1,56 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module HisLibrary {
+    version = "1.0";
+    desc = "test module: converts a value to a hashdecl in its initialization; in a directory of library code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        HisLibrary::init_records = HisLibrary::new_records();
+    };
+}
+
+public namespace HisLibrary {
+#! returns whether a file can be opened
+string sub open_file() {
+    try {
+        ReadOnlyFile f("/bin/sh");
+        return "opened";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a hashdecl with a member initializer that is code
+public hashdecl Record {
+    string file = open_file();
+}
+
+#! converts a value to the hashdecl
+list<hash<Record>> sub new_records() {
+    return ({},);
+}
+
+#! converted when the constant is initialized
+public const Records = new_records();
+
+#! converted in the init closure
+our list<hash<Record>> init_records;
+
+#! returns the values that the initialization of the module converted
+public hash<auto> sub get_initialized() {
+    return {
+        "constant": Records[0].file,
+        "init": init_records[0].file,
+    };
+}
+
+#! converts a value in a call
+public string sub convert() {
+    return new_records()[0].file;
+}
+}

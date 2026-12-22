@@ -392,6 +392,9 @@ The barrier cannot lift object or callback provenance. Trusted resource operatio
 capability enters that registration Program, masks pre-existing filesystem/network policy for its operation, and
 preserves interruption and thread accounting. A tenant callback invoked inside it reactivates its own provenance.
 The callback must validate its arguments and avoid granting arbitrary file, network, or callback execution access.
+Its parameters have no type or simple types: it validates the arguments first and converts them to types that contain
+a hashdecl after that, as the conversion runs the hashdecl's member initializers (see "Conversions to a type are not
+checked" in `reflection-caller-privilege.md`).
 
 ##### Work done for sandboxed callers on a trusted thread
 

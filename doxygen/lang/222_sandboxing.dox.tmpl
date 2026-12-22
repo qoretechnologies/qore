@@ -2003,6 +2003,72 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 
+    @subsection sandbox_hashdecl_initializers Member Initializers of Hashdecls Given to Sandboxed Code
+
+    The conversion of a hash to a @ref hashdecl "hashdecl" initializes the members that the hash does not give.  The
+    language makes such conversions in assignments, arguments and return values, for example for a hash that is an
+    element of a list assigned to a variable of type <tt>list<hash<MyRecord>></tt>.  Code can therefore have the
+    member initializers of a hashdecl run, and can see their values, if it is given:
+    - a @ref Qore::Reflection::Type "Type" of the hashdecl, or of a container of it
+    - a data provider type (@ref DataProvider::AbstractDataProviderType "AbstractDataProviderType") for it, whether a
+      registry publishes the type or the host hands it over
+    - a value of such a type, or an object with members or methods that have such a type
+
+    This is the rule of the language, and the @ref reflectionintro "reflection" module does not restrict it further.  It
+    applies also to a hashdecl that the code could not name itself, and to a type that the code gives to another API
+    that converts values to it later, such as the type arguments of a generic class.
+
+    The initializers run under the policy that is in force where the conversion is made.  For a conversion that
+    sandboxed code makes itself, or that a method or function of the host makes while this code calls it, this is the
+    policy of its sandbox: the filesystem and network policies and the limits of the sandbox apply to the initializers.
+    Its filesystem and network policies do not apply in these cases:
+    - <b>conversions by elevated code</b>: the conversions that the code of a system-policy capability
+      (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), of a trusted
+      callback called with @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()"
+      or of a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall()
+      "SandboxManager::createTrustedBuildCall()") makes, and that of the value that it returns, are a part of the
+      elevated operation; the memory that a trusted build allocates is not charged to the memory limit of the sandbox
+      either
+    - <b>the initialization of a library module</b> that sandboxed code causes to be loaded: the conversions that it
+      makes, for example for a constant of the module, run with no sandbox, as all of the initialization does, and
+      sandboxed code that uses the module can see the values; the limits of the call that loads the module still count
+      the work (see @ref sandbox_module_init, also for the modules that are not library code)
+    - <b>later conversions by the host</b>: a value that sandboxed code gives to the host, such as the return value of a
+      function or a value stored for later, is converted when the host's own code assigns it to a variable of such a
+      type.  If no sandbox governs that code, none governs the initializers, but the value given decides which members
+      are missing and so which initializers run
+
+    At present, the conversion of the arguments of an elevated call to the types of its parameters is a part of the
+    elevated operation as well: the argument expressions are evaluated under the policy of the caller, but the
+    initializers that the conversion runs are not governed by it, and they run before the first statement of the
+    callback, also if the callback then refuses the arguments (see
+    <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
+
+    Parse options alone do not govern the initializers: an initializer runs with the parse options of the %Program that
+    declares the hashdecl, so only a @ref Qore::SandboxManager "SandboxManager" governs what it does.
+
+    For the hashdecls whose types, values or objects a host hands over:
+    - do not compute confidential values in member initializers: the code that they are handed to can see them
+    - do not perform privileged actions in member initializers, such as a call of a system-policy capability (see
+      @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), and expect
+      them to run at any time and any number of times
+    - set such values explicitly in the host's code that creates the hash instead
+
+    For elevated calls and for values that sandboxed code gives to the host:
+    - declare the parameters of a capability without a type or with simple types, such as strings and integers, not with
+      types that contain a hashdecl; validate the arguments first, and convert them after that
+    - do not use hashdecls whose member initializers have privileged effects in the types of such parameters, or in the
+      types that values of sandboxed code are converted to
+
+    The @ref Qore::Reflection::TypedHash::doCast() "TypedHash::doCast()" methods and
+    @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" still check the
+    calling code, and raise \c REFLECTION-ACCESS-ERROR if it may not use the declaration.  They are not conversions of
+    the language: they evaluate the initializers of a declaration that the code selects through reflection, which
+    requires access to the declaration and its %Program (see @ref reflection_caller_privilege).  This check protects
+    the declaration, and is not a substitute for the rules above.
+
+    @since %Qore 3.0
+
     @subsection sandbox_shared_objects Shared Objects
 
     An object that trusted library code creates and keeps for every %Program of the process (in a constant, a static
@@ -2670,8 +2736,14 @@ SandboxManager::checkPublishedObjects({"entry": h});
       migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
+    - A published data provider type converts values for every reader, so the member initializers of the hashdecls that
+      it uses can run for every reader, which sees their values (see @ref sandbox_hashdecl_initializers).
 
     Open gaps at the time of writing (the linked issue records the current state of each):
+    - The arguments of a system-policy capability, of a trusted callback called with the system policy and of a trusted
+      build are converted to the types of the parameters as a part of the elevated operation, not under the policy of
+      the caller (see @ref sandbox_hashdecl_initializers;
+      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
     - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
       registry publishes without the strict check or the check of its values (a non-strict
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily

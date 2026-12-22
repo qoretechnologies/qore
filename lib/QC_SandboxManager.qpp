@@ -2427,7 +2427,8 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     help; the method calls a capability from createSystemPolicyCall() instead, as shown there
 
     @param call the code to call with the barrier established
-    @param call_args optional arguments to @p call
+    @param call_args optional arguments to @p call; if they come from sandboxed code, the parameters of
+    @p call should have no type or simple types (see @ref sandbox_hashdecl_initializers)
 
     @return the return value of @p call
 
@@ -2679,9 +2680,14 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     of restricted code (a trusted, governed, sandbox does not count; see @ref sandbox_manager_classes)
     @note Register capabilities during trusted initialization, before loading or invoking tenant code. An ordinary
     callWithSystemPolicy() barrier does not remove object or callback provenance.
-    @note The arguments of a call to the returned capability are evaluated by the caller, under the caller's own
-    sandbox, before the capability runs; the caller's local variables, including those captured by its closures,
+    @note The argument expressions of a call to the returned capability are evaluated by the caller, under the caller's
+    own sandbox, before the capability runs; the caller's local variables, including those captured by its closures,
     can be passed to it
+    @note Declare the parameters of @p call without a type or with simple types, validate the arguments, and convert
+    them to types that contain a @ref hashdecl "hashdecl" after that (see @ref sandbox_hashdecl_initializers): the
+    conversion of the arguments to the types of the parameters is at present a part of the capability, not of the
+    evaluation by the caller, and is made before the first statement of @p call
+    (<a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
     @note This is the mechanism for a method that a sandboxed Program's subclass inherits from a trusted class. An
     object that a sandboxed Program creates carries its sandbox (its provenance), so every method of the object runs
     under it, including one inherited from a trusted class and called by trusted code with no sandbox on its stack:
@@ -2766,9 +2772,9 @@ static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=
     helper), would give that state the first caller's sandbox, its policy and its interrupts and limits, for every
     later caller.
 
-    The capability returned runs @p call on the caller's thread as a trusted build: the arguments are evaluated by
-    the caller, under the caller's own sandbox, then @p call runs in the %Program that created the capability, under
-    a construction barrier, as the initialization of library code that trusted code loads runs:
+    The capability returned runs @p call on the caller's thread as a trusted build: the argument expressions are
+    evaluated by the caller, under the caller's own sandbox, then @p call runs in the %Program that created the
+    capability, under a construction barrier, as the initialization of library code that trusted code loads runs:
     - a %Program that it creates, or commits code in, keeps no sandbox of the caller: no policy, no interrupts, no
       limits; it is governed only by the manager that the host gives it (Program::setSandboxManager())
     - the threads that it starts inherit no sandbox of the caller, and objects that it creates have none of the
@@ -2827,6 +2833,10 @@ static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=
       become code, or the caller's code would run without its sandbox: no source to parse or expression to evaluate,
       no module name or path to load, no include, no parse define, no class, function or method name resolved at run
       time, and no callback or object of the caller stored in what it builds
+    - declare the parameters of the callback without a type or with simple types, validate the arguments, and convert
+      them to types that contain a @ref hashdecl "hashdecl" after that: the conversion to the types of the parameters
+      is at present a part of the build (see @ref sandbox_hashdecl_initializers;
+      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
     - a build that fails (an exception, a caller's time budget that expires) must not leave partial state that later
       callers use: build into local variables and publish the result only when it is complete
     - unlike createSystemPolicyCall(), which masks only the policy of the caller for a fixed operation, this capability
