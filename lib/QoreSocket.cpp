@@ -6066,7 +6066,7 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
     } else {
         if (host && host[0]) {
             // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
-            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
+            desc->sprintf(" (target: %s", qore_msg_host_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -6131,7 +6131,7 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
     } else {
         if (host) {
             // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
-            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
+            desc->sprintf(" (target: %s", qore_msg_host_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -7863,7 +7863,7 @@ int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, in
         if (rc == VERIFY_HOST_ERROR) {
             xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
                 "as the host that the certificate of the peer must be valid for", mname,
-                qore_msg_text(target.c_str()).c_str());
+                qore_msg_host_text(target).c_str());
         } else {
             sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
                 : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
@@ -8954,7 +8954,7 @@ int QoreCaresAddrInfoResolver::restart(ExceptionSink* xsink) {
         done = true;
         xsink->raiseException("QOREADDRINFO-GETINFO-ERROR", "ares_getaddrinfo(node: '%s', service: '%s', "
             "address_family: %d='%s') error: the resolver lost the lookup's query %u times",
-            has_host ? qore_msg_text(host.c_str()).c_str() : "",
+            has_host ? qore_msg_host_text(host.c_str()).c_str() : "",
             has_service ? qore_msg_text(service.c_str()).c_str() : "", family, q_af_to_str(family),
             QORE_CARES_MAX_LOST_QUERY_RESTARTS);
         return -1;
@@ -9535,7 +9535,8 @@ int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
     // exist) from a failure that might not happen again (such as ETIMEOUT or ESERVFAIL)
     xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(status),
         "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') error: %s",
-        has_host ? qore_msg_text(host.c_str()).c_str() : "", has_service ? qore_msg_text(service.c_str()).c_str() : "",
+        has_host ? qore_msg_host_text(host.c_str()).c_str() : "",
+        has_service ? qore_msg_text(service.c_str()).c_str() : "",
         family, q_af_to_str(family), ares_strerror(status));
     return -1;
 }
@@ -10933,8 +10934,10 @@ int SocketConnectInetHappyEyeballsPollState::continueProxyTargetCheck(ExceptionS
     // the proxy resolves the destination itself, so every address the name resolves to has to be allowed
     const std::vector<SocketResolvedAddrInfo>& via_addrs = resolver->getAddresses();
     if (via_addrs.empty()) {
+        // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
+        // information for the host (qore#8827)
         xsink->raiseException("NETWORK-ACCESS-DENIED", "cannot check proxy destination '%s' against the sandbox: "
-            "the host name has no addresses", qore_msg_text(via_host.c_str()).c_str());
+            "the host name has no addresses", qore_msg_host_text(via_host).c_str());
         return -1;
     }
     for (const SocketResolvedAddrInfo& ai : via_addrs) {
@@ -10978,7 +10981,7 @@ int SocketConnectInetHappyEyeballsPollState::finishResolve(ExceptionSink* xsink)
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
             "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') returned no addresses",
-            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str(), family,
+            qore_msg_host_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str(), family,
             q_af_to_str(family));
         return -1;
     }
@@ -17645,7 +17648,7 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
             "ares_getaddrinfo(node: '%s', service: '%s') returned no addresses",
-            name ? qore_msg_text(name).c_str() : "", service ? qore_msg_text(service).c_str() : "");
+            name ? qore_msg_host_text(name).c_str() : "", service ? qore_msg_text(service).c_str() : "");
         qore_socket_set_bind_no_address_error();
         return -1;
     }
@@ -26856,7 +26859,7 @@ int SocketSendToPollOperation::startSendToPollState(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("SOCKET-SENDTO-ERROR", "could not resolve destination address '%s:%s'",
-            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
+            qore_msg_host_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 

@@ -23,6 +23,10 @@ class GetMaskedUrlTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("get_masked_url", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("get_masked_url()", \maskTest());
         addTestCase("URL parse errors", \parseErrorTest());
         addTestCase("HTTP and FTP client URL errors", \clientErrorTest());

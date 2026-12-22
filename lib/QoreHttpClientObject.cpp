@@ -799,16 +799,21 @@ static void set_cross_origin_tls_options(HttpClientConnectionManagerBase::Option
 }
 
 // returns the origin of a connection as an absolute URL prefix with no user information and no path
-static std::string get_origin_url(const con_info& c) {
+static std::string get_origin_url(const con_info& c, bool for_msg = false) {
     std::string rv = c.ssl ? "https://" : "http://";
     if (c.is_unix) {
         rv += "socket=";
         rv += c.unix_urlencoded_path;
         return rv;
     }
-    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
-    // delimiter "%25", also for an IPv6 host in brackets (qore#8789)
-    q_url_append_host_value(rv, c.host.c_str(), c.host.size());
+    if (for_msg && qore_msg_host_masked(c.host.c_str())) {
+        // a host that can hold credentials is masked in a message, as connection errors mask it (qore#8827)
+        rv += "<masked>";
+    } else {
+        // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC
+        // 6874 delimiter "%25", also for an IPv6 host in brackets (qore#8789)
+        q_url_append_host_value(rv, c.host.c_str(), c.host.size());
+    }
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -839,9 +844,11 @@ static std::string get_plain_proxy_request_target(const con_info& c, const char*
 }
 
 // returns the absolute URL of a request target on a connection, with no user information; the asterisk-form of an
-// OPTIONS request names the origin alone (RFC 9112 section 3.2.4)
-static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr) {
-    std::string rv = get_origin_url(c);
+// OPTIONS request names the origin alone (RFC 9112 section 3.2.4); for a message (\a for_msg), a host that can hold
+// credentials is masked (qore#8827)
+static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr,
+        bool for_msg = false) {
+    std::string rv = get_origin_url(c, for_msg);
     if (method && !strcmp(method, "OPTIONS") && target == "*") {
         return rv;
     }
@@ -850,6 +857,12 @@ static std::string get_request_url(const con_info& c, const std::string& target,
     }
     rv += target;
     return rv;
+}
+
+// returns the absolute URL of a request target on a connection for a message: with the values of its query masked
+// (qore#9001), and with a host that can hold credentials masked (qore#8827)
+static std::string get_request_url_msg(const con_info& c, const std::string& target, const char* method = nullptr) {
+    return mask_url_query_values(get_request_url(c, target, method, true));
 }
 
 // returns the ASCII lower-case form of an HTTP header name (locale-independent per RFC 9110)
@@ -2279,6 +2292,20 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     //! Returns the proxy URL for the connection manager, or an empty string if none
     /** @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot; qore#9509)
     */
+    //! Returns true if the proxy URL that getConnMgrProxyUrl() writes for the proxy host is read back with that host
+    /** The host is written in brackets if it is an IPv6 address, else as given; one written as given is read back
+        only if it has no '/', '?', '#', '@' and ':', each of which ends or splits the authority for the parser of
+        the connection manager (qore#8827)
+    */
+    DLLLOCAL static bool proxyHostReadBack(const std::string& host) {
+        std::string url_host;
+        q_url_append_host_value(url_host, host.c_str(), host.size());
+        if (!url_host.empty() && url_host[0] == '[') {
+            return true;
+        }
+        return url_host.find_first_of("/?#@:") == std::string::npos;
+    }
+
     DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy) {
         if (!proxy.has_url()) {
             return std::string();
@@ -2766,6 +2793,16 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         uint64_t settings_gen = snap.settings_gen;
         // the proxy settings of the manager come from the request's copy only, never from the client's current
         // settings, which another thread can change at any time (qore#9509)
+        // the proxy is the host and the port that the proxy URL was read with in the URL parse mode of the caller that
+        // set it, as parse_url() reads them; a host that no proxy URL can give (ex: "127.0.0.1:8080#", which the
+        // compatibility reading takes from "http://127.0.0.1:8080#:3128") is not written in one, as the parser of
+        // the connection manager would read another host or port from it (qore#8827)
+        if (proxy.has_url() && !proxy.is_unix && !proxyHostReadBack(proxy.host)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the host of the proxy URL cannot be used for a proxy: "
+                "it has a character that ends or splits the authority of a URL ('/', '?', '#', '@' or a ':' outside an "
+                "IPv6 address)");
+            return nullptr;
+        }
         std::string proxy_url = getConnMgrProxyUrl(proxy);
 #ifdef DEBUG
         if (!client_locked) {
@@ -3780,7 +3817,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     DLLLOCAL int setRedirectOriginUnlocked(const char* str, con_info& connection, ExceptionSink* xsink,
             const prot_map_t* pm, int def_port) {
         assert(pm);
-        QoreURL url(str);
+        // the protocol map and the default port are the request's snapshot of the client's settings (qore#9664),
+        // and the origin, built from the authority of a redirect location that was resolved with RFC 3986, is
+        // read strictly in every URL parse mode: the compatibility reading would take text in brackets that is
+        // not an IPv6 address for the host, and a password in it would then be given in the errors of the
+        // connection (qore#8827); the strict reading decides the host and the protocol, the snapshot the port
+        // and TLS setting of that protocol
+        QoreURL url(str, QURL_MODE_STRICT);
         if (!url.isValid() || !url.getHost()) {
             // the origin is not given: it is built from the authority of a reference without its user information,
             // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
@@ -4133,9 +4176,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
 
         std::string request_url = get_request_url(conn, target);
+        // the request URL for a message, with a host that can hold credentials masked (qore#8827)
+        std::string request_url_msg = get_request_url(conn, target, nullptr, true);
 
         // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
-        HttpRefName what{loc->c_str(), loc->size(), &request_url, code};
+        HttpRefName what{loc->c_str(), loc->size(), &request_url_msg, code};
         if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what, loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target, pm, def_port)) {
             return -1;
@@ -4158,7 +4203,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (!next.drop_body && !body_replayable) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request body was streamed and cannot be sent again", code,
-                mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
+                mask_url_query_values(request_url_msg).c_str(),
+                get_request_url_msg(next.conn, next.target).c_str(), method);
             return -1;
         }
         // a request body that the caller sent to another origin than the client's is not sent to the client's
@@ -4233,11 +4279,17 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (tmp) {
             prot_map_t::const_iterator i = prot_map->find(tmp->c_str());
             if (i == prot_map->end()) {
-                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
-                // cannot hold the user information (qore#8912, qore#8959)
-                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
-                xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
-                    tmp->c_str());
+                // the protocol is looked up in the client's copy-on-write protocol map (qore#9664); the strict
+                // reading refuses a URL whose text before "://" is not a scheme (qore#8959), but the compatibility
+                // reading takes that text for the protocol, which can then hold the user information, so it is given
+                // only if it is a scheme (qore#8912, qore#8827)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
+                        tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "the protocol of the URL is not a "
+                        "valid scheme");
+                }
                 return -1;
             }
 
@@ -4266,6 +4318,18 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                     || (!next.is_unix && !url.getPort() && next.port != (https ? 443 : 80))) {
                 xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
                     "TLS client credentials require an unambiguous HTTP or HTTPS origin");
+                return -1;
+            }
+            // the origin that the credentials are bound to is read strictly in every URL parse mode, as their other
+            // origins are (qore_httpclient_set_owned_credentials()): the compatibility reading takes text before a
+            // raw '#' or '?' for user information, so that "https://a.example#:p@b.example" would bind the
+            // credentials to b.example; a URL that the mode in effect reads with another host or port than the
+            // strict reading is refused; the URL is not given, as it can hold credentials (qore#8827)
+            QoreURL strict_url(str, QURL_MODE_STRICT);
+            if (!strict_url.isValid() || !strict_url.getHost() || !url.getHost()
+                    || *strict_url.getHost() != *url.getHost() || strict_url.getPort() != url.getPort()) {
+                xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host: "
+                    "the URL parse mode in effect reads another origin than the strict URL reading");
                 return -1;
             }
         }
@@ -4300,11 +4364,16 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (qore_ascii_strcasecmp(tmp->c_str(), "http") && qore_ascii_strcasecmp(tmp->c_str(), "https")) {
-                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
-                // cannot hold the user information (qore#8912, qore#8959)
-                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
-                xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
-                    "proxies, only 'http' and 'https'", tmp->c_str());
+                // the protocol is given only if it is a scheme: the strict reading refuses a URL whose text before
+                // "://" is not a scheme, but in the compatibility reading the protocol can hold the user information
+                // (qore#8912, qore#8827, qore#8959)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
+                        "proxies, only 'http' and 'https'", tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "the protocol of the proxy URL is not "
+                        "a valid scheme; only 'http' and 'https' are supported for proxies");
+                }
                 return -1;
             }
 
@@ -5465,7 +5534,10 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
-        QoreURL url(value.c_str());
+        // the origin is read strictly in every URL parse mode, as a redirect origin is (setRedirectOriginUnlocked()):
+        // the compatibility reading takes text before a raw '#' or '?' for user information, so that
+        // "https://a.example#@b.example" would bind the credentials to b.example (qore#8827)
+        QoreURL url(value.c_str(), QURL_MODE_STRICT);
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme
                 || (qore_ascii_strcasecmp(scheme->c_str(), "https") && qore_ascii_strcasecmp(scheme->c_str(), "http"))) {
@@ -10804,7 +10876,7 @@ public:
             if (installRedirectConnection(conn, next_phase, xsink)) {
                 if (!mapUserDisconnectError(xsink) && !*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
-                        "'%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+                        "'%s'", get_request_url_msg(request->conn, request->target).c_str());
                 }
                 done = true;
                 phase = Phase::DONE;
@@ -11754,7 +11826,7 @@ public:
         request->task_xsink.assimilate(task_xsink);
         if (!conn && !request->task_xsink) {
             request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot acquire a connection for the "
-                "redirect to '%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+                "redirect to '%s'", get_request_url_msg(request->conn, request->target).c_str());
         }
         request->task_done = true;
         notifier->notify();
@@ -11769,7 +11841,7 @@ public:
         }
         request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow the redirect to '%s': the "
             "async I/O dispatcher cannot run the task that acquires the connection",
-            mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
+            get_request_url_msg(request->conn, request->target).c_str());
         request->task_done = true;
         notifier->notify();
     }

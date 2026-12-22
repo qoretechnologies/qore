@@ -983,7 +983,8 @@ HTTPClient::constructor(hash<auto> options, *SSLCertificate[QoreSSLCertificate] 
     @param certificate client certificate omitted from configuration exports
     @param private_key client key omitted from configuration exports
     @param additional_origins absolute HTTP(S) URLs fixed by the credential owner at construction.
-    The scheme, host and effective port identify each permitted origin.
+    The scheme, host and effective port identify each permitted origin; each is read with the strict URL reading in
+    every URL parse mode (see @ref url_parse_mode_always), so a URL that it refuses is an invalid origin.
     @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR an origin is invalid, including an origin with a port that is not
     from 1 to 65535 (see @ref httpclient_url_port), or a request selects an unconfigured origin
     @since %Qore 3.0

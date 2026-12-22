@@ -3232,6 +3232,22 @@ DLLLOCAL std::string qore_msg_text(const char* text);
 //! qore_msg_text(const char*) gives it
 DLLLOCAL std::string qore_msg_text(const QoreString& text);
 
+//! Returns the host or connection target \a host for a connection or name resolution error, as qore_msg_text() gives
+//! it, or \c "<masked>" if it can hold credentials (qore#8827)
+/** A host with an '@', with a ':' that is not in an IPv6 address (with or without brackets), or with a '[' or a ']'
+    that does not enclose an IPv6 address is masked: the compatibility reading of a URL (UrlParseMode::Compat) can take
+    text of its user information, with a password, for the host (ex: \c "http://user:password:3128/" has the host
+    \c "user:password", and \c "http://[user:x@password]:1/" the host \c "password]"); the client still connects to it, and
+    only the message is masked.  A UNIX socket path (starting with \c "/") is given unchanged
+*/
+DLLLOCAL std::string qore_msg_host_text(const char* host);
+
+//! Returns true if qore_msg_host_text() masks \a host (qore#8827)
+DLLLOCAL bool qore_msg_host_masked(const char* host);
+
+//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it
+DLLLOCAL std::string qore_msg_host_text(const std::string& host);
+
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
 

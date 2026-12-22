@@ -40,6 +40,10 @@ class HttpClientUrlAuthorityTest inherits QUnit::Test {
     }
 
     constructor() : Test("HttpClientUrlAuthorityTest", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("accepted URLs reach authority host via url option", \acceptedUrlOptionTest());
         addTestCase("accepted URLs reach authority host via setURL()", \acceptedSetUrlTest());
         addTestCase("refused ambiguous URLs make no connection via url option", \refusedUrlOptionTest());

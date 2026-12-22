@@ -55,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.18";
+    version = "2.19";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -351,6 +351,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_19 RestClient v2.19
+    - the origins that the TLS credentials of a REST connection are bound to and the URLs checked against them are
+      read strictly in every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()") is masked in the URL that its errors give
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -3162,6 +3168,30 @@ public const ServiceTlsConnectionOptions = {
     "ssl_verify_cert": RestConnection::ConnectionScheme.options.ssl_verify_cert,
 };
 
+#! Returns the parsed origin of a URL that the TLS credentials of a REST connection are bound to, or that is checked against them
+/** The origins of TLS credentials are new in %Qore 3.0, and are read with the strict URL reading in every
+    @ref url_parse_modes "URL parse mode", as @ref Qore::HTTPClient "HTTPClient" reads them: the compatibility reading
+    takes text before a raw \c "#" or \c "?" for user information, so that \c "https://a.example#@b.example" would
+    bind the credentials to \c b.example.  A URL that the URL parse mode of the caller reads with another origin is
+    refused, as the request and the client for it read the URL in that mode, so that a check of the strict reading
+    cannot pass for a request that goes to another host (qore#8827)
+
+    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the URL parse mode of the caller reads the URL with another origin than
+    the strict reading
+    @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host (the message gives no form of the URL)
+*/
+hash<UrlInfo> sub rest_parse_credential_origin(string url) {
+    hash<UrlInfo> rv = HttpRedirectFollower::parseOrigin(url, QURL_MODE_STRICT);
+    hash<UrlInfo> caller = HttpRedirectFollower::parseOrigin(url);
+    if (caller.protocol != rv.protocol
+            || HttpRedirectFollower::getOriginKey(caller) != HttpRedirectFollower::getOriginKey(rv)) {
+        # the URL is not given: it can hold credentials
+        throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host: the URL parse mode of the "
+            "caller reads another origin than the strict URL reading";
+    }
+    return rv;
+}
+
 #! Returns whether a trust option has a value: an empty string (ex: an empty form field) is no value
 /** @param v the value of a trust option (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path)
 
@@ -5359,7 +5389,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (credentials.cert || credentials.key) {
             connection_tls_credentials = credentials;
             if (*string origin = opts.url ?: HTTPClient::getURL(UC_TARGET)) {
-                connection_tls_origin = HttpRedirectFollower::parseOrigin(origin);
+                connection_tls_origin = rest_parse_credential_origin(origin);
             }
             if (credentials.cert && exists opts.ssl_cert_path) {
                 push connection_tls_paths, "ssl_cert_path";
@@ -6915,7 +6945,7 @@ hash<auto> ans = rest.del("/orders/1");
                 throw "ILLEGAL-FILESYSTEM-ACCESS",
                     "copying a REST client with TLS credential paths requires filesystem access";
             }
-            hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(new_url);
+            hash<UrlInfo> target = rest_parse_credential_origin(new_url);
             *hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
             bool original = connection_tls_origin && target.protocol == connection_tls_origin.protocol
                 && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(connection_tls_origin);
@@ -6925,7 +6955,7 @@ hash<auto> ans = rest.del("/orders/1");
                 int i = 0;
                 bool allowed = False;
                 foreach string url in (credentials.additional_origins ?? ()) {
-                    hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(url);
+                    hash<UrlInfo> origin = rest_parse_credential_origin(url);
                     if (target.protocol == origin.protocol
                             && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
                         credentials.additional_origins[i] = HttpRedirectFollower::getOriginUrl(connection_tls_origin);
@@ -7803,8 +7833,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 url += sprintf("%s@", url_info.username);
             }
             if (url_info.host.val()) {
-                # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-                url += format_url_host(url_info.host);
+                # parse_url() returns an IPv6 address literal without its brackets (qore#8645); a host that can hold
+                # credentials is masked, as the compatibility reading can take text of the user information for it
+                # (qore#8827)
+                url += format_url_host(get_masked_host(url_info.host));
             }
             if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
                 || url_info.protocol != "https")) {
@@ -9338,7 +9370,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         connection of this client are not bound to (qore#9124)
     */
     private:internal checkTokenCredentialOrigin(string token_url) {
-        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        hash<UrlInfo> target = rest_parse_credential_origin(token_url);
         if (connection_tls_origin && target.protocol == connection_tls_origin.protocol
                 && HttpRedirectFollower::getOriginKey(target)
                     == HttpRedirectFollower::getOriginKey(connection_tls_origin)) {
@@ -9360,11 +9392,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (!connection_tls_credentials || !connection_tls_origin) {
             return;
         }
-        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        hash<UrlInfo> target = rest_parse_credential_origin(token_url);
         hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
         int i = 0;
         foreach string origin_url in (credentials.additional_origins ?? ()) {
-            hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(origin_url);
+            hash<UrlInfo> origin = rest_parse_credential_origin(origin_url);
             if (target.protocol == origin.protocol
                     && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
                 # the origin of the token endpoint becomes the primary origin of the credentials, as for copyWithUrl()
@@ -11772,7 +11804,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             foreach *string endpoint in (token_url, alt_url, token_url || alt_url ? getTokenUrl(True) : NOTHING,
                     getPingPath()) {
                 if (endpoint && endpoint =~ /^https?:\/\//i && !isServerGivenEndpoint(endpoint)) {
-                    string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(endpoint));
+                    # the origins that the TLS credentials are bound to are read strictly (qore#8827)
+                    string origin = HttpRedirectFollower::getOriginUrl(rest_parse_credential_origin(endpoint));
                     if (origin !~ /[${}]/) {
                         push tls_endpoint_origins, origin;
                     }

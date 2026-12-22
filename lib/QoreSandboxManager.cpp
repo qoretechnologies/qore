@@ -12660,8 +12660,10 @@ bool QoreCallerRestrictionSnapshot::checkNetworkAccess(const char* hostname, con
         return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_NETWORK) {
+        // a host that can hold credentials is masked (qore#8827)
         xsink->raiseException("NETWORK-ACCESS-DENIED", "network access%s%s denied: the code that created the object "
-            "is restricted from network access (PO_NO_NETWORK)", hostname ? " to " : "", hostname ? hostname : "");
+            "is restricted from network access (PO_NO_NETWORK)", hostname ? " to " : "",
+            hostname ? qore_msg_host_text(hostname).c_str() : "");
         return false;
     }
     QoreSandboxManager* policy;

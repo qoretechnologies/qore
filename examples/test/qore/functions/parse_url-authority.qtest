@@ -61,6 +61,10 @@ class ParseUrlAuthorityTest inherits QUnit::Test {
     }
 
     constructor() : Test("ParseUrlAuthorityTest", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("parse_url() accepted cases", \parseUrlAcceptedTest());
         addTestCase("parseURL() accepted cases", \parseURLAcceptedTest());
         addTestCase("parse_url() and parseURL() refused ambiguous cases", \refusedAmbiguousTest());

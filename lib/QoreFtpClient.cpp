@@ -925,12 +925,16 @@ struct qore_ftp_private {
             if (!url.getProtocol()->compare("ftps"))
                 secure = secure_data = true;
             else if (url.getProtocol()->compare("ftp")) {
-                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
-                // cannot hold the user information (qore#8912, qore#8959)
+                // the protocol is given only if it is a scheme: in the compatibility reading, which takes any text
+                // before the first "://" for it, it can hold the user information (qore#8912, qore#8827, qore#8959)
                 const QoreString* protocol = url.getProtocol();
-                assert(QoreUriReference::isValidScheme(protocol->c_str(), protocol->size()));
-                xsink->raiseException("UNSUPPORTED-PROTOCOL", "'%s' not supported (expected 'ftp' or 'ftps')",
-                    protocol->c_str());
+                if (QoreUriReference::isValidScheme(protocol->c_str(), protocol->size())) {
+                    xsink->raiseException("UNSUPPORTED-PROTOCOL", "'%s' not supported (expected 'ftp' or 'ftps')",
+                        protocol->c_str());
+                } else {
+                    xsink->raiseException("UNSUPPORTED-PROTOCOL", "the protocol of the URL is not a valid scheme "
+                        "(expected 'ftp' or 'ftps')");
+                }
                 return;
             }
         }

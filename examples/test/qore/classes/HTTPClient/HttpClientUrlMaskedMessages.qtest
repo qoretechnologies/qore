@@ -45,6 +45,10 @@ public class HttpClientUrlMaskedMessagesTest inherits QUnit::Test {
     }
 
     constructor() : Test("HTTPClient and FtpClient URL masking test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("HTTPClient URL protocol", \httpUrlTest());
         addTestCase("HTTPClient proxy URL protocol", \proxyUrlTest());
         addTestCase("FtpClient URL protocol", \ftpUrlTest());

@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4";
+    version = "2.5";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,11 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_5 SmtpClient 2.5
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection target of its debug log and of its poll operations
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection smtpclient_v2_4 SmtpClient 2.4
     - an @ref SmtpClient::SmtpConnection "SmtpConnection" refuses an \c ssl_ca_file at a path that holds a private
@@ -602,7 +607,7 @@ public class SmtpClient {
         log_debug = dbglog;
 
         connect = sprintf("%s:%d", host, port);
-        logDbg("SmtpClient server: %y", connect);
+        logDbg("SmtpClient server: %y", connectMsg());
     }
 
     #! creates the SmtpClient object
@@ -808,7 +813,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
             throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
                 "restricted from the FILESYSTEM functional domain", connect);
         }
-        logDbg("SmtpClient server: %y", connect);
+        logDbg("SmtpClient server: %y", connectMsg());
 
         if (uh.username) {
             if (!uh.password)
@@ -905,6 +910,30 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
     */
     string getTarget() {
         return connect;
+    }
+
+    #! Returns the connection target for a log message or an exception: its host masked if it can hold credentials
+    /** The compatibility reading of a URL can take text of its user information, with a password, for the host (ex:
+        the host \c "user:password" of a URL that ends the user information without an \c "@"); see get_masked_host()
+        (qore#8827)
+    */
+    private string connectMsg() {
+        # a message is built in catch blocks and cleanup code, also on a thread whose cancellation is pending: this
+        # method has no cancellation point and raises nothing (the target is split with string functions, as the
+        # extraction of a regular expression is a cancellation point), and a target that cannot be given is masked
+        try {
+            # a UNIX domain socket path is given as it is
+            if (connect =~ /^\//) {
+                return connect;
+            }
+            int colon = connect.rfind(":");
+            string port = colon >= 0 ? connect.substr(colon + 1) : "";
+            return port =~ /^[0-9]+\z/
+                ? sprintf("%s:%s", get_masked_host(connect.substr(0, colon)) ?? "", port)
+                : (get_masked_host(connect) ?? "");
+        } catch () {
+            return "<masked>";
+        }
     }
 
     #! sets the TLS/SSL flag
@@ -1134,7 +1163,7 @@ smtp.setToken(new_access_token);
         try {
             # implicit-connect pipeline includes connect + auth + send, so bound by connectTimeout;
             # send-only pipeline on an already-connected socket uses the readTimeout default
-            execPollOperation(op, sprintf("smtp-send:%s", connect),
+            execPollOperation(op, sprintf("smtp-send:%s", connectMsg()),
                 implicit_connect ? connectTimeout : readTimeout);
             logged_in = False;
             hash<auto> reply = op.getReply();
@@ -1511,7 +1540,7 @@ smtp.setEventQueue();
     private connectAsyncIntern() {
         try {
             SmtpPingPollOperation op(self, sock);
-            execPollOperation(op, sprintf("smtp-connect:%s", connect), connectTimeout);
+            execPollOperation(op, sprintf("smtp-connect:%s", connectMsg()), connectTimeout);
             esmtp = op.isEsmtp();
             hello_reply = op.getHelloReply();
             if (op.didTls()) {

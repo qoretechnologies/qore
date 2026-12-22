@@ -1007,7 +1007,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             # recorded (#6430)
             if (!err.err) {
                 throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection %d to %s:%d was closed without an error %s",
-                    connection_id, url_info.host ?? "<unknown>", url_info.port ?? 0,
+                    connection_id, http_client_msg_host(url_info.host), url_info.port ?? 0,
                     ready ? "after it became ready" : "before the request could use it"), err;
             }
             throw "HTTPCLIENT-CONNECT-ERROR",
@@ -1022,7 +1022,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             # not a connection error: the connection works, and the request does not fall back to another protocol
             throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s:%d is draining (the server ended it with "
                 "GOAWAY) before the request could use it; the request was not sent", connection_id,
-                url_info.host ?? "<unknown>", url_info.port ?? 0), {"request_sent": False};
+                http_client_msg_host(url_info.host), url_info.port ?? 0), {"request_sent": False};
         }
 
         return ready;

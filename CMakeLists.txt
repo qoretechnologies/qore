@@ -555,6 +555,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/229_debugging.dox.tmpl
     doxygen/lang/230_signal_handling.dox.tmpl
     doxygen/lang/232_tls_verification_migration.dox.tmpl
+    doxygen/lang/233_url_parse_modes.dox.tmpl
     doxygen/lang/235_event_handling.dox.tmpl
     doxygen/lang/240_command_line_processing.dox.tmpl
     doxygen/lang/245_parse_directives.dox.tmpl

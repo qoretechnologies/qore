@@ -443,6 +443,9 @@ void qore_cleanup() {
     {
         ExceptionSink xsink;
         purge_thread_resources(&xsink);
+        // the queue of the warnings of the URL parse mode Warn is released while its class can still be torn down
+        // (qore#8827)
+        qore_url_parse_warning_cleanup(&xsink);
     }
 
     // Stop JIT background compilation before destroying programs/functions: BgCompileWork holds

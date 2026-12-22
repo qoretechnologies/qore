@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a cancellation of a background thread that stays pending while the thread builds messages
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The helpers that give a host or a connection target for a message, with a host that can hold credentials masked
+    (qore#8827), are called in catch blocks, cleanup and teardown code, also on a thread whose cancellation is pending
+    (a cancellation stays set after it was raised): they have no cancellation point and raise nothing, so that
+    building a message cannot stop the code that it reports on or replace its error.
+
+    http_client_msg_key() and http_client_msg_host() are not public in HttpClientIo and no public method gives their
+    value: their source text is taken from the file of the loaded module and parsed into a Program of the test (the
+    test fails if it does not find the text)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires TelnetClient
+
+%exec-class MaskingPendingCancellationTest
+
+# gives the connection target of each client for a message, as its errors and logs give it
+class SmtpTarget inherits SmtpClient {
+    constructor(string host, int port) : SmtpClient(host, port) {
+    }
+
+    string msg() {
+        return connectMsg();
+    }
+}
+
+class Pop3Target inherits Pop3Client {
+    constructor(string url) : Pop3Client(url) {
+    }
+
+    string msg() {
+        return connectMsg();
+    }
+}
+
+class ImapTarget inherits ImapClient {
+    constructor(string url) : ImapClient(url) {
+    }
+
+    string msg() {
+        return connectMsg();
+    }
+}
+
+class TelnetTarget inherits TelnetClient {
+    constructor(string connect) : TelnetClient(connect) {
+    }
+
+    string msg() {
+        return connectMsg();
+    }
+}
+
+class MaskingPendingCancellationTest inherits QUnit::Test {
+    const GuardMs = 30s;
+
+    #! the helpers of HttpClientIo that are parsed from the module file
+    const HelperNames = ("http_client_msg_host", "http_client_msg_key");
+
+    private {
+        #! the Program with the helpers of HttpClientIo
+        Program helpers;
+    }
+
+    constructor() : QUnit::Test("MaskingPendingCancellation", "1.0", \ARGV) {
+        helpers = MaskingPendingCancellationTest::parseHelpers();
+        addTestCase("HttpClientIo message helpers with a pending cancellation", \httpClientIoTest());
+        addTestCase("client targets with a pending cancellation", \clientTargetTest());
+        set_return_value(main());
+    }
+
+    #! Returns a Program with the functions of HelperNames, parsed from their source text in HttpClientIo.qm
+    /** The source file is that of the HttpClientIo module that the test loaded, or, if it was loaded from an AOT
+        module, HttpClientIo.qm of the qlib of the repository.  Each function is taken from the line that declares it
+        to the line that closes it, at the indentation of the declaration; a function that is not found raises an
+        exception, so that the test fails
+    */
+    private static Program parseHelpers() {
+        *string loaded = get_module_hash(){"HttpClientIo"}.filename;
+        string file = (loaded =~ /\.qm$/)
+            ? loaded
+            : get_script_dir() + "../../../../qlib/HttpClientIo/HttpClientIo.qm";
+        list<string> lines = ReadOnlyFile::readTextFile(file).split("\n");
+        string code = "%new-style\n%require-types\n%strict-args\n%requires Util\n";
+        foreach string name in (HelperNames) {
+            *int start;
+            for (int i = 0; i < lines.size(); ++i) {
+                if (lines[i] =~ /^ *string sub / && lines[i].find(" " + name + "(") >= 0) {
+                    start = i;
+                    break;
+                }
+            }
+            if (!exists start) {
+                throw "TEST-ERROR", sprintf("%s: the declaration of %s() is not found", file, name);
+            }
+            string indent = regex_extract(lines[start], "^( *)")[0];
+            *int end;
+            for (int i = start + 1; i < lines.size(); ++i) {
+                if (lines[i] == indent + "}") {
+                    end = i;
+                    break;
+                }
+            }
+            if (!exists end) {
+                throw "TEST-ERROR", sprintf("%s: the end of %s() is not found", file, name);
+            }
+            code += lines.size() ? (foldl $1 + "\n" + $2, lines[start..end]) + "\n" : "";
+        }
+        Program pgm(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        pgm.parse(code, "HttpClientIo message helpers");
+        return pgm;
+    }
+
+    private string msgKey(string key) {
+        return helpers.callFunction("http_client_msg_key", key);
+    }
+
+    private string msgHost(*string host) {
+        return helpers.callFunction("http_client_msg_host", host);
+    }
+
+    #! Runs the code in a background thread whose cancellation is pending, and returns what it gave
+    /** The cancellation is raised in the thread's first wait and caught; it stays pending, which a loop statement
+        after the code shows (a cancellation point)
+    */
+    private hash<auto> runWithPendingCancel(code c) {
+        Queue start();
+        Queue result();
+        int tid = background auto sub () {
+            hash<auto> rv = {};
+            try {
+                start.get();
+                rv.wait = "not cancelled";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.wait = ex.err;
+            }
+            try {
+                auto v = c();
+                rv.value = v;
+                # the type of the value as the caller gets it: a narrower type than the one without a cancellation
+                # would make a later assignment of a value of another type fail
+                rv.value_type = v.fullType();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.value_err = ex.err;
+            }
+            # a loop statement checks for a cancellation at each iteration
+            try {
+                int n = 0;
+                while (n < 1) {
+                    ++n;
+                }
+                rv.control = "not cancelled";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.control = ex.err;
+            }
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        cancel_thread(tid, "test cancel");
+        return result.get(GuardMs);
+    }
+
+    #! checks a value and its type (fullType()) without and with a pending cancellation
+    /** @param expected_type the type of the value; if not given, the type of the value without a cancellation is
+        compared with the type with one
+    */
+    private checkCase(string label, code c, auto expected, *string expected_type) {
+        # the value without a pending cancellation
+        auto v = c();
+        assertEq(expected, v, label + ": the value");
+        string type = v.fullType();
+        if (expected_type) {
+            assertEq(expected_type, type, label + ": the type of the value");
+        }
+        hash<auto> rv = runWithPendingCancel(c);
+        assertEq("THREAD-CANCELLED", rv.wait, label + ": the thread is cancelled");
+        assertEq(NOTHING, rv.value_err, label + ": no exception with a pending cancellation");
+        assertEq(expected, rv.value, label + ": the same value with a pending cancellation");
+        assertEq(type, rv.value_type, label + ": the same type with a pending cancellation");
+        assertEq("THREAD-CANCELLED", rv.control, label + ": the cancellation stays pending");
+    }
+
+    httpClientIoTest() {
+        string pw = "FAKEPW" + get_random_string(6);
+        checkCase("http_client_msg_key(): a host that can hold credentials",
+            auto sub () { return msgKey("fakeuser:" + pw + ":80|h2"); }, "<masked>:80|h2");
+        checkCase("http_client_msg_key(): a host", auto sub () { return msgKey("h.example:443"); },
+            "h.example:443");
+        checkCase("http_client_msg_key(): a suffix with a '|'",
+            auto sub () { return msgKey("h.example:443|a|b"); }, "h.example:443|a|b");
+        checkCase("http_client_msg_key(): no port", auto sub () { return msgKey("fakeuser:" + pw); },
+            "<masked>");
+        checkCase("http_client_msg_host(): an IPv6 address", auto sub () { return msgHost("::1"); },
+            "[::1]");
+        checkCase("http_client_msg_host(): a host that can hold credentials",
+            auto sub () { return msgHost("fakeuser:" + pw); }, "<masked>");
+    }
+
+    clientTargetTest() {
+        SmtpTarget smtp("h.example", 25);
+        checkCase("SmtpClient", \smtp.msg(), "h.example:25");
+        Pop3Target pop3("pop3://user:pw@h.example:110");
+        checkCase("Pop3Client", \pop3.msg(), "h.example:110");
+        ImapTarget imap("imap://user:pw@h.example:143");
+        checkCase("ImapClient", \imap.msg(), "h.example:143");
+        TelnetTarget telnet("h.example:23");
+        checkCase("TelnetClient", \telnet.msg(), "h.example:23");
+    }
+}

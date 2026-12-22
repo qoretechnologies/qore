@@ -33,7 +33,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module TelnetClient {
-    version = "1.8";
+    version = "1.9";
     desc = "allows connections to a Telnet server, to remotely execute commands and read their output";
     author = "Pavol Potancok <ppotancok@gmail.com>";
     url = "http://qore.org";
@@ -67,6 +67,11 @@ module TelnetClient {
     - @ref TelnetOptionCodes "TelnetOptionCodes": telnet protocol option codes and a lookup map
 
     @section telnetclient_relnotes TelnetClient Module Release Notes
+
+    @subsection telnetclient_v1_9 TelnetClient v1.9
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection target of its debug log and of its poll operations
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection telnetclient_v1_8 TelnetClient v1.8
     - the debug log gives the names of the environment variables sent to the server, not their values, which can be
@@ -377,7 +382,7 @@ public class TelnetClient {
         host_env = SandboxManager::callerMayReadExternalInfo();
 
         connect = sprintf("%s:%d", host, port);
-        logDbg("server: %y", connect);
+        logDbg("server: %y", connectMsg());
     }
 
     #! creates the TelnetClient object from a target string and optional log closure(s)
@@ -438,7 +443,7 @@ public class TelnetClient {
             throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
                 "restricted from the FILESYSTEM functional domain", connect);
         }
-        logDbg("server: %y", connect);
+        logDbg("server: %y", connectMsg());
     }
 
     #! disconnects from the server if connected and deletes the object
@@ -458,6 +463,30 @@ public class TelnetClient {
             call_function(log_debug, "Telnet DEBUG: " + trim(vsprintf(msg, argv)));
     }
 
+    #! Returns the connection target for a log message or an exception: its host masked if it can hold credentials
+    /** The compatibility reading of a URL can take text of its user information, with a password, for the host (ex:
+        the host \c "user:password" of a URL that ends the user information without an \c "@"); see get_masked_host()
+        (qore#8827)
+    */
+    private string connectMsg() {
+        # a message is built in catch blocks and cleanup code, also on a thread whose cancellation is pending: this
+        # method has no cancellation point and raises nothing (the target is split with string functions, as the
+        # extraction of a regular expression is a cancellation point), and a target that cannot be given is masked
+        try {
+            # a UNIX domain socket path is given as it is
+            if (connect =~ /^\//) {
+                return connect;
+            }
+            int colon = connect.rfind(":");
+            string port = colon >= 0 ? connect.substr(colon + 1) : "";
+            return port =~ /^[0-9]+\z/
+                ? sprintf("%s:%s", get_masked_host(connect.substr(0, colon)) ?? "", port)
+                : (get_masked_host(connect) ?? "");
+        } catch () {
+            return "<masked>";
+        }
+    }
+
     #! connects to the Telnet server
     /** If the object is already connected, it is disconnected and a new connection attempt is made.
         @note This method is subject to thread serialization.
@@ -466,7 +495,7 @@ public class TelnetClient {
         AutoLock al(m);
         if (isConnected())
             disconnectIntern();
-        logDbg("connecting to %s (timeout %y)", connect, milliseconds(timeout));
+        logDbg("connecting to %s (timeout %y)", connectMsg(), milliseconds(timeout));
         conn.connect(connect, timeout);
         hash h = conn.getSocketInfo(False);
         log("connected to %s (%s)%s", h.hostname ?? h.address ?? h.address_desc, h.address_desc,

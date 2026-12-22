@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.10";
+    version = "1.11";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,13 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_11 Version 1.11
+    - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in
+      every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()") is masked in the errors and logs of the connection manager,
+      whose pool keys are not changed
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection httpclientio_v1_10 Version 1.10
     - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises
@@ -2305,7 +2312,10 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         other code that may not receive the host's secrets (sandboxed code, see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"), the
         proxy URL is returned without its user name and password, which are the host's credentials, or @ref NOTHING
-        if it cannot be parsed; such code gives its proxy credentials explicitly (qore#6844)
+        if it cannot be parsed or if its host could hold credentials (a host with an \c "@", or with a \c ":" outside
+        of an IPv6 address, which the default URL reading finds in a proxy URL such as
+        <tt>http://user:password:3128</tt>; see get_masked_host()); such code then uses no proxy from the
+        environment, and gives its proxy, with its credentials, explicitly (qore#6844, qore#8827)
 
         @return the proxy URL, or @ref NOTHING if no proxy is to be used; a proxy given without a scheme is returned
         with \c "http://"
@@ -2351,8 +2361,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return proxy;
     }
 
-    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed or its scheme is
-    #! not valid (qore#6844, qore#8912)
+    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed, its scheme is
+    #! not valid or its host could hold credentials (qore#6844, qore#8912, qore#8827)
     *string sub http_proxy_url_without_credentials(string proxy) {
         hash<UrlInfo> info;
         try {
@@ -2361,6 +2371,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         if (!info.host.val()) {
+            return;
+        }
+        # a host that could hold credentials (ex: "user:password" in "http://user:password:3128", which the
+        # compatibility reading takes for the host) is not given: the URL is not rebuilt from it (qore#8827)
+        if (get_masked_host(info.host) != info.host) {
             return;
         }
         # the URL is rebuilt only from a valid scheme: a protocol that is not one could hold user information
@@ -2726,6 +2741,53 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     */
     string sub http_client_diagnostic_target(string target) {
         return mask_sensitive_url_query_values(target);
+    }
+
+    #! Returns a host for a log message or an exception: \c "<masked>" if it can hold credentials (see
+    #! get_masked_host()), an IPv6 address in brackets, or \c "<unknown>" if there is none
+    /** The compatibility reading of a URL (see @ref url_parse_modes) can take text of its user information, with a
+        password, for the host (ex: <tt>http://user:password:3128/</tt>); every message of the module gives a host from
+        a parsed URL (a target or a proxy) only with this function or http_client_msg_key() (qore#8827)
+    */
+    string sub http_client_msg_host(*string host) {
+        if (!exists host) {
+            return "<unknown>";
+        }
+        # a message is built in catch blocks, cleanup and teardown code, also on a thread whose cancellation is
+        # pending: this function has no cancellation point and raises nothing, so that building a message cannot
+        # stop the code that it reports on or replace its error; a host that cannot be given is masked
+        try {
+            return format_url_host(get_masked_host(host));
+        } catch () {
+            return "<masked>";
+        }
+    }
+
+    #! Returns an endpoint key of a connection manager (\c "host:port", with an optional \c "|..." suffix) for a log
+    #! message or an exception, with its host as http_client_msg_host() gives it
+    /** The key itself is not changed: it identifies the pool and the endpoint (qore#8827); a key whose end is not a
+        port (no such key is made) is masked whole if it can hold credentials.
+
+        Like http_client_msg_host(), it has no cancellation point and raises nothing, as messages are built in catch
+        blocks, cleanup and teardown code: the key is split with string functions, as the extraction of a regular
+        expression (\c "=~ x//") is a cancellation point, which raises a pending cancellation of the thread there
+        (ex: in the catch block of a step of a race that ends the race for its waiters)
+    */
+    string sub http_client_msg_key(string key) {
+        try {
+            # the port follows the last ':' (the optional "|..." suffix after it has none), up to the suffix
+            int colon = key.rfind(":");
+            string tail = colon >= 0 ? key.substr(colon + 1) : "";
+            int bar = tail.find("|");
+            string port = bar >= 0 ? tail.substr(0, bar) : tail;
+            if (colon < 0 || port !~ /^[0-9]+\z/) {
+                return get_masked_host(key) ?? "";
+            }
+            return sprintf("%s:%s%s", get_masked_host(key.substr(0, colon)) ?? "", port,
+                bar >= 0 ? tail.substr(bar) : "");
+        } catch () {
+            return "<masked>";
+        }
     }
 
     #! Returns True if the given octet is a hexadecimal digit

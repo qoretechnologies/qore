@@ -326,7 +326,7 @@ ImapClient imap("imaps://imap.example.com", {
         # credentials that would end a command line or a SASL field are refused before they are used
         ImapClient::checkCredentials(user, pass, token, hurl.username ? "IMAP-URL-ERROR" : "IMAP-CONFIG-ERROR");
 
-        logDbg("user: %y server: %y (%s)", user, connect, token ? "bearer token" : "password");
+        logDbg("user: %y server: %y (%s)", user, connectMsg(), token ? "bearer token" : "password");
     }
 
     #! Disconnects if connected and destroys the object
@@ -341,6 +341,30 @@ ImapClient imap("imaps://imap.example.com", {
     #! Returns the connection target string
     string getTarget() {
         return connect;
+    }
+
+    #! Returns the connection target for a log message or an exception: its host masked if it can hold credentials
+    /** The compatibility reading of a URL can take text of its user information, with a password, for the host (ex:
+        the host \c "user:password" of a URL that ends the user information without an \c "@"); see get_masked_host()
+        (qore#8827)
+    */
+    private string connectMsg() {
+        # a message is built in catch blocks and cleanup code, also on a thread whose cancellation is pending: this
+        # method has no cancellation point and raises nothing (the target is split with string functions, as the
+        # extraction of a regular expression is a cancellation point), and a target that cannot be given is masked
+        try {
+            # a UNIX domain socket path is given as it is
+            if (connect =~ /^\//) {
+                return connect;
+            }
+            int colon = connect.rfind(":");
+            string port = colon >= 0 ? connect.substr(colon + 1) : "";
+            return port =~ /^[0-9]+\z/
+                ? sprintf("%s:%s", get_masked_host(connect.substr(0, colon)) ?? "", port)
+                : (get_masked_host(connect) ?? "");
+        } catch () {
+            return "<masked>";
+        }
     }
 
     #! Returns a hash with connection information used to build poll operations
@@ -1340,12 +1364,12 @@ while (True) {
     private connectIntern() {
         try {
             ImapPingPollOperation op(self, sock, False);
-            execPollOperation(op, sprintf("imap-connect:%s", connect), connectTimeout);
+            execPollOperation(op, sprintf("imap-connect:%s", connectMsg()), connectTimeout);
             capabilities = op.getCapabilities();
             selected = NOTHING;
             idle_tag = NOTHING;
             idle_started_us = 0;
-            logDbg("connected to %y; capabilities: %y", connect, keys capabilities);
+            logDbg("connected to %y; capabilities: %y", connectMsg(), keys capabilities);
             if (client_id) {
                 sendClientIdIntern();
             }
@@ -1406,7 +1430,7 @@ while (True) {
         }
         string tag = nextTag();
         ImapCommandPollOperation op(sock, tag, command, max_response_size);
-        execPollOperation(op, sprintf("imap-command:%s:%s", connect, command));
+        execPollOperation(op, sprintf("imap-command:%s:%s", connectMsg(), command));
         return op.getResponse();
     }
 
@@ -1679,7 +1703,7 @@ while (True) {
         string tag = nextTag();
         ImapAppendPollOperation op(sock, tag, mailbox, message, flags, internal_date,
             capabilities."LITERAL+" ?? False, max_response_size);
-        execPollOperation(op, sprintf("imap-append:%s:%s", connect, mailbox), connectTimeout);
+        execPollOperation(op, sprintf("imap-append:%s:%s", connectMsg(), mailbox), connectTimeout);
     }
 
     private startIdleIntern() {
@@ -1687,14 +1711,14 @@ while (True) {
         if (!capabilities.IDLE) {
             throw "IMAP-NOT-SUPPORTED", sprintf("the server at %y does not advertise the IDLE "
                 "capability; poll with ImapClient::uidSearch() instead. Advertised capabilities: %y",
-                connect, keys capabilities);
+                connectMsg(), keys capabilities);
         }
         if (idle_tag.val()) {
             return;
         }
         string tag = nextTag();
         ImapIdleStartPollOperation op(sock, tag);
-        execPollOperation(op, sprintf("imap-idle-start:%s", connect));
+        execPollOperation(op, sprintf("imap-idle-start:%s", connectMsg()));
         idle_tag = tag;
         idle_started_us = clock_getmicros_monotonic();
         submitIdleReadIntern();
@@ -1719,7 +1743,7 @@ while (True) {
         idle_queue = AsyncIoController::submit(operation_info: <SocketPollOperationInfo>{
             "sock": pi.socket,
             "spop": op,
-            "owner": sprintf("imap-idle:%s", connect),
+            "owner": sprintf("imap-idle:%s", connectMsg()),
             "to": MaxIdleDuration.durationMilliseconds(),
         });
     }
@@ -1739,7 +1763,7 @@ while (True) {
             # still pending on this socket keeps ownership of the incoming direction and no buffered
             # data is discarded
             ImapIdleDoneSendPollOperation send_op(sock);
-            execPollOperation(send_op, sprintf("imap-idle-done-send:%s", connect), ioTimeout,
+            execPollOperation(send_op, sprintf("imap-idle-done-send:%s", connectMsg()), ioTimeout,
                 sprintf("%s-idle-done", sock.uniqueHash()));
 
             # drain until the tagged completion for the IDLE command

@@ -10,6 +10,8 @@
 
 public class parseUrlTest inherits QUnit::Test {
     constructor() : Test("parse_url test", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("password test", \passwordTest());
         addTestCase("case test", \caseTest());
         addTestCase("decode test", \decodeTest());

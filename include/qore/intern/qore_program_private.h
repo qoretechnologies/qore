@@ -1950,6 +1950,20 @@ public:
     */
     std::atomic<const AbstractQoreZoneInfo*> TZ{nullptr};
 
+    //! the URL parse mode of the Program (QORE_URL_PARSE_*), or -1 if it follows the process-wide mode
+    /** set with Program::setUrlParseMode() and inherited from the Program that creates it (qore#8827); a mode set by
+        code that a restricting sandbox governs has the floor flag of QoreProgram.cpp: it is then never less strict
+        than the process-wide mode (read with qore_program_get_url_parse_mode())
+    */
+    std::atomic<int> url_parse_mode{-1};
+
+    //! takes the URL parse mode that the creating code's Program sets if it is stricter than the one set here
+    /** A Program that sets no mode (-1) follows the process-wide mode; a mode set by the creator is taken when this
+        Program sets none or a less strict one; the floor flag of either is kept, so the Program is never less
+        strict than its parent or its creator, also when the process-wide mode is made stricter later (qore#8827)
+    */
+    DLLLOCAL void inheritUrlParseMode(const QoreProgram& creator);
+
     //! the argument of the last %set-time-zone directive (a region name or a UTC offset), or empty if none
     /** qcc records it in the AOT image, whose loader sets the time zone of the Program with it (qore#6270)
     */
@@ -8403,6 +8417,9 @@ public:
     */
     DLLLOCAL static void setCreator(QoreProgram& pgm, const QoreProgram& creator) {
         pgm.priv->setCreatorChain(creator);
+        // the URL parse mode of the creating code is inherited also by an independent Program, so that code that a
+        // sandbox governs cannot leave its mode through it (qore#8827)
+        pgm.priv->inheritUrlParseMode(creator);
     }
 
     //! Records the Program whose code created the child Program \a pgm of another Program
@@ -8411,6 +8428,8 @@ public:
     */
     DLLLOCAL static void addCreator(QoreProgram& pgm, const QoreProgram& creator) {
         pgm.priv->addCreatorChain(creator);
+        // the stricter of the URL parse modes of the parent and of the creating code (qore#8827)
+        pgm.priv->inheritUrlParseMode(creator);
     }
 
     // called when thread startup fails after preregistration

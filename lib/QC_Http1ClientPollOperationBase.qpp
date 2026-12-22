@@ -1703,8 +1703,10 @@ int Http1ClientPollOperationPriv::checkConnectDeadline(ExceptionSink* xsink) {
         target_host.c_str(), target_port);
     QoreString desc;
     if (target_port) {
+        // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
+        // information for the host (qore#8827)
         desc.sprintf("connection to %s:%d was not established within the connect timeout (%lld ms)",
-            qore_msg_text(target_host.c_str()).c_str(), target_port, (long long)(connect_timeout_us / 1000));
+            qore_msg_host_text(target_host).c_str(), target_port, (long long)(connect_timeout_us / 1000));
     } else {
         desc.sprintf("connection to UNIX domain socket %s was not established within the connect timeout "
             "(%lld ms)", qore_msg_path(target_host.c_str()).c_str(), (long long)(connect_timeout_us / 1000));
@@ -4534,8 +4536,13 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (is_proxy_plain && target_form == QoreHttpTargetForm::Authority) {
         // the authority-form target of a CONNECT request names the host of the tunnel that the proxy opens, which need
         // not be the host of this connection; tunnels through a proxy are made by the connection itself (qore#9089)
+        // the host is masked if it can hold credentials, and a UNIX socket path is given as text for a message: the
+        // compatibility reading of a URL can take text of its user information for the host (qore#8827)
+        std::string host_msg = (target_port == 0 && !target_host.empty() && target_host[0] == '/')
+            ? qore_msg_path(target_host.c_str())
+            : (qore_msg_host_masked(target_host.c_str()) ? std::string("<masked>") : qore_msg_text(host_str.c_str()));
         xsink->raiseException("HTTP1-REQUEST-ERROR", "a CONNECT request cannot be sent on a connection to %s through "
-            "a plain HTTP proxy; the request was not sent", host_str.c_str());
+            "a plain HTTP proxy; the request was not sent", host_msg.c_str());
         return -1;
     }
     if (is_proxy_plain) {

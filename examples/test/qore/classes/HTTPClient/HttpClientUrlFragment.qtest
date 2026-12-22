@@ -83,6 +83,8 @@ class LineServer {
 
 class HttpClientUrlFragmentTest inherits QUnit::Test {
     constructor() : Test("HttpClientUrlFragmentTest", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("the fragment is not sent", \fragmentTest());
         set_return_value(main());
     }

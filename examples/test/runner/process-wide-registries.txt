@@ -37,6 +37,7 @@ gate - lib/QC_Program.qpp Program::importClass
 gate - lib/QC_Program.qpp Program::importHashDecl
 gate - lib/QC_Program.qpp Program::setSandboxManager
 gate - lib/QC_Program.qpp Program::setTempDir
+gate - lib/QC_Program.qpp Program::setUrlParseMode  # decides whether a mode is a floor and whether the process-wide Warn record is cleared
 gate - lib/QC_Socket.qpp Socket::getServerAlias
 gate - lib/QC_Socket.qpp Socket::getServerSocket
 gate - lib/QC_Socket.qpp Socket::setServerOwned
@@ -71,6 +72,8 @@ gate - lib/QoreSerializable.cpp QoreSerializationCaller::chainSandboxed
 gate - lib/QoreSerializable.cpp QoreSerializationCaller::decideReceiverCaller
 gate - lib/QoreSerializable.cpp qore_serialization_calling_code_trusted
 gate - lib/QoreTimeZoneManager.cpp QoreTimeZoneManager::callerRestricted  # decides which zones and files the caller may use
+gate - lib/QoreURL.cpp q_url_report_parse_warning_intern  # decides only whether a URL parse warning of the caller may be written to stderr
+gate - lib/QoreURL.cpp qore_check_url_parse_mode_change  # decides only whether the caller may weaken a URL parse mode
 entry data-only lib/charset.cpp QoreEncodingManager::findCreate
 entry data-only lib/ql_alloc_tracking.qpp start_alloc_tracking
 entry data-only lib/ql_alloc_tracking.qpp stop_alloc_tracking
@@ -105,10 +108,12 @@ helper - lib/ql_misc.qpp q_check_module_parse_option_mask_caller
 entry never-handed-out+code lib/ql_misc.qpp remove_signal_handler signal-handlers
 entry handed-out-live:c+code lib/ql_misc.qpp set_app_registry app-registry
 entry frozen-on-publish+code lib/ql_misc.qpp set_async_io_logger async-io-logger
+entry data-only lib/ql_misc.qpp set_global_url_parse_mode url-parse-mode
 entry handed-out-live:c+code lib/ql_misc.qpp set_module_option module-options
 entry data-only lib/ql_misc.qpp set_module_parse_option_mask module-parse-option-mask
 gate - lib/ql_misc.qpp set_return_value
 entry never-handed-out+code lib/ql_misc.qpp set_signal_handler signal-handlers
+entry never-handed-out lib/ql_misc.qpp set_url_parse_warning_queue url-parse-warning-queue
 gate - lib/ql_thread.qpp defer_thread_cancel
 entry data-only lib/ql_thread.qpp set_default_thread_stack_size
 gate - lib/thread.cpp QoreCallerSandboxHelper::QoreCallerSandboxHelper

@@ -1,0 +1,947 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The connection and name resolution errors of the sockets and the clients mask a host with an '@', or with a ':'
+    outside of an IPv6 address, which the compatibility reading of a URL can take from its user information with a
+    password, in every URL parse mode; a redirect location is read strictly in every mode (qore#8827)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires RestClient
+%requires WebSocketClient
+%requires Logger
+%requires ../../../DnsTestServer.qm
+
+%exec-class HttpClientHostMaskedErrorsTest
+
+#! Answers each request with the redirect that is configured for its target, or the default redirect
+class HostMaskRedirectPeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> Location value
+        hash<string, string> routes;
+        #! the Location for any other target, if any
+        *string default_location;
+        Mutex m();
+    }
+
+    setRedirect(string target, string location) {
+        AutoLock al(m);
+        routes{target} = location;
+    }
+
+    setDefaultRedirect(*string location) {
+        AutoLock al(m);
+        default_location = location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string location;
+        {
+            AutoLock al(m);
+            location = routes{cx.raw_path} ?? default_location;
+        }
+        if (location) {
+            return makeResponse({"Location": location}, 302, binary());
+        }
+        return makeResponse({"Content-Type": "text/plain"}, 200, binary("ok"));
+    }
+}
+
+#! A connection that gives a configured host in its connection information, for the timeout of a stream handle
+class HostInfoConnection inherits HttpClientConnection {
+    private {
+        string info_host;
+        int info_port;
+    }
+
+    constructor(string host, int port) : HttpClientConnection({"host": "x", "port": 1}, 1s, NOTHING, 1, NOTHING) {
+        info_host = host;
+        info_port = port;
+    }
+
+    hash<HttpClientConnectionInfo> getConnectionInfo() {
+        return <HttpClientConnectionInfo>{"host": info_host, "port": info_port};
+    }
+
+    string getProtocol() {
+        return "h1";
+    }
+
+    HttpClientPollOperation getPollOperation() {
+        throw "UNEXPECTED-CALL", "getPollOperation()";
+    }
+
+    Socket getSocket() {
+        return new Socket();
+    }
+
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) {
+        return 0;
+    }
+
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) {
+        return 0;
+    }
+
+    cancelRequestImpl(int sid) {
+    }
+
+    closeImpl(*timeout t) {
+    }
+}
+
+#! A stream handle that submits nothing, for the timeout that ends the wait for its connection
+class HostInfoStreamHandle inherits HttpClientStreamHandle {
+    constructor(HttpClientConnection conn) : HttpClientStreamHandle(conn) {
+    }
+
+    hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "UNEXPECTED-CALL", "submitAsyncImpl()";
+    }
+
+    hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "UNEXPECTED-CALL", "submitAsyncWithNotifierImpl()";
+    }
+}
+
+#! Keeps the text of every message logged at every level, formatted, for the checks of the message audit
+class HostMaskCaptureLogger inherits LoggerInterface {
+    private {
+        Mutex m();
+        list<string> seen = ();
+    }
+
+    log(Qore::Logger::LoggerLevel level, string message, ...) {
+        hold(message, argv);
+    }
+    log(int level, string message, ...) {
+        hold(message, argv);
+    }
+    log(string level, string message, ...) {
+        hold(message, argv);
+    }
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        hold(message, args);
+    }
+    logArgs(int level, string message, *softlist<auto> args) {
+        hold(message, args);
+    }
+    logArgs(string level, string message, *softlist<auto> args) {
+        hold(message, args);
+    }
+    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+        hold(message);
+    }
+    logPreformatted(int level, string message) {
+        hold(message);
+    }
+    logEvent(LoggerEvent event) {
+        hold(event.getMessage());
+    }
+    trace(string message, ...) {
+        hold(message, argv);
+    }
+    debug(string message, ...) {
+        hold(message, argv);
+    }
+    info(string message, ...) {
+        hold(message, argv);
+    }
+    warn(string message, ...) {
+        hold(message, argv);
+    }
+    error(string message, ...) {
+        hold(message, argv);
+    }
+    fatal(string message, ...) {
+        hold(message, argv);
+    }
+    assertLog(bool assertion, string message, ...) {
+        hold(message, argv);
+    }
+    traceVar(string var_name, auto value) {
+        hold(sprintf("%s=%y", var_name, value));
+    }
+    debugVar(string var_name, auto value) {
+        hold(sprintf("%s=%y", var_name, value));
+    }
+    bool isEnabledFor(Qore::Logger::LoggerLevel level) {
+        return True;
+    }
+    bool isEnabledFor(int level) {
+        return True;
+    }
+    bool isEnabledFor(string level) {
+        return True;
+    }
+    bool isTraceEnabled() {
+        return True;
+    }
+    bool isDebugEnabled() {
+        return True;
+    }
+    bool isInfoEnabled() {
+        return True;
+    }
+    bool isWarnEnabled() {
+        return True;
+    }
+    bool isErrorEnabled() {
+        return True;
+    }
+    bool isFatalEnabled() {
+        return True;
+    }
+    setLevel(*Qore::Logger::LoggerLevel level) {
+    }
+    setLevel(string level) {
+    }
+    setLevel(int level) {
+    }
+    *LoggerLevel decLevel() {
+    }
+    *LoggerLevel incLevel() {
+    }
+    *LoggerLevel getLevel(bool effective = True) {
+    }
+
+    #! returns the messages kept so far and forgets them
+    list<string> take() {
+        AutoLock al(m);
+        list<string> rv = seen;
+        seen = ();
+        return rv;
+    }
+
+    private hold(string message, *softlist<auto> args) {
+        string text;
+        try {
+            text = args ? vsprintf(message, args) : message;
+        } catch (hash<ExceptionInfo> ex) {
+            # the arguments are kept too, so that a secret in them is found
+            text = sprintf("%s %y", message, args);
+        }
+        AutoLock al(m);
+        push seen, text;
+    }
+}
+
+public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
+    public {
+        #! the fake password of each URL
+        const Secret = "FAKEPW8827";
+
+        #! hosts that are masked; each holds the fake password
+        const MaskedHosts = (
+            "u:" + Secret,
+            "[u:" + Secret + "]",
+            "x@" + Secret,
+            "[x@" + Secret + "]",
+            "nx.u:" + Secret,
+            # a ':' in a zone is not an IPv6 address with a zone
+            "fe80::1%eth0:" + Secret,
+            "[fe80::1%u:" + Secret + "]",
+            "u@[::1]",
+            # a '[' or a ']' that does not enclose an IPv6 address: the compatibility reading takes a bracket outside
+            # of a host in brackets as Qore 2 did, so that the text of user information can be in the host (the host
+            # of "http://[x:y@<pw>]:1/" is "<pw>]")
+            Secret + "]",
+            "nx." + Secret + "]",
+            "[" + Secret,
+            "a[" + Secret,
+            "[notv6]",
+            "[::1]" + Secret,
+            "[[::1]]",
+            "[::1][" + Secret + "]",
+        );
+
+        #! hosts that are given unchanged
+        const PlainHosts = (
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "2001:db8::1",
+            "fe80::1%eth0",
+            "[fe80::1%25eth0]",
+            "nx.example.invalid",
+            "/run/qore-8827.sock",
+            "/run/a:b@c.sock",
+        );
+    }
+
+    private {
+        HttpServer server;
+        HostMaskRedirectPeer peer();
+        int port;
+        string url;
+        *DnsTestServer dns;
+        *string old_servers;
+    }
+
+    constructor() : Test("connection errors mask hosts that can hold credentials", "1.0") {
+        addTestCase("get_masked_host()", \maskedHostTest());
+        addTestCase("socket connection errors", \socketErrorTest());
+        addTestCase("configured URL connection errors", \configuredUrlTest());
+        addTestCase("qlib client connection errors", \qlibClientTest());
+        addTestCase("FTP client connection errors", \ftpClientTest());
+        addTestCase("redirect location hosts", \redirectTest());
+        addTestCase("request URLs in messages", \requestUrlMessageTest());
+        addTestCase("connect-wait timeout of a stream", \connectWaitTimeoutTest());
+        addTestCase("connect timeout through a stalled proxy", \stalledProxyConnectTimeoutTest());
+        addTestCase("errors and logs of every client in every URL parse mode", \messageAuditTest());
+        addTestCase("the proxy of HTTPClient is read as parse_url() reads it", \proxyReadingTest());
+        addTestCase("a WebSocket connect whose time runs out after a failed attempt", \webSocketAttemptTimeoutTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("peer", peer);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        # name lookups are answered by a local server in a debug build, so that they fail at once without the network
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            dns = new DnsTestServer();
+            old_servers = call_function("dbg_cares_set_servers", dns.getServer());
+        }
+        on_exit {
+            if (dns) {
+                call_function("dbg_cares_set_servers", old_servers);
+                dns.stop();
+            }
+        }
+
+        set_return_value(main());
+    }
+
+    #! the host is masked or given unchanged
+    maskedHostTest() {
+        foreach string host in (MaskedHosts) {
+            assertEq("<masked>", get_masked_host(host), replace(host, Secret, "<pw>"));
+        }
+        foreach string host in (PlainHosts) {
+            assertEq(host, get_masked_host(host), host);
+        }
+        assertEq(NOTHING, get_masked_host());
+        assertEq("", get_masked_host(""));
+        # the host is read as text in any encoding
+        assertEq("<masked>", get_masked_host(convert_encoding("u:" + Secret, "UTF-16LE")));
+        assertEq("hé", get_masked_host(convert_encoding("hé", "ISO-8859-1")));
+        assertEq("ISO-8859-1", get_masked_host(convert_encoding("hé", "ISO-8859-1")).encoding());
+        # a string that is not valid in its encoding
+        assertEq("<masked>", get_masked_host(force_encoding(binary_to_string(<ff3a41>), "UTF-8")));
+    }
+
+    #! the connection and name resolution errors of a socket mask the host
+    socketErrorTest() {
+        skipWithoutDns();
+        foreach string host in (("nx.u:" + Secret, "nx.x@" + Secret)) {
+            string msg = replace(host, Secret, "<pw>");
+            checkNoSecret(sub () { Socket s(); s.connectINET(host, 80, 10s); }, "connectINET " + msg, True);
+            checkNoSecret(sub () { Socket s(); s.connect(host + ":80", 10s); }, "connect " + msg, True);
+            checkNoSecret(sub () {
+                Socket s();
+                drive(s.startPollConnect(host + ":80"));
+            }, "startPollConnect " + msg, True);
+        }
+    }
+
+    #! a URL that the compatibility reading takes a host with a password from connects to that host as in Qore 2,
+    #! and its errors do not give the password
+    configuredUrlTest() {
+        skipWithoutDns();
+        assertEq(UrlParseMode::Compat, get_url_parse_mode());
+        # the compatibility reading takes the text before a port for the host, which holds the password; text in
+        # brackets that is not an IPv6 address is refused in every mode
+        hash<UrlInfo> h = parse_url("http://nx.u:" + Secret + ":80/");
+        assertEq("nx.u:" + Secret, h.host);
+        assertThrows("PARSE-URL-ERROR", \parse_url(), "http://[nx.u:" + Secret + "]/");
+        # and the password with an '@' and the text before the brackets
+        h = parse_url("http://u:" + Secret + "@[x@nx.h]/");
+        assertEq(Secret + "@[x", h.password);
+        # and the text after the '@' of user information with a '[', with its ']', for the host
+        h = parse_url("http://[x:y@nx." + Secret + "]:80/");
+        assertEq(("[x", "y", "nx." + Secret + "]"), (h.username, h.password, h.host));
+
+        foreach hash<auto> i in (getConfiguredUrls().pairIterator()) {
+            string u = i.key;
+            bool masked = i.value;
+            string msg = get_masked_url(u);
+            assertEq(-1, msg.find(Secret), msg);
+            HTTPClient hc({"url": u, "connect_timeout": 10s, "timeout": 10s});
+            checkNoSecret(sub () { hc.get("/"); }, "sync " + msg, masked);
+            checkNoSecret(sub () { drive(hc.startPollSendRecv("GET", "/")); }, "poll " + msg, masked);
+            checkNoSecret(sub () { hc.connect(); }, "connect " + msg, masked);
+        }
+    }
+
+    #! the clients of the library give no credential text in their errors: they give the host of a request in
+    #! brackets in its origin when it has a ':', so that a host that the compatibility reading takes from user
+    #! information ("u:password") is refused as a host in brackets that is not an IPv6 address, with an error that
+    #! gives no text of the URL, before any connection
+    qlibClientTest() {
+        skipWithoutDns();
+        foreach hash<auto> i in (getConfiguredUrls().pairIterator()) {
+            string u = i.key;
+            bool masked = False;
+            string msg = get_masked_url(u);
+            checkNoSecret(sub () {
+                HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": "h1",
+                });
+                on_exit mgr.closeAll();
+                mgr.request(u, "GET", "/");
+            }, "HttpClientConnectionManager " + msg, masked);
+            checkNoSecret(sub () {
+                RestClientIo::RestClientIo rc({"url": u, "protocol": "h1"});
+                rc.restGet("/");
+            }, "RestClientIo " + msg, masked);
+        }
+    }
+
+    #! the FTP client masks the host in their connection errors
+    ftpClientTest() {
+        skipWithoutDns();
+        foreach string u in (("ftp://nx.u:" + Secret + ":21/", "ftp://nx.u:" + Secret + ":2121/")) {
+            string msg = get_masked_url(u);
+            checkNoSecret(sub () {
+                FtpClient fc(u);
+                fc.setTimeout(10s);
+                fc.connect();
+            }, "FtpClient " + msg, True);
+        }
+    }
+
+    #! a redirect location with a password in a bracketed host or in a host with an '@' is read strictly and
+    #! refused in every mode, and its error does not give the password
+    redirectTest() {
+        list<string> locations = (
+            "http://[u:" + Secret + "]/x",
+            "http://[nx.u:" + Secret + "]:8080/x",
+            "http://a@[u:" + Secret + "]/x",
+            "http://[x@" + Secret + "]/x",
+            "http://u:p@[x@" + Secret + "]/x",
+        );
+        foreach UrlParseMode mode in (UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict) {
+            set_global_url_parse_mode(mode);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string location in (locations) {
+                string path = sprintf("/r%d", $#);
+                peer.setRedirect(path, location);
+                string msg = sprintf("%s %s", mode, get_masked_url(location));
+                HTTPClient hc({"url": url, "connect_timeout": 10s, "timeout": 10s});
+                foreach string api in (("sync", "poll")) {
+                    *hash<ExceptionInfo> ex = checkNoSecret(sub () {
+                        if (api == "sync") {
+                            hc.get(path);
+                        } else {
+                            drive(hc.startPollSendRecv("GET", path));
+                        }
+                    }, msg + " " + api, False);
+                    # the location is refused: no connection to its host is made
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, msg + " " + api + ": " + ex.desc);
+                }
+                checkNoSecret(sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                        "protocol": "h1",
+                    });
+                    on_exit mgr.closeAll();
+                    mgr.request(url, "GET", path);
+                }, msg + " HttpClientConnectionManager", False);
+            }
+        }
+    }
+
+    #! the request URL of a connection to a host that can hold credentials is masked in the errors of a redirect
+    requestUrlMessageTest() {
+        # the request is sent through the peer as a proxy, which answers it with a redirect to an invalid host
+        peer.setDefaultRedirect("http://a<b>/x");
+        on_exit peer.setDefaultRedirect();
+        string u = "http://u:" + Secret + ":8080/";
+        HTTPClient hc({"url": u, "proxy": url, "connect_timeout": 10s, "timeout": 10s});
+        foreach string api in (("sync", "poll")) {
+            *hash<ExceptionInfo> ex = checkNoSecret(sub () {
+                if (api == "sync") {
+                    hc.get("/x");
+                } else {
+                    drive(hc.startPollSendRecv("GET", "/x"));
+                }
+            }, "proxied " + api, False);
+            assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
+            assertRegex("from 'http://<masked>:8080/x' \\(code 302\\) has an invalid host", ex.desc);
+        }
+    }
+
+    #! the configured URLs whose compatibility reading has a host with the password (True: the host is masked), or a
+    #! password with an '@' and a host without one (False)
+    private hash<string, bool> getConfiguredUrls() {
+        return {
+            "http://nx.u:" + Secret + ":80/": True,
+            "http://nx.u:" + Secret + ":8080/": True,
+            "http://a:b@nx.u:" + Secret + ":80/": True,
+            "http://u:" + Secret + "@[x@nx.h]/": False,
+            # the compatibility reading takes "[x" for the user name and "y" for the password, and the text after the
+            # '@' with its ']' for the host
+            "http://[x:y@nx." + Secret + "]:80/": True,
+        };
+    }
+
+    #! skips the test case without the local DNS server of a debug build
+    private skipWithoutDns() {
+        if (!dns) {
+            testSkip("dbg_cares_set_servers() needs a debug build of the library");
+        }
+    }
+
+    #! runs the call, which must fail, and checks that no text of its exception chain gives the password
+    private hash<ExceptionInfo> checkNoSecret(code c, string msg, bool masked) {
+        hash<ExceptionInfo> ex;
+        try {
+            c();
+            fail(msg + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+        for (*hash<ExceptionInfo> next = ex.next; next; next = next.next) {
+            all += sprintf(" / %s: %s %y", next.err, next.desc, next.arg);
+        }
+        assertEq(-1, all.find(Secret), msg + ": " + replace(all, Secret, "<pw>"));
+        if (masked) {
+            # the host is masked in the error, which is about the host
+            assertRegex("<masked>", all, msg + ": " + replace(all, Secret, "<pw>"));
+        }
+        return ex;
+    }
+
+    #! Drives a poll operation on this thread until it completes and returns its output
+    #! the timeout that ends the wait for the connection of a stream (HttpClientStreamHandle::getConnectWaitTimeout())
+    #! gives a host that can hold credentials masked, in its description and in its argument
+    connectWaitTimeoutTest() {
+        foreach string host in (MaskedHosts) {
+            HostInfoStreamHandle stream(new HostInfoConnection(host, 8080));
+            hash<auto> to = stream.getConnectWaitTimeout(25);
+            assertEq(-1, to.desc.find(Secret), host + ": the description gives no credential text");
+            assertRegex("connection to <masked>:8080 was not established", to.desc, host + ": the host is masked");
+            assertEq({"host": "<masked>", "port": 8080, "timeout_ms": 25}, to.arg - "waited_ms",
+                host + ": the argument");
+            assertEq(-1, sprintf("%y", to.arg).find(Secret), host + ": the argument gives no credential text");
+        }
+        foreach string host in (PlainHosts) {
+            HostInfoStreamHandle stream(new HostInfoConnection(host, host =~ /^\// ? 0 : 8080));
+            hash<auto> to = stream.getConnectWaitTimeout(25);
+            assertEq(host, to.arg.host, host + ": the host is given unchanged");
+            assertNeq(-1, to.desc.find(host), host + ": the description gives the host");
+        }
+    }
+
+    #! The connect timeout of an HTTP/1.1 connection through a proxy names the target, which is the host of the
+    #! request URL: a host that can hold credentials is masked in the error and in its argument, also in the errors
+    #! of the earlier attempts that the timeout of the request gives (both delta reviews of qore#8827, SF1)
+    stalledProxyConnectTimeoutTest() {
+        if (PlatformOS == "Darwin") {
+            # macOS does not answer a connection to a port whose accept queue is full; the connection is refused
+            testSkip("the accept queue of a listener is filled only on Linux");
+        }
+        # a proxy that listens and never accepts: its accept queue is filled until a connection is not established
+        Socket proxy();
+        proxy.bind("127.0.0.1:0");
+        int proxy_port = proxy.getSocketInfo().port;
+        proxy.listen(0);
+        list<Socket> fill = ();
+        on_exit {
+            map $1.close(), fill;
+            proxy.close();
+        }
+        bool full;
+        for (int i = 0; i < 16; ++i) {
+            Socket s();
+            try {
+                s.connect(sprintf("127.0.0.1:%d", proxy_port), 500ms);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    full = True;
+                    break;
+                }
+                rethrow;
+            }
+            push fill, s;
+        }
+        if (!full) {
+            testSkip(sprintf("the accept queue of the listener on port %d did not fill", proxy_port));
+        }
+        string proxy_url = sprintf("http://127.0.0.1:%d", proxy_port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "proxy_url": proxy_url,
+            "connect_timeout": 300ms,
+            "request_timeout": 800ms,
+            "protocol": "h1",
+        });
+        on_exit mgr.closeAll();
+        # the host is "u:<password>" in the compatibility reading, the default URL parse mode
+        foreach string url in ("http://u:" + Secret + ":8080/", "https://u:" + Secret + ":8443/") {
+            string label = replace(url, Secret, "<pw>");
+            # HTTPClient connects through the proxy with the HTTP/1.1 connect operation, whose timeout names the target
+            *hash<ExceptionInfo> err;
+            try {
+                HTTPClient hc({"url": url, "proxy": proxy_url, "connect_timeout": 300, "timeout": 800});
+                hc.get("/");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            if (!err) {
+                fail(label + ": the request did not fail");
+                continue;
+            }
+            string all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+            for (*hash<ExceptionInfo> next = err.next; next; next = next.next) {
+                all += sprintf(" / %s: %s %y", next.err, next.desc, next.arg);
+            }
+            assertRegex("^HTTP1-CONNECT-TIMEOUT: connection to <masked>:(8080|8443) was not established", all,
+                label + ": the connect timeout of the transport masks the host: " + replace(all, Secret, "<pw>"));
+            assertEq(-1, all.find(Secret), label + ": no credential text in the error or its argument");
+            # the connection manager of HttpClientIo gives no credential text either (it refuses such a host, which it
+            # gives in brackets in its origin)
+            remove err;
+            try {
+                mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            if (!err) {
+                fail(label + ": the request of the connection manager did not fail");
+                continue;
+            }
+            all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+            assertEq(-1, all.find(Secret), label + ": no credential text in the error of the connection manager: "
+                + replace(all, Secret, "<pw>"));
+        }
+    }
+
+    #! No exception (with its chain and arguments), log message of the clients (at every level, also of the async
+    #! I/O logger) or warning of the mode Warn gives the text of a host that can hold credentials, in every URL parse
+    #! mode, through every client: hosts with a stray bracket and hosts with user information, which the
+    #! compatibility reading takes from a URL (the blind review of qore#8827 on GI, seat 1 B1); the requests go to
+    #! hosts that a local name server does not know, to a proxy that does not accept (Linux only), to a proxy that
+    #! accepts and never answers, and to such hosts as the proxy
+    messageAuditTest() {
+        skipWithoutDns();
+        string audit_secret = Secret + "S1";
+        list<string> urls = (
+            "http://[x:y@nx." + audit_secret + "]:80/",
+            "https://[x:y@nx." + audit_secret + "]:443/",
+            "http://" + audit_secret + "]:80/",
+            "https://u:" + audit_secret + ":8443/",
+            "http://[x@" + audit_secret + "]/",
+            "https://[fe80::1%a@nx." + audit_secret + "]:443/",
+            "http://u:p@nx." + audit_secret + "]:80,[::1]:81/",
+            "https://a[" + audit_secret + ":443/",
+        );
+        # each URL has a host that holds the secret in the compatibility reading
+        foreach string u in (urls) {
+            *string host = parse_url(u, QURL_MODE_COMPAT).host;
+            assertNeq(-1, (host ?? "").find(audit_secret), replace(u, audit_secret, "<pw>") + ": the host holds it");
+        }
+
+        HostMaskCaptureLogger logger();
+        *LoggerInterfaceBase saved_async_logger = get_async_io_logger();
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger(saved_async_logger);
+        Queue warnings();
+        set_url_parse_warning_queue(warnings);
+        on_exit set_url_parse_warning_queue();
+
+        # a proxy that accepts connections and never answers
+        Socket sink();
+        sink.bind("127.0.0.1:0");
+        sink.listen(1024);
+        on_exit sink.close();
+        hash<string, *string> proxies = {
+            "": NOTHING,
+            " through a silent proxy": sprintf("http://127.0.0.1:%d", sink.getSocketInfo().port),
+        };
+        # a proxy that does not accept: its accept queue is filled (Linux only; see stalledProxyConnectTimeoutTest())
+        Socket stalled();
+        list<Socket> fill = ();
+        on_exit {
+            map $1.close(), fill;
+            stalled.close();
+        }
+        if (PlatformOS != "Darwin") {
+            stalled.bind("127.0.0.1:0");
+            int stalled_port = stalled.getSocketInfo().port;
+            stalled.listen(0);
+            for (int i = 0; i < 16; ++i) {
+                Socket s();
+                try {
+                    s.connect(sprintf("127.0.0.1:%d", stalled_port), 500ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-TIMEOUT") {
+                        proxies{" through a stalled proxy"} = sprintf("http://127.0.0.1:%d", stalled_port);
+                        break;
+                    }
+                    rethrow;
+                }
+                push fill, s;
+            }
+        }
+
+        int cases = 0;
+        hash<string, UrlParseMode> modes = {
+            "Compat": UrlParseMode::Compat,
+            "Warn": UrlParseMode::Warn,
+            "Strict": UrlParseMode::Strict,
+        };
+        foreach hash<auto> mi in (modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string u in (urls) {
+                string label = mi.key + ": " + replace(u, audit_secret, "<pw>") + ": ";
+                hash<string, code> calls = {
+                    "parse_url()": sub () { parse_url(u); },
+                    "get_masked_url()": sub () {
+                        string m = get_masked_url(u);
+                        if (m.find(audit_secret) >= 0) {
+                            throw "MASKED-URL-ERROR", m;
+                        }
+                    },
+                    "HTTPClient as proxy": sub () {
+                        HTTPClient hc({"url": "http://127.0.0.1:9/", "proxy": u, "connect_timeout": 200,
+                            "timeout": 500});
+                        hc.get("/");
+                    },
+                    "HttpClientConnectionManager as proxy": sub () {
+                        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                            "connect_timeout": 200ms, "request_timeout": 500ms, "protocol": "h1", "logger": logger,
+                            "proxy_url": u,
+                        });
+                        on_exit mgr.closeAll();
+                        mgr.request("http://127.0.0.1:9/", "GET", "/");
+                    },
+                    "RestClient": sub () {
+                        RestClient rc({"url": u, "connect_timeout": 1s, "timeout": 1s, "data": "json"}, True);
+                        rc.get("/");
+                    },
+                    "RestClientIo": sub () {
+                        RestClientIo rc({"url": u, "connect_timeout": 1s, "timeout": 1s, "data": "json",
+                            "logger": logger});
+                        on_exit delete rc;
+                        rc.restGet("/");
+                    },
+                    "WebSocketClient": sub () {
+                        WebSocketClient wsc(sub (*data msg) {}, {"url": regex_subst(u, "^http", "ws"),
+                            "connect_timeout": 1s, "timeout": 1s, "logger": logger});
+                        on_exit wsc.disconnect();
+                        wsc.connect();
+                    },
+                };
+                foreach hash<auto> pi in (proxies.pairIterator()) {
+                    *string proxy = pi.value;
+                    calls{"HTTPClient" + pi.key} = sub () {
+                        hash<auto> opts = {"url": u, "connect_timeout": 200, "timeout": 500};
+                        if (proxy) {
+                            opts.proxy = proxy;
+                        }
+                        HTTPClient hc(opts);
+                        hc.get("/");
+                    };
+                    foreach string proto_name in ("h1", "h2", "auto") {
+                        # a variable of its own for each closure
+                        string proto = proto_name;
+                        calls{"HttpClientConnectionManager " + proto + pi.key} = sub () {
+                            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                                "connect_timeout": 200ms, "request_timeout": 500ms, "protocol": proto,
+                                "logger": logger, "proxy_url": proxy,
+                            });
+                            on_exit mgr.closeAll();
+                            mgr.request(u, "GET", "/");
+                        };
+                    }
+                }
+                # a CONNECT request on a connection through a plain proxy (HTTP1-REQUEST-ERROR)
+                calls{"HttpClientConnectionManager CONNECT through a silent proxy"} = sub () {
+                    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                        "connect_timeout": 200ms, "request_timeout": 500ms, "protocol": "h1", "logger": logger,
+                        "proxy_url": proxies{" through a silent proxy"},
+                    });
+                    on_exit mgr.closeAll();
+                    mgr.request(u, "CONNECT", "/");
+                };
+                logger.take();
+                foreach hash<auto> ci in (calls.pairIterator()) {
+                    ++cases;
+                    string all = "";
+                    try {
+                        ci.value();
+                    } catch (hash<ExceptionInfo> ex) {
+                        all = sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg);
+                        for (*hash<ExceptionInfo> next = ex.next; next; next = next.next) {
+                            all += sprintf(" / %s: %s: %y", next.err, next.desc, next.arg);
+                        }
+                    }
+                    assertEq(-1, all.find(audit_secret), label + ci.key + ": exception: "
+                        + replace(all, audit_secret, "<pw>"));
+                    foreach string msg in (logger.take()) {
+                        assertEq(-1, msg.find(audit_secret), label + ci.key + ": log: "
+                            + replace(msg, audit_secret, "<pw>"));
+                    }
+                }
+            }
+        }
+        assertEq(urls.size() * 3 * (8 + 4 * proxies.size()), cases, "every case ran");
+        int warning_count = 0;
+        while (warnings.size()) {
+            ++warning_count;
+            string w = sprintf("%y", warnings.get());
+            assertEq(-1, w.find(audit_secret), "Warn: " + replace(w, audit_secret, "<pw>"));
+        }
+        # the mode Warn reports the URLs that the strict reading refuses
+        assertGt(0, warning_count, "Warn reports URLs");
+    }
+
+    #! HTTPClient connects to the proxy host and port that parse_url() reads in the URL parse mode of the code that
+    #! sets the proxy: in Compat, "http://127.0.0.1:<port>#:9" has the host "127.0.0.1:<port>#" and the port 9, which
+    #! no proxy URL can give, so no connection is made to the listener (it connected to it, as the strict reading
+    #! reads the URL; the blind review of qore#8827 on GI, seat 1 N1); in Strict, it is the listener
+    proxyReadingTest() {
+        string proxy = sprintf("http://127.0.0.1:%d#:9", port);
+        hash<UrlInfo> compat = parse_url(proxy, QURL_MODE_COMPAT);
+        assertEq((sprintf("127.0.0.1:%d#", port), 9), (compat.host, compat.port), "the Compat reading");
+        hash<UrlInfo> strict = parse_url(proxy, QURL_MODE_STRICT);
+        assertEq(("127.0.0.1", port), (strict.host, strict.port), "the strict reading");
+
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            HTTPClient hc({"url": "http://nx.example.invalid/", "proxy": proxy, "connect_timeout": 2s,
+                "timeout": 5s});
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "the host of the proxy URL cannot be used for a proxy",
+                \hc.get(), "/", mi.key + ": no connection to the strict reading's host");
+        }
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        HTTPClient hc({"url": "http://nx.example.invalid/", "proxy": proxy, "connect_timeout": 2s, "timeout": 5s});
+        # the body is that of the listener
+        assertEq("ok", hc.get("/"), "Strict: the request goes to the listener");
+    }
+
+    #! The timeout of a WebSocket connect whose time runs out after an attempt failed names the target with the host
+    #! masked (WebSocketClient::getHcioTargetKey()): the protocol of a wss connect is negotiated in the acquisition
+    #! of its stream, whose first attempt fails at once (a local name server does not know the host), and a test hook of a debug build holds the retry's acquisition until the deadline of the
+    #! connect has passed, so the timeout is raised by the client, not by the manager (qore#8309, qore#8827)
+    webSocketAttemptTimeoutTest() {
+        skipWithoutDns();
+        list<string> urls = (
+            "wss://u:" + Secret + ":%d/",
+            "wss://" + Secret + "]:%d/",
+        );
+        foreach string fmt in (urls) {
+            string u = sprintf(fmt, port);
+            string label = replace(u, Secret, "<pw>");
+            *string host = parse_url(u).host;
+            assertNeq(-1, (host ?? "").find(Secret), label + ": the host holds it");
+            assertEq("<masked>", get_masked_host(host), label + ": the host is masked");
+
+            Counter acquires();
+            code hook = sub (string url, *int deadline_us) {
+                acquires.inc();
+                if (acquires.getCount() < 2 || !deadline_us) {
+                    return;
+                }
+                # the wait ends at the deadline, a fixed time: nothing signals the condition
+                Mutex m();
+                Condition c();
+                m.lock();
+                on_exit m.unlock();
+                while (True) {
+                    int left_us = deadline_us - clock_get_monotonic_us();
+                    if (left_us < 0) {
+                        break;
+                    }
+                    c.wait(m, left_us / 1000 + 1);
+                }
+            };
+            HttpClientConnectionManager::dbgSetBeforeAcquireHook(hook);
+            on_exit HttpClientConnectionManager::dbgSetBeforeAcquireHook();
+
+            HostMaskCaptureLogger logger();
+            WebSocketClient ws(sub (*data msg) {}, {
+                "url": u,
+                "timeout": 1500,
+                "connect_timeout": 200,
+                "max_request_retries": 20,
+                "logger": logger,
+            });
+            *hash<ExceptionInfo> err;
+            try {
+                ws.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            on_exit ws.disconnect();
+            assertEq(2, acquires.getCount(), label + ": the deadline passed in the second acquisition's hook");
+            if (!err) {
+                fail(label + ": the connect did not fail");
+                continue;
+            }
+            assertEq("HTTPCLIENT-TIMEOUT", err.err, label + ": the connect timed out");
+            assertEq(sprintf("no connection to <masked>:%d was acquired within the request's time: the time ran out "
+                "when an attempt failed", port), (err.desc =~ x/^([^;]*);/)[0],
+                label + ": the client's timeout names the masked target: " + replace(err.desc, Secret, "<pw>"));
+            string all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+            assertEq(-1, all.find(Secret), label + ": exception: " + replace(all, Secret, "<pw>"));
+            foreach string msg in (logger.take()) {
+                assertEq(-1, msg.find(Secret), label + ": log: " + replace(msg, Secret, "<pw>"));
+            }
+        }
+    }
+
+    static auto drive(AbstractPollOperation op) {
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - microseconds(clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete (state %y)", op.getGoal(),
+                    op.getState());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+}

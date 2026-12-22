@@ -1291,8 +1291,10 @@ int Http2ClientPollOperationPriv::checkConnectDeadline(ExceptionSink* xsink) {
     }
     ASYNC_IO_TRACE("H2 checkConnectDeadline: EXPIRED target=%s:%d\n",
         target_host.c_str(), target_port);
+    // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
+    // information for the host, as for the HTTP/1 connect timeout (qore#8827)
     QoreStringMaker desc("connection to %s:%d was not established within the connect timeout "
-        "(%lld ms)", target_host.c_str(), target_port, (long long)(connect_timeout_us / 1000));
+        "(%lld ms)", qore_msg_host_text(target_host).c_str(), target_port, (long long)(connect_timeout_us / 1000));
     setError("HTTP2-CONNECT-TIMEOUT", desc.c_str(), xsink);
     return -1;
 }

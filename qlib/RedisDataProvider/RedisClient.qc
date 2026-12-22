@@ -318,8 +318,10 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
                 sock.connect(target, connect_timeout);
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a host that can hold credentials is masked: the compatibility reading of a URL can take text of its
+            # user information for the host (qore#8827)
             throw "REDIS-CONNECT-ERROR", sprintf("failed to connect to Redis server at %s:%d: %s: %s",
-                host, port, ex.err, ex.desc);
+                get_masked_host(host) ?? "", port, ex.err, ex.desc);
         }
 
         connected = True;
