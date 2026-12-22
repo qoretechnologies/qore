@@ -34,7 +34,7 @@
 
 %requires(reexport) reflection
 %requires SandboxPublication
-%requires(reexport) Util >= 3.0
+%requires(reexport) Util >= 3.8
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
 %requires(reexport) Logger >= 1.5
@@ -1169,6 +1169,11 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - Hashes: <tt>{a=1, b=two}</tt>; a key and its value are separated by <tt>=</tt>, never <tt>:</tt>
       (<tt>{id: 1}</tt> is refused with \c DPQL-E014, which says to use <tt>=</tt>), and a key with a <tt>:</tt> is
       written in quotes: <tt>{&quot;a:b&quot;=1}</tt>
+    - A list or a hash holds literal values and the inline binary data <tt>$hexdata&lt;0a0b&gt;</tt>,
+      <tt>$base64data&lt;...&gt;</tt> and <tt>$base64urldata&lt;...&gt;</tt> only: an expression (\c %EVAL=) and a
+      placeholder that reads a file or a URL (<tt>$&lt;...&gt;</tt>, <tt>$json&lt;...&gt;</tt> ...) are refused with
+      \c DPQL-E013 (see @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"); in quotes they are
+      text
     - In a list or a hash, a key or a value with a space is written in quotes
       (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
       <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
@@ -2352,6 +2357,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       sandboxed code created if it holds nothing that a sandbox governs, which is then marked as registered, and the
       catalog refuses it if it does
       (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+    - a DPQL list or hash literal and the option string of a DPQL action (<tt>\@app/action{...}</tt>) are read with
+      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression (\c %EVAL=) and a
+      placeholder that reads a file or a URL raise \c DPQL-PARSE-ERROR (\c DPQL-E013) in a literal and
+      \c PARSE-ERROR in an option string for all calling code, instead of being evaluated or read (or raising
+      \c PERMISSION-DENIED for restricted code) (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30
     - fixed @ref DataProvider::DpqlSerializer "DpqlSerializer" and @ref DataProvider::DpqlTokenizer "DpqlTokenizer"

@@ -65,8 +65,10 @@ string sub t(string c, hash<auto> a) {
 }
 ";
 
-const Checks = ("direct", "direct.hash", "call_function", "yaml", "rest.headers", "dataprovider.factory", "dpql",
-    "location.option", "lent.creator_headers", "str");
+# the REST headers and the file location options are first and last, so that their expected lines are not next to
+# the others
+const Checks = ("rest.headers", "direct", "direct.hash", "call_function", "yaml", "dataprovider.factory", "dpql",
+    "lent.creator_headers", "str", "location.option");
 
 string mode = ARGV[0];
 string file = ARGV[1];

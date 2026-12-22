@@ -1013,7 +1013,9 @@ public class DpqlActionSession {
         }
         *hash<auto> options;
         if (opts) {
-            options = parse_to_qore_value(opts);
+            # literal values and inline data only: an option string of DPQL text runs no %EVAL= and reads no file or
+            # URL of a placeholder, which raise PARSE-ERROR (qore#9695)
+            options = parse_to_qore_literal_value(opts);
             if (exists options && options.typeCode() != NT_HASH) {
                 throw "CONTEXT-ERROR", sprintf("option string for @%s/%s does not parse to type \"hash\"; got "
                     "type %y instead", app_name, action_name, options.type());

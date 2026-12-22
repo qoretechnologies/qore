@@ -425,6 +425,11 @@
     @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
     \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
 
+    @par DPQL List and Hash Literals Hold Literal Values Only
+    A DPQL list or hash literal with \c %EVAL= or a file or URL placeholder (\c {a=$<file>}) is \c DPQL-E013, and an
+    app action option string with one raises \c PARSE-ERROR, for all callers; pass such values as hashes from code
+    or call @ref Util::parse_to_qore_value() on trusted text (see @ref dpql_syntax; issue 9695).
+
     @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
     On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
     its calls of its own exported functions are direct calls: a function of \c libqore that another object defines

@@ -64,6 +64,8 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
         addTestCase("the scheme of the connection is checked", \schemeMismatchTest());
         addTestCase("a sandbox denial of the load of ConnectionProvider is not wrapped", \loadDenialTest());
         addTestCase("another error of the load of ConnectionProvider is wrapped", \loadErrorTest());
+        addTestCase("the option string of an app action is read as literal values only (issue 9695)",
+            \literalOptionsTest());
         set_return_value(main());
     }
 
@@ -202,5 +204,45 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
         assertEq("CONTEXT-ERROR", ex.err);
         assertRegex("^unable to resolve connection \"c1\": LOAD-MODULE-ERROR: cannot load module 'ConnectionProvider'",
             ex.desc);
+    }
+
+    #! the option string of an app action runs no %EVAL= and reads no file of a placeholder: it raises PARSE-ERROR
+    #! before the connection is looked up; an option string of literal values is read as before
+    literalOptionsTest() {
+        string app = registerDenialApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        TmpDir tmp("qore-dpql-action-literal-");
+        string path = tmp.path + "/connection.txt";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("c1");
+        }
+
+        hash<string, string> refused = {
+            "{connection=(%EVAL=\"c\" + \"1\")}": "%EVAL= is not accepted",
+            "{connection=c1, x=(%EVAL=1)}": "%EVAL= is not accepted",
+            "{connection=$<" + path + ">}": "$<...> is not accepted",
+            "{connection=c1, x=$json<" + path + ">}": "$json<...> is not accepted",
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": "@" + app + "/act" + i.key});
+            });
+            assertEq("PARSE-ERROR", ex.err, i.key);
+            assertEq(0, ex.desc.find(i.value), i.key);
+            assertEq(-1, ex.desc.find(path), i.key);
+            assertEq(0, session.loads, i.key);
+        }
+
+        # literal values: the session goes on to the mock connection, which has no data provider
+        LoadDenyDpqlSession session();
+        hash<ExceptionInfo> ex = expectException(sub () {
+            session.handleAction("dpql-set-context", {"provider": "@" + app + "/act{connection=c1, x='%EVAL=1'}"});
+        });
+        assertEq("CONTEXT-ERROR", ex.err);
+        assertRegex("^error acquiring data provider for app ", ex.desc);
+        assertEq(1, session.loads);
     }
 }

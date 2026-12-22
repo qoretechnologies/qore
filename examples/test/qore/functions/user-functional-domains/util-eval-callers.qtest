@@ -28,9 +28,11 @@ class EdifactCacheSerializer inherits EdifactUtil::EdifactDirectoryCache {
 
 #! %EVAL= is never evaluated for code restricted from embedded logic (qore#6954)
 /** Util::parse_to_qore_value() evaluates an expression given with \c %EVAL= in a Program of its own; code restricted
-    from embedded logic (\c PO_NO_EMBEDDED_LOGIC) gets \c PERMISSION-DENIED for a string with such an expression that
-    it gives, directly or through the qlib modules that parse its strings: the \c headers option of a REST
-    connection that it creates, a data provider factory string, a DPQL literal and the options of a file location.
+    from embedded logic (\c PO_NO_EMBEDDED_LOGIC) gets an error for a string with such an expression that it gives,
+    directly or through the qlib modules that parse its strings: the \c headers option of a REST connection that it
+    creates, a data provider factory string, a DPQL literal and the options of a file location.  The error is
+    \c PERMISSION-DENIED where the string is read with parse_to_qore_value(), and the parse error of the module where
+    it is read with Util::parse_to_qore_literal_value(), which never evaluates an expression (qore#9695).
     A string that the unrestricted creator of an object fixed is parsed when the object is created, by its creator, so
     a REST connection configured so works when it is lent to restricted code.  The serializers of the HL7 v2 schemas
     and the EDIFACT directory cache never write a string as an expression (Util::serialize_to_string(): see
@@ -46,16 +48,16 @@ class UtilEvalCallersTest inherits QUnit::Test {
         const Modes = ("ast", "ir", "jit");
 
         #! the output of the child
-        const Expected = "direct=PERMISSION-DENIED:EMBEDDED_LOGIC
+        const Expected = "rest.headers=PERMISSION-DENIED:EMBEDDED_LOGIC
+direct=PERMISSION-DENIED:EMBEDDED_LOGIC
 direct.hash=PERMISSION-DENIED:EMBEDDED_LOGIC
 call_function=PERMISSION-DENIED:EMBEDDED_LOGIC
 yaml=PERMISSION-DENIED:EMBEDDED_LOGIC
-rest.headers=PERMISSION-DENIED:EMBEDDED_LOGIC
 dataprovider.factory=PERMISSION-DENIED:EMBEDDED_LOGIC
-dpql=PERMISSION-DENIED:EMBEDDED_LOGIC
-location.option=PERMISSION-DENIED:EMBEDDED_LOGIC
+dpql=DPQL-PARSE-ERROR: DPQL parse error at line 1, column 1: A hash holds only literal values and inline data: %EVAL= is not accepted. Write the text in quotes to use it as a value.
 lent.creator_headers={X-Q6954: \"creator\"}
 str=\"%EVAL=1+2\"
+location.option=PERMISSION-DENIED:EMBEDDED_LOGIC
 u.direct=3
 u.direct.hash={a: 3}
 ";

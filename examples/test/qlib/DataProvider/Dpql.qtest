@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -169,6 +170,7 @@ public class DpqlTest inherits QUnit::Test {
             \serializationFixedPointTests());
         addTestCase("a list literal operand is one operand", \listLiteralOperandTests());
         addTestCase("list and hash literals are read as they look", \structuredLiteralReadingTests());
+        addTestCase("list and hash literals hold literal values only (issue 9695)", \literalOnlyLiteralTests());
         addTestCase("exists: parsing and precedence", \existsParseTests());
         addTestCase("exists: operands that are not accepted", \existsNegativeTests());
         addTestCase("exists: evaluation", \existsEvalTests());
@@ -9391,6 +9393,63 @@ public class DpqlTest inherits QUnit::Test {
         assertGt(250, fixed_points);
         # the corpus has members after accessors
         assertGt(10, members);
+    }
+
+    #! A list or hash literal holds literal values and inline data only (qore#9695)
+    /** An expression (%EVAL=) and a placeholder that reads a file or a URL are DPQL-E013 for all calling code, at
+        every level of the literal; the error names the form and never the text of the literal; in quotes they are text
+    */
+    literalOnlyLiteralTests() {
+        TmpDir tmp("qore-dpql-literal-");
+        string path = tmp.path + "/value.txt";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("file-value-marker");
+        }
+        hash<string, string> refused = {
+            "@c == {a=(%EVAL=1+2)}": "%EVAL= is not accepted",
+            "@c == (1, (%EVAL=1+2))": "%EVAL= is not accepted",
+            "@c == {a={b=(%EVAL=1)}}": "%EVAL= is not accepted",
+            "@c == {a=1, %EVAL=2}": "%EVAL= is not accepted",
+            "@c in ((%EVAL=1), 2)": "%EVAL= is not accepted",
+            "@c == {a=$<" + path + ">}": "$<...> is not accepted",
+            "@c == (1, $bin<" + path + ">)": "$bin<...> is not accepted",
+            "@c == {a=(b=$json<" + path + ">)}": "$json<...> is not accepted",
+            "@c == {a=$yaml<" + path + ">}": "$yaml<...> is not accepted",
+            "@c == {a=$base64<" + path + ">}": "$base64<...> is not accepted",
+            "@c == {a=$unknown<x>}": "$unknown<...> is not accepted",
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(i.key);
+            assertFalse(r.success, i.key);
+            assertEq(1, r.diagnostics.size(), i.key);
+            assertEq("DPQL-E013", r.diagnostics[0].code, i.key);
+            assertNeq(-1, r.diagnostics[0].message.find("holds only literal values and inline data: " + i.value
+                + ". Write the text in quotes"), i.key);
+            assertEq(-1, sprintf("%y", r.diagnostics).find(path), i.key);
+            assertEq(-1, sprintf("%y", r.diagnostics).find("file-value-marker"), i.key);
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), (i.key,), i.key);
+        }
+        # too deep a nesting: the braces and 100 lists (parentheses outside a literal group the expression)
+        {
+            string text = "@c == {a=" + strmul("(", 100) + "1" + strmul(")", 100) + "}";
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(text);
+            assertFalse(r.success);
+            assertEq("DPQL-E013", r.diagnostics[0].code);
+            assertRegex("nested more than 100 levels deep", r.diagnostics[0].message);
+        }
+        # in quotes they are text, and inline data is read
+        hash<string, auto> accepted = {
+            '@c == {a="%EVAL=1+2"}': {"a": "%EVAL=1+2"},
+            "@c == ('$<" + path + ">', 2)": ("$<" + path + ">", 2),
+            '@c == {a=$hexdata<0a1b>, b=$base64data<Chs=>}': {"a": <0a1b>, "b": <0a1b>},
+        };
+        foreach hash<auto> i in (accepted.pairIterator()) {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(i.key);
+            assertTrue(r.success, i.key);
+            assertEq(i.value, r.expression.args[1], i.key);
+        }
     }
 
     #! List and hash literals are read as they look, and those that would be read as something else are errors
