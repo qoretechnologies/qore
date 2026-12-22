@@ -7936,6 +7936,219 @@ string sql = table.getSelectSql(sh, \args);
         return getSelectSqlStringIntern(qh, getSelectSqlName(qh), \args, NOTHING, opt, NOTHING, into);
     }
 
+    #! Returns the select list of a select, and the SQL of each of its columns without its alias in \a coll
+    /** The columns of a superquery are added to \a subquery_column_map; split from getSelectSqlStringIntern(), whose
+        AOT code was too large (qore#9336)
+    */
+    private:internal string getSelectColumnListIntern(reference<hash<QueryInfo>> info,
+            reference<*hash<string, bool>> subquery_column_map, reference<list<auto>> coll) {
+        if (!info.query_hash.columns) {
+            return "*";
+        }
+        # column expressions
+        list<auto> ce = ();
+        foreach auto cv in (info.query_hash.columns) {
+            switch (cv.typeCode()) {
+                case NT_STRING: {
+                    string cn = getColumnNameIntern(info, cv);
+                    if (info.query_hash.superquery) {
+                        subquery_column_map{cv} = True;
+                    }
+                    ce += cn;
+                    coll += cn;
+                    break;
+                }
+
+                case NT_HASH: {
+                    if ((cv instanceof hash<DataProviderExpression>)
+                        || (cv instanceof hash<DataProviderFieldReference>)) {
+                        string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                        ce += val;
+                        coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
+                    } else {
+                        if (!cv.cop)
+                            throw "SELECT-ERROR", sprintf("%s: missing column operator in \"columns\" hash element "
+                                "%d/%d; the \"columns\" select option must be assigned to a list of strings giving "
+                                "the column names or a list of column operator hashes as returned from column "
+                                "operator functions; this element is missing hash key \"cop\" giving the column "
+                                "operator; keys provided: %s", getDesc(), $# + 1, info.query_hash.columns.lsize(),
+                                DataProvider::AbstractDataProvider::getErrorNames(cv.keys()));
+                        try {
+                            string expr;
+                            string val = doColumnOperatorIntern(\info, cv, \expr);
+                            ce += val;
+                            coll += expr;
+                        } catch (hash<ExceptionInfo> ex) {
+                            # rethrow exception with additional contextual information
+                            rethrow ex.err, sprintf("%s: %s: in \"columns\" hash element %d/%d: %s", get_ex_pos(ex),
+                                getName(), $# + 1, info.query_hash.columns.lsize(), ex.desc), ex.arg;
+                        }
+                        if (info.query_hash.superquery && cv.cop == COP_AS && cv.arg) {
+                            subquery_column_map{cv.arg} = True;
+                            # an alias given as a delimited identifier (issue #2163) is also known by its name
+                            *string name = getDelimitedAliasName(cv.arg);
+                            if (exists name) {
+                                subquery_column_map{name} = True;
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                default:
+                    throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %s) in "
+                        "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(),
+                        DataProvider::AbstractDataProvider::getErrorValue(cv));
+            }
+        }
+        return foldl $1 + ", " + $2, ce.iterator();
+    }
+
+    #! Returns the SQL of a join of a select; split from getSelectSqlStringIntern(), whose AOT code was too large
+    #! (qore#9336)
+    private:internal string getSelectJoinSqlIntern(reference<hash<QueryInfo>> info, auto js) {
+        hash jh;
+        if (js.typeCode() == NT_HASH)
+            jh = js;
+        else if (js instanceof AbstractTable)
+            jh.table = js;
+        else if (js instanceof Table)
+            jh.table = js.getTable();
+        else
+            throw "SELECT-ERROR", sprintf("%s: don't know how to process join element of type %y; expecting a "
+                "join hash, an AbstractTable object, or a Table object", getDesc(), js.type());
+
+        # the policy of the caller for a table object (qore#8947)
+        AbstractTable t = getSubtableFromObject(jh.table);
+        t.describeIntern();
+
+        string an = jh.alias ? getSqlIdentifier(jh.alias) : t.getSqlName();
+
+        AbstractTable jt;
+        if (jh.ta) {
+            # a table or alias that is not valid in its encoding is not known: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(jh.ta) || !info.join_map{jh.ta})
+                throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %s; known tables/aliases: "
+                    "%s", getDesc(), getErrorNameValue(jh.ta),
+                    DataProvider::AbstractDataProvider::getErrorNames((getName(),) + keys info.join_map));
+            jt = info.join_map{jh.ta};
+        } else {
+            jt = self;
+        }
+
+        # set join table name
+        string jtn;
+
+        if (jt != self) {
+            if (!jt.primaryKey) {
+                jt.getPrimaryKeyIntern();
+            }
+            if (!jt.foreignConstraints) {
+                jt.getForeignConstraintsIntern();
+            }
+            jtn = getSqlIdentifier(jh.ta);
+        } else {
+            if (!primaryKey) {
+                getPrimaryKeyIntern();
+            }
+            if (!foreignConstraints) {
+                getForeignConstraintsIntern();
+            }
+            jtn = info.query_hash.alias ? getSqlIdentifier(info.query_hash.alias) : getSqlName();
+        }
+
+        # create "join on" clause
+        # the join clause expression list
+        list<string> jel = ();
+        if (jh.jcols) {
+            if (jh.jcols.typeCode() != NT_HASH)
+                throw "SELECT-ERROR", sprintf("%s: join clause error; expecting a hash assigned to the \"jcols\" "
+                    "key; got %y instead", getDesc(), jh.jcols.type());
+            HashIterator i(jh.jcols);
+            while (i.next()) {
+                string key = i.getKey();
+                auto value = i.getValue();
+                if (!jt.columns.hasKey(key))
+                    throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                        getDesc(), jt.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(key),
+                        jt.columns.keys());
+                # issue #738: a column operator applied to columns of the joined table
+                if (value.typeCode() == NT_HASH) {
+                    jel += sprintf("%s.%s = %s", jtn, jt.getColumnSqlName(key),
+                        getJoinColumnOperatorIntern(\info, t, an, key, value));
+                    continue;
+                }
+                if (value.typeCode() != NT_STRING) {
+                    throw "SELECT-ERROR", sprintf("%s: join clause error; the join column for column %y.%y must "
+                        "be a column name of %y or a column operator hash; got type %y instead", getDesc(),
+                        jt.getMessageName(), key, t.getMessageName(), value.type());
+                }
+                # a column that is not valid in its encoding is not known: a UTF-16 one raised
+                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(value) || !t.describeIntern().hasKey(value))
+                    throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                        getDesc(), t.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(value),
+                        t.columns.keys());
+                jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(key), an, t.getColumnSqlName(value));
+            }
+        } else {
+            *hash<string, string> fkh;
+            if (!jt.primaryKey.empty()) {
+                # see if there is a foreign constraint from table -> pk of self
+                fkh = t.getForeignConstraintsIntern().findConstraintColumnMapOn(jt.name, jt.primaryKey.keys());
+                if (fkh) {
+                    HashIterator i(fkh);
+                    while (i.next()) {
+                        jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(i.getKey()), an,
+                            t.getColumnSqlName(i.getValue()));
+                    }
+                }
+            }
+            if (!fkh) {
+                # see if there is a foreign constraint in self -> pk of table
+                if (!jt.foreignConstraints.empty()) {
+                    AbstractPrimaryKey pk = t.getPrimaryKeyIntern();
+                    if (!pk.empty()) {
+                        fkh = jt.foreignConstraints.findConstraintColumnMapOn(t.getName(), pk.keys());
+                        if (fkh) {
+                            HashIterator i(fkh);
+                            while (i.next()) {
+                                jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(i.getValue()), an,
+                                    t.getColumnSqlName(i.getKey()));
+                            }
+                        }
+                    }
+                }
+
+                if (!fkh)
+                    throw "SELECT-ERROR", sprintf("%s: cannot perform a %s join from %s on %s without a column "
+                        "specification since neither table has a foreign constraint on the primary key of the "
+                        "other table", getDesc(), jh.jop, jt.getMessageName(), t.getMessageName());
+            }
+        }
+
+        # process any additional join conditions
+        if (jh.cond) {
+            hash<QueryInfo> join_info = <QueryInfo>{
+                "pseudo_column_map": info.pseudo_column_map,
+                # include reference data
+                "expression_map": info.expression_map,
+
+                # backwards-compatibility
+                "where_operator_map": info.where_operator_map,
+                "column_operator_map": info.column_operator_map,
+
+                "args": info.args,
+            };
+            on_success info.args = join_info.args;
+            jel += jt.getWhereClauseListIntern(\join_info, jh.cond, an);
+        }
+
+        return sprintf(" %s join %s%s on (%s)", JopMap{jh.jop}, t.getSelectSqlName(jh.opt),
+            jh.alias ? (" " + getSqlIdentifier(jh.alias)) : "", (foldl $1 + " and " + $2, jel));
+    }
+
     # column & table information must be retrieved before calling this method
     private string getSelectSqlStringIntern(*hash<auto> qh, string from, reference<list<auto>> args,
             *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map, *string into) {
@@ -8041,72 +8254,11 @@ string sql = table.getSelectSql(sh, \args);
         # if we have a "superquery" argument, then we need to track which columns are in this subquery in
         # subquery_column_map
 
-        string cstr;
         # make query
         # the SQL of each column of the select list without its alias, for the numeric references of "groupby" and
         # "orderby", which stand for the expression of the column
         list<auto> coll = ();
-        if (info.query_hash.columns) {
-            # column expressions
-            list<auto> ce = ();
-            foreach auto cv in (info.query_hash.columns) {
-                switch (cv.typeCode()) {
-                    case NT_STRING: {
-                        string cn = getColumnNameIntern(info, cv);
-                        if (info.query_hash.superquery) {
-                            subquery_column_map{cv} = True;
-                        }
-                        ce += cn;
-                        coll += cn;
-                        break;
-                    }
-
-                    case NT_HASH: {
-                        if ((cv instanceof hash<DataProviderExpression>)
-                            || (cv instanceof hash<DataProviderFieldReference>)) {
-                            string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
-                            ce += val;
-                            coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
-                        } else {
-                            if (!cv.cop)
-                                throw "SELECT-ERROR", sprintf("%s: missing column operator in \"columns\" hash element "
-                                    "%d/%d; the \"columns\" select option must be assigned to a list of strings giving "
-                                    "the column names or a list of column operator hashes as returned from column "
-                                    "operator functions; this element is missing hash key \"cop\" giving the column "
-                                    "operator; keys provided: %s", getDesc(), $# + 1, info.query_hash.columns.lsize(),
-                                    DataProvider::AbstractDataProvider::getErrorNames(cv.keys()));
-                            try {
-                                string expr;
-                                string val = doColumnOperatorIntern(\info, cv, \expr);
-                                ce += val;
-                                coll += expr;
-                            } catch (hash<ExceptionInfo> ex) {
-                                # rethrow exception with additional contextual information
-                                rethrow ex.err, sprintf("%s: %s: in \"columns\" hash element %d/%d: %s", get_ex_pos(ex),
-                                    getName(), $# + 1, info.query_hash.columns.lsize(), ex.desc), ex.arg;
-                            }
-                            if (info.query_hash.superquery && cv.cop == COP_AS && cv.arg) {
-                                subquery_column_map{cv.arg} = True;
-                                # an alias given as a delimited identifier (issue #2163) is also known by its name
-                                *string name = getDelimitedAliasName(cv.arg);
-                                if (exists name) {
-                                    subquery_column_map{name} = True;
-                                }
-                            }
-                        }
-                        break;
-                    }
-
-                    default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %s) in "
-                            "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(),
-                            DataProvider::AbstractDataProvider::getErrorValue(cv));
-                }
-            }
-            cstr = foldl $1 + ", " + $2, ce.iterator();
-        } else {
-            cstr = "*";
-        }
+        string cstr = getSelectColumnListIntern(\info, \subquery_column_map, \coll);
 
         # the select list is kept for a driver that makes another select with it (ex: a locked page on Oracle)
         info.select_list = cstr;
@@ -8119,146 +8271,7 @@ string sql = table.getSelectSql(sh, \args);
 
         # process join specifications
         foreach auto js in (info.query_hash.join.iterator()) {
-            hash jh;
-            if (js.typeCode() == NT_HASH)
-                jh = js;
-            else if (js instanceof AbstractTable)
-                jh.table = js;
-            else if (js instanceof Table)
-                jh.table = js.getTable();
-            else
-                throw "SELECT-ERROR", sprintf("%s: don't know how to process join element of type %y; expecting a "
-                    "join hash, an AbstractTable object, or a Table object", getDesc(), js.type());
-
-            # the policy of the caller for a table object (qore#8947)
-            AbstractTable t = getSubtableFromObject(jh.table);
-            t.describeIntern();
-
-            string an = jh.alias ? getSqlIdentifier(jh.alias) : t.getSqlName();
-
-            AbstractTable jt;
-            if (jh.ta) {
-                # a table or alias that is not valid in its encoding is not known: a UTF-16 one raised
-                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
-                if (DataProvider::AbstractDataProvider::isEncodingInvalid(jh.ta) || !info.join_map{jh.ta})
-                    throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %s; known tables/aliases: "
-                        "%s", getDesc(), getErrorNameValue(jh.ta),
-                        DataProvider::AbstractDataProvider::getErrorNames((getName(),) + keys info.join_map));
-                jt = info.join_map{jh.ta};
-            } else {
-                jt = self;
-            }
-
-            # set join table name
-            string jtn;
-
-            if (jt != self) {
-                if (!jt.primaryKey) {
-                    jt.getPrimaryKeyIntern();
-                }
-                if (!jt.foreignConstraints) {
-                    jt.getForeignConstraintsIntern();
-                }
-                jtn = getSqlIdentifier(jh.ta);
-            } else {
-                if (!primaryKey) {
-                    getPrimaryKeyIntern();
-                }
-                if (!foreignConstraints) {
-                    getForeignConstraintsIntern();
-                }
-                jtn = info.query_hash.alias ? getSqlIdentifier(info.query_hash.alias) : getSqlName();
-            }
-
-            # create "join on" clause
-            # the join clause expression list
-            list<string> jel = ();
-            if (jh.jcols) {
-                if (jh.jcols.typeCode() != NT_HASH)
-                    throw "SELECT-ERROR", sprintf("%s: join clause error; expecting a hash assigned to the \"jcols\" "
-                        "key; got %y instead", getDesc(), jh.jcols.type());
-                HashIterator i(jh.jcols);
-                while (i.next()) {
-                    string key = i.getKey();
-                    auto value = i.getValue();
-                    if (!jt.columns.hasKey(key))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
-                            getDesc(), jt.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(key),
-                            jt.columns.keys());
-                    # issue #738: a column operator applied to columns of the joined table
-                    if (value.typeCode() == NT_HASH) {
-                        jel += sprintf("%s.%s = %s", jtn, jt.getColumnSqlName(key),
-                            getJoinColumnOperatorIntern(\info, t, an, key, value));
-                        continue;
-                    }
-                    if (value.typeCode() != NT_STRING) {
-                        throw "SELECT-ERROR", sprintf("%s: join clause error; the join column for column %y.%y must "
-                            "be a column name of %y or a column operator hash; got type %y instead", getDesc(),
-                            jt.getMessageName(), key, t.getMessageName(), value.type());
-                    }
-                    # a column that is not valid in its encoding is not known: a UTF-16 one raised
-                    # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
-                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(value) || !t.describeIntern().hasKey(value))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
-                            getDesc(), t.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(value),
-                            t.columns.keys());
-                    jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(key), an, t.getColumnSqlName(value));
-                }
-            } else {
-                *hash<string, string> fkh;
-                if (!jt.primaryKey.empty()) {
-                    # see if there is a foreign constraint from table -> pk of self
-                    fkh = t.getForeignConstraintsIntern().findConstraintColumnMapOn(jt.name, jt.primaryKey.keys());
-                    if (fkh) {
-                        HashIterator i(fkh);
-                        while (i.next()) {
-                            jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(i.getKey()), an,
-                                t.getColumnSqlName(i.getValue()));
-                        }
-                    }
-                }
-                if (!fkh) {
-                    # see if there is a foreign constraint in self -> pk of table
-                    if (!jt.foreignConstraints.empty()) {
-                        AbstractPrimaryKey pk = t.getPrimaryKeyIntern();
-                        if (!pk.empty()) {
-                            fkh = jt.foreignConstraints.findConstraintColumnMapOn(t.getName(), pk.keys());
-                            if (fkh) {
-                                HashIterator i(fkh);
-                                while (i.next()) {
-                                    jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(i.getValue()), an,
-                                        t.getColumnSqlName(i.getKey()));
-                                }
-                            }
-                        }
-                    }
-
-                    if (!fkh)
-                        throw "SELECT-ERROR", sprintf("%s: cannot perform a %s join from %s on %s without a column "
-                            "specification since neither table has a foreign constraint on the primary key of the "
-                            "other table", getDesc(), jh.jop, jt.getMessageName(), t.getMessageName());
-                }
-            }
-
-            # process any additional join conditions
-            if (jh.cond) {
-                hash<QueryInfo> join_info = <QueryInfo>{
-                    "pseudo_column_map": info.pseudo_column_map,
-                    # include reference data
-                    "expression_map": info.expression_map,
-
-                    # backwards-compatibility
-                    "where_operator_map": info.where_operator_map,
-                    "column_operator_map": info.column_operator_map,
-
-                    "args": info.args,
-                };
-                on_success info.args = join_info.args;
-                jel += jt.getWhereClauseListIntern(\join_info, jh.cond, an);
-            }
-
-            sql += sprintf(" %s join %s%s on (%s)", JopMap{jh.jop}, t.getSelectSqlName(jh.opt),
-                jh.alias ? (" " + getSqlIdentifier(jh.alias)) : "", (foldl $1 + " and " + $2, jel));
+            sql += getSelectJoinSqlIntern(\info, js);
         }
 
         getSelectWhereSqlIntern(\info, \sql);
