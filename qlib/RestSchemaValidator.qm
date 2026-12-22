@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.32
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
@@ -117,6 +117,8 @@ module RestSchemaValidator {
     @subsection restschemavalidator_2_11 RestSchemaValidator v2.11
     - a type build that is stopped by the cancellation or the interruption of its thread leaves no incomplete types in
       the caches of the schema (<a href="https://github.com/qoretechnologies/qore/issues/9794">issue 9794</a>)
+    - the copies of an object type that are made while a recursive schema builds it have all of its fields
+      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
 
     @subsection restschemavalidator_2_10 RestSchemaValidator v2.10
     - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
@@ -3116,6 +3118,9 @@ public namespace RestSchemaValidator {
             }
 
             setCachedDataType(required, t);
+            t.beginBuildingFields();
+            bool built = False;
+            on_exit t.finishBuildingFields(built);
             getSchemaObjectFields(t, path, def_body);
             if (additionalProperties === True) {
                 t.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
@@ -3135,6 +3140,7 @@ public namespace RestSchemaValidator {
                 # make sure that extra fields are not supported
                 t.setDefaultOtherFieldType();
             }
+            built = True;
 
             return t;
         }
