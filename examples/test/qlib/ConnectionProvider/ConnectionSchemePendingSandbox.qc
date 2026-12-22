@@ -289,8 +289,11 @@ sub add_through(code host_add, Queue ran) {
             addPartCase(2, registrant + ": an initialization that code a sandbox governs registered is governed by the "
                 "isolation domain of a lookup", bindCase(\governedRegistrantInitTest(), registrant));
         }
-        addPartCase(2, "an initialization that the host's initialization registered while it ran for a sandboxed "
-            "lookup is governed by the isolation domain of a later lookup", \barrierRegistrantInitTest());
+        foreach string kind in (("isolation-domain", "uncontrolled-isolation")) {
+            addPartCase(2, kind + ": an initialization that the host's initialization registered while it ran for a "
+                "sandboxed lookup is governed by the isolation domain of a later lookup",
+                bindCase(\barrierRegistrantInitTest(), kind));
+        }
         addPartCase(2, "the host's initialization run by a lookup of code that the sandboxes of two tenants govern "
             "together is governed by them", \mixedTenantInitTest());
         addPartCase(1, "a sandboxed getLoadAll() raises the first exception of its initializations",
@@ -694,10 +697,10 @@ sub add_through(code host_add, Queue ran) {
 
     #! the host's initialization, which a lookup under an isolation domain runs with the authority of the host,
     #! registers the initialization of another pending scheme: a sandbox governs the code that registers it (through
-    #! the policy barrier), so a later lookup under the isolation domain runs that one governed by the domain
-    #! (qore#9620)
-    barrierRegistrantInitTest() {
-        string label = "barrier registrant";
+    #! the policy barrier, also for an uncontrolled sandbox with an isolation domain where isRestricted() is False), so
+    #! a later lookup under the isolation domain runs that one governed by the domain (qore#9620)
+    barrierRegistrantInitTest(string kind) {
+        string label = kind + " barrier registrant";
         string inner = newScheme(label + " inner");
         code inner_init = authorityProbeInit(inner);
         *hash<auto> reg_res;
@@ -709,7 +712,7 @@ sub add_through(code host_add, Queue ran) {
                 reg_res = {"ok": False, "err": ex.err, "desc": ex.desc};
             }
         });
-        hash<auto> res = invoke("isolation-domain", "getScheme", outer);
+        hash<auto> res = invoke(kind, "getScheme", outer);
         assertEq({"ok": True, "val": True}, res, label + ": the lookup runs the host's initialization");
         assertEq({"ok": True}, reg_res, label + ": the host's initialization registers the other pending scheme");
         checkRegistered(label + " outer", outer);
@@ -2938,6 +2941,10 @@ int sub die_host(string scheme, string how) {
             switch (kind) {
                 case "isolation-domain":
                     sm.setIsolationDomain("pend9062-tenant");
+                    break;
+                case "uncontrolled-isolation":
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain("pend9062-uncontrolled-tenant");
                     break;
                 case "uncontrolled":
                     sm.setUncontrolledApiPolicy(True);
