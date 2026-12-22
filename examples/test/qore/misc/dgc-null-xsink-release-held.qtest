@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - DGC RSetHelper::releaseHeld() with null ExceptionSink and OOM deferral
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#9728: RSetHelper::releaseHeld() must support xsink == nullptr with
+    non-empty held_nodes (reached via QoreClosureBase::finishConstruction()
+    calling ClosureVarValue::deref(nullptr) on captured variables) without
+    aborting on assert(xsink || nvec.empty()), and when allocating the local
+    ExceptionSink fails under OOM, ~RSetHelper() must not let std::bad_alloc
+    escape, must not run destructors without a sink, and must not leak.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DgcNullXsinkReleaseHeldTest
+
+class NodeHolder {
+    public {
+        auto val;
+    }
+    constructor(auto v) {
+        val = v;
+    }
+}
+
+class DtorTracker {
+    public {
+        static int dtor_count = 0;
+        auto payload;
+    }
+    constructor(auto p) {
+        payload = p;
+    }
+    destructor() {
+        ++dtor_count;
+    }
+}
+
+public class DgcNullXsinkReleaseHeldTest inherits QUnit::Test {
+    constructor() : Test("DgcNullXsinkReleaseHeldTest", "1.0") {
+        addTestCase("closure finishConstruction with Queue holding containers (null xsink scan)", \closureQueueScanTest());
+        addTestCase("releaseHeld with null xsink and held nodes (no OOM)", \releaseHeldNullXsinkTest());
+        addTestCase("releaseHeld with null xsink under OOM defers and drains cleanly", \releaseHeldNullXsinkOomTest());
+        set_return_value(main());
+    }
+
+    closureQueueScanTest() {
+        # Exercise the real production path from QoreClosureBase::finishConstruction():
+        # 1. A Queue holds a hash containing a closure c1 that captures the Queue, forming a DGC cycle
+        #    so the captured ClosureVarValue needs a scan (RSetHelper) and Queue::scanMembers() holds the
+        #    hash node in RSetHelper::held_nodes.
+        # 2. Constructing a second closure c2 capturing the same Queue calls
+        #    QoreClosureBase::finishConstruction() -> ClosureVarValue::deref(nullptr) ->
+        #    ClosureVarValue::derefSlow(nullptr) -> RSetHelper(*this, nullptr) ->
+        #    ~RSetHelper() -> releaseHeld() with xsink == nullptr and non-empty held_nodes.
+        # On unfixed 0d7687835a (Debug), this aborts deterministically on assert(xsink || nvec.empty()).
+        int before = DtorTracker::dtor_count;
+        for (int i = 0; i < 10; ++i) {
+            Queue q();
+            code c1 = sub () {
+                q.size();
+            };
+            q.push({"c": c1, "tracker": new DtorTracker(i)});
+            code c2 = sub () {
+                q.size();
+            };
+            delete c2;
+            delete c1;
+            q.clear();
+            delete q;
+        }
+        assertEq(before + 10, DtorTracker::dtor_count, "all DtorTracker objects destroyed cleanly");
+    }
+
+    releaseHeldNullXsinkTest() {
+%ifdef QoreDebug
+        NodeHolder obj(NOTHING);
+        hash<auto> node = {"a": 1, "b": (1, 2, 3)};
+        # On unfixed 0d7687835a (Debug), this aborts on assert(xsink || nvec.empty()) in RSetHelper::releaseHeld().
+        hash<auto> res = call_function("dbg_dgc_test_release_held", obj, node, 0, True);
+        assertFalse(res.bad_alloc_escaped, "no bad_alloc escaped in null-xsink releaseHeld()");
+        assertEq(0, res.retry_after_oom, "no retry queued when local ExceptionSink allocation succeeds");
+        assertEq(0, res.retry_after_drain, "retry list empty after drain");
+%else
+        testSkip("requires debug build (QoreDebug)");
+%endif
+    }
+
+    releaseHeldNullXsinkOomTest() {
+%ifdef QoreDebug
+        int before = DtorTracker::dtor_count;
+        NodeHolder obj(NOTHING);
+        # Put a DtorTracker inside the held node so we verify its destructor runs with a valid sink on drain
+        # and nothing leaks under Valgrind.
+        *hash<auto> node = {"tracker": new DtorTracker("oom-test")};
+        # fail_n = 1 fails the tmp_sink.emplace() allocation in releaseHeld()
+        hash<auto> res = call_function("dbg_dgc_test_release_held", obj, node, 1, True);
+        assertFalse(res.bad_alloc_escaped, "bad_alloc did not escape ~RSetHelper/releaseHeld()");
+        assertEq(1, res.retry_after_oom, "held_nodes deferred onto retry list on local ExceptionSink OOM");
+        assertEq(0, res.retry_after_drain, "deferred held_nodes drained cleanly with valid ExceptionSink");
+        delete node;
+        assertEq(before + 1, DtorTracker::dtor_count, "DtorTracker destroyed cleanly after drain");
+%else
+        testSkip("requires debug build (QoreDebug)");
+%endif
+    }
+}
