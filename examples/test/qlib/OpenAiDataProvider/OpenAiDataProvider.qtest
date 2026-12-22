@@ -13,6 +13,11 @@
 %requires OpenAiDataProvider
 
 %requires json
+%requires FsUtil
+%requires yaml
+%requires ProviderIndex
+%requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %exec-class OpenAiDataProviderTest
 
@@ -211,7 +216,8 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         addTestCase("response cancel and input items", \responseCancelAndInputItemsTest());
         addTestCase("response conversation binding", \responseConversationBindingTest());
         addTestCase("conversation action catalog", \conversationActionCatalogTest());
-        addTestCase("assistants API still functional", \assistantsApiStillFunctionalTest());
+        addTestCase("indexed OpenAI actions", \indexedActionsTest());
+        addTestCase("retired Assistants paths and actions", \retiredAssistantsTest());
         addTestCase("function call output input", \functionCallOutputInputTest());
         addTestCase("conversation reference data", \conversationReferenceDataTest());
         addTestCase("transcribe audio", \transcribeAudioTest());
@@ -268,8 +274,7 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
                     DataProviderActionCatalog::getAppActionEx(OpenAiDataProvider::AppName, read_only_action)),
                 read_only_action + " is read-only by its producer contract");
         }
-        foreach string mutating_action in (("upload-file", "delete-file", "create-assistant",
-                "update-assistant", "delete-assistant", "create-thread", "update-thread", "delete-thread",
+        foreach string mutating_action in (("upload-file", "delete-file",
                 "create-response", "create-conversation", "update-conversation", "delete-conversation",
                 "create-conversation-items", "delete-conversation-item", "cancel-response")) {
             assertTrue(DataProviderActionCatalog::actionMutatesState(
@@ -1176,8 +1181,6 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
     }
 
     conversationProviderTreeTest() {
-        assertEq("Object type",
-            OpenAiRunDataType.getFields(){"object"}.getDisplayName());
         checkModule();
         FakeOpenAiRestClient rest();
         OpenAiDataProvider prov(rest);
@@ -1527,29 +1530,54 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         assertNothing(rest2.last_method);
     }
 
-    assistantsApiStillFunctionalTest() {
+    indexedActionsTest() {
         checkModule();
-        # deprecating the Assistants API providers must not change their behavior before OpenAI's sunset date:
-        # they must still be reachable and still send the "OpenAI-Beta: assistants=v2" header
+        TmpDir dir("openai-index-");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir.path, True);
+        on_exit restore_index_dir();
+        ProviderIndex::createDataProviderIndex(NOTHING, dir.path, <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_typescript_actions": False,
+            "workers": 0,
+            "apps": (OpenAiDataProvider::AppName,),
+        });
+        ProviderIndexUtil::reloadIndex();
+        *list<hash<auto>> indexed = ProviderIndexUtil::tryGetActionMetadataForApp(OpenAiDataProvider::AppName);
+        list<string> names = map $1.action, indexed;
+        foreach string name in (("create-response", "create-conversation", "upload-file")) {
+            assertTrue(names.contains(name), name);
+        }
+        auto info = ProviderIndexUtil::tryGetAppInfo(OpenAiDataProvider::AppName).info;
+        foreach string name in (("create-assistant", "update-assistant", "delete-assistant",
+                "create-thread", "update-thread", "delete-thread")) {
+            assertFalse(names.contains(name), name);
+            assertTrue(info.removed_actions{name}.contains("Responses API"), name);
+        }
+    }
+
+    retiredAssistantsTest() {
+        checkModule();
         FakeOpenAiRestClient rest();
         OpenAiDataProvider prov(rest);
-        assertTrue(prov.getChildProviderNames().contains("assistants"));
-        assertTrue(prov.getChildProviderNames().contains("threads"));
-
-        rest.response_body = {
-            "id": "thread_1",
-            "object": "thread",
-            "created_at": 1741900000,
-        };
-        AbstractDataProvider get = prov.getChildProviderEx("threads").getChildProviderEx("get");
-        hash<auto> thread = get.doRequest({"thread_id": "thread_1"});
-        assertEq("GET", rest.last_method);
-        assertEq("threads/thread_1", rest.last_path);
-        assertEq("assistants=v2", rest.last_hdr."OpenAI-Beta");
-        assertEq("thread_1", thread.id);
-
-        # the sunset date is exposed so callers can gate their own migration
-        assertEq(2026-08-26Z, OpenAiDataProviderCommon::OpenAiAssistantApiSunsetDate);
+        foreach string name in (("assistants", "create-assistant", "threads")) {
+            assertFalse(prov.getChildProviderNames().contains(name));
+            assertThrows("INVALID-CHILD-PROVIDER", "Responses API", \prov.getChildProviderEx(), (name,));
+        }
+        foreach string name in (("models", "files", "responses", "conversations")) {
+            assertTrue(prov.getChildProviderNames().contains(name));
+        }
+        assertFalse(exists prov.getSupportedReferenceData().assistants);
+        foreach string action in (("create-assistant", "update-assistant", "delete-assistant",
+                "create-thread", "update-thread", "delete-thread")) {
+            assertNothing(DataProviderActionCatalog::getAppAction(OpenAiDataProvider::AppName, action));
+            assertThrows("ACTION-ERROR", "Responses API", sub () {
+                DataProviderActionCatalog::getAppActionEx(OpenAiDataProvider::AppName, action);
+            });
+        }
+        assertThrows("ACTION-ERROR", "known actions", sub () {
+            DataProviderActionCatalog::getAppActionEx(OpenAiDataProvider::AppName, "unknown-action");
+        });
+        assertNothing(rest.last_method);
     }
 
     functionCallOutputInputTest() {

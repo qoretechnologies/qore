@@ -46,16 +46,13 @@ public class OpenAiDataProvider inherits OpenAiDataProviderCommon {
     private {
         #! Child data providers
         const DefaultChildMap = {
-            "assistants": Class::forName("OpenAiDataProvider::OpenAiAssistantsDataProvider"),
             "conversations": Class::forName("OpenAiDataProvider::OpenAiConversationsDataProvider"),
-            "create-assistant": Class::forName("OpenAiDataProvider::OpenAiAssistantCreateDataProvider"),
             "create-image": Class::forName("OpenAiDataProvider::OpenAiImageCreateDataProvider"),
             "files": Class::forName("OpenAiDataProvider::OpenAiFilesDataProvider"),
             "models": Class::forName("OpenAiDataProvider::OpenAiModelsDataProvider"),
             "multi-chat": Class::forName("OpenAiDataProvider::OpenAiChatCompletionDataProvider"),
             "responses": Class::forName("OpenAiDataProvider::OpenAiResponsesDataProvider"),
             "simple-chat": Class::forName("OpenAiDataProvider::OpenAiSimpleChatCompletionDataProvider"),
-            "threads": Class::forName("OpenAiDataProvider::OpenAiThreadsDataProvider"),
             "transcribe-audio": Class::forName("OpenAiDataProvider::OpenAiTranscribeAudioDataProvider"),
             "upload-file": Class::forName("OpenAiDataProvider::OpenAiFileUploadDataProvider"),
             "upload-file-from-location":
@@ -111,6 +108,9 @@ public class OpenAiDataProvider inherits OpenAiDataProviderCommon {
         @see getChildProviderEx()
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
+        if (name == "assistants" || name == "create-assistant" || name == "threads") {
+            throw "INVALID-CHILD-PROVIDER", sprintf("Provider %y was removed. %s", name, AssistantsMigration);
+        }
         *Class cls = childMap{name};
         if (!cls) {
             return;

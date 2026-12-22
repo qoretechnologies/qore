@@ -622,7 +622,7 @@ public class OpenAiModelInputItemDataType inherits HashDataType {
 public const OpenAiModelInputItemDataType = new OpenAiModelInputItemDataType();
 
 #! The output of a function tool call, submitted as an input item on a follow-up request
-/** This is the Responses API replacement for the deprecated Assistants API \c submit_tool_outputs endpoint: after
+/** This is the Responses API replacement for the retired Assistants API \c submit_tool_outputs endpoint: after
     a response returns a \c function_call output item, the result of running that function is sent back as a
     \c function_call_output input item on a follow-up request that sets \c previous_response_id (or reuses the same
     \c conversation).
@@ -781,7 +781,14 @@ public class OpenAiConversationContextDataType inherits HashDataType {
                 "desc": "Optional conversation identifier",
                 "type": AbstractDataProviderTypeMap."*string",
             },
-            "metadata": OpenAiRunDataType::Fields.metadata,
+            "metadata": {
+                "display_name": "Metadata",
+                "short_desc": "Set of 16 key-value pairs that can be attached to an object",
+                "desc": "Set of 16 key-value pairs that can be attached to an object. This can be useful for "
+                    "storing additional information about the object in a structured format. Keys can be a "
+                    "maximum of 64 characters long and values can be a maximum of 512 characters long",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
         };
     }
 
@@ -1846,7 +1853,7 @@ public class OpenAiModelCreateResponseRequestDataType inherits HashDataType {
                     "visible output tokens and reasoning tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
-            "metadata": OpenAiRunDataType::Fields.metadata,
+            "metadata": OpenAiConversationContextDataType::Fields.metadata,
             "parallel_tool_calls": {
                 "display_name": "Parallel tool calls?",
                 "short_desc": "Whether to allow the model to run tool calls in parallel",
@@ -2405,7 +2412,7 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                     "visible output tokens and reasoning tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
-            "metadata": OpenAiRunDataType::Fields.metadata,
+            "metadata": OpenAiConversationContextDataType::Fields.metadata,
             "model": {
                 "display_name": "Model",
                 "short_desc": "The model used to generate the response",

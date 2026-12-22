@@ -90,6 +90,10 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par OpenAI Assistants API Removed
+    OpenAiDataProvider removes the retired Assistants API providers and actions. See @ref openaidataprovidermigration
+    for migration to Responses and Conversations (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
@@ -3681,7 +3685,7 @@
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
-      - see @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
+      - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
         @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18,
         @ref dataprovider_v3_17, @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
@@ -4063,14 +4067,14 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref openaidataproviderintro "OpenAiDataProvider" module
-      - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
+      - the \c transcribe-audio action and the Conversations API, replacing the retired Assistants API
       - the \c multipart/form-data boundary of a file upload is random
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
       - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
         (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
-      - see @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
+      - see @ref openaidataprovider_v1_10, @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
