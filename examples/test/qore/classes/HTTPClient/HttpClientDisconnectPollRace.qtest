@@ -197,6 +197,13 @@ public class HttpClientDisconnectPollRaceTest inherits QUnit::Test {
         assertEq("fast", hc.get("/fast"));
 
         AbstractPollOperation op1 = hc.startPollSendRecv("GET", "/slow");
+        # a connection that is not ready leaves the submit to a poll
+        while (op1.getState() == "connecting") {
+            *hash<SocketPollInfo> pi = op1.continuePoll();
+            if (op1.getState() == "connecting") {
+                Socket::poll((pi,), 15s);
+            }
+        }
         assertEq(0, slow_entered.waitForZero(15s), "server received /slow");
 
         # Disconnect closes op1's manager (gen 0 -> 1)

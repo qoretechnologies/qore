@@ -35,19 +35,30 @@ const NoTimeout = 10m;
 #! client closes an idle connection itself
 const CloseGuard = 30s;
 
-#! Answers /slow once it is released, and anything else at once
+#! Answers a request for the path that arm() returned once it is released, and anything else at once
 class SlowHandler inherits AbstractHttpRequestHandler {
     private {
         Mutex m();
         *Counter entered;
         *Counter gate;
+        #! the path of the request that is expected, without the leading slash; empty once it has arrived
+        string expected;
+        #! the number of the paths returned
+        int serial = 0;
+        #! the paths of the requests that arrived later than expected, or twice
+        list<string> late = ();
         int posts = 0;
     }
 
-    arm() {
+    #! expects a request, and returns the path for it, which no other request has
+    string arm() {
+        # a request that still waits is not left waiting
+        release();
         AutoLock al(m);
         entered = new Counter(1);
         gate = new Counter(1);
+        expected = "slow-" + ++serial;
+        return "/" + expected;
     }
 
     release() {
@@ -61,6 +72,7 @@ class SlowHandler inherits AbstractHttpRequestHandler {
         }
     }
 
+    #! waits for the request that arm() expects, which can have arrived before this call
     int waitEntered() {
         *Counter e;
         {
@@ -68,6 +80,12 @@ class SlowHandler inherits AbstractHttpRequestHandler {
             e = entered;
         }
         return e ? e.waitForZero(HangGuard) : -1;
+    }
+
+    #! returns the paths of the requests that were not expected: of an earlier arm(), or a second one of the last
+    list<string> getLate() {
+        AutoLock al(m);
+        return late;
     }
 
     int getPosts() {
@@ -83,9 +101,15 @@ class SlowHandler inherits AbstractHttpRequestHandler {
             if (hdr.method == "POST") {
                 ++posts;
             }
-            if (hdr.path =~ /slow/) {
-                e = remove entered;
-                g = gate;
+            if (*string path = (hdr.path =~ x/(slow.*)/)[0]) {
+                if (path == expected) {
+                    expected = "";
+                    # it stays for waitEntered(), which can be called later
+                    e = entered;
+                    g = gate;
+                } else {
+                    late += path;
+                }
             }
         }
         if (e) {
@@ -316,6 +340,8 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         addTestCase("the next poll reports a disconnect that is still in progress", \testReportDuringDisconnect());
         addTestCase("a disconnect does not change an operation that has ended", \testEndedBeforeDisconnect());
         addTestCase("an error without a disconnect is reported as it is", \testErrorWithoutDisconnect());
+        # the last one: it checks the requests of all cases before
+        addTestCase("no request arrives after the server stopped waiting for it", \testNoLateRequest());
         set_return_value(main());
     }
 
@@ -351,18 +377,35 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         return proto == "h3" ? (map $1, OpTypes, !inlist($1, ("connecting", "connect"))) : OpTypes;
     }
 
+    #! a case that fails does not leave the server waiting
+    tearDown() {
+        handler.release();
+    }
+
+    testNoLateRequest() {
+        assertEq((), handler.getLate());
+    }
+
     #! returns an operation of the given kind that has not ended; \a srv is the server that it waits for, if any
-    private AbstractPollOperation unfinished(HTTPClient hc, string type, reference<*SilentServer> srv) {
+    private AbstractPollOperation unfinished(HTTPClient hc, string proto, string type, reference<*SilentServer> srv) {
         switch (type) {
             case "inflight":
             case "stream":
             case "completed": {
                 hc.get("/fast");
-                handler.arm();
+                string path = handler.arm();
                 AbstractPollOperation op = type == "stream"
-                    ? hc.startPollSendAndStream("GET", "/slow")
-                    : hc.startPollSendRecv("GET", "/slow");
-                assertEq(0, handler.waitEntered(), "the server got the request");
+                    ? hc.startPollSendAndStream("GET", path)
+                    : hc.startPollSendRecv("GET", path);
+                # the start call submits the request only if its connection is ready, and a poll submits it otherwise
+                while (op.getState() == "connecting") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    if (op.getState() == "connecting") {
+                        Socket::poll((info,), HangGuard);
+                    }
+                }
+                assertEq(0, handler.waitEntered(), sprintf("the server got the request: %s %s", proto, type));
+                assertEq((), handler.getLate(), sprintf("no request of an earlier operation: %s %s", proto, type));
                 if (type == "completed") {
                     *hash<SocketPollInfo> info = op.continuePoll();
                     assertTrue(exists info, "the operation waits for the response");
@@ -396,7 +439,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                     string label = sprintf("%s %s %s", proto, type, method);
                     HTTPClient hc(clients{proto});
                     *SilentServer srv;
-                    *AbstractPollOperation op = unfinished(hc, type, \srv);
+                    *AbstractPollOperation op = unfinished(hc, proto, type, \srv);
                     delete hc;
                     switch (method) {
                         case "goalReached":
@@ -442,7 +485,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             foreach string type in (OpTypes) {
                 HookedClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, type, \srv);
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
                 *bool reached;
                 string err;
                 hc.on_destroy = sub () {
@@ -518,7 +561,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             HTTPClient hc(clients{proto});
             *SilentServer srv;
             HeldPoll poll();
-            poll.op = unfinished(hc, "completed", \srv);
+            poll.op = unfinished(hc, proto, "completed", \srv);
             Counter reached(1);
             call_function("dbg_http_hold_at", "poll-checked", reached, poll.release);
             background sub () {
@@ -547,7 +590,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 on_exit call_function("dbg_http_hold_clear");
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, "inflight", \srv);
+                AbstractPollOperation op = unfinished(hc, proto, "inflight", \srv);
                 Counter reached(1);
                 Counter release(1);
                 call_function("dbg_http_hold_at", point, reached, release);
@@ -572,7 +615,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             for (int i = 0; i < 20; ++i) {
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, "inflight", \srv);
+                AbstractPollOperation op = unfinished(hc, proto, "inflight", \srv);
                 Counter started(1);
                 Counter deleted(1);
                 bool reached = False;
@@ -708,17 +751,18 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2", "h3") {
             HTTPClient hc(clients{proto});
             *SilentServer srv;
-            AbstractPollOperation op = unfinished(hc, "connected", \srv);
-            handler.arm();
+            AbstractPollOperation op = unfinished(hc, proto, "connected", \srv);
+            string path = handler.arm();
             string result = "ok";
             Counter done = run(sub () {
                 try {
-                    hc.get("/slow");
+                    hc.get(path);
                 } catch (hash<ExceptionInfo> ex) {
                     result = ex.err;
                 }
             });
             assertEq(0, handler.waitEntered(), proto);
+            assertEq((), handler.getLate(), proto);
             delete hc;
             assertEq(0, done.waitForZero(HangGuard), proto);
             handler.release();
@@ -735,7 +779,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
                 Queue ops();
-                ops.push(unfinished(hc, type, \srv));
+                ops.push(unfinished(hc, proto, type, \srv));
                 delete hc;
                 handler.release();
                 bool reached = True;
@@ -842,7 +886,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2") {
             OwnOpClient hc(clients{proto});
             *SilentServer srv;
-            hc.op = unfinished(hc, "inflight", \srv);
+            hc.op = unfinished(hc, proto, "inflight", \srv);
             AbstractPollOperation op = hc.op;
             delete hc;
             handler.release();
@@ -1086,7 +1130,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 }
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, type, \srv);
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
                 string label = sprintf("%s %s", proto, type);
                 assertEq("SOCKET-NOT-OPEN", disconnectAfterCheck(hc, op), label);
                 assertFalse(op.goalReached(), label);
@@ -1152,7 +1196,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2") {
             HTTPClient hc(clients{proto});
             *SilentServer srv;
-            AbstractPollOperation op = unfinished(hc, "stream", \srv);
+            AbstractPollOperation op = unfinished(hc, proto, "stream", \srv);
             int closes = call_function("dbg_http_concurrent_closes");
             Counter reached(1);
             Counter release(1);
@@ -1189,7 +1233,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
             foreach string type in (opTypes(proto)) {
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, type, \srv);
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
                 hc.disconnect();
                 handler.release();
                 string label = sprintf("%s %s", proto, type);
@@ -1229,7 +1273,7 @@ class HttpClientPollOpClientDataTest inherits QUnit::Test {
                 on_exit call_function("dbg_http_hold_clear");
                 HTTPClient hc(clients{proto});
                 *SilentServer srv;
-                AbstractPollOperation op = unfinished(hc, type, \srv);
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
                 Counter reached(1);
                 Counter release(1);
                 call_function("dbg_http_hold_at", "close", reached, release);
