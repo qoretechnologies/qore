@@ -2328,11 +2328,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       as trusted code instead of running at once; the code of a sandboxed %Program that a trusted initialization calls
       is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
-    - this reverses, for code that only parse options restrict, what the 3.21 entry for
-      <a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a> says about code whose creations
-      record restrictions: such code records none, so it runs the deferred registrations, output types and dynamic
-      option callbacks on its own thread again and publishes what they build; only code that a sandbox governs has
-      them run by the catalog worker
+    - code that only parse options restrict records no restrictions in what it creates, and may register and publish
+      as code that no sandbox governs; as a reader it is still served by the catalog worker, which runs the deferred
+      registrations, output types and dynamic option callbacks that trusted code registered for it, as the 3.21 entry
+      for <a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a> says, so that they never run
+      with its restrictions
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_27 DataProvider v3.27

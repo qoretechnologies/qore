@@ -174,8 +174,8 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
         addTestCase("the definition of an action completed when it was registered is a duplicate",
             \noWorkerDuplicateTest());
-        addTestCase("a duplicate registration by code that only parse options restrict is made as by trusted code, "
-            "and one by sandboxed code is refused",
+        addTestCase("a duplicate registration by code that only parse options restrict keeps the failure retained "
+            "for the action, and one by sandboxed code is refused",
             \noWorkerRestrictedDuplicateTest());
         addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
         addTestCase("a change that code restricted with PO_NO_DATABASE makes is delivered by a worker",
@@ -1278,23 +1278,22 @@ printf(\"first reader: %y\\n\", result.get());
 %endif
     }
 
-    #! A reader restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, is handled as a reader without
-    #! restrictions
-    /** Only a sandbox needs protection (qore#8245): it runs the registration that trusted code made on its own
-        thread, and what the registration creates is published
+    #! A reader restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, has a worker run the registrations
+    /** It needs no protection (qore#8245), but a registration that trusted code made must never run with its
+        restrictions (qore#8804): a worker runs it, and calls the listeners (GM fix-forward decision)
     */
     restrictedWorkerTest() {
         checkRestrictedWorker(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedWorker");
     }
 
-    #! A reader restricted with PO_NO_DATABASE, which no sandbox governs, is handled as a reader without restrictions
-    /** A restriction of any functional domain that no sandbox enforces needs no protection (qore#8245)
+    #! A reader restricted with PO_NO_DATABASE, which no sandbox governs, has a worker run the registrations
+    /** A restriction of any functional domain would apply to a trusted registration on its thread (qore#8804)
     */
     otherDomainWorkerTest() {
         checkRestrictedWorker(PO_NO_DATABASE, "SafeOtherDomainWorker");
     }
 
-    #! Checks that a reader restricted with the given parse options only runs the registration on its own thread
+    #! Checks that a reader restricted with the given parse options runs no registration and calls no listener
     private checkRestrictedWorker(int po, string name) {
 %ifdef QoreDebug
         string app = registerApp(name);
@@ -1317,32 +1316,39 @@ printf(\"first reader: %y\\n\", result.get());
         assertEq(0, done.waitForZero(Deadline));
         assertEq(0, errors.size());
         int reader_tid = tids.get();
+        list<int> workers = DataProviderActionCatalog::getLazyWorkers();
         assertEq(1, run_tids.size(), "the registration ran once");
         int run_tid = run_tids.get();
-        assertEq(reader_tid, run_tid, "the registration ran on the reader's thread");
+        # a trusted registration never runs with the reader's restrictions, also when only parse options restrict it
+        # (qore#8804, GM fix-forward decision)
+        assertTrue(inlist(run_tid, workers), "a worker ran the registration");
+        assertTrue(run_tid != reader_tid, "the registration did not run on the reader's thread");
         list<int> calls = listener.getTids();
         assertTrue(calls.size() > 0, "the change was delivered");
+        assertEq((), (map $1, calls, !inlist($1, workers)), "every call ran on a worker");
+        assertFalse(inlist(reader_tid, calls), "no call ran on the reader's thread");
         assertEq(("pending-a",), map $1.action, DataProviderActionCatalog::getActions(app, False));
 %else
         testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
 %endif
     }
 
-    #! A catalog change that code restricted with PO_NO_UNCONTROLLED_APIS (no sandbox) makes is delivered as any
-    /** Only a sandbox needs protection (qore#8245)
+    #! A catalog change that code restricted with PO_NO_UNCONTROLLED_APIS (no sandbox) makes is delivered by a worker
+    /** The listeners are trusted code, which must not run with the restrictions of the code that made the change
+        (qore#8804, GM fix-forward decision)
     */
     restrictedChangeDeliveryTest() {
         checkRestrictedChangeDelivery(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedChange");
     }
 
-    #! A catalog change that code restricted with PO_NO_DATABASE (no sandbox) makes is delivered as any
-    /** A restriction of any functional domain that no sandbox enforces needs no protection (qore#8245)
+    #! A catalog change that code restricted with PO_NO_DATABASE (no sandbox) makes is delivered by a worker
+    /** A restriction of any functional domain would apply to the listeners on its thread (qore#8804)
     */
     otherDomainChangeDeliveryTest() {
         checkRestrictedChangeDelivery(PO_NO_DATABASE, "SafeOtherDomainChange");
     }
 
-    #! Checks that a catalog change that code restricted with the given parse options only makes is delivered as any
+    #! Checks that a catalog change that code restricted with the given parse options makes is delivered by a worker
     private checkRestrictedChangeDelivery(int po, string name) {
         string app = registerApp(name);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -1359,9 +1365,10 @@ printf(\"first reader: %y\\n\", result.get());
             "}\n", "restricted-writer");
         int writer_tid = writer.callFunction("reg", app);
         assertEq(("act",), map $1.action, DataProviderActionCatalog::getActionsNoInit(app));
-        # the change is delivered as for code without restrictions: parse options alone restrict nothing (qore#8245)
+        # the change is delivered, on another thread than the restricted code's: the code may make the change
+        # (qore#8245), but the trusted listeners never run with its restrictions (qore#8804, GM fix-forward decision)
         hash<auto> call = listener.calls.get(Deadline);
-        assertEq(writer_tid, call.tid, "the listener ran on the thread of the code that made the change");
+        assertTrue(call.tid != writer_tid, "the listener did not run on the restricted code's thread");
         assertEq((), DataProviderActionCatalog::getCatalogChangeListenerFailures(id));
     }
 
@@ -1586,15 +1593,16 @@ printf(\"failing after sandbox: %y\\n\", (map $1.error, DataProviderActionCatalo
 starter.setValue(start);
 ");
         assertEq(0, r.rc, r.output);
-        # a tenant that only parse options restrict registers as trusted code does: the registration is a duplicate that
-        # replaces the failures retained for the action (qore#8245); one that a sandbox governs is refused, and the
-        # failures stay
+        # a tenant that only parse options restrict may register (qore#8245), but the callbacks that ran on its thread
+        # ran with its restrictions, so they are no evidence for the action that every reader reads: the duplicate
+        # keeps the failures retained for the action (qore#8804, qore#8999, GM fix-forward decision); one that a
+        # sandbox governs is refused, and the failures stay
         assertLines(("failing: [\"TRUSTED-TYPE\"]", "failing reader: ACTION-OUTPUT-TYPE-ERROR \"TRUSTED-TYPE\"",
-            "partial reader: TRUSTED-OPTIONS null", "duplicates: 1", "failing after: [\"RESTRICTED-TYPE\"]",
-            "failing reader after: ACTION-OUTPUT-TYPE-ERROR \"RESTRICTED-TYPE\"",
-            "partial reader after: RESTRICTED-OPTIONS null",
+            "partial reader: TRUSTED-OPTIONS null", "duplicates: 0", "failing after: [\"TRUSTED-TYPE\"]",
+            "failing reader after: ACTION-OUTPUT-TYPE-ERROR \"TRUSTED-TYPE\"",
+            "partial reader after: TRUSTED-OPTIONS null",
             "sandboxed duplicate: DATA-PROVIDER-REGISTRATION-DENIED",
-            "failing after sandbox: [\"RESTRICTED-TYPE\"]"), r.output);
+            "failing after sandbox: [\"TRUSTED-TYPE\"]"), r.output);
     }
 
     # an action whose callbacks ran when it was registered, as no worker could run them later, is the same action as
