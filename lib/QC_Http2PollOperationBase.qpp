@@ -157,8 +157,10 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     ReferenceHolder<QoreObject> qobj(xsink);
     // true if another abort aborts the inner operation: this one returns once it is aborted
     bool wait_inner = false;
+    StreamQueueRefs refs(xsink);
     {
         AutoLocker al(op_lock);
+        refs.hold(*this);
         setClosed("the operation was aborted");
         // the inner operation is taken once, so that no two threads abort it at the same time
         if (current_op && !current_op_taken) {
@@ -1188,8 +1190,6 @@ int Http2PollOperationPriv::getValuesForCheck(QoreListNode& values) const {
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
     // released by a callback worker if this is the last reference, after the locks
     QorePollOpOffThreadRef<SocketPollOperationBase> op;
-    // the queue of the persistent session if it was registered without its object, which gives its contents
-    ReferenceHolder<Queue> session_queue(&xs);
     {
         // the I/O thread holds op_lock while it continues the operation; a pending registration is moved to
         // stream_queues with both locks held, so none is missed
@@ -1237,20 +1237,57 @@ int Http2PollOperationPriv::getValuesForCheck(QoreListNode& values) const {
         if (persistent_session_queue_obj) {
             values.push(persistent_session_queue_obj->refSelf(), nullptr);
         } else if (persistent_session_queue) {
-            session_queue = persistent_session_queue->queueRefSelf();
-        }
-    }
-    if (session_queue) {
-        ReferenceHolder<QoreListNode> v(qore_queue_check_values(*session_queue), &xs);
-        if (!v) {
-            return -1;
-        }
-        ConstListIterator i(*v);
-        while (i.next()) {
-            values.push(i.getReferencedValue(), nullptr);
+            // registered without its object, which gives its contents; read here, so that no temporary reference to the
+            // queue can be the last one: the queue's lock is a leaf lock
+            ReferenceHolder<QoreListNode> v(qore_queue_check_values(persistent_session_queue), &xs);
+            if (!v) {
+                return -1;
+            }
+            ConstListIterator i(*v);
+            while (i.next()) {
+                values.push(i.getReferencedValue(), nullptr);
+            }
         }
     }
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
+}
+
+Http2PollOperationPriv::StreamQueueRefs::~StreamQueueRefs() {
+    for (Queue* q : queues) {
+        if (q) {
+            q->deref(xsink);
+        }
+    }
+}
+
+void Http2PollOperationPriv::StreamQueueRefs::hold(Http2PollOperationPriv& op) {
+    auto add = [this](const StreamQueueInfo& info) {
+        if (info.queue) {
+            // the entry first, so that no reference is lost if there is no memory for it
+            queues.push_back(nullptr);
+            queues.back() = info.queue->queueRefSelf();
+        }
+        if (info.queue_obj) {
+            objs->push(info.queue_obj->refSelf(), nullptr);
+        }
+        if (info.notifier_obj) {
+            objs->push(info.notifier_obj->refSelf(), nullptr);
+        }
+    };
+    AutoLocker sl(op.sq_lock);
+    for (const auto& i : op.stream_queues) {
+        add(i.second);
+    }
+    for (const auto& i : op.pending_stream_registrations) {
+        add(i.second);
+    }
+}
+
+void Http2PollOperationPriv::lockAndClearStreamQueues(ExceptionSink* xsink) {
+    StreamQueueRefs refs(xsink);
+    AutoLocker al(op_lock);
+    refs.hold(*this);
+    clearStreamQueues(xsink);
 }
 
 void Http2PollOperationPriv::clearStreamQueues(ExceptionSink* xsink) {

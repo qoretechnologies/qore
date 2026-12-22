@@ -2,6 +2,9 @@
 # check, and why; see test_registered_store_setters.py (qore#6948).  Format: <category> <path> <Class::method(types)> - <reason>
 # Methods whose parameters hold only plain data, or none, are listed too (one by one for Program and Expression,
 # whose methods can attach code by name; by a class entry, "class <path> <Class> - <reason>", for the others).
+class lib/QC_Channel.qpp Channel - its methods with plain data receive values or read state: they store nothing
+open lib/QC_Channel.qpp Channel::send(T, timeout) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Channel.qpp Channel::trySend(T) - qore#9746: stores its argument without a check that the object is registered
 class lib/QC_Datasource.qpp Datasource - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
 class lib/QC_DatasourcePool.qpp DatasourcePool - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
 uses lib/QC_Expression.qpp Expression::eval() - runs the code of the expression and stores nothing in it
@@ -103,6 +106,8 @@ transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRow(string, *softlist
 transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRows(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectRowsTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_DatasourcePool.qpp DatasourcePool::vselectTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
+class lib/QC_DelegatingPollOperation.qpp DelegatingPollOperation - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+uses lib/QC_DelegatingPollOperation.qpp DelegatingPollOperation::onComplete(hash<SocketPollResultInfo>) - runs the completion callback with the result and stores nothing in the operation
 transient lib/QC_FtpClient.qpp FtpClient::get(string, Qore::OutputStream[OutputStream]) - the values are sent or written during the call and not kept in the object
 transient lib/QC_FtpClient.qpp FtpClient::get(string, Qore::OutputStream[OutputStream], int) - the values are sent or written during the call and not kept in the object
 transient lib/QC_FtpClient.qpp FtpClient::put(Qore::InputStream[InputStream], string) - the values are sent or written during the call and not kept in the object
@@ -187,6 +192,38 @@ plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyURL() - clears a URL, plain da
 plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyUserPassword() - clears credentials, plain data
 plain lib/QC_HTTPClient.qpp HTTPClient::clearStats() - clears counters, plain data; no value that names code is removed
 plain lib/QC_HTTPClient.qpp HTTPClient::clearUserPassword() - clears credentials, plain data
+class lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::injectReadOp(object) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::injectSendOp(object) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::registerPersistentSessionQueue(Queue[Queue]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::registerStreamFrameState(int, Queue[Queue]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::registerStreamQueue(int, Queue[Queue], *EventNotifier[QoreEventNotifier], bool) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::clearStreamQueues() - qore#9746: removes queues without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::deregisterPersistentSessionQueue() - qore#9746: removes queues without a check that the object is registered
+open lib/QC_Http2PollOperationBase.qpp Http2PollOperationBase::abort() - qore#9746: removes the stream queues without a check that the object is registered
+class lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::deregisterPersistentSessionQueue(int) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::deregisterStreamListener(int, int) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+uses lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::onComplete(hash<SocketPollResultInfo>) - calls the completion controller with the result and stores nothing in the operation
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::registerPersistentSessionQueue(int, Queue[Queue]) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::registerStreamListener(int, int, object) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::registerStreamQueue(int, int, Queue[Queue], bool) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+no-values lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::reloadCertificate(SSLCertificate[QoreSSLCertificate], SSLPrivateKey[QoreSSLPrivateKey]) - keeps only the private data of the certificate and the key, which holds no Qore values
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::setCompletionContext(object, object, *object, string) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::setConnectionCompletionContext(object, string, string) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+transient lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::startSendResponse(int, *hash<auto>, *data) - the headers and the body are converted to header fields, a string or binary data for the send operation
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::watchResponseSend(int, int, code) - qore#9746: keeps or removes the object or code in a member of the operation; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::startSendStreamingResponse(int, *hash<auto>, InputStream[InputStream], *int) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::abort() - qore#9746: removes the session queues; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::onStreamSendResult(string, bool) - qore#9746: removes the callback of a response; the check of the member write is to be tested
+open lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperation::notifyStreamListenersClosed() - qore#9746: removes the callbacks of responses; the check of the member write is to be tested
+class lib/QC_HttpAcceptPollOperationBase.qpp HttpAcceptPollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+class lib/QC_HttpIdlePollOperationBase.qpp HttpIdlePollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+class lib/QC_HttpKeepAlivePollOperationBase.qpp HttpKeepAlivePollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+class lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationBase - its methods with plain data run the I/O of the operation, queue frames of text or binary data, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationBase::setFrameCallback(*code) - qore#9746: stores its argument without a check that the object is registered
 gated lib/QC_SandboxManager.qpp SandboxManager::clearFilesystemSandboxRoot() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
 gated lib/QC_SandboxManager.qpp SandboxManager::clearInterrupt() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
 plain lib/QC_Socket.qpp Socket::clearStats() - clears counters, plain data; no value that names code is removed
+class lib/QC_SocketPollOperation.qpp SocketPollOperation - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+class lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none

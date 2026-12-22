@@ -1286,14 +1286,15 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     — including its global variables, the static variables of its classes, its parse defines, the instance and the
     return value of its @ref exec-class "%exec-class", the objects that it saves (@ref Qore::Program::saveObject()
     "Program::saveObject()") and its thread handlers — @ref Qore::Expression "Expression" (with its %Program),
-    @ref Qore::TreeMap "TreeMap", and collection/line/file iterators) are traversed for contained values, and
+    @ref Qore::TreeMap "TreeMap", @ref Qore::Thread::Channel "Channel", the poll-operation classes of plain
+    sockets and of HTTP servers, and collection/line/file iterators) are traversed for contained values, and
     value-free builtin handles (such as synchronization primitives including @ref Qore::Thread::WaitGroup
     "WaitGroup", streams, and string/regex iterators) are accepted when trusted.  Builtin classes whose C++
-    private data has no value rule — including @ref Qore::Thread::Channel "Channel",
+    private data has no value rule — including
     @ref Qore::Thread::ChannelIterator "ChannelIterator", @ref Qore::SQL::SQLStatement "SQLStatement",
-    @ref Qore::AsyncIoController "AsyncIoController", @ref Qore::EventLoop "EventLoop", poll-operation classes,
-    and debugger classes — as well as external-module classes without a declared value rule, are refused fail-closed
-    even for ungoverned callers (except in the values that the declarations of a reflection object hold, see above),
+    @ref Qore::AsyncIoController "AsyncIoController", @ref Qore::EventLoop "EventLoop", the client and file
+    poll-operation classes, and debugger classes — as well as external-module classes without a declared value rule,
+    are refused fail-closed even for ungoverned callers (except in the values that the declarations of a reflection object hold, see above),
     as are values that cannot be read when they are checked (a %Program whose data is being deleted, or a static
     variable whose value a module keeps in storage of its own): the builtin registries
     raise \c SANDBOX-REGISTRATION-ERROR, and the registries of the standard modules raise their own errors, such as
@@ -2224,6 +2225,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.
+
+    A poll operation or a @ref Qore::Thread::Channel "Channel" that a registration of code that no sandbox governs
+    accepted is checked at the time of the registration only: a value stored in it later (a stream queue, a callback or
+    a value sent, for example) is not checked
+    (<a href="https://github.com/qoretechnologies/qore/issues/9746">issue 9746</a>).
 
     The value of a registration that is a callback (a method reference, or a closure created in a method) is its
     code; the object that a host callback is bound to is its context, which holds the host's own state.  A

@@ -668,8 +668,10 @@ judged by the rule that the class declares, and refused without one (fails close
 
 The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
 qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
-their methods store values (stream queues, listeners, callbacks) without the check of a registered object.  The
-visitor judges the C++ operation, not the class, as a `SocketPollOperation` object holds one of many operation types:
+their methods store values (stream queues, listeners, callbacks) without the check of a registered object, so a value
+stored in a poll operation or a `Channel` after its registration is not checked until qore#9746 is done (the `open`
+entries of `examples/test/runner/registered-store-setters.txt` name the methods).  The visitor
+judges the C++ operation, not the class, as a `SocketPollOperation` object holds one of many operation types:
 
 - an operation that holds Qore values derives from the internal class `QorePollOperationValues` as well and gives them
   in `getValuesForCheck()`; the public operation classes do not change, as binary modules derive from them.  Each value
@@ -681,7 +683,20 @@ visitor judges the C++ operation, not the class, as a `SocketPollOperation` obje
   `poll_operation_holds_socket_only()`, after its members were read
 - any other type is refused, also a type that a binary module derives from a listed one
 - the contents of a queue are read with its object by the rule of `Queue`.  `Http3ServerPollOperation` keeps the
-  objects in members and registers only pointers: a registration whose object is not in the member is reported as busy
+  objects in members and registers only pointers: a registration whose object is not in the member is reported as
+  busy.  A check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating
+  such a check does not help while the connection has one
+
+Three gaps remain:
+
+- the visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues and their arguments, but not
+  the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
+  `registerQuicConnectStreamFrameState()` give to a QUIC session of the socket, nor the streams that a session sends: a
+  value in them is not judged (qore#9742)
+- an operation that keeps a socket without its object (the listening socket of `HttpAcceptPollOperationBase` once the
+  inner accept operation is gone, for example) gives the values of the socket, but the `Socket` object itself is not
+  judged, so code that kept that object can still change the socket
+- the operations of the blocking stream methods of `Socket` are in neither list, so they are refused
 
 A running server also reaches a `Channel` (the event channel of an SSE stream): its visitor,
 `qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either, as

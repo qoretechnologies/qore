@@ -418,13 +418,35 @@ public:
     */
     DLLLOCAL void clearStreamQueues(ExceptionSink* xsink);
 
-    //! clearStreamQueues() for a caller that does not hold @ref op_lock
-    /** The I/O thread and a registration check read the stream queues with the lock held (qore#9732)
+    //! Second references to the stream queues and notifiers, for a thread that clears them with @ref op_lock held
+    /** Declared before the lock is taken, so that it is destroyed after the lock is released: the release of the last
+        reference runs the destructors of the values in a queue, which can use this operation (qore#9732)
     */
-    DLLLOCAL void lockAndClearStreamQueues(ExceptionSink* xsink) {
-        AutoLocker al(op_lock);
-        clearStreamQueues(xsink);
-    }
+    class StreamQueueRefs {
+    public:
+        DLLLOCAL explicit StreamQueueRefs(ExceptionSink* xsink)
+                : xsink(xsink), objs(new QoreListNode(autoTypeInfo), xsink) {
+        }
+
+        DLLLOCAL ~StreamQueueRefs();
+
+        DLLLOCAL StreamQueueRefs(const StreamQueueRefs&) = delete;
+        DLLLOCAL StreamQueueRefs& operator=(const StreamQueueRefs&) = delete;
+
+        //! Adds the queues and notifiers of \a op; called with its @ref op_lock held
+        DLLLOCAL void hold(Http2PollOperationPriv& op);
+
+    private:
+        ExceptionSink* xsink;
+        ReferenceHolder<QoreListNode> objs;
+        std::vector<Queue*> queues;
+    };
+
+    //! clearStreamQueues() for a caller that does not hold @ref op_lock
+    /** The I/O thread and a registration check read the stream queues with the lock held (qore#9732).  The queues and
+        their contents are released after the lock
+    */
+    DLLLOCAL void lockAndClearStreamQueues(ExceptionSink* xsink);
 
     //! Returns the headers_only flag
     DLLLOCAL bool isHeadersOnly() const {

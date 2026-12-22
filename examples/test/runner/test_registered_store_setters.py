@@ -26,6 +26,8 @@ The list gives each entry a category:
     reads         the method returns information and stores nothing
     uses          the method runs or uses what the object holds (its code, its threads) and stores nothing in it
     removes       the method removes or releases what the object holds and stores nothing new
+    open          the method stores or removes a value without the check: a known gap, whose reason starts with the
+                  issue that closes it (qore#<number>)
     plain         the method stores only plain scalar data (an option, a path, a limit), which names no code
     class         (class <path> <Class> - <reason>) every method of the class whose parameters hold only plain data
                   or that has none stores no code and attaches none by name
@@ -56,7 +58,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "lib"
 LIST = Path(__file__).resolve().parent / "registered-store-setters.txt"
 
-CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "removes", "plain"}
+CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "removes", "plain", "open"}
 
 #! the classes whose methods can attach code to the object by a name (a function, a class, a module), so that a method
 #! with only plain data or no parameters may store code: each of their methods checks or is listed by itself
@@ -221,6 +223,12 @@ class RegisteredStoreSetterTest(unittest.TestCase):
             missing.append("%s %s" % key)
         self.assertEqual(missing, [], "methods of check-only classes that store a value with no registered-object "
                          "check (call QoreRegisteredStore or list them with a reason in %s)" % LIST.name)
+
+    def test_open_entries_name_an_issue(self):
+        """an open entry is a known gap: its reason starts with the issue that closes it"""
+        bad = [line for line in LIST.read_text(encoding="utf-8").splitlines()
+               if line.startswith("open ") and not re.search(r" - qore#\d+: \S", line)]
+        self.assertEqual(bad, [], "open entries without an issue number")
 
     def test_list_entries_exist(self):
         methods = storing_methods()
