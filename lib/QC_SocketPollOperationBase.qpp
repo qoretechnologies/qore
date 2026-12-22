@@ -33,6 +33,7 @@
 
 #include "qore/Qore.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 //! Abstract poll operation object returned by Socket polling methods
 /** This class implements the polling logic and the state machine behind it
@@ -62,6 +63,7 @@ qclass SocketPollOperationBase<T> [
     arg=SocketPollOperationBase* poll;
     vparent=AbstractPollOperation<T>;
     legacy_raw;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Throws an exception; this class is not usable by %Qore classes

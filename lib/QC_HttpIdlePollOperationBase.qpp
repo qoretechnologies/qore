@@ -38,6 +38,7 @@
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 /** @cond INTERNAL */
 
@@ -183,7 +184,8 @@ const char* HttpIdlePollOperationPriv::getStateImpl() const {
 qclass HttpIdlePollOperationBase [
     ns=Qore;
     arg=HttpIdlePollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the idle poll operation

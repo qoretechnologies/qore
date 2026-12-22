@@ -339,6 +339,12 @@ DLLLOCAL QoreObject* qore_private_data_visit_object();
 */
 DLLLOCAL bool qore_private_data_visit_marks();
 
+//! returns false if the private-data visitor that runs now must not wait for a lock that is held (qore#9732)
+/** The thread of the check can hold the lock of an object then: the visitor only tries the lock, and reports one that is
+    held with qore_private_data_values_busy()
+*/
+DLLLOCAL bool qore_private_data_visit_waits();
+
 //! a change of the mutation observer or of the declarations of a datasource or pool, checked against the registered
 //! objects that read its mutation context through other objects (qore#6948)
 /** A mutation context is shared by the copies of an object, and inherited by the objects made from it with

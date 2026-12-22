@@ -37,6 +37,7 @@
 #include "qore/SocketPollOperationBase.h"
 #include "qore/SocketPollOperation.h"
 #include "qore/QoreSocketObject.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 
@@ -58,7 +59,7 @@ constexpr int64_t DEFAULT_HEADER_READ_TIMEOUT_US = 5000000LL;
 
     @since %Qore 3.0
 */
-class HttpKeepAlivePollOperationPriv : public SocketPollOperationBase {
+class HttpKeepAlivePollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! Operation phases
     enum class Phase {
@@ -153,6 +154,9 @@ public:
             delete this;
         }
     }
+
+    //! gives the values of the operation (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
 protected:
     DLLLOCAL const char* getStateImpl() const override;

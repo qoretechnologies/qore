@@ -20059,6 +20059,38 @@ QoreValue SocketAcceptPollOperation::getOutput() const {
     return QoreValue();
 }
 
+int SocketAcceptPollOperation::getValuesForCheck(QoreListNode& values) const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // released after the lock
+    ReferenceHolder<QoreSocketObject> s(&xs);
+    {
+        QorePollOperationValueLock l(sock->priv->m);
+        if (!l) {
+            return -1;
+        }
+        if (accepted_socket_obj) {
+            values.push(accepted_socket_obj->refSelf(), nullptr);
+            return 0;
+        }
+        if (!accepted_socket) {
+            return 0;
+        }
+        accepted_socket->ref();
+        s = *accepted_socket;
+    }
+    // no object gives the values of the socket yet
+    ReferenceHolder<QoreListNode> v(qore_socket_check_values(*s), &xs);
+    if (!v) {
+        return -1;
+    }
+    ConstListIterator i(*v);
+    while (i.next()) {
+        values.push(i.getReferencedValue(), nullptr);
+    }
+    return 0;
+}
+
 SocketUpgradeClientSslPollOperation::SocketUpgradeClientSslPollOperation(ExceptionSink* xsink, QoreSocketObject* sock)
         : SocketPollSocketOperationBase(sock) {
     init(xsink, false);

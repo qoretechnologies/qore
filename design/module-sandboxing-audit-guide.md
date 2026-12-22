@@ -666,6 +666,31 @@ judged by the rule that the class declares, and refused without one (fails close
   that names the class and says that its private data cannot be walked;
   `examples/test/runner/test_private_data_rules.py` lists those classes
 
+The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
+qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
+their methods store values (stream queues, listeners, callbacks) without the check of a registered object.  The
+visitor judges the C++ operation, not the class, as a `SocketPollOperation` object holds one of many operation types:
+
+- an operation that holds Qore values derives from the internal class `QorePollOperationValues` as well and gives them
+  in `getValuesForCheck()`; the public operation classes do not change, as binary modules derive from them.  Each value
+  is read under the lock that protects it, taken with `QorePollOperationValueLock`, which reports the lock as busy
+  instead of waiting when the check must not wait; references are released after the locks.  A field that only the I/O
+  thread uses, without a lock, is not read: it must hold no value but data received from the network, or the operation
+  must be refused.  The object of a stream is held in a `PollOperationStreamObject`, which has a lock for this
+- an operation that holds only its socket, strings, binary data, numbers and C++ state is listed by its exact type in
+  `poll_operation_holds_socket_only()`, after its members were read
+- any other type is refused, also a type that a binary module derives from a listed one
+- the contents of a queue are read with its object by the rule of `Queue`.  `Http3ServerPollOperation` keeps the
+  objects in members and registers only pointers: a registration whose object is not in the member is reported as busy
+
+A running server also reaches a `Channel` (the event channel of an SSE stream): its visitor,
+`qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either, as
+`send()` stores values without the check of a registered object.
+
+The client operations (HTTP/1, HTTP/2, HTTP/3, WebSocket, ping, FTP), `PollPipeline` and `FilePollOperation` declare no
+rule yet and stay refused; `test_private_data_rules.py` names them and fails for any other poll operation class
+without the rule.
+
 The gap (qore#7882): a class whose private data holds Qore values and is not registrable (among them `Socket`,
 `Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators and `Program`)
 cannot be registered by code that a sandbox governs.  A registration of code that no

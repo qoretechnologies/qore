@@ -39,6 +39,7 @@
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
 #include "qore/ReferenceHolder.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 
@@ -61,7 +62,7 @@
 
     @since %Qore 3.0
 */
-class HttpAcceptPollOperationPriv : public SocketPollOperationBase {
+class HttpAcceptPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! Accept state machine states
     enum class AcceptState {
@@ -185,6 +186,9 @@ public:
             delete this;
         }
     }
+
+    //! gives the values of the operation (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
 protected:
     DLLLOCAL const char* getStateImpl() const override;

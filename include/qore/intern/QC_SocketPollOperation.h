@@ -45,6 +45,7 @@
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLastAttemptPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 //! The release of a socket poll operation's claim on its socket (qore#8298)
 /** Internal: SocketPollSocketOperationBase names it as a friend, so that the public header declares no method that
@@ -76,6 +77,11 @@ public:
         }
         AutoLocker al(my_socket_priv::getPriv(*b->sock)->m);
         releaseLocked(b);
+    }
+
+    //! the socket of the operation, which it holds until it is destroyed; nullptr for a Qore-language operation
+    DLLLOCAL static QoreSocketObject* getSocket(const SocketPollSocketOperationBase* b) {
+        return b->sock;
     }
 };
 
@@ -798,7 +804,8 @@ protected:
     }
 };
 
-class SocketAcceptPollOperation : public SocketAcceptPollSocketOperationBase, public QoreLastAttemptPollOperation {
+class SocketAcceptPollOperation : public SocketAcceptPollSocketOperationBase, public QoreLastAttemptPollOperation,
+        public QorePollOperationValues {
 public:
     DLLLOCAL SocketAcceptPollOperation(ExceptionSink* xsink, QoreSocketObject* sock);
     DLLLOCAL SocketAcceptPollOperation(ExceptionSink* xsink, QoreSocketObject* sock, bool ssl);
@@ -844,11 +851,21 @@ public:
         aborted_before_accept = state == SPS_ACCEPTING;
         // Clear poll_state and accepted_socket to prevent memory accumulation on timeout
         poll_state.reset();
+        // taken under the lock, as a registration check can read them in another thread (getValuesForCheck())
+        QoreSocketObject* s;
+        QoreObject* o;
+        {
+            AutoLocker al(sock->priv->m);
+            s = accepted_socket.release();
+            o = accepted_socket_obj.release();
+        }
         // See deref(): deref with the current valid xsink, not the stale stored one.
-        if (QoreObject* o = accepted_socket_obj.release()) {
+        if (o) {
             o->deref(xsink);
         }
-        accepted_socket.discard();
+        if (s) {
+            s->deref(xsink);
+        }
         SocketAcceptPollSocketOperationBase::abort(xsink);
     }
 
@@ -911,6 +928,9 @@ public:
         AutoLocker al(sock->priv->m);
         return connection_accepted;
     }
+
+    //! gives the accepted socket (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
     //! Returns the accepted socket, which the caller then owns (one reference), or nullptr if none was accepted
     DLLLOCAL QoreSocketObject* takeAcceptedSocket(ExceptionSink* xsink) {
@@ -1239,7 +1259,8 @@ private:
 
     @since Qore 3.0
 */
-class SocketHttp2SendStreamingResponsePollOperation : public SocketPollSocketOperationBase {
+class SocketHttp2SendStreamingResponsePollOperation final : public SocketPollSocketOperationBase,
+        public QorePollOperationValues {
 public:
     DLLLOCAL SocketHttp2SendStreamingResponsePollOperation(ExceptionSink* xsink, QoreSocketObject* sock,
         int32_t stream_id, int status_code, const QoreHashNode* headers,
@@ -1255,10 +1276,7 @@ public:
             if (input_stream) {
                 stream_claim.release(*input_stream, xsink);
             }
-            if (input_stream_obj) {
-                input_stream_obj->deref(xsink);
-                input_stream_obj = nullptr;
-            }
+            input_stream_obj.release(xsink);
             sock->deref(xsink);
             delete this;
         }
@@ -1295,10 +1313,7 @@ public:
             stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
-        if (input_stream_obj) {
-            input_stream_obj->deref(xsink);
-            input_stream_obj = nullptr;
-        }
+        input_stream_obj.release(xsink);
         current_chunk = nullptr;
         endRateWaitOnRelease();
         // Notify the peer and clean up the stream through the socket's
@@ -1308,6 +1323,11 @@ public:
         rst_xsink.clear();
         qore_socket_poll_claim::release(this);
         SocketPollSocketOperationBase::abort(xsink);
+    }
+
+    //! gives the object of the stream (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override {
+        return input_stream_obj.getValuesForCheck(values);
     }
 
 private:
@@ -1320,7 +1340,7 @@ private:
     int status_code = 0;
     std::vector<std::pair<std::string, std::string>> header_pairs;
     SimpleRefHolder<InputStream> input_stream;
-    QoreObject* input_stream_obj = nullptr;  //!< Strong ref to InputStream QoreObject (prevents GC)
+    PollOperationStreamObject input_stream_obj;  //!< Strong ref to InputStream QoreObject (prevents GC)
     int64 chunk_size;
     //! Declared Content-Length from response headers (-1 = not declared).  Used to
     //! detect short-stream bugs (InputStream EOFs before Content-Length) so the
@@ -1929,7 +1949,8 @@ private:
 
     @since %Qore 3.0
 */
-class SocketSendStreamAndReadHeaderPollOperation : public SocketPollSocketOperationBase {
+class SocketSendStreamAndReadHeaderPollOperation final : public SocketPollSocketOperationBase,
+        public QorePollOperationValues {
 public:
     //! Returns bytes delivered in the current response, or -1 after the send phase.
     DLLLOCAL int64 getResponseSendProgress(bool& waiting_for_socket) const;
@@ -1945,10 +1966,7 @@ public:
             if (input_stream) {
                 stream_claim.release(*input_stream, xsink);
             }
-            if (input_stream_obj) {
-                input_stream_obj->deref(xsink);
-                input_stream_obj = nullptr;
-            }
+            input_stream_obj.release(xsink);
             sock->deref(xsink);
             delete this;
         }
@@ -1972,13 +1990,15 @@ public:
             stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
-        if (input_stream_obj) {
-            input_stream_obj->deref(xsink);
-            input_stream_obj = nullptr;
-        }
+        input_stream_obj.release(xsink);
         current_chunk = nullptr;
         header_output = nullptr;
         SocketPollSocketOperationBase::abort(xsink);
+    }
+
+    //! gives the object of the stream (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override {
+        return input_stream_obj.getValuesForCheck(values);
     }
 
 private:
@@ -1994,7 +2014,7 @@ private:
 
     // StreamBody phase: InputStream body source
     SimpleRefHolder<InputStream> input_stream;
-    QoreObject* input_stream_obj = nullptr;  //!< Strong ref to InputStream QoreObject (prevents GC)
+    PollOperationStreamObject input_stream_obj;  //!< Strong ref to InputStream QoreObject (prevents GC)
     int64 content_length;       //!< -1 for chunked encoding (stream until EOF)
     int64 bytes_sent = 0;
     int stream_fd = -1;
@@ -3089,7 +3109,8 @@ enum class QCS_SS : int {
 
     @since %Qore 3.0
 */
-class SocketQuicSendStreamingResponsePollOperation : public SocketPollSocketOperationBase {
+class SocketQuicSendStreamingResponsePollOperation final : public SocketPollSocketOperationBase,
+        public QorePollOperationValues {
 public:
     DLLLOCAL SocketQuicSendStreamingResponsePollOperation(ExceptionSink* xsink, QoreSocketObject* sock,
                                                            int64_t session_id, int64_t stream_id,
@@ -3105,10 +3126,7 @@ public:
             if (input_stream) {
                 stream_claim.release(*input_stream, xsink);
             }
-            if (input_stream_obj) {
-                input_stream_obj->deref(xsink);
-                input_stream_obj = nullptr;
-            }
+            input_stream_obj.release(xsink);
             endRateWaitOnRelease();
             // If destroyed without abort() (e.g. owner cancellation), clean up
             // the stream and clear non-block tracking
@@ -3146,10 +3164,7 @@ public:
             stream_claim.release(*input_stream, xsink);
         }
         input_stream = nullptr;
-        if (input_stream_obj) {
-            input_stream_obj->deref(xsink);
-            input_stream_obj = nullptr;
-        }
+        input_stream_obj.release(xsink);
         current_chunk = nullptr;
         endRateWaitOnRelease();
         // Cancel the stream through the socket's async-aware cancellation path.
@@ -3165,6 +3180,11 @@ public:
         }
     }
 
+    //! gives the object of the stream (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override {
+        return input_stream_obj.getValuesForCheck(values);
+    }
+
 private:
     //! Continues the operation; see continuePoll()
     DLLLOCAL QoreHashNode* continuePollIntern(ExceptionSink* xsink);
@@ -3177,7 +3197,7 @@ private:
 
     //! InputStream fields
     SimpleRefHolder<InputStream> input_stream;
-    QoreObject* input_stream_obj = nullptr;  //!< Strong ref to InputStream QoreObject (prevents GC)
+    PollOperationStreamObject input_stream_obj;  //!< Strong ref to InputStream QoreObject (prevents GC)
     int64 chunk_size;
     bool eof = false;
     bool is_pollable;

@@ -36,6 +36,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/SocketPollEventsOps.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 static SocketConnectPollOperation* get_connect_poll_operation(ExceptionSink* xsink, bool ssl,
         const QoreHashNode* opts, ReferenceHolder<QoreSocketObject>& holder) {
@@ -69,7 +70,8 @@ static SocketConnectPollOperation* get_connect_poll_operation(ExceptionSink* xsi
 qclass SocketPollOperation [
     dom=NETWORK;
     arg=SocketPollOperationBase* op;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the object with the given goal

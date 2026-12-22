@@ -38,6 +38,7 @@
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 /** @cond INTERNAL */
 
@@ -116,6 +117,23 @@ void HttpKeepAlivePollOperationPriv::abort(ExceptionSink* xsink) {
         op->abort(xsink);
         op->deref(xsink);
     }
+}
+
+int HttpKeepAlivePollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // released by a callback worker if this is the last reference, after the lock
+    QorePollOpOffThreadRef<SocketPollOperationBase> op;
+    {
+        QorePollOperationValueLock l(op_lock);
+        if (!l) {
+            return -1;
+        }
+        if (header_op) {
+            header_op->ref();
+            op = header_op;
+        }
+    }
+    // header_output is not read, as no lock protects it: it is the request header received, a hash of strings
+    return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
 void HttpKeepAlivePollOperationPriv::releaseHeaderOp(ExceptionSink* xsink) {
@@ -351,7 +369,8 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueHeaderPoll(ExceptionSink* 
 qclass HttpKeepAlivePollOperationBase [
     ns=Qore;
     arg=HttpKeepAlivePollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the keep-alive poll operation

@@ -45,6 +45,8 @@
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QoreQueueIntern.h"
 
 // Forward declarations for EventNotifier QPP type references
 extern QoreClass* QC_EVENTNOTIFIER;
@@ -1181,6 +1183,76 @@ void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
     }
 }
 
+int Http2PollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // released by a callback worker if this is the last reference, after the locks
+    QorePollOpOffThreadRef<SocketPollOperationBase> op;
+    // the queue of the persistent session if it was registered without its object, which gives its contents
+    ReferenceHolder<Queue> session_queue(&xs);
+    {
+        // the I/O thread holds op_lock while it continues the operation; a pending registration is moved to
+        // stream_queues with both locks held, so none is missed
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        QorePollOperationValueLock sl(sq_lock);
+        if (!sl) {
+            return -1;
+        }
+        if (current_op_obj) {
+            values.push(current_op_obj->refSelf(), nullptr);
+        } else if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+        if (request) {
+            values.push(request->refSelf(), nullptr);
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+        // the walk reads the contents of a queue with its object; the frame state of a stream holds the same queue,
+        // and the pending data of a stream is binary data
+        auto add_stream = [&values](const StreamQueueInfo& info) {
+            if (info.queue_obj) {
+                values.push(info.queue_obj->refSelf(), nullptr);
+            }
+            if (info.notifier_obj) {
+                values.push(info.notifier_obj->refSelf(), nullptr);
+            }
+            return info.queue_obj || !info.queue;
+        };
+        for (const auto& i : stream_queues) {
+            if (!add_stream(i.second)) {
+                return -1;
+            }
+        }
+        for (const auto& i : pending_stream_registrations) {
+            if (!add_stream(i.second)) {
+                return -1;
+            }
+        }
+        if (persistent_session_queue_obj) {
+            values.push(persistent_session_queue_obj->refSelf(), nullptr);
+        } else if (persistent_session_queue) {
+            session_queue = persistent_session_queue->queueRefSelf();
+        }
+    }
+    if (session_queue) {
+        ReferenceHolder<QoreListNode> v(qore_queue_check_values(*session_queue), &xs);
+        if (!v) {
+            return -1;
+        }
+        ConstListIterator i(*v);
+        while (i.next()) {
+            values.push(i.getReferencedValue(), nullptr);
+        }
+    }
+    return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
+}
+
 void Http2PollOperationPriv::clearStreamQueues(ExceptionSink* xsink) {
     // Drain pending registrations so we clean up everything.  Set
     // @c stream_queues_closed under sq_lock so any concurrent
@@ -1281,7 +1353,8 @@ void Http2PollOperationPriv::clearStreamQueues(ExceptionSink* xsink) {
 qclass Http2PollOperationBase [
     ns=Qore;
     arg=Http2PollOperationPriv* priv;
-    vparent=SocketPollOperationBase<*hash<auto>>
+    vparent=SocketPollOperationBase<*hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the HTTP/2 poll operation base
@@ -1777,7 +1850,7 @@ nothing Http2PollOperationBase::setStreamWebSocketMessageLimit(int stream_id, in
     @since %Qore 3.0
 */
 nothing Http2PollOperationBase::clearStreamQueues() {
-    priv->clearStreamQueues(xsink);
+    priv->lockAndClearStreamQueues(xsink);
 }
 
 //! Called on a worker thread when stream data has been drained to a Queue

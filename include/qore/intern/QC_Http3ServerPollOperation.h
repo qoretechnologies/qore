@@ -38,6 +38,7 @@
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/qore_keyed_hash.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 #include <chrono>
@@ -77,7 +78,7 @@ class QoreSSLPrivateKey;
 
     @since %Qore 3.0
 */
-class Http3ServerPollOperationPriv : public SocketPollOperationBase {
+class Http3ServerPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
     friend class Http3ServerPollStateTest;
 public:
     //! HTTP/3 server connection states
@@ -584,6 +585,9 @@ public:
         threads, so their copy/replace updates need separate serialization.
     */
     mutable QoreThreadLock stream_member_lock;
+
+    //! gives the values of the operation (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
 protected:
     DLLLOCAL const char* getStateImpl() const override;

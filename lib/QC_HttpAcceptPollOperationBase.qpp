@@ -41,6 +41,7 @@
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 /** @cond INTERNAL */
 
@@ -181,6 +182,44 @@ bool HttpAcceptPollOperationPriv::enterSslHandshake(const char* site) {
     }
 #endif
     return rv;
+}
+
+int HttpAcceptPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // released after the lock; the operation by a callback worker if this is the last reference
+    QorePollOpOffThreadRef<SocketPollOperationBase> op;
+    ReferenceHolder<QoreSocketObject> client(&xs);
+    {
+        QorePollOperationValueLock l(op_lock);
+        if (!l) {
+            return -1;
+        }
+        if (current_op_obj) {
+            values.push(current_op_obj->refSelf(), nullptr);
+        } else if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+        if (client_sock_obj) {
+            values.push(client_sock_obj->refSelf(), nullptr);
+        } else if (client_sock) {
+            client_sock->ref();
+            client = client_sock;
+        }
+    }
+    // peer_info and socket_info are not read, as no lock protects them: they hold strings and numbers
+    if (client) {
+        ReferenceHolder<QoreListNode> v(qore_socket_check_values(*client), &xs);
+        if (!v) {
+            return -1;
+        }
+        ConstListIterator i(*v);
+        while (i.next()) {
+            values.push(i.getReferencedValue(), nullptr);
+        }
+    }
+    return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
 void HttpAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
@@ -609,7 +648,8 @@ void HttpAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 qclass HttpAcceptPollOperationBase [
     ns=Qore;
     arg=HttpAcceptPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the accept poll operation
