@@ -27,6 +27,11 @@ class N2Slot {
     }
 }
 
+#! returns a new object of a host class; a sandboxed Program calls it, so that the object records its sandbox
+object sub fu3_host_object() {
+    return new PubHolder();
+}
+
 class PubHolder {
     public {
         auto val;
@@ -273,12 +278,17 @@ LazySharedValue sub make_lsv(bool big) {
         Program sb(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
         SandboxManager sm();
         sb.setSandboxManager(sm);
+        sb.importFunction("fu3_host_object");
         sb.parse("
 %modern
 class SbObj {}
 object sub make_sb_obj() { return new SbObj(); }
+object sub make_host_obj() { return fu3_host_object(); }
 ", "case-e-sandbox");
         object sb_obj = sb.callFunction("make_sb_obj");
+        # a host object that records the sandbox: a store of the host in a registered object accepts and marks it, and a
+        # publication refuses it; an object of a class of the sandbox is refused by the store already (qore#6948)
+        object prov_obj = sb.callFunction("make_host_obj");
 
         # Case E1: closure-captured mutable container attached to an already-published shared object
         list<auto> bag = ();
@@ -287,8 +297,11 @@ object sub make_sb_obj() { return new SbObj(); }
         # First publication succeeds: holder is now registered (done) and shared
         SandboxManager::freezePublishedObjects(holder, ("PubHolder",));
         assertTrue(SandboxManager::isSharedObject(holder), "holder is shared after first publication");
+        # Host cannot put an object of a sandboxed class in the captured container
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "which sandboxed code declared", sub () { bag += sb_obj; });
+        assertEq((), bag);
         # Host mutates the captured container to hold a sandboxed object
-        bag += sb_obj;
+        bag += prov_obj;
         # Re-publishing holder MUST walk inside holder and refuse the sandboxed object in the closure capture
         assertThrows("SANDBOX-REGISTRATION-ERROR",
             sub () { SandboxManager::freezePublishedObjects(holder, ("PubHolder",)); });
@@ -297,8 +310,10 @@ object sub make_sb_obj() { return new SbObj(); }
         PubInternalHolder ih("clean");
         SandboxManager::freezePublishedObjects(ih, ("PubInternalHolder",));
         assertTrue(SandboxManager::isSharedObject(ih), "ih is shared after first publication");
+        # Host cannot put an object of a sandboxed class in the private:internal member
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "which sandboxed code declared", sub () { ih.setSecret(sb_obj); });
         # Host mutates the private:internal member to hold a sandboxed object
-        ih.setSecret(sb_obj);
+        ih.setSecret(prov_obj);
         # Re-publishing ih MUST walk inside ih's private:internal member and refuse the sandboxed object
         assertThrows("SANDBOX-REGISTRATION-ERROR",
             sub () { SandboxManager::freezePublishedObjects(ih, ("PubInternalHolder",)); });

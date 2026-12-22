@@ -2173,9 +2173,10 @@ int sub decision_of(code c) {
         {
             call_function("dbg_registration_step_limit", 100000);
             on_exit call_function("dbg_registration_step_limit", 0);
-            # the registration of the host
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be marked as "
-                "registered " + limits(1000000, 100000) + "\\); nothing was registered$", sub () { set_app_registry(rk, big); });
+            # the registration of the host: the check before the marks refuses it (qore#6948)
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be checked "
+                + limits(1000000, 100000) + SharedRemedy + "; nothing was registered$",
+                sub () { set_app_registry(rk, big); });
             assertEq(NOTHING, get_app_registry(rk));
             # a store of the host in a registered object
             assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* an object of class 'HostHolder' with a value that "
@@ -2234,10 +2235,17 @@ int sub decision_of(code c) {
             assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be checked "
                 + limits(1000000, 100000) + SharedRemedy + "; nothing was marked as shared$",
                 sub () { SandboxManager::freezePublishedObjects(pl, ()); });
-            # the registration of the host: the walk that marks the value refuses it
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be marked as "
-                "registered " + limits(1000000, 100000) + "\\); nothing was registered$",
+            # the registration of the host: the check before the marks refuses it (qore#6948)
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be checked "
+                + limits(1000000, 100000) + SharedRemedy + "; nothing was registered$",
                 sub () { set_app_registry(rk, rl); });
+            # a store of the host in a registered object: the walk that marks the value refuses it
+            HostHolder h();
+            set_app_registry(key("reference-chain-step-bound-holder"), h);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* an object of class 'HostHolder' with a value that "
+                "holds too many values to be marked as registered .*: the change was not made, as a process-wide "
+                "registration accepted the object$", sub () { h.v = rl; });
+            assertEq(NOTHING, h.v);
             assertEq(NOTHING, get_app_registry(rk));
             # a shorter chain passes: 1000 references through 50 hops each
             auto sw = 1;
