@@ -5386,7 +5386,7 @@ bool sub log_is_sensitive_key_intern(string key) {
     # split at the case changes of camel case, so that a name in an irregular mixed case ("ToKeN") would not be found
     # in them (qore#9192); the longest alternative is 14 characters, so checking the last 32 characters on the original
     # UTF-8 key preserves PCRE Unicode caseless matching (e.g. U+212A Kelvin sign) in O(1) time (qore#9637)
-    string tail = key.size() > 32 ? key.substr(-32) : key;
+    string tail = key.length() > 32 ? key.substr(-32) : key;
     if (tail =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
             |private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/ix) {
         return True;

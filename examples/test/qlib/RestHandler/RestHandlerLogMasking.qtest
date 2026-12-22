@@ -119,7 +119,23 @@ class ItemRestClass inherits AbstractRestClass {
         if (name == "mutate") {
             return new MutatingArgsRestClass();
         }
+        if (name == "strict") {
+            return new StrictQueryMaskRestClass();
+        }
         return NOTHING;
+    }
+}
+
+#! A REST class whose handleRequest() tightens cx.query_log_mask for sub-hops while passing the same args (qore#9637 F3)
+class StrictQueryMaskRestClass inherits ItemRestClass {
+    string name() {
+        return "strict";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        cx.query_log_mask = {"mode": "mask-all"};
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
     }
 }
 
@@ -238,6 +254,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("multi-hop REST dispatch masks request arguments once (qore#9637)", \testMultiHopSingleMask());
         addTestCase("multi-hop REST dispatch re-masks when handleRequest mutates args (qore#9637)",
             \testMultiHopMutatedArgsReMasks());
+        addTestCase("multi-hop REST dispatch re-masks when handleRequest tightens query_log_mask (qore#9637)",
+            \testMultiHopStrictQueryMaskReMasks());
         set_return_value(main());
     }
 
@@ -609,6 +627,23 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertNRegex("SECRET-REQ-mutated", log);
         testRequestPublic(log);
         checkNoSecrets(log);
+    }
+
+    testMultiHopStrictQueryMaskReMasks() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # GET /root/strict/sub/leaf?page=FakeQueryV9637 -> root logs under default name-masked (page visible),
+        # strict tightens cx.query_log_mask to mask-all with unchanged args -> strict/sub must re-mask page
+        serve(rest, "^root", sub (HTTPClient client) {
+            client.get("/root/strict/sub/leaf?page=FakeQueryV9637", {"Accept": "application/json"});
+        });
+        # 1 at root (name-masked) + 1 at strict (mask-all, reused at sub) = 2
+        assertEq(2, rest.calls.getCount(), "tightened query_log_mask invalidates cache and re-masks once");
+        list<string> strict_lines = select appender.messages, $1 =~ /\bclass "strict":|\bclass "item":/;
+        assertTrue(strict_lines.size() >= 1, "strict hop log lines present");
+        string strict_log = foldl $1 + "\n" + $2, strict_lines;
+        assertRegex("page: \"<masked>\"", strict_log);
+        assertNRegex("FakeQueryV9637", strict_log);
     }
 }
 

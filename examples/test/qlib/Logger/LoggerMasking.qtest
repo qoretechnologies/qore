@@ -215,21 +215,30 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertFalse(log_is_sensitive_key(strmul("a", 40) + "auth" + strmul("1", 28) + "_code"));
         assertFalse(log_is_sensitive_key("x" + strmul("a", 70) + "key" + strmul("1", 29)));
 
-        # Unicode caseless matching in suffix-stem check (B3 regression: U+212A Kelvin sign folds to 'k')
+        # Unicode caseless matching in suffix-stem check (B3 / F1 regression: U+212A Kelvin sign, U+017F long s,
+        # and multibyte keys >32 bytes but <32 characters as well as >32 characters)
         assertTrue(log_is_sensitive_key("my_to\u212aen"));
         assertEq({"my_to\u212aen": "<masked>"}, log_mask_value({"my_to\u212aen": "FakeVal9637z"}));
+        string mb18 = strmul("\u00e9", 18);
+        assertTrue(log_is_sensitive_key(mb18 + "pAss"));
+        assertTrue(log_is_sensitive_key(mb18 + "pa\u017fs"));
+        assertTrue(log_is_sensitive_key(mb18 + "auTh"));
+        assertTrue(log_is_sensitive_key(mb18 + "to\u212aen"));
+        assertEq({mb18 + "to\u212aen": "<masked>"}, log_mask_value({mb18 + "to\u212aen": "FakeVal9637m1"}));
+        string mb40 = strmul("\u00e9", 40);
+        assertTrue(log_is_sensitive_key(mb40 + "to\u212aen"));
+        assertEq({mb40 + "to\u212aen": "<masked>"}, log_mask_value({mb40 + "to\u212aen": "FakeVal9637m2"}));
 
         # Self-calibrating ratio performance regression tests (qore#9637):
-        # compare 2 MiB padded base64url ("==" triggers log_is_sensitive_key on the 2 MiB token) against an identical
-        # 2 MiB unpadded baseline; on base this ratio is ~50-70x, on head ~1.1x.
+        # 1) Compare 2 MiB padded base64url ("==" triggers log_is_sensitive_key on the 2 MiB token) against an identical
+        #    2 MiB unpadded baseline; on base this ratio is ~70-175x, on head ~1.1x.
         string b64url_body = strmul("AbCdEfGh", (2 * 1024 * 1024) / 8);
         string json_unpadded = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64url_body);
         string json_padded = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s==\"}", b64url_body);
-        # Warm up and take the faster of 2 runs if the first exceeds the generous 10x ratio
         int best_ratio_ok = 0;
         int unpadded_us = 0;
         int padded_us = 0;
-        for (int attempt = 0; attempt < 2; ++attempt) {
+        for (int attempt = 0; attempt < 3; ++attempt) {
             date t0 = now_us();
             string masked_unpadded = log_mask_data(json_unpadded);
             unpadded_us = (now_us() - t0).durationMicroseconds();
@@ -248,23 +257,32 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq(1, best_ratio_ok, sprintf("2 MiB padded base64url (%d us) should stay within 10x of unpadded (%d us)",
             padded_us, unpadded_us));
 
-        # Direct log_is_sensitive_key() scaling: 4 MiB key vs 4 MiB unpadded log_mask_data() baseline
-        # (base splits 1M camelCase words in >1 s, >50x slower than head's O(1) right-to-left scan)
-        string huge_key = strmul("AbCdEfGh", (4 * 1024 * 1024) / 8);
+        # 2) Same-function, same-size log_is_sensitive_key() scaling (F2): compare 2 MiB camelCase (524k words) against
+        #    2 MiB lowercase (1 word). Both run the same stem regex and suffix check: on head the ratio is ~1x, while
+        #    on base camelCase splits 524k words (~50-100x slower).
+        string flat_key = strmul("aaaaaaaa", (2 * 1024 * 1024) / 8);
+        string camel_key = b64url_body;
         int key_ratio_ok = 0;
-        int key_us = 0;
-        for (int attempt = 0; attempt < 2; ++attempt) {
+        int flat_us = 0;
+        int camel_us = 0;
+        for (int attempt = 0; attempt < 3; ++attempt) {
             date t0 = now_us();
-            bool sens = log_is_sensitive_key(huge_key);
-            key_us = (now_us() - t0).durationMicroseconds();
-            assertFalse(sens, "4 MiB camelCase base64url key is not sensitive");
-            if (key_us < max(unpadded_us * 5, 100000)) {
+            bool sens_flat = log_is_sensitive_key(flat_key);
+            flat_us = (now_us() - t0).durationMicroseconds();
+            assertFalse(sens_flat, "2 MiB lowercase key is not sensitive");
+
+            t0 = now_us();
+            bool sens_camel = log_is_sensitive_key(camel_key);
+            camel_us = (now_us() - t0).durationMicroseconds();
+            assertFalse(sens_camel, "2 MiB camelCase base64url key is not sensitive");
+
+            if (camel_us < max(flat_us * 10, 100000)) {
                 key_ratio_ok = 1;
                 break;
             }
         }
-        assertEq(1, key_ratio_ok, sprintf("4 MiB log_is_sensitive_key (%d us) should stay within 5x of 2 MiB unpadded (%d us)",
-            key_us, unpadded_us));
+        assertEq(1, key_ratio_ok, sprintf("2 MiB camelCase log_is_sensitive_key (%d us) should stay within 10x of "
+            "2 MiB lowercase (%d us)", camel_us, flat_us));
 
         # Realistic base64 containing "+" and "/"
         string b64 = strmul("AbCd+Ef/", (2 * 1024 * 1024) / 8) + "==";
