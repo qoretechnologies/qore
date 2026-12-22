@@ -11,8 +11,9 @@ holds (the qpp class property "values_visitor") and declares that its objects ar
 qore#6948); the private data of any other class is refused, as the checks cannot
 walk it (see
 design/module-sandboxing-audit-guide.md).  This check lists the qpp classes with private data ("arg=") that declare
-neither, so that the audit stays visible; it does not fail for them.  It fails only if the declarations cannot be read
-or a declared rule names no private data.
+neither, so that the audit stays visible; it does not fail for them.  It fails if the declarations cannot be read, if
+a declared rule names no private data, or if a poll operation class of libqore declares no rule: a registration of
+host code would then refuse every object that reaches one, such as a running HttpServer (qore#9732).
 
 Usage: test_private_data_rules.py [-v]
 """
@@ -26,6 +27,23 @@ ROOT = Path(__file__).resolve().parents[3]
 
 # a qpp class declaration: the name and the bracketed properties, which can span lines
 QCLASS = re.compile(r"^qclass\s+([A-Za-z_]\w*)(?:<[^>]*>)?\s*\[(.*?)\];", re.M | re.S)
+
+# the poll operation classes that have no rule yet, whose objects stay refused: the client side of qore#9732.  A class
+# that gets its rule must be removed here
+POLL_OPERATIONS_WITHOUT_RULE = {
+    "FilePollOperation",
+    "FtpControlPollOperation",
+    "FtpDataPollOperation",
+    "FtpPortAcceptPollOperation",
+    "Http1ClientPollOperationBase",
+    "Http2ClientPollOperationBase",
+    "Http3ClientPollOperationBase",
+    "HttpClientPingPollOperationBase",
+    "PollPipeline",
+    "WebSocketClientPollOperationBase",
+}
+# the visitor of the poll operation classes: it knows the C++ operations, and refuses those that it does not know
+POLL_OPERATION_VISITOR = re.compile(r"(^|;)\s*values_visitor\s*=\s*qore_poll_operation_check_values\s*(;|$)")
 
 
 def qpp_classes(root):
@@ -81,6 +99,28 @@ class PrivateDataRulesTest(unittest.TestCase):
               "(no noQoreValues flag and no values_visitor): %d" % len(refused), file=sys.stderr)
         for line in sorted(refused):
             print("  " + line, file=sys.stderr)
+
+    def test_poll_operations(self):
+        """Every poll operation class with private data has the rule of qore_poll_operation_check_values()."""
+        without_rule = set()
+        with_rule = set()
+        for f, name, props in qpp_classes(ROOT):
+            if f.parts[0] != "lib" or not re.search(r"PollOperation(Base)?$|^PollPipeline$", name):
+                continue
+            kind = classify(props)
+            if kind in (None, "value-free"):
+                continue
+            if kind == "refused":
+                without_rule.add(name)
+                continue
+            # not registrable: the methods of the operations store values without the check of a registered object
+            self.assertEqual("check-only visitor", kind, name)
+            self.assertRegex(props, POLL_OPERATION_VISITOR, name)
+            with_rule.add(name)
+        self.assertIn("SocketPollOperation", with_rule)
+        self.assertEqual(POLL_OPERATIONS_WITHOUT_RULE, without_rule,
+                         "a poll operation class needs values_visitor=qore_poll_operation_check_values "
+                         "(design/module-sandboxing-audit-guide.md), or was given one and must leave the list")
 
 
 if __name__ == "__main__":

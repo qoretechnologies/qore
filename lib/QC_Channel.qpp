@@ -34,6 +34,41 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
+#include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/SqlMutationContext.h"
+
+#include <new>
+
+int QoreChannel::getValuesForCheck(QoreListNode& values) const {
+    QorePollOperationValueLock l(lck);
+    if (!l) {
+        return -1;
+    }
+    for (const QoreValue& v : buffer) {
+        values.push(v.refSelf(), nullptr);
+    }
+    if (unbuffered_has_value) {
+        values.push(unbuffered_value.refSelf(), nullptr);
+    }
+    return 0;
+}
+
+QoreListNode* qore_channel_check_values(AbstractPrivateData* pd) {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    ReferenceHolder<QoreListNode> rv(&xs);
+    try {
+        rv = new QoreListNode(autoTypeInfo);
+        if (!static_cast<QoreChannel*>(pd)->getValuesForCheck(**rv)) {
+            return rv.release();
+        }
+    } catch (std::bad_alloc&) {
+        // refused below
+    }
+    // the values read before the refusal are released with the walk, as its caller can hold a lock
+    QoreDeclarationValuesForCheck::releaseAfterWalk(rv.release());
+    return nullptr;
+}
 
 static const QoreTypeInfo* get_channel_value_type(const QoreTypeInfo* channel_type_info) {
     const QoreParameterizedClassTypeInfo* channel_type = QoreTypeInfo::getParameterizedClassType(channel_type_info);
@@ -217,7 +252,8 @@ foreach auto result in (result_ch.iterator()) {
 
     @since %Qore 3.0
  */
-qclass Channel<T> [dom=THREAD_CLASS; arg=QoreChannel* ch; ns=Qore::Thread; legacy_raw];
+qclass Channel<T> [dom=THREAD_CLASS; arg=QoreChannel* ch; ns=Qore::Thread; legacy_raw;
+    values_visitor=qore_channel_check_values];
 
 //! Creates the Channel with the given capacity
 /** @param capacity the buffer capacity; -1 = unlimited (unbounded buffer), 0 = unbuffered

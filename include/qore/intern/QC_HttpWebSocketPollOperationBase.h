@@ -41,6 +41,7 @@
 #include "qore/QoreThreadLock.h"
 #include "qore/WebSocketFrameCodec.h"
 #include "qore/intern/SendRateWindow.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 
@@ -159,7 +160,7 @@ public:
 
     @since %Qore 3.0
 */
-class HttpWebSocketPollOperationPriv : public SocketPollOperationBase {
+class HttpWebSocketPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! How long a close started by the server waits for the client's close frame by default (milliseconds)
     static constexpr int64 DefaultCloseTimeoutMs = 5000;
@@ -462,6 +463,9 @@ public:
             delete this;
         }
     }
+
+    //! gives the values of the operation (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
 protected:
     DLLLOCAL const char* getStateImpl() const override;
