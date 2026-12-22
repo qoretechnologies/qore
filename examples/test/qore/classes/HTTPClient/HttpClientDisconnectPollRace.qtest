@@ -26,8 +26,7 @@
     Deterministic tests for HTTPClient disconnect/reset reporting across every poll phase and
     resetConnMgr()/getConnMgr() interleaving (qore#9663):
     - Race A: resetConnMgr() paused before detachConnMgr() while a concurrent getConnMgr() installs a new manager
-      and clears user_disconnect_in_progress
-    - Race B: a later getConnMgr() clears user_disconnect_in_progress before an earlier disconnected poll op polls
+    - Race B: a later getConnMgr() installs a new manager before an earlier disconnected poll op polls
     - deferredAcquireErrorPollOp() for both startPollSendRecv() and startPollConnect()
     - closed_conn_error() when a pooled connection is closed by disconnect() after acquire
     - Phase::WAITING_CONNECT and connect-mode disconnect reporting and resource cleanup
@@ -202,7 +201,7 @@ public class HttpClientDisconnectPollRaceTest inherits QUnit::Test {
 
         # Disconnect closes op1's manager (gen 0 -> 1)
         hc.disconnect();
-        # A new request installs a new manager and clears user_disconnect_in_progress = false
+        # A new request installs a new manager
         assertEq("fast", hc.get("/fast"));
 
         # Polling op1 must still report SOCKET-NOT-OPEN via generation check
@@ -284,7 +283,7 @@ public class HttpClientDisconnectPollRaceTest inherits QUnit::Test {
         assertTrue(exists pi, "stalled TLS connect_mode stays pending");
 
         hc.disconnect();
-        # Also test Race B in connect_mode: a new request clears user_disconnect_in_progress before op polls
+        # Also test Race B in connect_mode: a new request installs a new manager before op polls
         hc.setURL(url);
         assertEq("fast", hc.get("/fast"));
         assertPollDisconnectError(op, "connect_mode disconnect");
@@ -575,8 +574,8 @@ public class HttpClientDisconnectPollRaceTest inherits QUnit::Test {
         }();
         assertEq(0, acq_reached.waitForZero(15s), "blocking /slow reached acquire-start");
 
-        # Disconnect shuts down /slow's manager (gen 0 -> 1); then /fast installs a new manager and clears
-        # user_disconnect_in_progress = false BEFORE /slow resumes and reaches repeat_on_retired_mgr()
+        # Disconnect shuts down /slow's manager (gen 0 -> 1); then /fast installs a new manager
+        # BEFORE /slow resumes and reaches repeat_on_retired_mgr()
         hc.disconnect();
         assertEq("fast", hc.get("/fast"));
         acq_release.dec();

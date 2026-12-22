@@ -57501,7 +57501,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "conn-mgr": a request
     of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a request that
     makes one; qore#9509); \c "reset-conn-mgr-before-detach": HTTPClient::resetConnMgr() is about to call
-    detachConnMgr() (with the client's lock held and before taking conn_mgr_lock; qore#9663); \c "stream-end-close": an
+    detachConnMgr() (with the client's lock held and before taking conn_mgr_lock; qore#9663); \c "poll-checked": a
+    poll operation of an HTTPClient found its client connected and is about to run the code of its phase, and
+    \c "poll-redirect": it is about to follow a redirect, with a reference to its client (both with the operation's lock
+    held, so its other methods wait; qore#9663); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -57728,6 +57731,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgr);
     } else if (!strcmp(name->c_str(), "reset-conn-mgr-before-detach")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ResetConnMgrBeforeDetach);
+    } else if (!strcmp(name->c_str(), "poll-checked")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollChecked);
+    } else if (!strcmp(name->c_str(), "poll-redirect")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollRedirect);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();

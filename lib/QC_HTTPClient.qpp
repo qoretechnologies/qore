@@ -1784,6 +1784,13 @@ httpclient.disconnect();
     @endcode
 
     This method also sets the persistent connection count to zero
+
+    The poll operations of this client that have not ended (see @ref startPollConnect(), @ref startPollSendRecv() and
+    @ref startPollSendAndStream()) end: their next \c continuePoll() call throws \c SOCKET-NOT-OPEN, also if a response or
+    an error was received but not processed yet.  A disconnect does not change an operation that has ended.  The same
+    applies to @ref setProxyURL() and @ref clearProxyURL(), but not to @ref setURL().  The client can be used again.
+    Once the client is deleted, \c continuePoll() throws \c OBJECT-ALREADY-DELETED (or \c SOCKET-NOT-OPEN during the
+    deletion), also for an operation that has ended, whose \c goalReached() and \c getOutput() keep their values.
 */
 nothing HTTPClient::disconnect() {
     client->disconnect();
