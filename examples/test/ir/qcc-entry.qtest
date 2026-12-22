@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc and the executables it builds perform all checks
+# test-platform: macos - AOT executable generation and linking
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires ../TestBuildTools.qm
+%requires FsUtil
+
+%exec-class QccEntryTest
+
+class QccEntryTest inherits QUnit::Test {
+    private {
+        *string qcc;
+        string env;
+    }
+
+    constructor() : QUnit::Test("QccEntryTest", "1.0", \ARGV) {
+        qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            qcc = TestBuildTools::shell_quote(qcc);
+        }
+        string lib = TestBuildTools::shell_quote(ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter()));
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", lib, lib);
+        addTestCase("a single script rejects an explicit entry function", \singleScript());
+        addTestCase("modules and compile-only builds reject an entry function", \nonExecutable());
+        addTestCase("a linked object dispatches its entry function", \linkedObject());
+        addTestCase("a multi-source executable dispatches its entry function", \multiSource());
+        set_return_value(main());
+    }
+
+    private hash<auto> run_executable(string cmd) {
+        return ExecModeHarness::run_command(env + " " + cmd);
+    }
+
+    private string sourceFile(string path, string code) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        return TestBuildTools::shell_quote(path);
+    }
+
+    singleScript() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string src = sourceFile(tmp.path + "/single.qr", "print(\"top level\");\n");
+        string exe = TestBuildTools::shell_quote(tmp.path + "/app");
+        foreach string opt in (("-e start", "--entry=main", "-e ''")) {
+            hash<auto> r = run_executable(sprintf("%s %s -o %s %s", qcc, opt, exe, src));
+            assertEq(1, r.rc, opt);
+            assertRegex("-e/--entry.*single script.*top-level", r.stderr);
+            assertNothing(stat(tmp.path + "/app"));
+        }
+    }
+
+    nonExecutable() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string src = sourceFile(tmp.path + "/app.qr", "int sub start() { return 0; }\n");
+        string obj = TestBuildTools::shell_quote(tmp.path + "/app.qo");
+        hash<auto> r = run_executable(sprintf("%s -c -e start -o %s %s", qcc, obj, src));
+        assertEq(1, r.rc);
+        assertRegex("-e/--entry.*compile-only.*link", r.stderr);
+        assertNothing(stat(tmp.path + "/app.qo"));
+
+        string mod = sourceFile(tmp.path + "/EntryTest.qm", "module EntryTest { version = \"1.0\"; "
+            "desc = \"entry test\"; author = \"Qore\"; license = \"MIT\"; }\n");
+        string out = TestBuildTools::shell_quote(tmp.path + "/EntryTest.qmod");
+        foreach string mode in (("", "-m")) {
+            r = run_executable(sprintf("%s %s --entry=start -o %s %s", qcc, mode, out, mod));
+            assertEq(1, r.rc);
+            assertRegex("-e/--entry.*module", r.stderr);
+            assertNothing(stat(tmp.path + "/EntryTest.qmod"));
+        }
+    }
+
+    linkedObject() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string src = sourceFile(tmp.path + "/app.qr", "int sub start() { print(\"linked\"); return 0; }\n");
+        string obj = TestBuildTools::shell_quote(tmp.path + "/app.qo");
+        string exe = TestBuildTools::shell_quote(tmp.path + "/app");
+        hash<auto> r = run_executable(sprintf("%s -c -o %s %s", qcc, obj, src));
+        assertEq(0, r.rc, r.stderr);
+        r = run_executable(sprintf("%s --entry=start -o %s %s", qcc, exe, obj));
+        assertEq(0, r.rc, r.stderr);
+        r = run_executable(exe);
+        assertEq(0, r.rc, r.stderr);
+        assertEq("linked", r.stdout);
+        assertEq("", r.stderr);
+    }
+
+    multiSource() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-entry-");
+        string lib = sourceFile(tmp.path + "/lib.qr", "sub greet() { print(\"called\"); }\n");
+        string app = sourceFile(tmp.path + "/app.qr", "int sub start() { greet(); return 0; }\n");
+        string exe = TestBuildTools::shell_quote(tmp.path + "/app");
+        foreach string opt in (("", "-e start")) {
+            hash<auto> r = run_executable(sprintf("%s %s -o %s %s %s", qcc, opt, exe, lib, app));
+            assertEq(0, r.rc, r.stderr);
+            r = run_executable(exe);
+            if (opt.val()) {
+                assertEq(0, r.rc, r.stderr);
+                assertEq("called", r.stdout);
+                assertEq("", r.stderr);
+            } else {
+                assertNeq(0, r.rc);
+                assertEq("", r.stdout);
+                assertRegex("NO-FUNCTION", r.stderr);
+            }
+        }
+    }
+}

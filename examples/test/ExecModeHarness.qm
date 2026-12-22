@@ -306,7 +306,8 @@ public hash<ModeRunResult> sub run_command(string command, *bool quiet_loader_wa
     *string mode = get_mode(command);
     TmpFile err("qore-exec-mode-", ".err");
     int rc;
-    string out = backquote(sprintf("(export %s; %s) 2>%s", env ?? TraceEnv, command, err.path), \rc);
+    string out = backquote(sprintf("(export %s; %s) 2>'%s'", env ?? TraceEnv, command,
+        replace(err.path, "'", "'\"'\"'")), \rc);
     list<string> err_lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
     # the text after the last newline is an empty element
     if (err_lines && err_lines.last() == "") {
