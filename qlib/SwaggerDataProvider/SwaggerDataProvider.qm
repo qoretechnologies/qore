@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.30
 %requires Logger >= 1.6
 %requires(reexport) Swagger
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.9
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

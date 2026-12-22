@@ -522,7 +522,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
             # The schema owns the namespace; compose it once before explicit absolute dispatch.
             uri_path = RestClient::rest_request_path(<RestClient::RestRequestTarget>{"path": uri_path},
-                options.base_path ?? schema.getBasePath());
+                options.base_path ?? rest.getValidatorBasePath(schema));
             info = rest.restDoRawRequestTarget(method, <RestClient::RestRequestTarget>{
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": uri_path}, body, hdr);
             *hash<auto> rv;

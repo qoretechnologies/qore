@@ -2933,6 +2933,20 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
             remove validator_view_base_path;
         }
 
+        #! Returns the base path that the client uses with a schema validator; see @ref RestClient::AbstractRestClient::getValidatorBasePath()
+        /** @since RestClientIo 1.9
+        */
+        string getValidatorBasePath(RestSchemaValidator::AbstractRestSchemaValidator v) {
+            *string base_path;
+            {
+                AutoReadLock al(config_lock);
+                if (v === validator) {
+                    base_path = validator_view_base_path;
+                }
+            }
+            return RestClientIo::runInValidatorView(v, base_path, \v.getBasePath());
+        }
+
         #! Runs code with the base path that this client gives a validator, if any (qore#6947)
         /** @param v the validator
             @param base_path the base path of the client for \a v, or @ref nothing "NOTHING" for none
@@ -4343,6 +4357,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     request_context = <RestClient::RestRequestContext>{
                         "path": op.getPath(),
                         "validator": validator,
+                        "validator_base_path": validator_view_base_path,
                         "signer_header": shdr,
                     };
                 }
@@ -5156,6 +5171,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 "path": HttpClientIo::encode_http_request_target(prepareRequestPath(method, path),
                     pre_encoded_urls, encode_chars),
                 "validator": validator,
+                "validator_base_path": validator_view_base_path,
             };
         }
 
@@ -5216,10 +5232,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (!request_context) {
                     request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method);
                 }
+                # the request keeps its validator and the base path given with it, also if the client gets another
+                # validator meanwhile
                 req_validator = request_context.validator;
-                if (req_validator == validator) {
-                    req_view_base_path = validator_view_base_path;
-                }
+                req_view_base_path = request_context.validator_base_path;
             }
 
             path = request_context.path;
@@ -5811,8 +5827,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             *string resp_view_base_path;
             {
                 AutoReadLock al(config_lock);
-                resp_validator = request_context ? request_context.validator : validator;
-                if (resp_validator == validator) {
+                # the response is that of a request that keeps its validator and the base path given with it
+                if (request_context) {
+                    resp_validator = request_context.validator;
+                    resp_view_base_path = request_context.validator_base_path;
+                } else {
+                    resp_validator = validator;
                     resp_view_base_path = validator_view_base_path;
                 }
             }

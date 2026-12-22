@@ -355,8 +355,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
       which can be shared or published and immutable: the validator uses them in the client's view of it (see
-      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
-      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()", and
+      @ref RestClient::AbstractRestClient::getValidatorBasePath() "AbstractRestClient::getValidatorBasePath()" for the
+      base path; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - added @ref RestClient::RestClient::setValidatorOf() "RestClient::setValidatorOf()" to use the validator of another
+      client with the base path that the other client gives it
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restclientv2_17 RestClient v2.17
     - a REST schema validator or a REST client of the ping of a connection that sandboxed code or a tenant created or
@@ -3026,6 +3030,10 @@ public hashdecl RestRequestContext {
     string path;
     #! The validator that owns this request's namespace and response
     AbstractRestSchemaValidator validator;
+    #! The base path that the client gives \c validator, if any
+    /** @since RestClient 2.18
+    */
+    *string validator_base_path;
     #! @ref True if the caller percent-encoded the path variables of the target
     /** A signer that canonicalizes the path, such as AWS Signature V4, then does not encode the path once more as
         it would encode a path of unencoded variables; set by the client methods that take encoded paths (ex:
@@ -3823,6 +3831,21 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
     #! Sets the REST schema validator for this client
     abstract setValidator(RestSchemaValidator::AbstractRestSchemaValidator validator);
+
+    #! Returns the base path that the client uses with a schema validator
+    /** A client does not set its own base path (the \c swagger_base_path option) in its validator, which can be shared:
+        code that composes the path of a request of the client from the schema gets the base path from this method.
+
+        @param validator the schema validator
+
+        @return the base path that the options of the client give, if \a validator is the validator that they give it
+        for, and otherwise the base path of \a validator
+
+        @since RestClient 2.18
+    */
+    string getValidatorBasePath(RestSchemaValidator::AbstractRestSchemaValidator validator) {
+        return validator.getBasePath();
+    }
 
     #! Returns a new client pointed at a different URL, with the same configuration as this one
     /** Non-mutating URL override: the returned instance inherits the caller's configuration
@@ -4880,7 +4903,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
     private:internal {
         #! The base path of the client for its validator (the \c swagger_base_path option), which the client gives in
         #! its view of the validator instead of setting it in the validator, which can be a published schema
-        #! (qore#6947)
+        #! (qore#6947); it belongs to the validator that it was given for, and is changed together with it under
+        #! log_mask_lock
         *string validator_base_path;
 
         #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
@@ -5514,14 +5538,21 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.18
     */
     auto runInValidatorView(code code) {
-        # the validator is read once, so that the logger of the view is decided for the validator that runs it
-        *AbstractRestSchemaValidator v = validator;
+        # the validator is read once, so that the logger of the view is decided for the validator that runs it, and
+        # with its base path, which another validator does not get
+        *AbstractRestSchemaValidator v;
+        *string base_path;
+        {
+            AutoLock al(log_mask_lock);
+            v = validator;
+            base_path = validator_base_path;
+        }
         if (!v) {
             return code();
         }
         hash<RestSchemaViewInfo> view();
-        if (exists validator_base_path) {
-            view.base_path = validator_base_path;
+        if (exists base_path) {
+            view.base_path = base_path;
         }
         # a validator logs into the client's logger only if the client has one (a validator keeps its own logger
         # otherwise); a validator that code which may not receive the logger itself set, or that sandboxed code or a
@@ -6830,15 +6861,17 @@ hash<auto> ans = rest.del("/orders/1");
             rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
             # the copy's validator is restricted as this client's is (see setValidator())
-            # (the validator and its flag are read together, as setValidator() changes them together)
+            # (the validator, its flag and its base path are read together, as setValidator() changes them together)
             RestSchemaValidator::AbstractRestSchemaValidator v;
             bool restricted;
+            *string base_path;
             {
                 AutoLock al(log_mask_lock);
                 v = validator;
                 restricted = validator_logger_restricted;
+                base_path = validator_base_path;
             }
-            rc.inheritValidator(v, restricted);
+            rc.inheritValidator(v, restricted, base_path);
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
             if (mask) {
@@ -7009,6 +7042,9 @@ hash<auto> ans = rest.del("/orders/1");
         code which may not receive the host's loggers set gets the client's logger only in a
         @ref Qore::Logger::RestrictedLogger "RestrictedLogger".
 
+        The \c swagger_base_path option applies only to the validator that the options of the client give: the new
+        validator uses its own base path.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
 
         @since %RestClient 2.0
@@ -7023,19 +7059,69 @@ hash<auto> ans = rest.del("/orders/1");
         AutoLock al(log_mask_lock);
         self.validator = validator;
         validator_logger_restricted = restricted;
+        # the base path of the options was given for the validator replaced; the new one uses its own (qore#6947)
+        remove validator_base_path;
+    }
+
+    #! Returns the base path that the client uses with a schema validator; see AbstractRestClient::getValidatorBasePath()
+    /** @since RestClient 2.18
+    */
+    string getValidatorBasePath(RestSchemaValidator::AbstractRestSchemaValidator validator) {
+        *string base_path;
+        {
+            AutoLock al(log_mask_lock);
+            if (validator === self.validator) {
+                base_path = validator_base_path;
+            }
+        }
+        # the base path is normalized in the view as setBasePath() normalizes it
+        return exists base_path
+            ? validator.runInView(<RestSchemaViewInfo>{"base_path": base_path}, \validator.getBasePath())
+            : validator.getBasePath();
+    }
+
+    #! Sets the schema validator of another client, which this client uses as the other client does
+    /** The validator is set as with setValidator(), and gets the base path that the other client gives it (the
+        \c swagger_base_path option); it gets the client's logger only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" also if that is so in the other client.
+
+        @param client the client with the validator
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+
+        @since RestClient 2.18
+    */
+    setValidatorOf(RestClient client) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
+        RestSchemaValidator::AbstractRestSchemaValidator v;
+        bool restricted;
+        *string base_path;
+        {
+            AutoLock al(client.log_mask_lock);
+            v = client.validator;
+            restricted = client.validator_logger_restricted;
+            base_path = client.validator_base_path;
+        }
+        restricted = restricted || !LoggerWrapper::callerMayReceiveHostLoggers();
+        AutoLock al(log_mask_lock);
+        validator = v;
+        validator_logger_restricted = restricted;
+        validator_base_path = base_path;
     }
 
     #! Gives this new copy of a client the validator of the original with the logger restriction of the original
     /** A copy gets a validator that was set on the original with setValidator() and is restricted as the original is,
         so the host that sets the logger of the copy does not give a validator that restricted code supplied the logger
-        itself
+        itself; it uses the validator with the base path that the original gives it
     */
-    private:internal inheritValidator(RestSchemaValidator::AbstractRestSchemaValidator v, bool restricted) {
+    private:internal inheritValidator(RestSchemaValidator::AbstractRestSchemaValidator v, bool restricted,
+            *string base_path) {
         AutoLock al(log_mask_lock);
         # a copy that has a validator of its own keeps it
         if (self.validator !== v && self.validator instanceof NullRestSchemaValidator) {
             self.validator = v;
             validator_logger_restricted = restricted;
+            validator_base_path = base_path;
         }
     }
 
@@ -9189,8 +9275,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # temporarily remove any schema for the OAuth2 call
         # (the swap and the restore are made under the lock, as setValidator() changes the validator and its logger
         # restriction under it: a validator that the host sets meanwhile is kept and the one that was swapped out is
-        # dropped, so a validator is never restored with the logger restriction of another one)
+        # dropped, so a validator is never restored with the logger restriction of another one; the base path that the
+        # client gives its validator is taken out and restored with it, as the token request is not one of the schema)
         AbstractRestSchemaValidator v;
+        *string v_base_path;
         *AbstractRestSchemaValidator placeholder;
         {
             AutoLock al(log_mask_lock);
@@ -9199,6 +9287,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # client with its validator
                 placeholder = new NullRestSchemaValidator(log_masker ?? logger);
                 v = self.validator;
+                v_base_path = remove validator_base_path;
                 self.validator = placeholder;
             }
         }
@@ -9208,6 +9297,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # view of it (runInValidatorView(); qore#6947)
             if (self.validator === placeholder) {
                 self.validator = v;
+                validator_base_path = v_base_path;
             }
         }
 

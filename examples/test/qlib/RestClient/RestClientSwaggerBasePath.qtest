@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires RestClientDataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires SwaggerDataProvider
+%requires OpenApi3DataProvider
+%requires RestSchemaDataProvider
+%requires json
+
+%exec-class RestClientSwaggerBasePathTest
+
+#! Records the requests, and answers a token request with a token and every other request with a string
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received: method and path
+        Queue requests();
+        #! called for each token request before it is answered
+        *code on_token;
+        #! the status code of the answers to token requests
+        int token_code = 200;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(hdr.method + " " + hdr.path);
+        if (body.typeCode() == NT_STRING && body =~ /grant_type/) {
+            if (on_token) {
+                on_token();
+            }
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(token_code, make_json(token_code == 200
+                ? {"access_token": "t", "token_type": "Bearer", "expires_in": 3600}
+                : {"error": "invalid_client"}), {"Content-Type": "application/json"}));
+        }
+        return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json("OK"),
+            {"Content-Type": "application/json"}));
+    }
+
+    #! returns the requests received since the last call
+    list<string> take() {
+        list<string> rv = ();
+        while (!requests.empty()) {
+            push rv, requests.get();
+        }
+        return rv;
+    }
+}
+
+#! A client whose copies are made without the validator of the options, which they then get from the original
+class NoValidatorCopyClient inherits RestClient {
+    constructor(hash<auto> opts, bool do_not_connect = False) : RestClient(opts, do_not_connect) {
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new NoValidatorCopyClient(opts - ("validator", "swagger_base_path"), True);
+    }
+}
+
+#! The swagger_base_path option applies to the validator that it was given for, and only to it (qore#6947)
+class RestClientSwaggerBasePathTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        string url;
+
+        const OAuth2Options = {
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+        };
+    }
+
+    constructor() : Test("RestClientSwaggerBasePathTest", "1.0", \ARGV) {
+        addTestCase("a token request does not use the base path", \tokenRequestTest());
+        addTestCase("a failed token request restores the validator with its base path", \failedTokenRequestTest());
+        addTestCase("a validator set during a token request uses its own base path", \setDuringTokenRequestTest());
+        addTestCase("setValidator() replaces the validator and its base path", \setValidatorTest());
+        addTestCase("a copy uses the validator of the original with its base path", \copyTest());
+        addTestCase("RestClientIo", \asyncClientTest());
+        addTestCase("the base path that a client uses with a validator", \basePathTest());
+        addTestCase("data providers use the base path of the client", \dataProviderTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("swagger-base-path", LoggerLevel::getLevelInfo()),
+        });
+        server.setHandler("h", "", NOTHING, handler);
+        server.setDefaultHandler("h", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    tokenRequestTest() {
+        foreach string token_url in (("/token", url + "/token")) {
+            # the schema's own base path
+            RestClient rc(getOptions() + OAuth2Options + {"oauth2_token_url": token_url});
+            assertEq("OK", rc.get("/x").body);
+            assertEq(("POST token", "GET api/x"), handler.take(), token_url);
+
+            # the base path of the options
+            rc = new RestClient(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": token_url});
+            assertEq("OK", rc.get("/x").body);
+            assertEq(("POST token", "GET v9/x"), handler.take(), token_url);
+        }
+    }
+
+    failedTokenRequestTest() {
+        RestClient rc(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": "/token"}, True);
+        AbstractRestSchemaValidator v = rc.getValidator();
+        {
+            handler.token_code = 401;
+            on_exit handler.token_code = 200;
+            assertThrows("HTTP-CLIENT-RECEIVE-ERROR", \rc.get(), "/x");
+            assertEq(("POST token",), uniq(handler.take()));
+        }
+        assertEq(v, rc.getValidator());
+        assertEq("OK", rc.get("/x").body);
+        assertEq(("POST token", "GET v9/x"), handler.take());
+    }
+
+    setDuringTokenRequestTest() {
+        RestClient rc(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": "/token"}, True);
+        # it also parses the response of the token request, so it accepts any path
+        NullRestSchemaValidator v();
+        handler.on_token = sub () {
+            rc.setValidator(v);
+        };
+        on_exit remove handler.on_token;
+        assertEq("OK", rc.get("/x").body);
+        assertEq(v, rc.getValidator());
+        assertEq(("POST token", "GET x"), handler.take());
+    }
+
+    setValidatorTest() {
+        RestClient rc(getOptions("/v9"));
+        rc.get("/x");
+        assertEq(("GET v9/x",), handler.take());
+
+        rc.setValidator(getValidator("/other"));
+        rc.get("/x");
+        assertEq(("GET other/x",), handler.take());
+
+        rc = new RestClient(getOptions("/v9"));
+        rc.setValidator(new NullRestSchemaValidator());
+        rc.get("/x");
+        assertEq(("GET x",), handler.take());
+    }
+
+    copyTest() {
+        NoValidatorCopyClient rc(getOptions("/v9"));
+        AbstractRestClient copy = rc.copyWithUrl(url);
+        assertEq(rc.getValidator(), copy.getValidator());
+        copy.get("/x");
+        assertEq(("GET v9/x",), handler.take());
+
+        # a validator set on the original has its own base path in the copy too
+        rc.setValidator(getValidator("/other"));
+        copy = rc.copyWithUrl(url);
+        assertEq(rc.getValidator(), copy.getValidator());
+        copy.get("/x");
+        assertEq(("GET other/x",), handler.take());
+    }
+
+    asyncClientTest() {
+        foreach string token_url in (("/token", url + "/token")) {
+            RestClientIo rcio(getOptions("/v9") + OAuth2Options + {"oauth2_token_url": token_url});
+            assertEq("OK", rcio.restGet("/x").body);
+            assertEq(("POST token", "GET v9/x"), handler.take(), token_url);
+        }
+
+        RestClientIo rcio(getOptions("/v9"));
+        assertEq("OK", rcio.restGet("/x").body);
+        # a request keeps its validator with the base path given with it when the client gets another one
+        hash<RestRequestContext> ctx = rcio.resolveRequestTarget(<RestRequestTarget>{"path": "/x"});
+        assertEq("/v9", ctx.validator_base_path);
+        rcio.setValidator(getValidator("/other"));
+        assertEq("/v9", ctx.validator.runInView(<RestSchemaViewInfo>{"base_path": ctx.validator_base_path},
+            \ctx.validator.getBasePath()));
+        assertEq("OK", rcio.restGet("/x").body);
+        assertEq(("GET v9/x", "GET other/x"), handler.take());
+        assertNothing(rcio.resolveRequestTarget(<RestRequestTarget>{"path": "/x"}).validator_base_path);
+    }
+
+    basePathTest() {
+        AbstractRestSchemaValidator other = getValidator("/other");
+        foreach string cls in (("RestClient", "RestClientIo")) {
+            hash<auto> opts = getOptions("v9/");
+            AbstractRestClient rc = cls == "RestClient" ? new RestClient(opts, True) : new RestClientIo(opts);
+            # normalized as setBasePath() normalizes it
+            assertEq("/v9", rc.getValidatorBasePath(rc.getValidator()), cls);
+            assertEq("/api", rc.getValidator().getBasePath(), cls);
+            assertEq("/other", rc.getValidatorBasePath(other), cls);
+            rc.setValidator(other);
+            assertEq("/other", rc.getValidatorBasePath(other), cls);
+            assertEq("/api", rc.getValidatorBasePath(opts.validator), cls);
+        }
+
+        # the validator of another client, with the base path that it gives it
+        RestClient rc(getOptions("/v9"), True);
+        RestClient rc2({"url": url}, True);
+        rc2.setValidatorOf(rc);
+        assertEq(rc.getValidator(), rc2.getValidator());
+        assertEq("/v9", rc2.getValidatorBasePath(rc2.getValidator()));
+        rc.setValidator(other);
+        rc2.setValidatorOf(rc);
+        assertEq("/other", rc2.getValidatorBasePath(rc2.getValidator()));
+    }
+
+    dataProviderTest() {
+        foreach AbstractRestSchemaValidator v in ((getValidator("/api"), getOpenApi3Validator("/api"))) {
+            foreach bool own_path in ((False, True)) {
+                hash<auto> opts = {"url": url, "validator": v} + (own_path ? {"swagger_base_path": "/v9"} : NOTHING);
+                string expected = own_path ? "GET v9/x" : "GET api/x";
+                foreach AbstractRestClient rc in ((new RestClientIo(opts), new RestClient(opts, True))) {
+                    string desc = sprintf("%s %s own path: %y", v.className(), rc.className(), own_path);
+                    # the data provider of the schema composes the path itself
+                    foreach AbstractDataProvider dp in ((v.getDataProvider(rc), new RestSchemaDataProvider(v, rc))) {
+                        dp = dp.getChildProviderEx("x").getChildProviderEx("GET");
+                        assertEq("OK", dp.doRequest(NOTHING).body, desc + " " + dp.className());
+                        assertEq((expected,), handler.take(), desc + " " + dp.className());
+                    }
+
+                    # a generic API call uses its own copy of a synchronous client
+                    GenericApiCallProvider call(rc);
+                    call.doRequest({"method": "GET", "path": "/x"});
+                    assertEq((expected,), handler.take(), desc);
+                }
+            }
+        }
+    }
+
+    #! returns an OpenAPI 3 schema with a base path
+    private static AbstractRestSchemaValidator getOpenApi3Validator(string base_path) {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "servers": ({"url": base_path},),
+            "paths": {
+                "/x": {
+                    "get": {
+                        "operationId": "x",
+                        "responses": {"200": {
+                            "description": "ok",
+                            "content": {"application/json": {"schema": {"type": "string"}}},
+                        }},
+                    },
+                },
+            },
+        }));
+    }
+
+    #! returns the options of a client with a schema with the base path "/api"
+    private hash<auto> getOptions(*string base_path) {
+        return {
+            "url": url,
+            "validator": getValidator("/api"),
+        } + (base_path ? {"swagger_base_path": base_path} : NOTHING);
+    }
+
+    private static AbstractRestSchemaValidator getValidator(string base_path) {
+        return SwaggerLoader::fromString(make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "basePath": base_path,
+            "paths": {
+                "/x": {
+                    "get": {
+                        "operationId": "x",
+                        "produces": ("application/json",),
+                        "responses": {"200": {"description": "ok", "schema": {"type": "string"}}},
+                    },
+                },
+            },
+        }), True);
+    }
+}
