@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestBuildTools.qm
 %requires FsUtil
 %requires ../../ExecModeHarness.qm
 %requires ../../LoaderWarnings.qm
@@ -56,7 +57,8 @@ class ExecModeHarnessTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("ExecModeHarnessTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
-        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string libqore_dir = TestBuildTools::shell_quote(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        qore_bin = TestBuildTools::shell_quote(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         toplevel = write("toplevel.q", "%modern\nint t = 0;\nfor (int i = 0; i < 3; ++i) {\n    t += i;\n}\n"
             "printf(\"%d\\n\", t);\n");
@@ -365,16 +367,17 @@ class ExecModeHarnessTest inherits QUnit::Test {
         f.write(mod_text);
         f.close();
         string qmod = dir + DirSep + "StaleProbe.qmod";
-        int rc;
-        string out = backquote(sprintf("%s %s -m --depfile=%s.d -o %s %s 2>&1", env, qcc_bin, qmod, qmod,
-            mod_source), \rc);
-        if (rc || !is_file(qmod)) {
-            testSkip("qcc cannot compile the module: " + out);
+        hash<ExecModeHarness::ModeRunResult> build = ExecModeHarness::run_command(sprintf(
+            "%s %s -m --depfile=%s -o %s %s", env, TestBuildTools::shell_quote(qcc_bin),
+            TestBuildTools::shell_quote(qmod + ".d"), TestBuildTools::shell_quote(qmod),
+            TestBuildTools::shell_quote(mod_source)));
+        if (build.rc || !is_file(qmod)) {
+            testSkip("qcc cannot compile the module: " + build.out);
         }
         string script = write("stale-module.q", "%modern\n%requires StaleProbe\n"
             "printf(\"%s\\n\", StaleProbe::f());\n");
-        string cmd = sprintf("QORE_MODULE_DIR=%s:$QORE_MODULE_DIR %s %s -b --exec-mode=jit %s", dir, env, qore_bin,
-            script);
+        string cmd = sprintf("QORE_MODULE_DIR=%s:$QORE_MODULE_DIR %s %s -b --exec-mode=jit %s",
+            TestBuildTools::shell_quote(dir), env, qore_bin, script);
         # the AOT module is loaded while it is up to date
         assertEq("v1\n", ExecModeHarness::run(cmd));
         # the same size and another content: the module loader compares the content of the source
@@ -402,7 +405,8 @@ class ExecModeHarnessTest inherits QUnit::Test {
         # FsUtil reads ENV.TMPDIR from the process environment at startup.
         setenv("TMPDIR", spaced.path);
         on_exit exists ENV.TMPDIR ? setenv("TMPDIR", ENV.TMPDIR) : unsetenv("TMPDIR");
-        hash<ExecModeHarness::ModeRunResult> r = runScript("ir", get_script_dir() + "/temp-path.q");
+        hash<ExecModeHarness::ModeRunResult> r = runScript("ir",
+            TestBuildTools::shell_quote(get_script_dir() + "/temp-path.q"));
         assertEq(0, r.rc);
         assertEq("3 out err\n", r.stdout);
         assertEq("", r.stderr);
@@ -453,11 +457,12 @@ class ExecModeHarnessTest inherits QUnit::Test {
         return ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin, mode, script), True);
     }
 
+    #! Write a fixture and return its shell-quoted path for the child commands
     private string write(string name, string code) {
         string path = tmp.path + DirSep + name;
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(code);
-        return path;
+        return TestBuildTools::shell_quote(path);
     }
 }
