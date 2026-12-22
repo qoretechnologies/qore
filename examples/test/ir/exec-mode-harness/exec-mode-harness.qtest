@@ -89,6 +89,7 @@ class ExecModeHarnessTest inherits QUnit::Test {
         addTestCase("functions", \testFunctions());
         addTestCase("the IR tier of tiered execution", \testIRTier());
         addTestCase("output and exit status", \testOutput());
+        addTestCase("stderr capture in a temporary directory with spaces", \testTempPath());
         addTestCase("module loader warnings are not output", \testLoaderWarnings());
         addTestCase("a module loaded from its source in place of its AOT or binary module fails the run",
             \testStaleQoreSource());
@@ -394,6 +395,17 @@ class ExecModeHarnessTest inherits QUnit::Test {
         ExecModeHarness::allow_loader_fallbacks();
         on_exit ExecModeHarness::allow_loader_fallbacks(False);
         assertThrows("EXEC-MODE-HARNESS-ERROR", "rebuild the AOT module", \ExecModeHarness::run(), (cmd,));
+    }
+
+    testTempPath() {
+        TmpDir spaced("harness test's files-");
+        # FsUtil reads ENV.TMPDIR from the process environment at startup.
+        setenv("TMPDIR", spaced.path);
+        on_exit exists ENV.TMPDIR ? setenv("TMPDIR", ENV.TMPDIR) : unsetenv("TMPDIR");
+        hash<ExecModeHarness::ModeRunResult> r = runScript("ir", get_script_dir() + "/temp-path.q");
+        assertEq(0, r.rc);
+        assertEq("3 out err\n", r.stdout);
+        assertEq("", r.stderr);
     }
 
     testOutput() {
