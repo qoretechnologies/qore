@@ -1,0 +1,721 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocketTransport subscribe, receive, unsubscribe, and connection loss over loopback TCP
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires DataProvider
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires ../../RefusedQuicPort.qm
+
+%exec-class AsyncApiWebSocketSubscribeTest
+
+const HangGuard = 10s;
+
+#! WebSocketClientWithSerialization subclass whose first connect() fails and subsequent connect() succeeds
+class FailOnceWebSocketClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    private {
+        bool failed_once = False;
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        if (!failed_once) {
+            failed_once = True;
+            throw "TEST-CONNECT-ERROR", "simulated initial connect failure";
+        }
+        return WebSocketClientWithSerialization::connect(opts, \info);
+    }
+}
+
+class ShopWsConnection inherits WebSocketHandler::WebSocketConnection {
+    public {
+        Queue received();
+    }
+
+    constructor(WebSocketHandler::WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        received.push(msg);
+    }
+}
+
+class ShopWsHandler inherits WebSocketHandler::WebSocketHandler {
+    public {
+        Queue connections();
+    }
+
+    constructor(*Logger::LoggerInterface logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketHandler::WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        ShopWsConnection conn(self);
+        connections.push(conn);
+        return conn;
+    }
+}
+
+class EventQueueObserver inherits DataProvider::Observer {
+    private {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        q.push({
+            "event_id": event_id,
+            "data": data_,
+        });
+    }
+
+    hash<auto> get(timeout t = HangGuard) {
+        return q.get(t);
+    }
+
+    bool empty() {
+        return q.empty();
+    }
+}
+
+class ThrowingUnsubscribeTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
+    public {
+        bool unsubscribe_called = False;
+    }
+
+    send(string channel, auto msg, *hash<auto> headers) {
+    }
+
+    string getProtocol() {
+        return "test";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+
+    auto subscribe(string channel, code<nothing(auto, *hash<auto>)> callback, *hash<auto> options) {
+        return "sub-1";
+    }
+
+    unsubscribe(auto subscription) {
+        unsubscribe_called = True;
+        throw "UNSUBSCRIBE-ERROR", "simulated teardown failure";
+    }
+}
+
+public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer server;
+        ShopWsHandler ws_handler;
+        int port;
+        string ws_url;
+
+        const ShopEventsSchema = "asyncapi: 3.0.0\n"
+            "info:\n"
+            "  title: Shop events\n"
+            "  version: 1.0.0\n"
+            "  description: The shop's WebSocket; orders are announced, and notes are sent to every client\n"
+            "servers:\n"
+            "  local:\n"
+            "    host: 127.0.0.1:8080\n"
+            "    protocol: ws\n"
+            "channels:\n"
+            "  events:\n"
+            "    address: /events\n"
+            "    messages:\n"
+            "      orderCreated:\n"
+            "        $ref: '#/components/messages/OrderCreated'\n"
+            "      note:\n"
+            "        $ref: '#/components/messages/Note'\n"
+            "operations:\n"
+            "  receiveEvents:\n"
+            "    action: receive\n"
+            "    channel:\n"
+            "      $ref: '#/channels/events'\n"
+            "    messages:\n"
+            "      - $ref: '#/channels/events/messages/orderCreated'\n"
+            "  sendNote:\n"
+            "    action: send\n"
+            "    channel:\n"
+            "      $ref: '#/channels/events'\n"
+            "    messages:\n"
+            "      - $ref: '#/channels/events/messages/note'\n"
+            "components:\n"
+            "  messages:\n"
+            "    OrderCreated:\n"
+            "      name: OrderCreated\n"
+            "      payload:\n"
+            "        type: object\n"
+            "        required: [event, order]\n"
+            "        properties:\n"
+            "          event:\n"
+            "            type: string\n"
+            "            const: order-created\n"
+            "          order:\n"
+            "            type: object\n"
+            "            required: [id, region, amount]\n"
+            "            properties:\n"
+            "              id: {type: integer}\n"
+            "              region: {type: string, enum: [EU, US]}\n"
+            "              amount: {type: integer, minimum: 1}\n"
+            "    Note:\n"
+            "      name: Note\n"
+            "      payload:\n"
+            "        type: object\n"
+            "        required: [text]\n"
+            "        properties:\n"
+            "          text: {type: string, maxLength: 200}\n";
+    }
+
+    constructor() : Test("AsyncApiWebSocketSubscribeTest", "1.0") {
+        addTestCase("subscribe and receive validated events from url", \subscribeAndReceiveTest());
+        addTestCase("send auto-connects transport created from url", \sendAutoConnectTest());
+        addTestCase("validation failure rejects invalid message and keeps stream alive", \validationFailureTest());
+        addTestCase("unsubscribe stops event delivery", \unsubscribeTest());
+        addTestCase("connection loss updates state cleanly", \connectionLossTest());
+        addTestCase("observersReady reconnects after connection loss and resumes delivery",
+            \reconnectAfterLossTest());
+        addTestCase("connect failure cleans up subscription", \connectFailureTest());
+        addTestCase("external WebSocketClient lifecycle", \externalWebSocketClientTest());
+        addTestCase("destroying op provider on shared transport unsubscribes cleanly",
+            \sharedTransportProviderDeleteTest());
+        addTestCase("destructor ignores custom transport unsubscribe errors",
+            \throwingCustomTransportDestructorTest());
+        addTestCase("multi-subscriber routing on shared WebSocketTransport", \multiSubscriberRoutingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        ws_handler = new ShopWsHandler(logger);
+        hash<HttpServerOptionInfo> http_opts = <HttpServerOptionInfo>{
+            "logger": logger,
+        };
+        server = new HttpServer(http_opts);
+        server.setHandler("ws-events", "/events", MimeTypeHtml, ws_handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        ws_url = sprintf("ws://127.0.0.1:%d/events", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    subscribeAndReceiveTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        AbstractDataProvider sendOp = provider.getChildProviderPath("events/sendNote");
+
+        assertTrue(receiveOp.getInfo().supports_observable);
+        assertFalse(provider.getTransport().isConnected());
+
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            provider.getTransport().disconnect();
+        }
+
+        assertTrue(provider.getTransport().isConnected());
+        assertTrue(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        hash<auto> order_msg = {
+            "event": "order-created",
+            "order": {
+                "id": 42,
+                "region": "EU",
+                "amount": 100,
+            },
+        };
+        conn.send(make_json(order_msg));
+
+        hash<auto> ev = observer.get(HangGuard);
+        assertEq("OrderCreated", ev.event_id);
+        assertEq("order-created", ev.data.event);
+        assertEq({"id": 42, "region": "EU", "amount": 100}, ev.data.order);
+        assertEq("OrderCreated", ev.data.message_id);
+
+        # Sending on the same url-created provider uses the connected WebSocket transport
+        sendOp.doRequest({"text": "hello shop"});
+        string sent_raw = conn.received.get(HangGuard);
+        assertEq({"text": "hello shop"}, parse_json(sent_raw));
+
+        cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+    }
+
+    sendAutoConnectTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        on_exit {
+            provider.getTransport().disconnect();
+        }
+        assertFalse(provider.getTransport().isConnected());
+
+        AbstractDataProvider sendOp = provider.getChildProviderPath("events/sendNote");
+        sendOp.doRequest({"text": "auto-connected note"});
+        assertTrue(provider.getTransport().isConnected());
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+        string sent_raw = conn.received.get(HangGuard);
+        assertEq({"text": "auto-connected note"}, parse_json(sent_raw));
+    }
+
+    validationFailureTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        EventQueueObserver err_observer();
+        transport.getWebSocketClient().registerObserver(err_observer, WebSocketClient::EVENT_WS_ERROR);
+
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        # Send schema-invalid message (invalid region enum and amount < 1)
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {
+                "id": 99,
+                "region": "MARS",
+                "amount": 0,
+            },
+        }));
+
+        hash<auto> err_ev = err_observer.get(HangGuard);
+        assertEq(WebSocketClient::EVENT_WS_ERROR, err_ev.event_id);
+        assertEq("OBSERVER-NOTIFICATION-ERROR", err_ev.data.data.err);
+        assertEq("SCHEMA-VALIDATION-ERROR", err_ev.data.data.arg[0].err);
+
+        # Send malformed JSON payload
+        conn.send("{not valid json");
+        hash<auto> parse_err_ev = err_observer.get(HangGuard);
+        assertEq(WebSocketClient::EVENT_WS_ERROR, parse_err_ev.event_id);
+        assertEq("JSON-PARSE-ERROR", parse_err_ev.data.data.err);
+
+        # Send a valid message afterward; it must be the ONLY message delivered to the operation observer
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {
+                "id": 7,
+                "region": "US",
+                "amount": 50,
+            },
+        }));
+
+        hash<auto> ev = observer.get(HangGuard);
+        assertEq("OrderCreated", ev.event_id);
+        assertEq(7, ev.data.order.id);
+        assertEq("US", ev.data.order.region);
+        assertEq(50, ev.data.order.amount);
+        assertTrue(observer.empty());
+    }
+
+    unsubscribeTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+
+        # Register a witness subscription on the same transport so we can deterministically observe
+        # that the message sent while receiveOp is unsubscribed actually arrived at the client.
+        Queue witness_q();
+        auto witness_sub = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
+            witness_q.push(msg);
+        });
+
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            transport.unsubscribe(witness_sub);
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        # Message 1: delivered to both
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 1, "region": "EU", "amount": 10},
+        }));
+        assertEq(1, observer.get(HangGuard).data.order.id);
+        assertEq(1, witness_q.get(HangGuard).order.id);
+
+        # Unsubscribe receiveOp
+        cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Message 2: delivered to witness, NOT to receiveOp
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 2, "region": "US", "amount": 20},
+        }));
+        assertEq(2, witness_q.get(HangGuard).order.id);
+        assertTrue(observer.empty());
+
+        # Re-subscribe receiveOp and send message 3: only message 3 arrives
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        assertTrue(cast<DataProvider::Observable>(receiveOp).isActive());
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 3, "region": "EU", "amount": 30},
+        }));
+        assertEq(3, witness_q.get(HangGuard).order.id);
+        assertEq(3, observer.get(HangGuard).data.order.id);
+        assertTrue(observer.empty());
+    }
+
+    connectionLossTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        EventQueueObserver close_observer();
+        transport.getWebSocketClient().registerObserver(close_observer, WebSocketClient::EVENT_WS_CLOSED);
+
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 10, "region": "EU", "amount": 5},
+        }));
+        assertEq(10, observer.get(HangGuard).data.order.id);
+        assertTrue(transport.isConnected());
+        assertTrue(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Server drops the WebSocket connection
+        conn.stop();
+
+        hash<auto> close_ev = close_observer.get(HangGuard);
+        assertEq(WebSocketClient::EVENT_WS_CLOSED, close_ev.event_id);
+        assertFalse(transport.isConnected());
+        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Teardown after connection loss must succeed cleanly without throwing
+        cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+        transport.disconnect();
+        assertFalse(transport.isConnected());
+    }
+
+    reconnectAfterLossTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        EventQueueObserver close_observer();
+        transport.getWebSocketClient().registerObserver(close_observer, WebSocketClient::EVENT_WS_CLOSED);
+
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn1 = ws_handler.connections.get(HangGuard);
+        conn1.send(make_json({
+            "event": "order-created",
+            "order": {"id": 21, "region": "EU", "amount": 15},
+        }));
+        assertEq(21, observer.get(HangGuard).data.order.id);
+
+        # Server drops the connection
+        conn1.stop();
+        assertEq(WebSocketClient::EVENT_WS_CLOSED, close_observer.get(HangGuard).event_id);
+        assertFalse(transport.isConnected());
+        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Calling observersReady() again without stopEvents() reconnects and keeps the subscription active
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        assertTrue(transport.isConnected());
+        assertTrue(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        ShopWsConnection conn2 = ws_handler.connections.get(HangGuard);
+        conn2.send(make_json({
+            "event": "order-created",
+            "order": {"id": 22, "region": "US", "amount": 35},
+        }));
+        hash<auto> ev2 = observer.get(HangGuard);
+        assertEq("OrderCreated", ev2.event_id);
+        assertEq(22, ev2.data.order.id);
+    }
+
+    connectFailureTest() {
+        # Hold a non-listening TCP port through the refused connect attempts (qore#9166)
+        RefusedTcpPort refused();
+        on_exit refused.close();
+
+        string refused_url = sprintf("ws://127.0.0.1:%d/events", refused.port);
+        AsyncApiDataProvider::WebSocketTransport refused_transport({"url": refused_url});
+        AsyncApiDataProvider::AsyncApiDataProvider refused_provider({
+            "schema": ShopEventsSchema,
+            "transport": refused_transport,
+        });
+        AbstractDataProvider refused_op = refused_provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver refused_observer();
+        cast<DataProvider::Observable>(refused_op).registerObserver(refused_observer);
+
+        assertThrows("TRANSPORT-ERROR", sub () {
+            cast<DataProvider::DelayedObservable>(refused_op).observersReady();
+        });
+        assertFalse(refused_transport.isConnected());
+        assertFalse(cast<DataProvider::Observable>(refused_op).isActive());
+
+        # Verify failed subscribe() cleans up its callback: fail the first connect(), then succeed on the second
+        # connect() to ws_url on the same transport and confirm the failed callback is never invoked
+        FailOnceWebSocketClient wsc({"url": ws_url, "data": "json"});
+        AsyncApiDataProvider::WebSocketTransport transport(wsc);
+        on_exit wsc.disconnect();
+
+        Queue leaked_q();
+        assertThrows("TRANSPORT-ERROR", sub () {
+            transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
+                leaked_q.push(msg);
+            });
+        });
+
+        Queue witness_q();
+        auto witness_sub = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
+            witness_q.push(msg);
+        });
+        on_exit transport.unsubscribe(witness_sub);
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 88, "region": "EU", "amount": 12},
+        }));
+        assertEq(88, witness_q.get(HangGuard).order.id);
+        assertTrue(leaked_q.empty(), "callback from failed subscribe() was cleaned up and not invoked");
+    }
+
+    externalWebSocketClientTest() {
+        WebSocketClient::WebSocketClientWithSerialization wsc({
+            "url": ws_url,
+            "data": "json",
+        });
+        wsc.connect();
+        on_exit {
+            wsc.disconnect();
+        }
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+        int obs_before = wsc.getObserverCount();
+
+        {
+            AsyncApiDataProvider::WebSocketTransport transport(wsc);
+            assertTrue(transport.isConnected());
+            assertEq(obs_before + 1, wsc.getObserverCount(), "transport registers internal observer on external wsc");
+
+            AsyncApiDataProvider::AsyncApiDataProvider provider({
+                "schema": ShopEventsSchema,
+                "transport": transport,
+            });
+            AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+            EventQueueObserver observer();
+            cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+            cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+
+            conn.send(make_json({
+                "event": "order-created",
+                "order": {"id": 55, "region": "US", "amount": 9},
+            }));
+            assertEq(55, observer.get(HangGuard).data.order.id);
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+        }
+
+        # Destroying a transport wrapping an externally supplied client must not disconnect it
+        # and must deregister the transport's internal observer
+        assertTrue(wsc.isOpen());
+        assertEq(obs_before, wsc.getObserverCount(), "transport deregisters internal observer on destruction");
+    }
+
+    sharedTransportProviderDeleteTest() {
+        AsyncApiDataProvider::WebSocketTransport transport({"url": ws_url});
+        EventQueueObserver err_observer();
+        transport.getWebSocketClient().registerObserver(err_observer, WebSocketClient::EVENT_WS_ERROR);
+        on_exit transport.disconnect();
+
+        ShopWsConnection conn;
+        {
+            AsyncApiDataProvider::AsyncApiDataProvider provider1({
+                "schema": ShopEventsSchema,
+                "transport": transport,
+            });
+            AbstractDataProvider receiveOp1 = provider1.getChildProviderPath("events/receiveEvents");
+            EventQueueObserver observer1();
+            cast<DataProvider::Observable>(receiveOp1).registerObserver(observer1);
+            cast<DataProvider::DelayedObservable>(receiveOp1).observersReady();
+
+            conn = ws_handler.connections.get(HangGuard);
+            conn.send(make_json({
+                "event": "order-created",
+                "order": {"id": 71, "region": "EU", "amount": 10},
+            }));
+            assertEq(71, observer1.get(HangGuard).data.order.id);
+            # Intentionally do NOT call stopEvents(); destroying receiveOp1 must unsubscribe cleanly
+        }
+
+        # Attach a second provider on the same shared transport and send a valid message as a data barrier
+        AsyncApiDataProvider::AsyncApiDataProvider provider2({
+            "schema": ShopEventsSchema,
+            "transport": transport,
+        });
+        AbstractDataProvider receiveOp2 = provider2.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer2();
+        cast<DataProvider::Observable>(receiveOp2).registerObserver(observer2);
+        cast<DataProvider::DelayedObservable>(receiveOp2).observersReady();
+        on_exit cast<DataProvider::DelayedObservable>(receiveOp2).stopEvents();
+
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 72, "region": "US", "amount": 20},
+        }));
+        assertEq(72, observer2.get(HangGuard).data.order.id);
+        assertTrue(err_observer.empty(), "deleted provider callback was removed and raised no EVENT_WS_ERROR");
+    }
+
+    throwingCustomTransportDestructorTest() {
+        ThrowingUnsubscribeTransport transport();
+        {
+            AsyncApiDataProvider::AsyncApiDataProvider provider({
+                "schema": ShopEventsSchema,
+                "transport": transport,
+            });
+            AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+            EventQueueObserver observer();
+            cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+            cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+            # Destructor calls stopEvents() -> transport.unsubscribe() which throws; must not propagate
+        }
+        assertTrue(transport.unsubscribe_called);
+    }
+
+    multiSubscriberRoutingTest() {
+        # Add a second receive operation on the same channel with a distinct message schema (Note)
+        hash<auto> doc = parse_yaml(ShopEventsSchema);
+        doc.operations.receiveNotes = {
+            "action": "receive",
+            "channel": {"$ref": "#/channels/events"},
+            "messages": ({"$ref": "#/channels/events/messages/note"},),
+        };
+
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": make_json(doc),
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        EventQueueObserver err_observer();
+        transport.getWebSocketClient().registerObserver(err_observer, WebSocketClient::EVENT_WS_ERROR);
+
+        AbstractDataProvider orderOp = provider.getChildProviderPath("events/receiveEvents");
+        AbstractDataProvider noteOp = provider.getChildProviderPath("events/receiveNotes");
+
+        EventQueueObserver order_obs();
+        EventQueueObserver note_obs();
+        cast<DataProvider::Observable>(orderOp).registerObserver(order_obs);
+        cast<DataProvider::Observable>(noteOp).registerObserver(note_obs);
+        cast<DataProvider::DelayedObservable>(orderOp).observersReady();
+        cast<DataProvider::DelayedObservable>(noteOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(orderOp).stopEvents();
+            cast<DataProvider::DelayedObservable>(noteOp).stopEvents();
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        # OrderCreated delivers only to orderOp without raising EVENT_WS_ERROR
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 11, "region": "EU", "amount": 25},
+        }));
+        hash<auto> oev = order_obs.get(HangGuard);
+        assertEq("OrderCreated", oev.event_id);
+        assertEq(11, oev.data.order.id);
+        assertTrue(note_obs.empty());
+        assertTrue(err_observer.empty());
+
+        # Note delivers only to noteOp without raising EVENT_WS_ERROR
+        conn.send(make_json({"text": "warehouse notice"}));
+        hash<auto> nev = note_obs.get(HangGuard);
+        assertEq("Note", nev.event_id);
+        assertEq("warehouse notice", nev.data.text);
+        assertTrue(order_obs.empty());
+        assertTrue(err_observer.empty());
+
+        # Message matching neither operation raises SCHEMA-VALIDATION-ERROR via EVENT_WS_ERROR
+        conn.send(make_json({"unrelated": True}));
+        hash<auto> eev = err_observer.get(HangGuard);
+        assertEq(WebSocketClient::EVENT_WS_ERROR, eev.event_id);
+        assertEq("OBSERVER-NOTIFICATION-ERROR", eev.data.data.err);
+        assertEq("SCHEMA-VALIDATION-ERROR", eev.data.data.arg[0].err);
+        assertTrue(order_obs.empty());
+        assertTrue(note_obs.empty());
+    }
+}

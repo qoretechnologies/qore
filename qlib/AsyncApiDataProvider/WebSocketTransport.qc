@@ -26,24 +26,44 @@
 public namespace AsyncApiDataProvider {
 
 #! WebSocket transport implementation for AsyncAPI
-/** This class provides WebSocket transport for AsyncAPI message operations.
+/** This class provides bidirectional WebSocket transport for AsyncAPI \c send and \c receive operations.
 
-    Uses WebSocketClientWithSerialization for built-in JSON/YAML serialization support.
+    Uses @ref WebSocketClient::WebSocketClientWithSerialization "WebSocketClientWithSerialization" for built-in
+    JSON/YAML serialization and deserialization support:
+    - Outbound (\c send) operations serialize and transmit payloads via @ref send(), automatically connecting the
+      underlying WebSocket client if it is not yet connected.
+    - Inbound (\c receive) operations subscribe via @ref subscribe(), automatically connecting the underlying
+      WebSocket client if needed and delivering decoded messages to registered callbacks until @ref unsubscribe()
+      or connection loss.
+
+    @since
+    - AsyncApiDataProvider 1.1: initial implementation
+    - AsyncApiDataProvider 1.2: added @ref subscribe() and @ref unsubscribe() for AsyncAPI \c receive operations,
+      auto-connect on @ref send() and @ref subscribe(), and live connection-state tracking via the underlying
+      WebSocket client
 */
 public class WebSocketTransport inherits AbstractAsyncApiTransport {
     private {
         #! The WebSocket client with serialization support
         WebSocketClient::WebSocketClientWithSerialization wsc;
 
-        #! Connection status
-        bool connected = False;
+        #! Internal observer bridging WebSocketClientWithSerialization events to transport subscribers
+        Priv::WebSocketTransportObserver ws_observer();
+
+        #! Mutex serializing connect/disconnect transitions
+        Mutex conn_mutex();
+
+        #! True when this transport created and owns the underlying WebSocket client
+        bool owns_wsc = False;
     }
 
     #! Creates the transport with an existing WebSocket client
-    /** @param wsc the WebSocket client to use
+    /** @param wsc the WebSocket client to use; destroying this transport deregisters its observer without
+        disconnecting the externally supplied client
     */
     constructor(WebSocketClient::WebSocketClientWithSerialization wsc) {
         self.wsc = wsc;
+        wsc.registerObserver(ws_observer, WebSocketClient::EVENT_WS_DATA, WebSocketClient::EVENT_WS_CLOSED);
     }
 
     #! Creates the transport with connection options
@@ -59,20 +79,85 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
             opts.data = "json";
         }
         wsc = new WebSocketClientWithSerialization(opts);
+        owns_wsc = True;
+        wsc.registerObserver(ws_observer, WebSocketClient::EVENT_WS_DATA, WebSocketClient::EVENT_WS_CLOSED);
+    }
+
+    #! Deregisters the internal observer and disconnects an owned WebSocket client
+    destructor() {
+        ws_observer.clearSubscribers();
+        if (wsc) {
+            wsc.deregisterObserver(ws_observer);
+            if (owns_wsc && wsc.isOpen()) {
+                try {
+                    wsc.disconnect();
+                } catch () {
+                    # ignore teardown errors
+                }
+            }
+        }
     }
 
     #! Sends a message via WebSocket
-    /** @param channel the channel (not used for WebSocket - messages go to the connected endpoint)
+    /** Automatically connects the WebSocket client if it is not yet connected.
+
+        @param channel the channel (not used for WebSocket - messages go to the connected endpoint)
         @param msg the message data to send
         @param headers optional headers (not used for WebSocket)
+
+        @throw TRANSPORT-ERROR if the WebSocket connection cannot be established
 
         @note Messages are automatically serialized according to the \c data option (default: JSON).
     */
     send(string channel, auto msg, *hash<auto> headers) {
-        if (!connected) {
-            throw "TRANSPORT-ERROR", "WebSocket transport is not connected";
+        if (!wsc.isOpen()) {
+            connect();
         }
         wsc.sendData(msg);
+    }
+
+    #! Subscribes to incoming WebSocket messages
+    /** Registers \a callback before opening the connection (if not already connected) so messages sent
+        immediately upon handshake completion are not missed.
+
+        @param channel the AsyncAPI channel name
+        @param callback callback invoked for each decoded incoming message:
+        <tt>callback(auto msg, *hash&lt;auto&gt; headers)</tt>
+        @param options optional subscription metadata (such as \c operation and \c channel_address)
+
+        @return a subscription handle to pass to @ref unsubscribe()
+
+        @throw TRANSPORT-ERROR if the WebSocket connection cannot be established
+
+        @since AsyncApiDataProvider 1.3
+    */
+    auto subscribe(string channel, code<nothing(auto, *hash<auto>)> callback, *hash<auto> options) {
+        string sub_id = ws_observer.addSubscriber(channel, callback, options);
+        try {
+            if (!wsc.isOpen()) {
+                connect();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ws_observer.removeSubscriber(sub_id);
+            rethrow;
+        }
+        return sub_id;
+    }
+
+    #! Unsubscribes a handle returned by @ref subscribe()
+    /** Unsubscribing the last active subscriber leaves an owned WebSocket connection open so subsequent @ref send()
+        or @ref subscribe() calls can reuse it; call @ref disconnect() or destroy the transport to close the
+        connection.
+
+        @param subscription the subscription handle returned by @ref subscribe()
+
+        @since AsyncApiDataProvider 1.3
+    */
+    unsubscribe(auto subscription) {
+        if (!exists subscription || subscription.typeCode() != NT_STRING) {
+            return;
+        }
+        ws_observer.removeSubscriber(subscription);
     }
 
     #! Returns the protocol name
@@ -86,24 +171,35 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
         return "ws";
     }
 
-    #! Returns True if connected
+    #! Returns True if the underlying WebSocket connection is open
     bool isConnected() {
-        return connected;
+        return wsc.isOpen();
     }
 
-    #! Connects the WebSocket client
+    #! Connects the WebSocket client if not already connected
+    /** @throw TRANSPORT-ERROR if connecting fails
+    */
     connect() {
-        if (!connected) {
-            wsc.connect();
-            connected = True;
+        conn_mutex.lock();
+        on_exit conn_mutex.unlock();
+
+        if (!wsc.isOpen()) {
+            try {
+                wsc.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                throw "TRANSPORT-ERROR", sprintf("Failed to connect WebSocket transport: %s: %s", ex.err, ex.desc),
+                    ex;
+            }
         }
     }
 
     #! Disconnects the WebSocket client
     disconnect() {
-        if (connected) {
+        conn_mutex.lock();
+        on_exit conn_mutex.unlock();
+
+        if (wsc.isOpen()) {
             wsc.disconnect();
-            connected = False;
         }
     }
 
@@ -120,4 +216,84 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
     }
 }
 
+}
+
+# private namespace; not exported
+namespace Priv {
+class WebSocketTransportObserver inherits DataProvider::Observer {
+    private {
+        Mutex m();
+        hash<string, code<nothing(auto, *hash<auto>)>> subscribers = {};
+        int next_sub_id = 0;
+    }
+
+    string addSubscriber(string channel, code<nothing(auto, *hash<auto>)> callback, *hash<auto> options) {
+        m.lock();
+        on_exit m.unlock();
+
+        string sub_id = sprintf("ws-sub-%d", ++next_sub_id);
+        subscribers{sub_id} = callback;
+        return sub_id;
+    }
+
+    removeSubscriber(string sub_id) {
+        m.lock();
+        on_exit m.unlock();
+
+        remove subscribers{sub_id};
+    }
+
+    clearSubscribers() {
+        m.lock();
+        on_exit m.unlock();
+
+        subscribers = {};
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id != WebSocketClient::EVENT_WS_DATA) {
+            return;
+        }
+        list<code<nothing(auto, *hash<auto>)>> callbacks;
+        {
+            m.lock();
+            on_exit m.unlock();
+
+            if (!subscribers) {
+                return;
+            }
+            callbacks = subscribers.values();
+        }
+
+        int delivered = 0;
+        list<hash<ExceptionInfo>> errors = ();
+        foreach code<nothing(auto, *hash<auto>)> cb in (callbacks) {
+            try {
+                cb(data_.data, NOTHING);
+                ++delivered;
+            } catch (hash<ExceptionInfo> ex) {
+                push errors, ex;
+            }
+        }
+
+        list<hash<ExceptionInfo>> non_validation_errors = select errors, $1.err != "SCHEMA-VALIDATION-ERROR";
+        if (non_validation_errors) {
+            if (non_validation_errors.size() == 1) {
+                throw non_validation_errors[0].err, non_validation_errors[0].desc, non_validation_errors[0].arg;
+            }
+            throw "ASYNCAPI-MESSAGE-ERROR", sprintf("%d subscriber%s failed to handle incoming WebSocket message: %s",
+                non_validation_errors.size(), non_validation_errors.size() == 1 ? "" : "s",
+                (foldl $1 + "; " + $2, (map sprintf("%s: %s", $1.err, $1.desc), non_validation_errors))),
+                non_validation_errors;
+        }
+        if (errors && !delivered) {
+            if (errors.size() == 1) {
+                throw errors[0].err, errors[0].desc, errors[0].arg;
+            }
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("%d subscriber%s rejected incoming WebSocket message: %s",
+                errors.size(), errors.size() == 1 ? "" : "s",
+                (foldl $1 + "; " + $2, (map sprintf("%s: %s", $1.err, $1.desc), errors))), errors;
+        }
+    }
+}
 }
