@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.29";
+    version = "3.30";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2310,6 +2310,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_30 DataProvider v3.30
+    - added lazy field loading support to @ref DataProvider::HashDataType "HashDataType"
+      (@ref DataProvider::HashDataType::setFieldLoader() "setFieldLoader()",
+      @ref DataProvider::HashDataType::hasFieldLoader() "hasFieldLoader()", and
+      @ref DataProvider::HashDataType::applyLoadedFields() "applyLoadedFields()"), and cached shared-object graph
+      verification in @ref DataProvider::AbstractDataProviderType::freeze() "AbstractDataProviderType::freeze()" so
+      adding verified shared fields avoids redundant deep graph traversals
+      (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
 
     @section dataprovider_v3_29 DataProvider v3.29
     - the process-wide type cache refuses a type, or free-form information of its entry, that reaches an object that

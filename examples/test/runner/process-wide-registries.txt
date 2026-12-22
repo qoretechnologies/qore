@@ -273,9 +273,11 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::buildsForCallerTenant
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::canChangeSelf  # decides whether the caller may mutate a shared or tenant-owned type in place via DataProviderSandboxState::mayChangeShared() and SandboxManager::isObjectOwnedByCaller()
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::markSharedVerified  # checks SandboxManager::isSandboxed() to decide whether to set this shared type's own private:internal shared_verified flag inside SandboxManager::updateSharedObject()
 gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
@@ -498,6 +500,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
+gate - qlib/DataProvider/HashDataType.qc HashDataType::resolveForRead  # restricts in-place lazy field population of a shared HashDataType to code not governed by any sandbox so sandbox-provenance fields never enter shared types (qore#7279, qore#8992)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
@@ -632,6 +635,7 @@ entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc Mist
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
 entry never-handed-out+code qlib/OpenAiDataProvider/OpenAiDataProvider.qc OpenAiDataProvider::registerChild
+gate - qlib/OpenApi3.qm OpenApi3SchemaRefHelper::collectUncheckedRefs  # checks SandboxManager::isSandboxed() during deserialization so sandboxed or provenance-tagged schemas are attached directly for #8992 inspection (qore#7279, qore#8992)
 entry handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
 getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
@@ -752,6 +756,7 @@ getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc R
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
+entry handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::resolveRequestState rest-schema-types  # lazily builds and stores request_type on a shared operation under schema.runTypeBuild() only when DataProvider::mayRegisterShared() and SandboxManager::isProcessWideRegistrationAllowed() allow it (freezing request_type for shared operations), else caches a per-Program copy with a frozen request_type via SandboxManager::setProgramCacheValue()
 entry data-only qlib/RestSchemaActions/RestSchemaActionSet.qc RestSchemaActionSet::setEagerResponseTypes
 getter handed-out-live:a qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRecordTypeImpl rest-schema-types
@@ -760,6 +765,7 @@ getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvid
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getCachedDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaObject::populateLazySchemaObjectFields  # checks SandboxManager::isSandboxed() so a sandboxed caller expanding a private copy from a shared schema undoes its shared-schema cache writes (qore#7279, qore#8992)
 entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types

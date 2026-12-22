@@ -1,0 +1,263 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires DataProvider
+%requires OpenApi3
+%requires RestSchemaActions
+%requires StripeDataProvider
+
+%exec-class StripeLazyTypesTest
+
+#! Verifies lazy HashDataType field expansion and lazy RestSchemaActionOperation request types on Stripe (qore#7279)
+class StripeLazyTypesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StripeLazyTypesTest", "1.0") {
+        addTestCase("lazy request types defer buildRequestType until first use", \lazyRequestTypesTest());
+        addTestCase("sandboxed first use of lazy request type does not mutate shared operation",
+            \sandboxedLazyRequestTest());
+        addTestCase("lazy HashDataType defers nested schema expansion on tables/invoices getRecordType",
+            \lazyRecordTypeTest());
+        addTestCase("lazy HashDataType serialization round-trip preserves fields and validation",
+            \lazySerializationTest());
+        addTestCase("tables/invoices getRecordType is faster than full schema construction",
+            \perfRatioTest());
+        addTestCase("lazy OpenApi3HashDataType enforces readOnly before expansion and in sandboxed forResponse",
+            \lazyReadOnlyAndSandboxedResponseTest());
+        addTestCase("applyLoadedFields refuses tenant-created fields on a frozen shared type",
+            \applyLoadedFieldsRefusesTenantMemberTest());
+        set_return_value(main());
+    }
+
+    lazyRequestTypesTest() {
+        OpenApi3Schema s = StripeSchema::getSchema();
+        RestSchemaActionSet lazy_set(s, StripeManifest::Manifest, StripeManifest::ReferenceData,
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+        assertTrue(lazy_set.hasLazyResponseTypes(), "lazy_response_types is enabled");
+
+        list<string> names = lazy_set.getActionNames();
+        assertTrue(names.size() > 10, "Stripe manifest has actions");
+
+        # Before any action's request type is accessed, all actions keep their request type pending
+        foreach string name in (names) {
+            RestSchemaActionOperation op = lazy_set.getOperationEx(name);
+            assertTrue(op.isRequestTypeDeferred(), name + ": request type is deferred");
+            assertTrue(op.isRequestTypePending(), name + ": request type is pending at construction");
+        }
+
+        # Accessing one action's request type builds only that action, leaving others pending
+        string first = names[0];
+        string second = names[1];
+        RestSchemaActionOperation op1 = lazy_set.getOperationEx(first);
+        RestSchemaActionOperation op2 = lazy_set.getOperationEx(second);
+        *AbstractDataProviderType req1 = op1.getRequestType();
+        assertFalse(op1.isRequestTypePending(), first + ": request type built on first use");
+        assertTrue(op2.isRequestTypePending(), second + ": untouched action stays pending");
+
+        # Compare lazy-built request type against an eager RestSchemaActionOperation for the same action
+        RestSchemaActionOperation eager_op(s, op1.getInfo(), NOTHING, True, False);
+        assertFalse(eager_op.isRequestTypeDeferred());
+        assertFalse(eager_op.isRequestTypePending());
+        *AbstractDataProviderType eager_req = eager_op.getRequestType();
+        if (eager_req) {
+            assertTrue(exists req1, first + ": lazy request type exists");
+            assertEq(eager_req.getName(), req1.getName(), first + ": request type name matches");
+            assertEq(keys eager_req.getFields(), keys req1.getFields(), first + ": request field names match");
+        } else {
+            assertNothing(req1, first + ": no request type matches");
+        }
+    }
+
+    sandboxedLazyRequestTest() {
+        OpenApi3Schema s = StripeSchema::getSchema();
+        RestSchemaActionSet lazy_set(s, StripeManifest::Manifest, StripeManifest::ReferenceData,
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+        RestSchemaActionOperation op = lazy_set.getOperationEx("list-invoices");
+        assertTrue(op.isRequestTypePending(), "list-invoices starts pending");
+
+        # A sandboxed caller reading getRequestType() succeeds without mutating the shared operation
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("DataProvider");
+        p.loadModule("RestSchemaActions");
+        p.parse("%modern\n"
+            "*list<string> sub read_fields(RestSchemaActions::RestSchemaActionOperation op) {\n"
+            "    *hash<string, DataProvider::AbstractDataField> f = op.getRequestFields();\n"
+            "    return f ? keys f : NOTHING;\n"
+            "}\n", "sandbox-lazy-req");
+        p.setSandboxManager(sm);
+        *list<string> sb_fields = p.callFunction("read_fields", op);
+        assertTrue(sb_fields.size() > 0, "sandboxed caller reads lazy request fields");
+        assertTrue(op.isRequestTypePending(), "shared operation remains pending after sandboxed read");
+
+        # Unsandboxed caller then publishes into the shared operation
+        *hash<string, AbstractDataField> pub_fields = op.getRequestFields();
+        assertFalse(op.isRequestTypePending(), "unsandboxed caller publishes lazy request type");
+        assertEq(sb_fields, keys pub_fields, "sandboxed and published request fields match");
+    }
+
+    lazyRecordTypeTest() {
+        # Fresh schema so no nested HashDataType has been expanded by earlier tests
+        OpenApi3Schema s = OpenApi3Loader::fromFile(StripeSchema::getSchemaPath());
+        assertTrue(s.usesLazyHashFields(), "large Stripe schema enables lazy HashDataType fields");
+        RestSchemaActionSet aset(s, StripeManifest::Manifest, StripeManifest::ReferenceData,
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+
+        *AbstractDataProviderType resp = aset.getOperationEx("list-invoices").getResponseType();
+        assertTrue(exists resp, "list-invoices has a response type");
+        *hash<string, AbstractDataField> resp_fields = resp.getFields();
+        assertTrue(exists resp_fields.data, "list-invoices response has data field");
+        *AbstractDataProviderType elem = resp_fields.data.getType().getElementType();
+        assertTrue(elem instanceof HashDataType, "data element is a HashDataType");
+
+        # Expanding invoice's top-level fields must NOT eagerly expand nested referenced HashDataTypes
+        *hash<string, AbstractDataField> inv_fields = elem.getFields();
+        assertTrue(inv_fields.size() >= 70, "invoice has its top-level fields");
+        assertTrue(exists inv_fields.customer, "invoice has customer field");
+        AbstractDataProviderType cust_type = inv_fields.customer.getType();
+        assertTrue(cust_type instanceof QoreUnionDataType, "customer is a union (ID | customer | deleted_customer)");
+
+        int lazy_nested = 0;
+        int expanded_nested = 0;
+        foreach AbstractDataProviderType ut in (cast<QoreUnionDataType>(cust_type).getUnionTypes()) {
+            if (ut instanceof HashDataType) {
+                HashDataType ht = cast<HashDataType>(ut);
+                if (ht.hasFieldLoader()) {
+                    ++lazy_nested;
+                }
+                *hash<string, AbstractDataField> nf = ht.getFields();
+                assertFalse(ht.hasFieldLoader(), ht.getName() + ": loader cleared after getFields()");
+                assertTrue(nf.size() > 0, ht.getName() + ": nested fields populated on demand");
+                ++expanded_nested;
+            }
+        }
+        assertTrue(lazy_nested > 0, "nested referenced HashDataTypes stayed lazy until accessed");
+        assertTrue(expanded_nested >= 2, "nested customer and deleted_customer types expanded on demand");
+    }
+
+    lazySerializationTest() {
+        OpenApi3Schema s = OpenApi3Loader::fromFile(StripeSchema::getSchemaPath());
+        AbstractDataProviderType t = cast<SchemaObject>(s.components.schemas.address).getDataType(False);
+        assertTrue(t instanceof HashDataType);
+        HashDataType ht = cast<HashDataType>(t);
+        assertTrue(ht.hasFieldLoader(), "address HashDataType starts lazy before field access");
+        binary bin = Serializable::serialize(ht);
+        assertFalse(ht.hasFieldLoader(), "serialization populates lazy fields before encoding");
+        HashDataType restored = Serializable::deserialize(bin);
+        assertFalse(restored.hasFieldLoader(), "deserialized HashDataType has materialized fields");
+        assertEq(keys ht.getFields(), keys restored.getFields(), "deserialized fields match original");
+    }
+
+    perfRatioTest() {
+        date t0 = now_us();
+        OpenApi3Schema s = OpenApi3Loader::fromFile(StripeSchema::getSchemaPath());
+        date t1 = now_us();
+        RestSchemaActionSet aset(s, StripeManifest::Manifest, StripeManifest::ReferenceData,
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+        *AbstractDataProviderType resp = aset.getOperationEx("list-invoices").getResponseType();
+        *hash<string, AbstractDataField> inv_fields = resp.getFields().data.getType().getElementType().getFields();
+        date t2 = now_us();
+        int schema_us = get_duration_microseconds(t1 - t0);
+        int record_us = get_duration_microseconds(t2 - t1);
+        assertTrue(inv_fields.size() >= 70, "invoice record fields derived");
+        # Before qore#7279 part 2, eager transitive expansion + eager buildRequestType took ~5-6x schema load time;
+        # with lazy fields and lazy request types, it takes < 1x schema load time (bound at 2x for CI/valgrind margin)
+        assertLt(2 * schema_us + 50000, record_us,
+            sprintf("lazy action set + invoice record type (%d us) must be well below 2x schema load (%d us)",
+                record_us, schema_us));
+    }
+
+    lazyReadOnlyAndSandboxedResponseTest() {
+        # Build a 64-schema OpenAPI 3 document so usesLazyHashFields() is enabled, with a readOnly property
+        # and additionalProperties: true (so readOnly rejection cannot rely on unknown-field rejection)
+        hash<auto> schemas = {
+            "Item": {
+                "type": "object",
+                "additionalProperties": True,
+                "properties": {
+                    "id": {"type": "string", "readOnly": True},
+                    "name": {"type": "string"},
+                },
+            },
+        };
+        for (int i = 0; i < 64; ++i) {
+            schemas{"Pad" + i} = {"type": "object", "properties": {"v": {"type": "string"}}};
+        }
+        hash<auto> doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "RO Test", "version": "1.0"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        };
+        OpenApi3Schema s = OpenApi3Loader::fromString(make_json(doc), True);
+        assertTrue(s.usesLazyHashFields(), "65-schema document enables lazy fields");
+        AbstractDataProviderType t = cast<SchemaObject>(s.components.schemas.Item).getDataType(False);
+        assertTrue(t instanceof OpenApi3HashDataType, "Item with readOnly uses OpenApi3HashDataType");
+        OpenApi3HashDataType ht = cast<OpenApi3HashDataType>(t);
+        assertTrue(ht.hasFieldLoader(), "Item starts lazy");
+
+        # Even before lazy fields are expanded, readOnly property is rejected on request validation
+        assertThrows("TYPE-VALUE-ERROR", "read-only", \ht.acceptsValue(), ({"id": "123", "name": "ok"},));
+        assertTrue(ht.hasFieldLoader(), "readOnly rejection did not require eager expansion");
+
+        # A sandboxed caller calling OpenApi3HashDataType::forResponse() must still receive the readOnly field
+        # while leaving the shared lazy request type unmutated
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("DataProvider");
+        p.loadModule("OpenApi3");
+        p.parse("%modern\n"
+            "list<string> sub resp_field_names(DataProvider::AbstractDataProviderType req_t) {\n"
+            "    DataProvider::AbstractDataProviderType rt = OpenApi3::OpenApi3HashDataType::forResponse(req_t);\n"
+            "    return sort(keys rt.getFields());\n"
+            "}\n", "sandbox-for-response");
+        p.setSandboxManager(sm);
+        list<string> sb_resp_fields = p.callFunction("resp_field_names", ht);
+        assertEq(("id", "name"), sb_resp_fields, "sandboxed forResponse preserves readOnly field on lazy shared type");
+        assertTrue(ht.hasFieldLoader(), "shared lazy type stays pending after sandboxed forResponse");
+
+        # Unsandboxed caller expands and publishes in place
+        assertEq(("name",), keys ht.getFields(), "request fields omit readOnly id");
+        assertFalse(ht.hasFieldLoader(), "host read published fields");
+    }
+
+    applyLoadedFieldsRefusesTenantMemberTest() {
+        # Regression guard combining qore#7740 and qore#7279: a frozen shared HashDataType must refuse
+        # tenant-created fields applied via applyLoadedFields() and leave its own fields untouched
+        SandboxManager sm();
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        tenant.setSandboxManager(sm);
+        tenant.parse("%modern\n"
+            "%requires DataProvider\n"
+            "DataProvider::QoreDataField sub make_field() {\n"
+            "    return new DataProvider::QoreDataField(\"bad\", \"bad\", new DataProvider::HashDataType(\"bad_t\"));\n"
+            "}\n", "tenant-7740");
+        AbstractDataField bad_field = tenant.callFunction("make_field");
+
+        HashDataType shared_t("shared-lazy");
+        shared_t.setFieldLoader(sub (HashDataType target) {});
+        shared_t.freeze();
+        assertTrue(SandboxManager::isSharedObject(shared_t), "target is a shared frozen type");
+
+        HashDataType scratch("scratch");
+        scratch.addField(new QoreDataField("good", "good", StringOrNothingType));
+        scratch.addField(bad_field);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \shared_t.applyLoadedFields(), (scratch,));
+        assertTrue(shared_t.hasFieldLoader(), "failed applyLoadedFields keeps loader intact");
+
+        # A pre-frozen type whose own freeze() threw because it holds a tenant member must NOT be treated
+        # as shared-verified when later nested inside a trusted field applied to a frozen shared type
+        HashDataType bad_sub("bad-sub");
+        bad_sub.addField(bad_field);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \bad_sub.freeze());
+        HashDataType scratch2("scratch2");
+        scratch2.addField(new QoreDataField("sub", "sub", bad_sub));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \shared_t.applyLoadedFields(), (scratch2,));
+        assertTrue(shared_t.hasFieldLoader(), "failed nested pre-frozen applyLoadedFields keeps loader intact");
+    }
+}
