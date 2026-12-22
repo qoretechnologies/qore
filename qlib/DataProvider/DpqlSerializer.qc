@@ -279,10 +279,7 @@ public class DpqlSerializer {
     */
     private string serializeExpr(hash<DataProviderExpression> exp, int context_prec) {
         string op = exp.exp;
-        int prec = OperatorPrecedence{op}
-            ?? (expressions{op} && inlist("Comparison", expressions{op}.groups)
-                ? DPQL_PREC_COMPARISON : DPQL_PREC_PRIMARY);
-        bool need_parens = prec > context_prec;
+        bool need_parens = getExpressionPrecedence(op) > context_prec;
 
         string result;
 
@@ -397,6 +394,13 @@ public class DpqlSerializer {
         return result;
     }
 
+    #! Returns the precedence of an expression, which decides if it is written in parentheses
+    private int getExpressionPrecedence(string op) {
+        return OperatorPrecedence{op}
+            ?? (expressions{op} && inlist("Comparison", expressions{op}.groups)
+                ? DPQL_PREC_COMPARISON : DPQL_PREC_PRIMARY);
+    }
+
     #! Serializes \c exists and its field reference
     /** @throw DPQL-SERIALIZE-ERROR the operand is not a field reference with accessors that each read one key or one
         position
@@ -418,7 +422,11 @@ public class DpqlSerializer {
         string sym = name_to_symbol{name} ?? name;
         list<string> arg_strs = ();
         for (int i = 0; i < args.size(); ++i) {
-            arg_strs += serializeArg(args[i], DpqlSerializer::getListElementContext(i, args.size()));
+            int context_prec = DpqlSerializer::getListElementContext(i, args.size());
+            # only the first argument follows the operator word; the others follow a comma
+            arg_strs += i
+                ? serializeArg(args[i], context_prec)
+                : serializeArgAfterWord(args[i], context_prec);
         }
         return sym + " " + arg_strs.join(", ");
     }
@@ -447,9 +455,10 @@ public class DpqlSerializer {
         string lhs = serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0));
         string rhs = serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
         # An identifier comparison operator followed by '(' (e.g. a structured list literal "(a,b)" / "(a,)" or a
-        # parenthesized expression) is not tokenized as a list literal after a word; emit call syntax so it parses
-        # back to the same expression
-        if (symbol =~ /^[\p{L}_]/ && rhs =~ /^\(/) {
+        # parenthesized expression) is not tokenized as a list literal after a word, and one followed by '-' (a
+        # negative number) reads the '-' as a subtraction after a word; emit call syntax, where a '(' or ',' comes
+        # before the argument, so it parses back to the same expression
+        if (symbol =~ /^[\p{L}_]/ && rhs =~ /^[(\-]/) {
             return serializeFunctionCall(op, args);
         }
         return lhs + " " + symbol + " " + rhs;
@@ -493,9 +502,77 @@ public class DpqlSerializer {
         if (args.size() < 3) {
             return "";
         }
+        # the parser reads each bound as an additive expression, so a looser one is written in parentheses
         return serializeArg(args[0], DPQL_PREC_COMPARISON) + " between " +
-            serializeArg(args[1], DPQL_PREC_COMPARISON) + " and " +
-            serializeArg(args[2], DPQL_PREC_COMPARISON);
+            serializeArgAfterWord(args[1], DPQL_PREC_ADDITIVE) + " and " +
+            serializeArgAfterWord(args[2], DPQL_PREC_ADDITIVE);
+    }
+
+    #! Serializes an operand that is written right after an operator word
+    /** Such a word is \c between, its \c and, or the name of a prefix operator (\c map, \c take, ...).
+
+        The tokenizer reads a \c '-' that follows a word as a subtraction, not as the sign of a number, and a \c '('
+        that follows a word as the start of a group, never of a list literal.  An operand whose text starts with a
+        negative number or with a list literal is therefore written in parentheses: <tt>(-1)</tt>, <tt>((1,2))</tt>.
+        An operand that starts with a group is not, as its \c '(' is read as it is meant.
+
+        @param arg the operand
+        @param context_prec the precedence of the surrounding context
+
+        @return the text of the operand
+    */
+    private string serializeArgAfterWord(auto arg, int context_prec) {
+        string text = serializeArg(arg, context_prec);
+        return text =~ /^-/ || (text =~ /^\(/ && startsWithListLiteral(arg, context_prec)) ? "(" + text + ")" : text;
+    }
+
+    #! Returns True if the \c '(' that the text of an operand starts with is the one of a list literal
+    /** This cannot be told from the text, where a group looks the same, so the first operands of the expression are
+        followed down to the value that is written first
+
+        @param arg the operand, whose text starts with \c '('
+        @param context_prec the precedence of the surrounding context
+
+        @return True if a list literal is written first, False if a group is
+    */
+    private bool startsWithListLiteral(auto arg, int context_prec) {
+        while (arg instanceof hash<DataProviderExpression>) {
+            if (getExpressionPrecedence(arg.exp) > context_prec) {
+                # the expression is written as a group
+                return False;
+            }
+            switch (arg.exp) {
+                case DP_EXPR_VALUE:
+                case DP_EXPR_TEMPLATE:
+                    context_prec = DPQL_PREC_PRIMARY;
+                    break;
+
+                case DP_FUNC_LIST_WILDCARD:
+                case DP_FUNC_HASH_WILDCARD:
+                    if (!exists serializeWildcardBody(arg.args[1], arg.exp)) {
+                        # written as a group with "map"
+                        return False;
+                    }
+                    context_prec = DPQL_PREC_PRIMARY;
+                    break;
+
+                case DP_SEARCH_OP_BETWEEN:
+                case DP_SEARCH_OP_IN:
+                case DP_OP_NOT_IN:
+                case DP_SEARCH_OP_REGEX:
+                case DP_OP_REGEX_MATCH:
+                case DP_OP_REGEX_NMATCH:
+                    context_prec = DPQL_PREC_COMPARISON;
+                    break;
+
+                default:
+                    # any other expression whose text starts with '(' is written with its first operand first
+                    context_prec = DpqlSerializer::getArgumentContext(arg.exp, 0);
+                    break;
+            }
+            arg = arg.args[0];
+        }
+        return arg.typeCode() == NT_LIST;
     }
 
     #! Serializes the IN / NOT IN operator

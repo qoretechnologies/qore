@@ -844,9 +844,11 @@ public class DpqlTokenizer {
         if (c == "(") {
             in_field_ref_context = False;
             string prev = prevNonWhitespaceChar();
+            # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group after
+            # one is a call's, as after an ASCII letter
             if (looksLikeListLiteral()
                 && (!prev || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
-                    || prev == "'" || prev == '"' || prev == ")"))) {
+                    || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))) {
                 return scanListLiteral();
             }
             advance();
@@ -1371,8 +1373,18 @@ public class DpqlTokenizer {
             return False;
         }
 
+        # "()" is the empty list, the only text that DPQL has for it; parse_to_qore_value() reads "()" as an empty list,
+        # but a group with whitespace between its parentheses as nothing, so only "()" is a list literal
+        if ((pos + 1) < len && chr(input.getByte(pos + 1)) == ")") {
+            return True;
+        }
+
         int depth = 0;
         int brace_depth = 0;
+        int bracket_depth = 0;
+        # True after a field or template reference: accessors are only looked for after one, so that the brackets of a
+        # literal, such as "([1,2])", are not taken for an accessor
+        bool has_ref = False;
         bool in_single = False;
         bool in_double = False;
         bool escape = False;
@@ -1430,7 +1442,28 @@ public class DpqlTokenizer {
                 }
                 continue;
             }
-            if (depth == 1 && brace_depth == 0) {
+            if ((c == "@" || c == "$") && !(asc(chr(input.getByte(i - 1))) =~ /[a-zA-Z0-9_]/)) {
+                has_ref = True;
+                continue;
+            }
+            # a "," between the brackets of an accessor separates its items (ex: @x[0,1])
+            if (c == "[" && has_ref) {
+                ++bracket_depth;
+                continue;
+            }
+            if (c == "]") {
+                if (bracket_depth > 0) {
+                    --bracket_depth;
+                }
+                continue;
+            }
+            # the text of a regular expression (ex: @x =~ /a,b/) has no delimiters; whitespace must follow the operator,
+            # as "=~/" is also a key with a value that starts with "~/" in a literal (ex: "(dir=~/a,log=~/b)")
+            if (c == "~" && (i + 1) < len && isWhitespaceByte(input.getByte(i + 1)) && inlist(chr(input.getByte(i - 1)), ("=", "!"))) {
+                i = skipRegex(i + 1) - 1;
+                continue;
+            }
+            if (depth == 1 && brace_depth == 0 && bracket_depth == 0) {
                 if (c == ",") {
                     has_delim = True;
                 } else if (c == "=") {
@@ -1448,11 +1481,36 @@ public class DpqlTokenizer {
         return False;
     }
 
+    #! Returns the offset after a regular expression, or the given offset if there is none
+    /** @param offset the byte offset after a regular expression operator; leading whitespace is skipped
+
+        @return the offset after the closing \c "/", or \a offset if no complete regular expression starts there
+    */
+    private int skipRegex(int offset) {
+        int i = offset;
+        while (i < len && isWhitespaceByte(input.getByte(i))) {
+            ++i;
+        }
+        if (i >= len || chr(input.getByte(i)) != "/") {
+            return offset;
+        }
+        for (++i; i < len; ++i) {
+            string c = chr(input.getByte(i));
+            if (c == "\\") {
+                # an escaped character does not end the regular expression
+                ++i;
+            } else if (c == "/") {
+                return i + 1;
+            }
+        }
+        return offset;
+    }
+
     #! Returns True if the input at the given offset starts with a prefix expression operator applied to an argument
     /** Leading whitespace is skipped.  The identifier is scanned like @ref scanIdentifier() and matched
         case-insensitively against the prefix expression operators.  The operator name only introduces an operator
-        when an argument follows; when it is followed by a list or hash delimiter (\c ",", \c "=", \c ")"), a
-        function-call parenthesis, or the end of input, it is a plain word in a list literal.
+        when an argument follows, which can start with a \c "(" (<tt>(take (-1), \@x)</tt>); when it is followed by a
+        list or hash delimiter (\c ",", \c "=", \c ")") or the end of input, it is a plain word in a list literal.
 
         @param offset the byte offset to start scanning from
 
@@ -1486,7 +1544,7 @@ public class DpqlTokenizer {
             return False;
         }
         string next = chr(input.getByte(i));
-        return next != "," && next != "=" && next != ")" && next != "(";
+        return next != "," && next != "=" && next != ")";
     }
 
     #! Returns True if the byte is a whitespace character

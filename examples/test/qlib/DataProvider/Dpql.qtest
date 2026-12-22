@@ -179,6 +179,12 @@ public class DpqlTest inherits QUnit::Test {
             \regexSlashAstRoundTripTests());
         addTestCase("identifier comparisons with list/parenthesized RHS and singleton lists round-trip",
             \wordComparisonListSerializeTests());
+        addTestCase("negative numbers and empty lists after identifier operators round-trip",
+            \negativeNumberAndEmptyListRoundTripTests());
+        addTestCase("an operand written after an operator word is protected for every operator family",
+            \operandAfterWordRoundTripTests());
+        addTestCase("NULL is read back as NOTHING by every operator", \nullLiteralNormalizationTests());
+        addTestCase("() is the empty list literal and other empty groups are as before", \emptyListLiteralTests());
 
         # Return for compatibility with test harnesses that check the return value.
         set_return_value(main());
@@ -10803,5 +10809,371 @@ public class DpqlTest inherits QUnit::Test {
             }
         }
         assertTrue(swept >= 20, sprintf("swept %d generic comparison list cases", swept));
+    }
+
+    #! Every two-argument generic operator with a negative number, an empty list or a nested empty list as its
+    #! second operand serializes to text that parses back to the same expression
+    /** An operator whose control operands (an int and a string) do not round-trip takes other arguments or has a
+        canonical name of its own (ternary, between, the regular expression operators, ...); it is not a two
+        operand operator and is not in the sweep
+    */
+    negativeNumberAndEmptyListRoundTripTests() {
+        hash<DataProviderFieldReference> x_ref = <DataProviderFieldReference>{"field": "x"};
+        list<auto> values = (-1, -5, -1.5, -0.25, (), ((),), (-1,), (-1, -2), ("a", -1), ((), ()), (("a",), ()));
+        int swept = 0;
+        list<string> skipped = ();
+        list<string> word_ops = ();
+        foreach hash<auto> i in (DataProviderGenericExpressions.pairIterator()) {
+            string op = i.key;
+            hash<DataProviderExpressionInfo> info = i.value;
+            # a pattern is text: a number is written as its text and read back as a string; the values of "in" are
+            # the arguments that follow its field, so a list as an operand is read back as those values
+            if (info.type != DET_Operator || info.args.size() < 2 || op == DP_SEARCH_OP_REGEX
+                    || op == DP_OP_REGEX_MATCH || op == DP_OP_REGEX_NMATCH || op == DP_SEARCH_OP_IN
+                    || op == DP_OP_NOT_IN) {
+                continue;
+            }
+            bool controls = True;
+            foreach auto control in (1, "a") {
+                hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": op, "args": (x_ref, control)};
+                try {
+                    if (DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(ast)) != ast) {
+                        controls = False;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    controls = False;
+                }
+            }
+            if (!controls) {
+                push skipped, op;
+                continue;
+            }
+            if (DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+                    "exp": op, "args": (x_ref, 1)}) =~ /^@x [\p{L}_]/) {
+                push word_ops, op;
+            }
+            foreach auto rhs in (values) {
+                hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": op, "args": (x_ref, rhs)};
+                string serialized = DataProvider::serializeDpqlExpression(ast);
+                hash<DataProviderExpression> reparsed;
+                try {
+                    reparsed = DataProvider::parseDpqlExpression(serialized);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertTrue(False, sprintf("%s %y -> %y does not parse: %s: %s", op, rhs, serialized, ex.err,
+                        ex.desc));
+                    continue;
+                }
+                assertEq(ast, reparsed, sprintf("%s %y -> %y", op, rhs, serialized));
+                assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                    sprintf("%s %y: fixed point", op, rhs));
+                ++swept;
+            }
+        }
+        assertTrue(word_ops.size() >= 8, sprintf("identifier operators in the sweep: %y", word_ops));
+        assertTrue(inlist("contains", word_ops) && inlist("like", word_ops), sprintf("word operators %y", word_ops));
+        assertTrue(swept >= 30 * values.size(), sprintf("swept %d cases (operators skipped: %y)", swept, skipped));
+        # an operator that is skipped for its control operands has other arguments or a name of its own; a new one
+        # that does not round-trip with an int or a string is a defect that this list must not hide
+        assertEq(("between", "hash_map", "hash_wildcard", "list_wildcard", "ternary"), sort(skipped), "operators whose control operands do not round-trip");
+
+        # exact text: the negative number and the empty list are written where the tokenizer reads them as values
+        hash<string, string> expected = {
+            DP_OP_CONTAINS: "contains(@x, -1)",
+            DP_OP_LIKE: "like(@x, -1.5)",
+            DP_SEARCH_OP_EQ: "@x == -1",
+        };
+        foreach hash<auto> e in (expected.pairIterator()) {
+            auto v = e.value =~ /1\.5/ ? -1.5 : -1;
+            assertEq(e.value, DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+                "exp": e.key, "args": (x_ref, v)}), "text of " + e.key);
+        }
+        assertEq("contains(@x, ())", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_OP_CONTAINS, "args": (x_ref, ())}));
+        assertEq("@x == ()", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ, "args": (x_ref, ())}));
+
+        # between: a negative number after "between" or "and" is written in parentheses
+        foreach list<auto> a in (
+            (-1, 2), (1, -2), (-1, -2), (-1.5, -2.5), (-100000000000, 5)) {
+            hash<DataProviderExpression> ast = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, a[0], a[1])};
+            string serialized = DataProvider::serializeDpqlExpression(ast);
+            assertEq(ast, DataProvider::parseDpqlExpression(serialized), sprintf("between %y -> %y", a, serialized));
+        }
+        assertEq("@x between (-1) and (-2)", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, -1, -2)}));
+        assertEq("@x between 1 and 2", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, 1, 2)}));
+
+        # a negative number and an empty list inside a list that the "in" operator holds are values as before
+        foreach string op in (DP_SEARCH_OP_IN, DP_OP_NOT_IN) {
+            hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": op, "args": (x_ref, -1, 2, -3)};
+            assertEq(ast, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(ast)), op);
+        }
+    }
+
+    #! An operand that starts with \c '-' or is a list literal, written right after an operator word, round-trips
+    /** The words are the names of the prefix operators (\c map, \c take, ...) and \c between and its \c and; the
+        other operator families put the operand after a symbol, a comma or inside parentheses, which the sweep above
+        covers
+    */
+    operandAfterWordRoundTripTests() {
+        hash<DataProviderFieldReference> x_ref = <DataProviderFieldReference>{"field": "x"};
+        list<auto> shapes = (-1, -1.5, -100000000000, (), ((),), (-1,), (-1, -2), ("a", -1), ("a",), (1, 2),
+            ((), ()), (("a",), ()), (1, (2, 3)));
+        # expressions whose text starts with one of them, or with a group, which is not a list literal
+        hash<DataProviderExpression> x_or_y = <DataProviderExpression>{
+            "exp": DP_OP_OR, "args": (x_ref, <DataProviderFieldReference>{"field": "y"})};
+        hash<DataProviderExpression> x_eq_1 = <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (x_ref, 1)};
+        push shapes, <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (-1, x_ref)};
+        push shapes, <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": ((1, 2), x_ref)};
+        push shapes, <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (-1, x_ref)};
+        push shapes, <DataProviderExpression>{"exp": DP_OP_PLUS, "args": ((), x_ref)};
+        push shapes, <DataProviderExpression>{"exp": DP_OP_AND, "args": (x_or_y, x_ref)};
+        push shapes, <DataProviderExpression>{"exp": DP_OP_AND, "args": (<DataProviderExpression>{
+            "exp": DP_OP_OR, "args": (x_eq_1, x_ref)}, x_ref)};
+        # the numbers of arguments that each prefix operator takes
+        hash<string, list<int>> arities = {
+            DP_OP_MAP: (2, 3),
+            DP_OP_HASH_MAP: (3, 4),
+            DP_OP_SELECT: (2,),
+            DP_OP_FIRST: (1, 2),
+            DP_OP_ANY: (1, 2),
+            DP_OP_ALL: (2,),
+            DP_OP_COUNT: (1, 2),
+            DP_OP_TAKE: (2,),
+            DP_OP_DROP: (2,),
+            DP_OP_TAKEWHILE: (2,),
+            DP_OP_TAKEUNTIL: (2,),
+        };
+        int swept = 0;
+        int expected = 0;
+        foreach hash<auto> i in (arities.pairIterator()) {
+            foreach int argc in (i.value) {
+                # the first argument follows the operator word, the others follow a comma
+                for (int pos = 0; pos < argc; ++pos) {
+                    foreach auto shape in (shapes) {
+                        list<auto> args = ();
+                        for (int argn = 0; argn < argc; ++argn) {
+                            push args, argn == pos ? shape : x_ref;
+                        }
+                        ++expected;
+                        hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": i.key, "args": args};
+                        string serialized = DataProvider::serializeDpqlExpression(ast);
+                        hash<DataProviderExpression> reparsed;
+                        try {
+                            reparsed = DataProvider::parseDpqlExpression(serialized);
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertTrue(False, sprintf("%s %y -> %y does not parse: %s: %s", i.key, args, serialized,
+                                ex.err, ex.desc));
+                            continue;
+                        }
+                        assertEq(ast, reparsed, sprintf("%s %y -> %y", i.key, args, serialized));
+                        assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                            sprintf("%s %y: fixed point", i.key, args));
+                        ++swept;
+                    }
+                }
+            }
+        }
+        # between: both bounds, in every combination of shapes
+        foreach auto lo in (shapes) {
+            foreach auto hi in (shapes) {
+                hash<DataProviderExpression> ast = <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, lo, hi)};
+                string serialized = DataProvider::serializeDpqlExpression(ast);
+                hash<DataProviderExpression> reparsed;
+                try {
+                    reparsed = DataProvider::parseDpqlExpression(serialized);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertTrue(False, sprintf("between %y and %y -> %y does not parse: %s: %s", lo, hi, serialized,
+                        ex.err, ex.desc));
+                    continue;
+                }
+                assertEq(ast, reparsed, sprintf("between %y and %y -> %y", lo, hi, serialized));
+                assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                    sprintf("between %y and %y: fixed point", lo, hi));
+                ++swept;
+            }
+        }
+        assertEq(expected + shapes.size() * shapes.size(), swept);
+
+        # an operand that is an expression with operands of its own
+        hash<DataProviderFieldReference> y_ref = <DataProviderFieldReference>{"field": "y"};
+        hash<DataProviderFieldReference> l_ref = <DataProviderFieldReference>{"field": "l"};
+        code<hash<DataProviderExpression>(string, list<auto>)> e =
+            hash<DataProviderExpression> sub (string op, list<auto> args) {
+                return <DataProviderExpression>{"exp": op, "args": args};
+            };
+        hash<DataProviderExpression> slice_eq = e(DP_SEARCH_OP_EQ, (e(DP_FUNC_SLICE, (x_ref, 0, 1)), 1));
+        # the text of each starts with a group, which is not a list literal although it holds a "," or a "="
+        list<hash<DataProviderExpression>> operands = (
+            e(DP_OP_AND, (e(DP_OP_OR, (slice_eq, y_ref)), x_ref)),
+            e(DP_OP_AND, (e(DP_OP_OR, (e(DP_OP_REGEX_MATCH, (x_ref, "a,b")), y_ref)), x_ref)),
+            e(DP_OP_AND, (e(DP_OP_OR, (e(DP_OP_REGEX_MATCH, (x_ref, "a=b")), y_ref)), x_ref)),
+            e(DP_OP_AND, (e(DP_OP_OR, (e(DP_OP_REGEX_NMATCH, (x_ref, "a/,\\)")), y_ref)), x_ref)),
+            e(DP_OP_SELECT, (e(DP_OP_SELECT, (l_ref, x_ref)), y_ref)),
+            e(DP_OP_MAP, (e(DP_OP_AND, (x_or_y, x_ref)), l_ref)),
+            e(DP_OP_AND, (e(DP_OP_MAP, ((1, 2), x_ref)), y_ref)),
+        );
+        # a bound of between is an additive expression: a comparison, a negation or another between is a group
+        operands += e(DP_SEARCH_OP_EQ, (y_ref, 1));
+        operands += e(DP_SEARCH_OP_NOT, (y_ref,));
+        operands += e(DP_SEARCH_OP_BETWEEN, (y_ref, 1, 2));
+        # a prefix operator whose own first operand is in parentheses
+        foreach auto first in (-1, -1.5, (), (1, 2), (-1,)) {
+            list<auto> args = ();
+            push args, first;
+            push args, x_ref;
+            operands += e(DP_OP_TAKE, args);
+        }
+        foreach hash<DataProviderExpression> operand in (operands) {
+            list<hash<DataProviderExpression>> asts = (
+                operand,
+                e(DP_OP_MAP, (l_ref, operand)),
+                e(DP_OP_MAP, (operand, l_ref)),
+                e(DP_OP_SELECT, (e(DP_OP_SELECT, (operand, x_ref)), y_ref)),
+                e(DP_SEARCH_OP_BETWEEN, (x_ref, operand, 2)),
+                e(DP_SEARCH_OP_BETWEEN, (x_ref, 1, operand)),
+            );
+            if (operand.exp == DP_OP_TAKE) {
+                # the operator is in parentheses in each of these: "(" is not the start of a list literal there
+                asts += e(DP_OP_MAP, (x_ref, operand, l_ref));
+                asts += e(DP_OP_HASH_MAP, (x_ref, operand, l_ref));
+                asts += e(DP_SEARCH_OP_EQ, (operand, 1));
+                asts += e(DP_SEARCH_OP_EQ, (1, operand));
+                asts += e(DP_SEARCH_OP_BETWEEN, (operand, 1, 2));
+                asts += e("concat", (operand, "a"));
+                asts += e(DP_OP_PLUS, (1, operand));
+                asts += e(DP_OP_AND, (operand, y_ref));
+            }
+            foreach hash<DataProviderExpression> ast in (asts) {
+                string serialized = DataProvider::serializeDpqlExpression(ast);
+                hash<DataProviderExpression> reparsed;
+                try {
+                    reparsed = DataProvider::parseDpqlExpression(serialized);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertTrue(False, sprintf("%y does not parse: %s: %s", serialized, ex.err, ex.desc));
+                    continue;
+                }
+                assertEq(ast, reparsed, serialized);
+            }
+        }
+        # a group gets no parentheses of its own, also where its text looks like a list literal
+        assertEq("map (@x[0,1] == 1 || @y) && @x, @l", DataProvider::serializeDpqlExpression(
+            e(DP_OP_MAP, (operands[0], l_ref))));
+        assertEq("(take (-1), @x) == 1", DataProvider::serializeDpqlExpression(
+            e(DP_SEARCH_OP_EQ, (e(DP_OP_TAKE, (-1, x_ref)), 1))));
+        assertEq("@x between (@y == 1) and 2", DataProvider::serializeDpqlExpression(
+            e(DP_SEARCH_OP_BETWEEN, (x_ref, e(DP_SEARCH_OP_EQ, (y_ref, 1)), 2))));
+        # literals as users write them: brackets, "~" and "/" in a literal are not accessors or regular expressions
+        hash<string, auto> literals = {
+            "([1,2])": (1, 2),
+            "([a,b])": ("a", "b"),
+            "([a=1,b=2])": {"a": 1, "b": 2},
+            "([1,2],3)": ((1, 2), 3),
+            "(dir=~/foo,log=~/bar)": {"dir": "~/foo", "log": "~/bar"},
+            "({a=~/x}, {b=~/y})": ({"a": "~/x"}, {"b": "~/y"}),
+            "(\"p\"=~/a,\"q\"=~/b)": {"p": "~/a", "q": "~/b"},
+            "(\"@x[\",\"$y:z =~ /\")": ("@x[", "$y:z =~ /"),
+            "(map, count)": ("map", "count"),
+            "($a=~/x,b=~/y)": {"$a": "~/x", "b": "~/y"},
+            "({home=$HOME,dir=~/x},{home=$HOME,dir=~/y})": ({"home": "$HOME", "dir": "~/x"},
+                {"home": "$HOME", "dir": "~/y"}),
+            "(a.@b=~/x,c=~/y)": {"a.@b": "~/x", "c": "~/y"},
+            "($a,[1,2])": ("$a", (1, 2)),
+        };
+        code<list<auto>(auto, auto)> two = list<auto> sub (auto a, auto b) {
+            list<auto> l = ();
+            push l, a;
+            push l, b;
+            return l;
+        };
+        foreach hash<auto> i in (literals.pairIterator()) {
+            assertEq(<DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": two(x_ref, i.value)},
+                DataProvider::parseDpqlExpression("@x == " + i.key), i.key);
+        }
+        # a regular expression on a literal in a group
+        foreach string pattern in ("a,b", "a=b", "],\\)") {
+            hash<DataProviderExpression> ast = e(DP_SEARCH_OP_NOT, (e(DP_OP_REGEX_MATCH, ("a", pattern)),));
+            assertEq(ast, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(ast)), pattern);
+        }
+        # a prefix operator with its operands in a group is the operator, also if an operand is in parentheses
+        assertEq(DP_OP_FIRST, DataProvider::parseDpqlExpression("(first (@x), @l) == 1").args[0].exp);
+        # a list literal of text that reads like an operator stays a list literal
+        foreach list<auto> l in (("take (-1)", "b"), ("map", "b"), ("count (x)", 1)) {
+            hash<DataProviderExpression> ast = e(DP_SEARCH_OP_EQ, (x_ref, l));
+            assertEq(ast, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(ast)));
+        }
+
+        # exact text: the operand is in parentheses where the tokenizer would read it as a subtraction or a call
+        assertEq("take (-1), @x", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_OP_TAKE, "args": (-1, x_ref)}));
+        assertEq("drop (-1), @x", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_OP_DROP, "args": (-1, x_ref)}));
+        assertEq("map (()), @x", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_OP_MAP, "args": ((), x_ref)}));
+        assertEq("@x between (()) and ((1,2))", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, (), (1, 2))}));
+        # an operand that does not start with either is written as before
+        assertEq("take 1, @x", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_OP_TAKE, "args": (1, x_ref)}));
+        assertEq("@x between 1 and 2", DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN, "args": (x_ref, 1, 2)}));
+    }
+
+    #! DPQL has one null literal, which reads as NOTHING: SQL NULL is written as it and does not come back as NULL
+    /** This holds for every operator, \c == included, so a NULL operand is not part of the round-trip sweeps */
+    nullLiteralNormalizationTests() {
+        hash<DataProviderFieldReference> x_ref = <DataProviderFieldReference>{"field": "x"};
+        foreach string op in (DP_SEARCH_OP_EQ, DP_OP_CONTAINS, DP_OP_STARTS_WITH, DP_OP_LIKE) {
+            string serialized = DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+                "exp": op, "args": (x_ref, NULL)});
+            assertEq(<DataProviderExpression>{"exp": op, "args": (x_ref, NOTHING)},
+                DataProvider::parseDpqlExpression(serialized), op + ": NULL is read as NOTHING: " + serialized);
+            assertEq(serialized, DataProvider::serializeDpqlExpression(<DataProviderExpression>{
+                "exp": op, "args": (x_ref, NOTHING)}), op + ": NULL and NOTHING give the same text");
+            hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": op, "args": (x_ref, NOTHING)};
+            assertEq(ast, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(ast)),
+                op + ": NOTHING round-trips");
+        }
+    }
+
+    #! \c () is the empty list literal where a value is expected, and what it did not change stays as it was
+    emptyListLiteralTests() {
+        hash<DataProviderFieldReference> x_ref = <DataProviderFieldReference>{"field": "x"};
+        assertEq(<DataProviderExpression>{"exp": "==", "args": (x_ref, ())},
+            DataProvider::parseDpqlExpression("@x == ()"));
+        assertEq(<DataProviderExpression>{"exp": "==", "args": ((), x_ref)},
+            DataProvider::parseDpqlExpression("() == @x"));
+        assertEq(<DataProviderExpression>{"exp": "!", "args": ((),)}, DataProvider::parseDpqlExpression("!()"));
+        assertEq(<DataProviderExpression>{"exp": "==", "args": (x_ref, ((),))},
+            DataProvider::parseDpqlExpression("@x == ((),)"));
+        assertEq(<DataProviderExpression>{"exp": "==", "args": (x_ref, ((), ()))},
+            DataProvider::parseDpqlExpression("@x == ((),())"));
+        assertEq(<DataProviderExpression>{"exp": "contains-any", "args": (x_ref, ())},
+            DataProvider::parseDpqlExpression("containsAny(@x, ())"));
+
+        # a group with whitespace between its parentheses is not the empty list: it is an error, as it was
+        foreach string text in ("@x == ( )", "@x == (\n)", "@x == (  )", "@x in ()", "@x in ( )") {
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), text, text);
+        }
+
+        # a call without arguments is a call: its name, ASCII or not, comes before the parentheses
+        foreach string text in ("now() > @c", "now( ) > @c") {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(text);
+            assertEq(">", exp.exp, text);
+            assertEq(<DataProviderExpression>{"exp": "now", "args": ()}, exp.args[0], text);
+        }
+        assertEq(<DataProviderExpression>{"exp": "größé", "args": ()},
+            DataProvider::parseDpqlExpression("größé() == 1").args[0], "a call whose name ends with a non-ASCII letter");
+        assertEq(<DataProviderExpression>{"exp": "count", "args": (<DataProviderExpression>{
+            "exp": ">", "args": (x_ref, 1)},)}, DataProvider::parseDpqlExpression("count(@x) > 1"));
+
+        # the tokenizer reads "()" as one list token
+        DpqlTokenizer tok("@x == ()");
+        list<hash<DpqlTokenInfo>> tokens = tok.getAllTokens();
+        assertEq(DPQL_TOK_LIST, tokens[tokens.size() - 1].type, "last token of '@x == ()': " + tokens.size());
+        assertEq("()", tokens[tokens.size() - 1].value);
     }
 }
