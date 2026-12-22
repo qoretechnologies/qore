@@ -2,8 +2,8 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The child process of stdio-std-descriptor-refill.qtest (qore#8347): the parent starts this process with its standard
-# descriptors on /dev/null.  The child sets up a Program and the descriptors that the process creates when it first
+# The child process of the StdioStdDescriptorRefill-<n>.qtest tests (qore#8347): the parent starts this process with
+# its standard descriptors on /dev/null.  The child sets up a Program and the descriptors that the process creates when it first
 # uses sockets, pipes and files; then native code (the cppapiuser test module) closes some of the standard descriptors,
 # and a sandbox manager is given to the Program.  Arguments: the file that the results are written to, the context,
 # and the standard descriptors to close ("0", "1", "2" or "all").  The code of the Program then opens a socket, a pipe
