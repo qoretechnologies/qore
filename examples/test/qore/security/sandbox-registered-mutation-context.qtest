@@ -129,6 +129,8 @@ string sub push_tags_own() {
             addTestCase(cls + ": a declaration while an object that shares the context is registered",
                 \registeredMeanwhileClearPushTest(), cls);
             addTestCase(cls + ": the objects deleted after their registration are not kept", \deletedGuardTest(), cls);
+            addTestCase(cls + ": an object of code that only parse options restrict, and what is made from it",
+                \restrictedMakerTest(), cls);
         }
         set_return_value(main());
     }
@@ -653,6 +655,40 @@ string sub push_tags_own() {
             assertEq("SANDBOX-REGISTRATION-ERROR", tryCall(sub () { a.setMutationObserver(tcode); }),
                 i.key + ": tenant closure through the original refused");
             assertFalse(b.hasMutationObserver(), i.key + ": registered object unchanged");
+        }
+    }
+
+    #! an object that a Program that only parse options restrict made is the host's: it, its copies and what is made
+    #! from it are registered, as those of the host's own objects; those that a sandboxed Program made are refused
+    restrictedMakerTest(string cls) {
+        hash<auto> i = classSpec(cls);
+        int po = PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_PROCESS;
+        foreach bool sandboxed in (False, True) {
+            Program p(po);
+            p.importFunction("host_lent");
+            if (sandboxed) {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+                sm.setUncontrolledApiPolicy(True);
+                sm.setRawDatasourcePolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse(TenantSource, "maker");
+            object a = p.callFunction("make", i.key, i.value);
+            hash<string, object> objs = {"original": a} + derived(a);
+            # a copy that the restricted code makes of an object of the host
+            lent = newObject(i.key, i.value);
+            on_exit lent = NOTHING;
+            objs."copy of a host object" = p.callFunction("copy_lent");
+            foreach hash<auto> d in (objs.pairIterator()) {
+                string label = sprintf("%s: %s, maker %s", i.key, d.key, sandboxed ? "sandboxed" : "restricted");
+                # what the host makes with newDatasource() and newPool() is an object of the host's own
+                bool refused = sandboxed && !(d.key =~ /^new/);
+                assertEq(refused ? "SANDBOX-REGISTRATION-ERROR" : NOTHING,
+                    tryRegister(sprintf("%s-po-%s-%d", i.key, d.key, sandboxed), d.value), label);
+                assertEq(!refused, SandboxManager::isRegisteredObject(d.value), label + ": registered");
+            }
         }
     }
 }

@@ -822,6 +822,12 @@ DLLLOCAL bool qore_scope_creator_is_restricted();
 */
 DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
 
+//! Returns true if the provenance that an object records tells that code that a sandbox governs created it, false if it
+//! records only the restrictions of its creator (qore#6948, qore#8245)
+/** Code that only parse options restrict, with no sandbox, is treated as any code that no sandbox governs
+*/
+DLLLOCAL bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx);
+
 //! Returns why the calling code may not run ThreadCapabilityScope::call(), or nullptr if it may (qore#6737)
 /** The call is bound to the frame of the code that makes it, so only that code is judged: it must be Qore code that
     calls the builtin directly (not a call reference to the builtin, which runs it for the reference's caller, nor

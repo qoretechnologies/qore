@@ -5045,6 +5045,12 @@ bool qore_caller_owns_object(const QoreObject& obj) {
     return qore_owner_check_caller_created_object(obj);
 }
 
+bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx) {
+    return ctx.manager || ctx.policy_manager || ctx.provenance_manager || ctx.provenance_policy_manager
+        || ctx.isolation || ctx.in_build || ctx.origin_sandboxed || ctx.capturer_sandboxed || ctx.pgm_id
+        || ctx.app_id || !ctx.program_ids.empty();
+}
+
 bool qore_object_is_sandbox_governed(const QoreObject& obj) {
     // only what the object itself recorded when it was created (or copied): not its members, the objects that it
     // refers to or its class's Program (qore#9328); every record is immutable after the construction except the owner,
@@ -6439,9 +6445,8 @@ private:
     bool tenantMade(const QoreObject* obj, bool detached) const {
         const qore_object_private* opriv = qore_object_private::get(*obj);
         const QoreSandboxContext* ctx = opriv->sandbox_provenance;
-        if (ctx && (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
-                || ctx->restricted || ctx->isolation || ctx->in_build || ctx->origin_sandboxed
-                || ctx->capturer_sandboxed || ctx->pgm_id || ctx->app_id)) {
+        // the restrictions of the creator alone, without a sandbox, make it no tenant (qore#8245)
+        if (ctx && qore_provenance_is_sandbox_made(*ctx)) {
             return true;
         }
         return qore_object_program_is_sandboxed(obj)
