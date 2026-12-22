@@ -31,7 +31,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
-%requires QoreLlmTypes
+%requires QoreLlmTypes >= 1.2
 %requires QoreRagTypes
 # the observable and the observer of an asynchronous ConverseStream
 %requires DataProvider >= 3.9
@@ -2001,11 +2001,16 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         *string stop_reason = (structured_content && !tool_calls && body.stopReason == "tool_use")
             ? "end_turn"
             : body.stopReason;
+        string mapped_stop = BedrockLlmProvider::mapStopReason(stop_reason, tool_calls);
+        # Never expose tool calls for execution when the model did not finish normally or with tool_use
+        # (e.g. max_tokens, content_filter, malformed_tool_use, malformed_model_output, or unknown; qore#9675)
+        if (tool_calls && mapped_stop != "tool_use" && mapped_stop != "end_turn") {
+            tool_calls = NOTHING;
+        }
         return <QoreLlmUtils::ChatResponse>{
             "id": body.requestId ?? body.responseMetadata.requestId,
             "model": getBedrockModelId(opts),
-            "stop_reason": BedrockLlmProvider::mapStopReason(stop_reason,
-                tool_calls),
+            "stop_reason": mapped_stop,
             # the last text block holds a structured output: an earlier one can hold unfinished JSON
             "content": structured_content ?? (text_parts
                 ? (opts.output_schema ? text_parts.last() : text_parts.join(""))
@@ -2361,7 +2366,10 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             case "content_filtered": return "content_filter";
             case "guardrail_intervened": return "content_filter";
             default:
-                return tool_calls ? "tool_use" : (reason ?? "end_turn");
+                if (!reason.val()) {
+                    return tool_calls ? "tool_use" : "end_turn";
+                }
+                return reason;
         }
     }
 

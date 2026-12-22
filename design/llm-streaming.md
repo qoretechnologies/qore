@@ -13,9 +13,9 @@ A provider calls the stream callback with `ChatStreamEvent` hashes:
 | --- | --- |
 | One event per native event | Each provider-native stream event is delivered at most once, with the parsed event in `raw`. Delivering a native event twice makes the stream consumers count its tool calls twice. |
 | Text | `delta` holds the text of the native event. Events without text (tool calls, usage, reasoning) are delivered without `delta`. |
-| Final event | Exactly one event has `done` set. It can carry the last text and the last native event; a stream that ends without a native final event gets a final event without `raw`. |
-| Failures | A rejected request, a response that is not an event stream, an error event in the stream, an event that cannot be parsed, and a read timeout raise `LLM-ERROR`. A failure is never reported as a completed response. |
-| Stop reason | A response filtered by the provider has the stop reason `content_filter`; `stop_sequence` means a stop sequence was generated. |
+| Final event | Exactly one event has `done` set. It can carry the last text and the last native event. A provider stream that ends without a native terminal event (such as Anthropic EOF before `message_stop`) raises `LLM-ERROR` rather than emitting a synthetic completion. |
+| Failures | A rejected request, a response that is not an event stream, an error event in the stream, an event that cannot be parsed, a stream cut off before its native terminal event, and a read timeout raise `LLM-ERROR`. A failure is never reported as a completed response. |
+| Stop reason | Normalized values are `end_turn`, `tool_use`, `max_tokens`, and `content_filter` (including OpenAI refusals and Gemini prompt blocks); any other provider-specific or unrecognized reason (such as `pause_turn`) is passed through verbatim. Stream chunks and OpenAI-shaped facades omit `finish_reason` (`NOTHING`) when the provider gave none. |
 
 `SseStreamReader::readEvent()` returns nothing both at the end of the stream and when the wait for an event times
 out; providers tell them apart with `isDone()`.

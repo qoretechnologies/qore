@@ -733,7 +733,11 @@ public hashdecl ChatResponse {
         - \c "content_filter" — the prompt or response was refused or filtered by the provider
 
         Any other provider-specific or unrecognized reason (such as Anthropic's \c "pause_turn" or a future API value)
-        is passed through verbatim and is not mapped to \c "end_turn".
+        is passed through verbatim and is not mapped to \c "end_turn".  Because this field is a non-optional string,
+        a complete @ref AbstractLlmProvider::chat() "chat()" or
+        @ref QoreLlmUtils::LlmBackend::chatStreamCollect() "chatStreamCollect()" response whose provider omitted a
+        stop reason defaults to \c "end_turn" (whereas @ref LlmCompletionResult::stop_reason, stream chunks, and
+        OpenAI-shaped facades omit the reason as @ref nothing when absent).
     */
     string stop_reason;
     #! Text content (if any)

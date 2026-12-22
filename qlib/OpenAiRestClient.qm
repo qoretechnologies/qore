@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
-%requires QoreLlmTypes
+%requires QoreLlmTypes >= 1.2
 %requires QoreRagTypes
 
 module OpenAiRestClient {
@@ -144,6 +144,10 @@ stream.close();
     @section OpenAiRestClientRelnotes Release Notes
 
     @subsection OpenAiRestClientv1_5 OpenAiRestClient v1.5
+    - propagated \c stop_reason in @ref OpenAiRestClient::OpenAiLlmProvider::complete() "complete()", reported OpenAI
+      refusals (\c message.refusal, \c delta.refusal, and Responses \c refusal content parts) as \c "content_filter"
+      while preserving the refusal text across \c complete(), \c chat(), streams, and Responses, and required
+      \c QoreLlmTypes >= 1.2 (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
       call (see @ref sandbox_lending_policy), and the host's logger only in a \c Logger::RestrictedLogger; requires RestClient 2.16
     - \c OpenAiResponseSseStream forwards the host's \c logger only in a \c Logger::RestrictedLogger when creating its asynchronous client for a
@@ -1402,11 +1406,16 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
         hash<auto> response = restoreStrictResponse(wire.responses
             ? responsesToChatCompletion(resp.body) : resp.body, strict_context);
+        hash<auto> msg = response.choices[0].message ?? {};
         *string raw_finish = response.choices[0].finish_reason;
+        bool has_refusal = msg.refusal.typeCode() == NT_STRING && msg.refusal.val();
+        *string text = openAiContentText(msg.content);
         return <QoreLlmUtils::LlmCompletionResult>{
-            "content": openAiContentText(response.choices[0].message.content) ?? "",
+            "content": text.val() ? text : (has_refusal ? msg.refusal : ""),
             "usage": response.usage ?? {},
-            "stop_reason": raw_finish.val() ? OpenAiLlmProvider::mapFinishReason(raw_finish) : NOTHING,
+            "stop_reason": has_refusal
+                ? "content_filter"
+                : (raw_finish.val() ? OpenAiLlmProvider::mapFinishReason(raw_finish) : NOTHING),
         };
     }
 
@@ -1535,6 +1544,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             "stream_usage": NOTHING,
             "served_service_tier": NOTHING,
             "structured_bytes": 0,
+            "saw_refusal": False,
         };
         rv.structured_state = structured_state;
         rv.responses_stream_state = responses_stream_state;
@@ -1609,6 +1619,17 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         if (parsed.choices[0].delta.content.val()) {
             delta = openAiContentText(parsed.choices[0].delta.content);
         }
+        bool has_refusal_delta = parsed.choices[0].delta.refusal.typeCode() == NT_STRING
+            && parsed.choices[0].delta.refusal.val();
+        if (has_refusal_delta) {
+            loop_state.saw_refusal = True;
+            delta = delta.val()
+                ? delta + parsed.choices[0].delta.refusal
+                : parsed.choices[0].delta.refusal;
+        }
+        if (loop_state.saw_refusal && parsed.choices[0].finish_reason == "stop") {
+            parsed.choices[0].finish_reason = "content_filter";
+        }
         bool has_tool_call_delta =
             parsed.choices[0].delta.tool_calls.typeCode() == NT_LIST
             && parsed.choices[0].delta.tool_calls.size() > 0;
@@ -1616,10 +1637,12 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         # tool-call-only deltas. Dropping a chunk merely because it has no
         # text loses the function name/argument stream and makes the final
         # response look like a clean no-call completion to every caller.
+        # Refusal-only deltas (delta.refusal) are likewise preserved so
+        # structured-output refusals are never dropped (qore#9675).
         # The usage of the response arrives in a chunk of its own after the
         # chunk with the finish reason, so the stream ends with "[DONE]" or
         # with the end of the response, not with the finish reason.
-        if (delta.val() || has_tool_call_delta
+        if (delta.val() || has_refusal_delta || has_tool_call_delta
                 || parsed.choices[0].delta.content.typeCode() == NT_LIST
                 || parsed.choices[0].delta.reasoning_content.typeCode() == NT_STRING
                 || parsed.choices[0].finish_reason.val()
@@ -1673,6 +1696,11 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
             if (response.choices[0].message.refusal.val()) {
                 delta.refusal = response.choices[0].message.refusal;
+                if (final_raw.choices.typeCode() == NT_LIST && final_raw.choices
+                        && (!final_raw.choices[0].finish_reason.val()
+                            || final_raw.choices[0].finish_reason == "stop")) {
+                    final_raw.choices[0].finish_reason = "content_filter";
+                }
             }
             if (response.choices[0].message.tool_calls) {
                 list<auto> calls = ();
@@ -1685,7 +1713,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
             if (delta) {
                 deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{
-                    "delta": delta.content,
+                    "delta": delta.content ?? delta.refusal,
                     "raw": {"id": structured_state.id,
                         "model": structured_state.model,
                         "choices": ({"index": 0, "delta": delta,
@@ -2017,7 +2045,10 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 reasoning += item;
             }
         }
-        if (calls) {
+        if (message.refusal.val() && (!finish.val() || finish == "stop")) {
+            finish = "content_filter";
+        }
+        if (calls && finish != "content_filter") {
             message.tool_calls = calls;
             if (finish == "stop") { finish = "tool_calls"; }
         }
@@ -2079,6 +2110,11 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             return {"id": state.id, "model": state.model,
                 "choices": ({"index": 0, "delta": {"content": event.delta}},)};
         }
+        if (event.type == "response.refusal.delta") {
+            state.refusal_emitted = True;
+            return {"id": state.id, "model": state.model,
+                "choices": ({"index": 0, "delta": {"refusal": event.delta}},)};
+        }
         if (event.type == "error") {
             throwResponsesStreamError(event);
         }
@@ -2089,7 +2125,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         hash<auto> message = response.choices[0].message;
         hash<auto!> delta = {};
         if (!state.text_emitted && message.content.val()) { delta.content = message.content; }
-        if (message.refusal.val()) { delta.refusal = message.refusal; }
+        if (!state.refusal_emitted && message.refusal.val()) { delta.refusal = message.refusal; }
         if (response.choices[0].finish_reason == "tool_calls") {
             list<auto> calls = ();
             int index = 0;
@@ -2637,13 +2673,17 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         hash<auto> choice = response_data.choices[0];
         hash<auto> msg = choice.message;
 
-        string stop_reason = OpenAiLlmProvider::mapFinishReason(choice.finish_reason);
+        bool has_refusal = msg.refusal.typeCode() == NT_STRING && msg.refusal.val();
+        string stop_reason = has_refusal
+            ? "content_filter"
+            : OpenAiLlmProvider::mapFinishReason(choice.finish_reason);
 
         *list<hash<QoreLlmUtils::ChatToolCall>> parsed_tool_calls;
         # A terminal output limit or content filter can leave even the first
         # argument object unfinished.  Preserve status, usage and raw evidence
         # without exposing any calls from this incomplete response for execution.
         if (msg.tool_calls && stop_reason != "max_tokens"
+                && stop_reason != "content_filter"
                 && choice.finish_reason != "content_filter") {
             parsed_tool_calls = ();
             foreach hash<auto> tc in (msg.tool_calls) {
@@ -2657,11 +2697,12 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
         }
 
+        *string content_text = openAiContentText(msg.content);
         return <QoreLlmUtils::ChatResponse>{
             "id": response_data.id,
             "model": response_data.model,
             "stop_reason": stop_reason,
-            "content": openAiContentText(msg.content),
+            "content": content_text.val() ? content_text : (has_refusal ? msg.refusal : NOTHING),
             "tool_calls": parsed_tool_calls,
             "usage": response_data.usage ?? {},
             "raw": response_data,

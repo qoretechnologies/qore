@@ -235,14 +235,46 @@ backend.chatStream(history,
                 }, opts);
             }
             # Synthesize an OpenAI-shaped terminal chunk so callers that
-            # accumulate via `event.raw` see a consistent shape.
+            # accumulate via `event.raw` see a consistent shape.  Preserve the
+            # underlying stop_reason (e.g. max_tokens -> length, content_filter,
+            # or an unknown reason verbatim) and omit finish_reason if the
+            # callback provided none (qore#9675).
+            *string raw_finish;
+            if (resp.raw.typeCode() == NT_HASH) {
+                if (resp.raw.choices.typeCode() == NT_LIST && resp.raw.choices
+                        && resp.raw.choices[0].typeCode() == NT_HASH
+                        && resp.raw.choices[0].finish_reason.val()) {
+                    raw_finish = resp.raw.choices[0].finish_reason;
+                } else if (resp.raw.stop_reason.val()) {
+                    raw_finish = resp.raw.stop_reason;
+                }
+            }
+            *string finish_reason;
+            if (raw_finish.val()) {
+                switch (resp.stop_reason) {
+                    case "end_turn":
+                        finish_reason = "stop";
+                        break;
+                    case "tool_use":
+                        finish_reason = "tool_calls";
+                        break;
+                    case "max_tokens":
+                        finish_reason = "length";
+                        break;
+                    case "content_filter":
+                        finish_reason = "content_filter";
+                        break;
+                    default:
+                        finish_reason = resp.stop_reason;
+                        break;
+                }
+            }
             hash<auto> terminal_raw = {
                 "object": "chat.completion.chunk",
                 "choices": ({
                     "index": 0,
                     "delta": {},
-                    "finish_reason": resp.tool_calls
-                        ? "tool_calls" : "stop",
+                    "finish_reason": finish_reason,
                 },),
             };
             if (resp.id.val()) {

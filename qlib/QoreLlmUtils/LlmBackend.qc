@@ -910,6 +910,7 @@ try {
             notifyTelemetry(observer, "end", "complete", opts, {
                 "request": request,
                 "response": LlmTelemetry::completionResponseSummary(response),
+                "stop_reason": response.stop_reason,
                 "usage": LlmTelemetry::normalizeUsage(response.usage),
                 "raw_usage": response.usage,
                 "status": "ok",
@@ -1168,9 +1169,10 @@ llm.chatStream(
         - \c content: the complete text
         - \c tool_calls: the complete tool calls; arguments that are not a JSON
           object are returned in the \c _raw key of the arguments hash
-        - \c stop_reason: \c "end_turn", \c "tool_use", \c "max_tokens",
-          \c "stop_sequence", or \c "content_filter" when the prompt or the
-          response was filtered
+        - \c stop_reason: normalized values \c "end_turn", \c "tool_use",
+          \c "max_tokens", or \c "content_filter", or any unrecognized
+          provider reason passed through verbatim (defaults to \c "end_turn"
+          if the provider omitted a finish reason)
         - \c usage, \c id, \c model, \c provider_diagnostics, and
           \c reasoning_blocks when the provider reports them
         - \c raw: the last provider-native event
@@ -2152,13 +2154,15 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                 && response.reasoning_blocks) {
             message.reasoning_blocks = response.reasoning_blocks;
         }
+        *string open_ai_finish = responseHasProviderStopReason(response)
+            ? genericStopReasonToOpenAi(response.stop_reason)
+            : NOTHING;
         hash<auto!> rv = {
             "object": "chat.completion",
             "choices": ({
                 "index": 0,
                 "message": message,
-                "finish_reason": genericStopReasonToOpenAi(
-                    response.stop_reason),
+                "finish_reason": open_ai_finish,
             },),
             "usage": response.usage,
         };
@@ -2313,9 +2317,11 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             return response;
         }
         hash<auto> choice = cast<hash>(choices[0]);
-        # Parseable text does not make an interrupted or filtered response
-        # complete.  Preserve its terminal status for the caller's gate.
-        if (choice.finish_reason == "length" || choice.finish_reason == "content_filter") {
+        # Parseable text does not make an interrupted, filtered, paused, or
+        # unrecognized response complete.  A forced tool turns only a normal
+        # end into "tool_calls" (qore#9675).
+        if (choice.finish_reason.val() && choice.finish_reason != "stop"
+                && choice.finish_reason != "end_turn") {
             return response;
         }
         if (choice.message.typeCode() != NT_HASH) {
@@ -2691,7 +2697,46 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return result.valid ? cast<hash>(result.value) : NOTHING;
     }
 
-    private static string genericStopReasonToOpenAi(*string reason) {
+    #! Returns True if the provider's raw response supplied a stop/finish reason (or refusal/block)
+    private static bool responseHasProviderStopReason(hash<ChatResponse> response) {
+        if (response.tool_calls) {
+            return True;
+        }
+        if (response.raw.typeCode() != NT_HASH) {
+            return response.stop_reason.val();
+        }
+        hash<auto> raw = response.raw;
+        if (raw.choices.typeCode() == NT_LIST && raw.choices && raw.choices[0].typeCode() == NT_HASH) {
+            hash<auto> c0 = raw.choices[0];
+            if (c0.finish_reason.val()) {
+                return True;
+            }
+            if (c0.message.typeCode() == NT_HASH && c0.message.refusal.val()) {
+                return True;
+            }
+            return False;
+        }
+        if (raw.type == "message") {
+            return raw.stop_reason.val();
+        }
+        if (raw.output.typeCode() == NT_HASH) {
+            return raw.stopReason.val();
+        }
+        if (raw.candidates.typeCode() == NT_LIST || raw.promptFeedback.typeCode() == NT_HASH) {
+            return (raw.candidates.typeCode() == NT_LIST && raw.candidates
+                    && raw.candidates[0].typeCode() == NT_HASH && raw.candidates[0].finishReason.val())
+                || (raw.promptFeedback.typeCode() == NT_HASH && raw.promptFeedback.blockReason.val());
+        }
+        if (raw.hasKey("stop_reason")) {
+            return raw.stop_reason.val();
+        }
+        return response.stop_reason.val();
+    }
+
+    private static *string genericStopReasonToOpenAi(*string reason) {
+        if (!reason.val()) {
+            return NOTHING;
+        }
         switch (reason) {
             case "tool_use":
                 return "tool_calls";
@@ -2703,7 +2748,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             case "end_turn":
                 return "stop";
             default:
-                return reason ?? "stop";
+                return reason;
         }
     }
 
@@ -2764,9 +2809,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             delta.tool_calls = streamed;
         }
         if (event.done) {
-            if (!state.finish_reason.val()) {
-                state.finish_reason = "stop";
-            }
+            # Do not invent "stop" when the provider omitted a finish_reason (qore#9675)
             return makeOpenAiStreamChunk(state, delta,
                 state.finish_reason);
         }
@@ -2844,6 +2887,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                 stop_reason = "tool_use";
                 break;
             case "length":
+            case "model_length":
                 stop_reason = "max_tokens";
                 break;
             case "content_filter":
@@ -2912,7 +2956,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             "choices": ({
                 "index": 0,
                 "message": message,
-                "finish_reason": state.finish_reason ?? "stop",
+                "finish_reason": state.finish_reason,
             },),
             "usage": state.usage ?? {},
         };

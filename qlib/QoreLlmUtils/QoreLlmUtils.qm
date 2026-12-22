@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes
+%requires(reexport) QoreLlmTypes >= 1.2
 %requires reflection
 
 %requires json
@@ -266,6 +266,16 @@ hash<LlmCompletionResult> res = complete_with_failover((
     - a collected stream of a request with an output schema has only the JSON output as its content with Claude models,
       whose responses can have another text block before it
       (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
+    - stop reasons are propagated consistently across @ref QoreLlmUtils::LlmBackend::complete() "complete()",
+      @ref QoreLlmUtils::LlmBackend::chat() "chat()", streams, OpenAI-shaped facades, and telemetry:
+      - @ref QoreLlmUtils::CallbackLlmProvider "CallbackLlmProvider" streams preserve \c stop_reason instead of
+        always reporting \c "stop"
+      - streams and OpenAI-shaped facades omit \c finish_reason when the provider gave none; forced tools promote only
+        a normal end (\c "stop" / \c "end_turn") to \c "tool_calls"; \c "model_length" normalizes to \c "max_tokens" in
+        streams
+      - behavior change: streams with \c "pause_turn" or unrecognized stop reasons are no longer retried by
+        \c shouldRetryRequiredToolNoOutput() and do not promote tool calls to \c "tool_use"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection qorellmutils_1_1 QoreLlmUtils Module Version 1.1
     - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector" fails closed on text that it cannot scan
