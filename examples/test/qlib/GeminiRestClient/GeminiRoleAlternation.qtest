@@ -7,17 +7,110 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires HttpServer
 %requires QoreLlmTypes
 %requires QoreLlmUtils
 %requires GeminiBodyShape
+%requires GeminiRestClient
+%requires VertexAiRestClient
+%requires json
 
 %exec-class GeminiRoleAlternationTest
 
-#! Regression test for issue #9075: Gemini request turns alternate between the user and model roles
-/** The Gemini API documents that the turns of a multi-turn request alternate between \c user and \c model;
-    GeminiBodyShape, shared by the Gemini and Vertex AI providers, sent a user message that follows tool results,
-    or another user message, as a user turn of its own.  The test checks the shaped request bodies; no request is
-    sent.
+class CaptureHttpHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+        push requests, {
+            "path": hdr.path,
+            "body": raw.val() ? parse_json(raw) : NOTHING,
+        };
+        hash<auto> resp_chunk = {
+            "candidates": ({
+                "content": {"parts": ({"text": "ok"},)},
+                "finishReason": "STOP",
+            },),
+        };
+        if (hdr.path =~ /streamGenerateContent/) {
+            return <HttpServer::HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/event-stream"},
+                "body": "data: " + make_json(resp_chunk) + "\n\n",
+            };
+        }
+        return <HttpServer::HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json(resp_chunk),
+        };
+    }
+}
+
+class CaptureVertexRest inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1", "data": "json"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPostWithTimeout(string path, auto body, *hash<auto> hdr, int timeout_ms) {
+        push requests, {"method": "POST", "path": path, "body": body};
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {
+                "candidates": ({
+                    "content": {"parts": ({"text": "ok"},)},
+                    "finishReason": "STOP",
+                },),
+            },
+        };
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path, auto body,
+            *hash<auto> hdr, int timeout_ms) {
+        push requests, {"method": method, "path": path, "body": body};
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"name": "projects/p/locations/eu/cachedContents/c1"},
+        };
+    }
+
+    HttpClientStreamingIo::SseStreamReader restSseReaderWithTimeout(string method, string path, *hash<auto> hdr,
+            *data body, int timeout_ms, *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream) {
+        string raw = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+        push requests, {"method": method, "path": path, "body": raw.val() ? parse_json(raw) : NOTHING};
+        throw "CAPTURE-STREAM-STOP", "captured streaming request body";
+    }
+}
+
+class CaptureVertexProvider inherits VertexAiRestClient::VertexAiLlmProvider {
+    private {
+        CaptureVertexRest rest;
+    }
+
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config, CaptureVertexRest rest) : VertexAiLlmProvider(config) {
+        self.rest = rest;
+    }
+
+    RestClientIo::RestClientIo createRestClient() {
+        return rest;
+    }
+
+    *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return NOTHING;
+    }
+}
+
+#! Regression test for issues #9075 and #9666: Gemini/Vertex request turn alternation and functionResponse ordering
+/** The Gemini API documents that the turns of a multi-turn request alternate between \c user and \c model, and
+    Vertex AI rejects any user turn that has a part after a \c functionResponse part (HTTP 400).
+    GeminiBodyShape, shared by the Gemini and Vertex AI providers, merges consecutive same-role turns while
+    placing non-\c functionResponse parts before \c functionResponse parts in merged user turns.  The test checks
+    the shaped request bodies offline; no live API request is sent.
 */
 class GeminiRoleAlternationTest inherits QUnit::Test {
     constructor() : QUnit::Test("GeminiBodyShape role alternation", "1.0") {
@@ -30,9 +123,10 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         addTestCase("system messages do not split a turn", \systemMessageTest());
         addTestCase("empty content", \emptyContentTest());
         addTestCase("mixed content part types", \mixedPartsTest());
-        addTestCase("tool results after a user message", \toolResultsAfterUserTest());
+        addTestCase("tool results after and around user messages", \toolResultsAfterUserTest());
         addTestCase("text content when content parts give no part", \contentFallbackTest());
         addTestCase("cached content body", \cachedContentTest());
+        addTestCase("Gemini, Vertex, and LlmBackend wire paths", \providerWirePathsTest());
         set_return_value(main());
     }
 
@@ -44,10 +138,10 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("reference grounding"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        # the text part follows the function response in the user turn of the function response
-        assertEq(({"functionResponse": {"name": "get_weather", "response": {"sky": "sunny"}}},
-            {"text": "reference grounding"}), contents[2].parts);
-        checkAlternation(contents);
+        # non-functionResponse parts precede functionResponse parts so nothing follows a functionResponse
+        assertEq(({"text": "reference grounding"},
+            {"functionResponse": {"name": "get_weather", "response": {"sky": "sunny"}}}), contents[2].parts);
+        checkTurnInvariants(contents);
     }
 
     multipleToolResultsTest() {
@@ -60,11 +154,11 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("grounding two"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq(("functionResponse", "functionResponse", "text", "text"), map (keys $1)[0], contents[2].parts);
+        assertEq(("text", "text", "functionResponse", "functionResponse"), map (keys $1)[0], contents[2].parts);
+        assertEq(("grounding one", "grounding two"), map $1.text, contents[2].parts, $1.text);
         assertEq(({"result": "sunny"}, {"result": "rain"}), map $1.functionResponse.response, contents[2].parts,
             $1.functionResponse);
-        assertEq(("grounding one", "grounding two"), map $1.text, contents[2].parts, $1.text);
-        checkAlternation(contents);
+        checkTurnInvariants(contents);
 
         # three results and one user message
         contents = shape((
@@ -76,9 +170,10 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("grounding"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq(({"result": "one"}, {"result": "two"}, {"result": "three"}, NOTHING),
+        assertEq("grounding", contents[2].parts[0].text);
+        assertEq((NOTHING, {"result": "one"}, {"result": "two"}, {"result": "three"}),
             map $1.functionResponse.response, contents[2].parts);
-        assertEq("grounding", contents[2].parts[3].text);
+        checkTurnInvariants(contents);
     }
 
     leadingModelTest() {
@@ -92,10 +187,10 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(("model", "user"), map $1.role, contents);
         assertEq(2, contents[0].parts.size());
-        assertEq(({"functionResponse": {"name": "get_weather", "response": {"result": "one"}}},
-            {"functionResponse": {"name": "get_weather", "response": {"result": "two"}}},
-            {"text": "first"}, {"text": "second"}), contents[1].parts);
-        checkAlternation(contents);
+        assertEq(({"text": "first"}, {"text": "second"},
+            {"functionResponse": {"name": "get_weather", "response": {"result": "one"}}},
+            {"functionResponse": {"name": "get_weather", "response": {"result": "two"}}}), contents[1].parts);
+        checkTurnInvariants(contents);
     }
 
     alternatingTest() {
@@ -113,11 +208,13 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             {"role": "model", "parts": ({"text": "summary"},)},
             {"role": "user", "parts": ({"text": "thanks"},)},
         ), contents);
+        checkTurnInvariants(contents);
     }
 
     consecutiveUserTest() {
-        assertEq(({"role": "user", "parts": ({"text": "one"}, {"text": "two"}, {"text": "three"})},),
-            shape((user("one"), user("two"), user("three"))));
+        list<hash<auto>> contents = shape((user("one"), user("two"), user("three")));
+        assertEq(({"role": "user", "parts": ({"text": "one"}, {"text": "two"}, {"text": "three"})},), contents);
+        checkTurnInvariants(contents);
     }
 
     consecutiveAssistantTest() {
@@ -130,7 +227,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         assertEq(("user", "model", "user"), map $1.role, contents);
         assertEq(({"text": "let me check"}, {"functionCall": {"name": "get_weather", "args": {"city": "c1"}}}),
             contents[1].parts);
-        checkAlternation(contents);
+        checkTurnInvariants(contents);
     }
 
     systemMessageTest() {
@@ -141,16 +238,25 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(({"role": "user", "parts": ({"text": "one"}, {"text": "two"})},), body.contents);
         assertEq({"parts": ({"text": "be brief"},)}, body.systemInstruction);
+        checkTurnInvariants(body.contents);
     }
 
     emptyContentTest() {
         # a single empty message keeps its empty text part
-        assertEq(({"role": "user", "parts": ({"text": ""},)},), shape((user(""),)));
+        list<hash<auto>> contents = shape((user(""),));
+        assertEq(({"role": "user", "parts": ({"text": ""},)},), contents);
+        checkTurnInvariants(contents);
         # an empty message adds nothing to the turn it joins, and the empty part is dropped when content joins
-        assertEq(({"role": "user", "parts": ({"text": "hi"},)},), shape((user(""), user("hi"))));
-        assertEq(({"role": "user", "parts": ({"text": "hi"},)},), shape((user("hi"), user(""))));
-        assertEq(({"role": "user", "parts": ({"text": ""},)},), shape((user(""), user(""))));
-        list<hash<auto>> contents = shape((
+        contents = shape((user(""), user("hi")));
+        assertEq(({"role": "user", "parts": ({"text": "hi"},)},), contents);
+        checkTurnInvariants(contents);
+        contents = shape((user("hi"), user("")));
+        assertEq(({"role": "user", "parts": ({"text": "hi"},)},), contents);
+        checkTurnInvariants(contents);
+        contents = shape((user(""), user("")));
+        assertEq(({"role": "user", "parts": ({"text": ""},)},), contents);
+        checkTurnInvariants(contents);
+        contents = shape((
             user("hi"),
             assistantCalls(("d1",)),
             toolResult("d1", "x"),
@@ -158,6 +264,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
         assertEq(({"functionResponse": {"name": "get_weather", "response": {"result": "x"}}},), contents[2].parts);
+        checkTurnInvariants(contents);
     }
 
     mixedPartsTest() {
@@ -176,17 +283,18 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("question"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq(("functionResponse", "inlineData", "text", "inlineData", "text"), map (keys $1)[0], contents[2].parts);
-        assertEq("image/png", contents[2].parts[1].inlineData.mimeType);
-        assertEq("caption", contents[2].parts[2].text);
-        assertEq("application/pdf", contents[2].parts[3].inlineData.mimeType);
-        assertEq("question", contents[2].parts[4].text);
-        checkAlternation(contents);
+        assertEq(("inlineData", "text", "inlineData", "text", "functionResponse"), map (keys $1)[0], contents[2].parts);
+        assertEq("image/png", contents[2].parts[0].inlineData.mimeType);
+        assertEq("caption", contents[2].parts[1].text);
+        assertEq("application/pdf", contents[2].parts[2].inlineData.mimeType);
+        assertEq("question", contents[2].parts[3].text);
+        assertEq({"result": "result"}, contents[2].parts[4].functionResponse.response);
+        checkTurnInvariants(contents);
     }
 
     toolResultsAfterUserTest() {
         hash<auto> response = {"functionResponse": {"name": "get_weather", "response": {"result": "r"}}};
-        # the function responses lead the merged user turn; the tool results are the last messages
+        # non-functionResponse parts precede functionResponse parts; tool results are the last messages
         list<hash<auto>> contents = shape((
             user("hi"),
             assistantCalls(("f1",)),
@@ -194,7 +302,8 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             toolResult("f1", "r"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq((response, {"text": "note"}), contents[2].parts);
+        assertEq(({"text": "note"}, response), contents[2].parts);
+        checkTurnInvariants(contents);
         # a message follows the tool results
         contents = shape((
             user("hi"),
@@ -204,8 +313,9 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             <QoreLlmUtils::ChatMessage>{"role": "assistant", "content": "done"},
         ));
         assertEq(("user", "model", "user", "model"), map $1.role, contents);
-        assertEq((response, {"text": "note"}), contents[2].parts);
-        # responses on both sides of user content: the responses in their order, then the rest in its order
+        assertEq(({"text": "note"}, response), contents[2].parts);
+        checkTurnInvariants(contents);
+        # responses on both sides of user content: other parts in their order, then responses in their order
         contents = shape((
             user("hi"),
             assistantCalls(("g1", "g2")),
@@ -215,10 +325,27 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("after"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq(("functionResponse", "functionResponse", "text", "text"), map (keys $1)[0], contents[2].parts);
+        assertEq(("text", "text", "functionResponse", "functionResponse"), map (keys $1)[0], contents[2].parts);
+        assertEq(("middle", "after"), map $1.text, contents[2].parts, $1.text);
         assertEq(({"result": "one"}, {"result": "two"}), map $1.functionResponse.response, contents[2].parts,
             $1.functionResponse);
-        assertEq(("middle", "after"), map $1.text, contents[2].parts, $1.text);
+        checkTurnInvariants(contents);
+        # user text both before and after multiple tool results
+        contents = shape((
+            user("hi"),
+            assistantCalls(("h1", "h2")),
+            user("before"),
+            toolResult("h1", "one"),
+            toolResult("h2", "two"),
+            user("after one"),
+            user("after two"),
+        ));
+        assertEq(("user", "model", "user"), map $1.role, contents);
+        assertEq(("text", "text", "text", "functionResponse", "functionResponse"), map (keys $1)[0], contents[2].parts);
+        assertEq(("before", "after one", "after two"), map $1.text, contents[2].parts, $1.text);
+        assertEq(({"result": "one"}, {"result": "two"}), map $1.functionResponse.response, contents[2].parts,
+            $1.functionResponse);
+        checkTurnInvariants(contents);
     }
 
     contentFallbackTest() {
@@ -228,19 +355,26 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             "content": "hello",
             "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
         };
-        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), shape((msg,)));
+        list<hash<auto>> contents = shape((msg,));
+        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), contents);
+        checkTurnInvariants(contents);
         msg.content_parts = (<QoreLlmUtils::ContentPart>{"type": "image", "mime_type": "image/png"},);
-        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), shape((msg,)));
+        contents = shape((msg,));
+        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), contents);
+        checkTurnInvariants(contents);
         # also when the message joins a turn
-        assertEq(({"role": "user", "parts": ({"text": "hi"}, {"text": "hello"})},), shape((user("hi"), msg)));
-        list<hash<auto>> contents = shape((
+        contents = shape((user("hi"), msg));
+        assertEq(({"role": "user", "parts": ({"text": "hi"}, {"text": "hello"})},), contents);
+        checkTurnInvariants(contents);
+        contents = shape((
             user("hi"),
             assistantCalls(("k1",)),
             toolResult("k1", "x"),
             msg,
         ));
-        assertEq(({"functionResponse": {"name": "get_weather", "response": {"result": "x"}}}, {"text": "hello"}),
+        assertEq(({"text": "hello"}, {"functionResponse": {"name": "get_weather", "response": {"result": "x"}}}),
             contents[2].parts);
+        checkTurnInvariants(contents);
         # assistant message with text, unsupported content_parts, and tool_calls keeps its text before functionCall
         contents = shape((
             user("hi"),
@@ -255,6 +389,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         assertEq(("text", "functionCall"), map (keys $1)[0], contents[1].parts);
         assertEq("calling tool", contents[1].parts[0].text);
         assertEq("get_weather", contents[1].parts[1].functionCall.name);
+        checkTurnInvariants(contents);
         # when content_parts gives a part alongside tool_calls, content is not duplicated
         contents = shape((
             user("hi"),
@@ -268,6 +403,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(("text", "functionCall"), map (keys $1)[0], contents[1].parts);
         assertEq("from part", contents[1].parts[0].text);
+        checkTurnInvariants(contents);
         # system message with text and unsupported content_parts falls back to text
         hash<auto> sys_body = shapeBody((
             <QoreLlmUtils::ChatMessage>{
@@ -278,9 +414,12 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             user("hi"),
         ));
         assertEq(({"text": "sys fallback"},), sys_body.systemInstruction.parts);
+        checkTurnInvariants(sys_body.contents);
         # no text content: an empty text part
         msg.content = NOTHING;
-        assertEq(({"role": "user", "parts": ({"text": ""},)},), shape((msg,)));
+        contents = shape((msg,));
+        assertEq(({"role": "user", "parts": ({"text": ""},)},), contents);
+        checkTurnInvariants(contents);
     }
 
     cachedContentTest() {
@@ -290,6 +429,138 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(({"role": "user", "parts": ({"text": "contract part one"}, {"text": "contract part two"})},),
             body.contents);
+        checkTurnInvariants(body.contents);
+
+        # prompt-cache prefix containing tool results followed by user text
+        body = GeminiBodyShape::shapeCachedContentBody("models/gemini-2.5-flash", (
+            user("question"),
+            assistantCalls(("c1", "c2")),
+            toolResult("c1", "one"),
+            toolResult("c2", "two"),
+            user("grounding"),
+        ));
+        assertEq(("user", "model", "user"), map $1.role, body.contents);
+        assertEq(("text", "functionResponse", "functionResponse"), map (keys $1)[0], body.contents[2].parts);
+        assertEq("grounding", body.contents[2].parts[0].text);
+        checkTurnInvariants(body.contents);
+    }
+
+    providerWirePathsTest() {
+        list<hash<QoreLlmUtils::ChatMessage>> messages = (
+            user("weather in Prague?"),
+            assistantCalls(("w1", "w2")),
+            toolResult("w1", "sunny"),
+            toolResult("w2", "warm"),
+            user("grounding"),
+        );
+
+        # Gemini non-streaming + streaming + QoreLlmUtils::LlmBackend OpenAI history via local loopback HTTP server
+        CaptureHttpHandler handler();
+        HttpServer::HttpServer srv(<HttpServer::HttpServerOptionInfo>{
+            "logger": new Logger::Logger("test", Logger::LoggerLevel::getLevelOff()),
+            "debug": False,
+        });
+        srv.setDefaultHandler("gemini", handler);
+        int port = srv.addListener(<HttpServer::HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit srv.stop();
+
+        string url = sprintf("http://127.0.0.1:%d", port);
+        hash<QoreLlmUtils::LlmBackendConfig> gemini_cfg = <QoreLlmUtils::LlmBackendConfig>{
+            "mode": "gemini",
+            "api_key": "test-key",
+            "url": url,
+            "model": "gemini-2.5-flash",
+        };
+        QoreLlmUtils::LlmBackend backend(gemini_cfg);
+
+        # 1. Gemini non-streaming chat via LlmBackend::chat()
+        backend.chat(messages);
+        assertEq(1, handler.requests.size());
+        assertRegex(":generateContent$", handler.requests[0].path);
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], handler.requests[0].body.contents[2].parts);
+        checkTurnInvariants(handler.requests[0].body.contents);
+
+        # 2. Gemini streaming chat via LlmBackend::chatStream()
+        list<hash<QoreLlmUtils::ChatStreamEvent>> events = ();
+        backend.chatStream(messages, sub (hash<QoreLlmUtils::ChatStreamEvent> evt) { push events, evt; });
+        assertEq(2, handler.requests.size());
+        assertRegex(":streamGenerateContent\\?alt=sse$", handler.requests[1].path);
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], handler.requests[1].body.contents[2].parts);
+        checkTurnInvariants(handler.requests[1].body.contents);
+        assertTrue(events.size() >= 1);
+
+        # 3. QoreLlmUtils::LlmBackend OpenAI-format history via chatCompletions()
+        backend.chatCompletions({
+            "messages": (
+                {"role": "user", "content": "weather in Prague?"},
+                {"role": "assistant", "tool_calls": (
+                    {"id": "w1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"w1\"}"}},
+                    {"id": "w2", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"w2\"}"}},
+                )},
+                {"role": "tool", "tool_call_id": "w1", "content": "sunny"},
+                {"role": "tool", "tool_call_id": "w2", "content": "warm"},
+                {"role": "user", "content": "grounding"},
+            ),
+        });
+        assertEq(3, handler.requests.size());
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], handler.requests[2].body.contents[2].parts);
+        checkTurnInvariants(handler.requests[2].body.contents);
+
+        # 4. Vertex AI non-streaming chat, streaming chat, and createCachedContent (offline capture)
+        CaptureVertexRest vertex_rest();
+        CaptureVertexProvider vertex(<QoreLlmUtils::LlmBackendConfig>{
+            "mode": "vertex-ai",
+            "model": "gemini-2.5-flash",
+            "provider_options": {"gcp_project_id": "test-project", "gcp_region": "eu"},
+        }, vertex_rest);
+
+        vertex.chat(messages);
+        assertEq(1, vertex_rest.requests.size());
+        assertRegex(":generateContent$", vertex_rest.requests[0].path);
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], vertex_rest.requests[0].body.contents[2].parts);
+        checkTurnInvariants(vertex_rest.requests[0].body.contents);
+
+        bool stream_caught = False;
+        try {
+            vertex.chatStream(messages, sub (hash<QoreLlmUtils::ChatStreamEvent> evt) {});
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LLM-ERROR", ex.err);
+            assertEq("CAPTURE-STREAM-STOP", ex.arg.err);
+            stream_caught = True;
+        }
+        assertTrue(stream_caught);
+        assertEq(2, vertex_rest.requests.size());
+        assertRegex(":streamGenerateContent\\?alt=sse$", vertex_rest.requests[1].path);
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], vertex_rest.requests[1].body.contents[2].parts);
+        checkTurnInvariants(vertex_rest.requests[1].body.contents);
+
+        vertex.createCachedContent(messages);
+        assertEq(3, vertex_rest.requests.size());
+        assertRegex("/cachedContents$", vertex_rest.requests[2].path);
+        assertEq(("text", "functionResponse", "functionResponse"),
+            map (keys $1)[0], vertex_rest.requests[2].body.contents[2].parts);
+        checkTurnInvariants(vertex_rest.requests[2].body.contents);
+    }
+
+    private checkTurnInvariants(list<hash<auto>> contents) {
+        checkAlternation(contents);
+        foreach hash<auto> turn in (contents) {
+            bool seen_response = False;
+            foreach hash<auto> part in (turn.parts) {
+                if (exists part.functionResponse) {
+                    seen_response = True;
+                } else {
+                    assertFalse(seen_response,
+                        sprintf("no part may follow a functionResponse part in a %s turn (got %y)",
+                            turn.role, (keys part)[0]));
+                }
+            }
+        }
     }
 
     private checkAlternation(list<hash<auto>> contents) {
