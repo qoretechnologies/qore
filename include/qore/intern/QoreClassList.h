@@ -128,9 +128,26 @@ public:
     DLLLOCAL ~QoreClassList();
     DLLLOCAL QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    //! adds copies of the public user classes of \a old; with \a src, the namespace whose class list \a old is,
-    //! only those that it exports (see qore_ns_private::isExportedClass())
-    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src = nullptr);
+    //! adds copies of the public user classes of \a old that \a src, the namespace whose class list \a old is,
+    //! exports (see qore_ns_private::isExportedClass()) and that neither this list nor \a target has (qore#9292)
+    /** see ConstantList::mergeUserPublic(); the copies are added as they would be to \a target, whose data can have
+        been released
+
+        @param old the classes of the module's namespace
+        @param src the module's namespace, or nullptr to add also the classes that it does not export
+        @param target the list that the copies are moved to by takeMerged()
+        @param xsink the sink of the release of a copy that cannot be added, made before any copy (qore#7841)
+    */
+    DLLLOCAL void mergeUserPublic(const QoreClassList& old, const qore_ns_private* src, const QoreClassList& target,
+            ExceptionSink& xsink);
+
+    //! moves the classes of \a merged, none of which the list has, to the list (qore#9292)
+    DLLLOCAL void takeMerged(QoreClassList& merged) noexcept;
+
+    //! releases the classes of a merge that is not made; allocates nothing, as its sink is given (qore#9292)
+    DLLLOCAL void releaseMerged(ExceptionSink& xsink) {
+        deleteAll(&xsink);
+    }
 
     DLLLOCAL size_t size() const {
         return hm.size();

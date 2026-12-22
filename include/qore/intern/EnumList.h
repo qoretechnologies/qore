@@ -68,7 +68,16 @@ public:
     DLLLOCAL ~EnumList();
     DLLLOCAL EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    DLLLOCAL void mergeUserPublic(const EnumList& old, qore_ns_private* ns);
+    //! Adds copies of the exported enums of \a old for the namespace \a ns that neither this list nor \a target has
+    /** see ConstantList::mergeUserPublic() (qore#9292)
+    */
+    DLLLOCAL void mergeUserPublic(const EnumList& old, qore_ns_private* ns, const EnumList& target);
+
+    //! Makes room for the enums of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const EnumList& merged);
+
+    //! Moves the enums of \a merged, none of which the list has, to the list; reserveMerged() must have been called
+    DLLLOCAL void takeMerged(EnumList& merged) noexcept;
 
     // returns the number of enums imported
     DLLLOCAL int importSystemEnums(const EnumList& source, qore_ns_private* ns, ExceptionSink* xsink);

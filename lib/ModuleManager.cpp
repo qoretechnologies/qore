@@ -2945,6 +2945,14 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
     } else {
         tpgm->addFeature(name.c_str());
     }
+    // an AOT module's namespace is merged whole or not at all: if std::bad_alloc is thrown before it is merged, the
+    // Program does not have the module and can load it again (qore#9292)
+    auto drop_feature = [tpgm, &qmc, this](void*) {
+        if (!qmc.isNamespaceMerged()) {
+            qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
+        }
+    };
+    std::unique_ptr<void, decltype(drop_feature)> feature_guard(is_aot_user ? tpgm : nullptr, drop_feature);
     // a user module importing a binary module can hold objects of its classes, so it is deleted first; a module is
     // applied to a Program without the module manager's mutex, which the record takes (#5953)
     QMM.trySetUserBinaryModuleDependencyLocked(name.c_str());
@@ -2984,6 +2992,8 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
             // across the deferred initialization that follows the merge; see qore_aot_module_ns_init_impl()
             module_ns_init(rns, qns, xsink);
         }
+        // nothing was thrown: the feature is handled below
+        (void)feature_guard.release();
     } else {
         // a binary module's namespace initialization writes directly into the target's committed
         // namespace (addSystemClass(), addConstant() and so on), which runtime lookups in the target
@@ -3324,19 +3334,56 @@ QoreUserModule::~QoreUserModule() {
     pgm->deref(&xsink);
 }
 
+namespace {
+//! Records a user module as a feature of the Program that it is merged into, for the time of the merge (qore#9292)
+/** If the module is not merged, also because std::bad_alloc is thrown, the record is removed, so that the Program does
+    not take the module for loaded and can load it again
+*/
+class UserModuleFeatureHelper {
+public:
+    UserModuleFeatureHelper(QoreProgram& pgm, const QoreString& name) : pgm(*qore_program_private::get(pgm)),
+            name(name) {
+        // the entry for commit() is made before the merge, so that the record of a merged module cannot fail
+        std::set<std::string> entry_list;
+        entry_list.insert(name.c_str());
+        entry = entry_list.extract(entry_list.begin());
+        this->pgm.addUserFeature(name.c_str());
+    }
+
+    ~UserModuleFeatureHelper() {
+        if (entry) {
+            pgm.removeUserFeature(name.c_str());
+        }
+    }
+
+    UserModuleFeatureHelper(const UserModuleFeatureHelper&) = delete;
+    UserModuleFeatureHelper& operator=(const UserModuleFeatureHelper&) = delete;
+
+    //! marks the feature as fully committed so the lock-free fast path in runTimeLoadModule() can see it
+    void commit() {
+        pgm.commitFeature(std::move(entry));
+        assert(!entry);
+    }
+
+private:
+    qore_program_private& pgm;
+    const QoreString& name;
+    std::set<std::string>::node_type entry;
+};
+}
+
 void QoreUserModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink) const {
     // a module that another Program has loaded is not checked against the restrictions of the Program importing it:
     // it is a capability that the host gave the Program, and its code runs with the restrictions of its callers as
     // well as its own; only the first load is checked (see QoreModuleManager::loadSeparatedModule())
     // issue #3592: must add feature first
-    qore_program_private::get(*tpgm)->addUserFeature(name.c_str());
+    UserModuleFeatureHelper feature(*tpgm, name);
 
     QoreModuleContextHelper qmc(name.c_str(), tpgm, xsink);
     ProgramThreadCountContextHelper ptcch(&xsink, tpgm, false);
     if (xsink) {
         // rollback all module changes
         qmc.rollback();
-        qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
         return;
     }
 
@@ -3353,7 +3400,6 @@ void QoreUserModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink) c
         if (qmc.hasError()) {
             // rollback all module changes
             qmc.rollback();
-            qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
             return;
         }
 
@@ -3361,8 +3407,7 @@ void QoreUserModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink) c
         qore_root_ns_private::copyMergeCommittedNamespace(*target_root_ns, *source_root_ns);
     }
 
-    // mark the feature as fully committed so the lock-free fast path in runTimeLoadModule() can see it
-    qore_program_private::get(*tpgm)->commitFeature(name.c_str());
+    feature.commit();
 
     // a module is applied to a Program without the module manager's mutex, which the record takes (#5953)
     QMM.trySetUserModuleDependencyLocked(this);

@@ -238,17 +238,21 @@ const QoreClass* QoreClassList::find(const char* name) const {
     return i != hm.end() ? i->second.cls : nullptr;
 }
 
-void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src) {
-    // the sink of the release of a copy whose entry cannot be inserted, made before any copy (qore#7841)
-    QORE_CLASS_COPY_FAULT_POINT();
-    ExceptionSink xsink;
+void QoreClassList::mergeUserPublic(const QoreClassList& old, const qore_ns_private* src, const QoreClassList& target,
+        ExceptionSink& xsink) {
+    // a class added to a list whose data has been released releases its references (see releaseAdded())
+    ns_const = target.ns_const;
+    ns_vars = target.ns_vars;
     for (hm_qc_t::const_iterator i = old.hm.begin(), e = old.hm.end(); i != e; ++i) {
         if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)
                 || (src && !src->isExportedClass(*i->second.cls))) {
             continue;
         }
 
-        QoreClass* qc = find(i->first);
+        const QoreClass* qc = target.find(i->first);
+        if (!qc) {
+            qc = find(i->first);
+        }
         if (qc) {
             // the class must be injected, already imported (same pointer), or a copy of the same
             // original class (same classID)
@@ -265,6 +269,11 @@ void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* n
         nc.release();
         finishInternal(rec, !ns_vars && old.sharesVars(i->second));
     }
+}
+
+void QoreClassList::takeMerged(QoreClassList& merged) noexcept {
+    assert(merged.hm.empty() || (merged.ns_const == ns_const && merged.ns_vars == ns_vars));
+    q_take_nodes(hm, merged.hm);
 }
 
 int QoreClassList::importSystemClasses(const QoreClassList& source, qore_ns_private* ns, ExceptionSink* xsink) {

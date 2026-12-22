@@ -6396,18 +6396,14 @@ int qore_ns_private::parseAddPendingHashDecl(const QoreProgramLocation* loc, con
    return sns->priv->parseAddPendingHashDecl(loc, thd.release());
 }
 
-void qore_ns_private::addEnumMemberConstants(const qore_enum_decl_private& enum_priv) {
+void qore_ns_private::addEnumMemberConstants(ConstantList& dest, const ConstantList* target,
+        const qore_enum_decl_private& enum_priv) {
     const QoreProgramLocation* loc = enum_priv.getParseLocation();
-    size_t count = 0;
     for (auto* member : enum_priv.getMembers()) {
-        if (count && !(count % 100) && qore_check_cancel(nullptr, "enum member registration")) {
-            return;
-        }
-        ++count;
-        if (constant.inList(member->getName())) {
+        if (dest.inList(member->getName()) || (target && target->inList(member->getName()))) {
             continue;
         }
-        cnemap_t::iterator i = constant.add(member->getName(), QoreValue::makeEnum(member), enum_priv.getTypeInfo(),
+        cnemap_t::iterator i = dest.add(member->getName(), QoreValue::makeEnum(member), enum_priv.getTypeInfo(),
             Public, loc);
         // the members of an enum a module imported are not exported with the module either
         if (enum_priv.isModuleImported()) {
@@ -6750,7 +6746,7 @@ bool qore_ns_private::isExportedClass(const QoreClass& qc) const {
 
 bool qore_ns_private::hasUserExports() const {
     // a large namespace can hold many imported declarations and nothing exportable; when the check is cancelled,
-    // the namespace is reported as exporting something, so the calling merge loop reaches its own cancellation check
+    // the namespace is reported as exporting something, and the merge, which is always made whole, finds what it exports
     size_t count = 0;
     auto cancelled = [&count]() -> bool {
         return ++count > 1 && !(count % 100) && qore_check_cancel(nullptr, "namespace export scan");
@@ -6906,191 +6902,398 @@ void qore_root_ns_private::markCopiedModuleVarImportsFrom(const qore_root_ns_pri
     }
 }
 
-void qore_ns_private::copyMergeCommittedNamespace(const qore_ns_private& mns, QoreProgram* module_var_importer) {
-    printd(5, "qore_ns_private::copyMergeCommittedNamespace() this: %p '%s'\n", this, name.c_str());
+//! Merges the exported declarations of a module's namespace into a namespace of an importing Program (qore#9292)
+/** The merge is all or nothing.  prepare() makes everything that the merge adds, outside the namespaces of the importing
+    Program: copies of the declarations, new namespaces, and the entries of the indexes of the root namespace; it also
+    makes room in the containers that need it.  An allocation failure is thrown there, and this object then releases
+    what it made; the namespaces have at most containers with more capacity.  commit() moves what was made to the
+    namespaces and to the indexes and cannot fail: vectors and hash maps have room, and the entries of the other maps
+    are moved with their nodes.  Only the lookup index of a large list of constants can allocate there, and the list is
+    searched without it if it cannot (see cnemap_t).
 
-    const size_t old_constant_size = constant.size();
-    const size_t old_class_size = classList.size();
-    const size_t old_hashdecl_size = hashDeclList.size();
-    const size_t old_function_size = func_list.size();
-    const size_t old_var_size = var_list.vmap.size();
-    const size_t old_enum_size = enumList.size();
-    const size_t old_typedef_size = typedefMap.size();
+    The namespaces of the importing Program are not changed before commit(), so a name must be looked up both in the
+    namespace and in what is to be added to it (Addition).  The caller holds the write lock of the runtime namespace of
+    the importing Program and the read lock of the module's (RuntimeNamespaceMergeLocker), so no other thread reads the
+    namespaces in between.
+*/
+class QoreNamespaceMerge {
+public:
+    //! @param target the namespace of the importing Program
+    DLLLOCAL explicit QoreNamespaceMerge(qore_ns_private& target) : target(target), root(target.getRoot()) {
+    }
 
-    // merge in source constants
-    constant.mergeUserPublic(mns.constant);
+    DLLLOCAL ~QoreNamespaceMerge() {
+        // the additions to a new namespace are released before the namespace, which an earlier addition holds
+        while (!additions.empty()) {
+            additions.pop_back();
+        }
+    }
 
-    // merge in source classes
-    classList.mergeUserPublic(mns.classList, this, &mns);
+    QoreNamespaceMerge(const QoreNamespaceMerge&) = delete;
+    QoreNamespaceMerge& operator=(const QoreNamespaceMerge&) = delete;
 
-    // merge in source hashdecls
-    hashDeclList.mergeUserPublic(mns.hashDeclList, this);
+    //! Makes everything that the merge adds; can throw std::bad_alloc
+    DLLLOCAL void prepare(const qore_ns_private& mns, QoreProgram* module_var_importer);
 
-    // merge in source functions
-    func_list.mergeUserPublic(mns.func_list, this);
+    //! Adds what prepare() made
+    DLLLOCAL void commit() noexcept;
 
-    // merge in global variables; a trusted module's public variables are read-only in the importer when it is
-    // restricted (qore#5664)
-    var_list.mergePublic(mns.var_list, module_var_importer,
-        module_var_importer ? get_merged_module_name(mns) : nullptr, path);
+private:
+    //! What the merge adds to one namespace
+    struct Addition {
+        qore_ns_private& ns;
+        //! the sink of the release of the classes, made before them (qore#7841)
+        ExceptionSink& xsink;
+        ConstantList constants;
+        QoreClassList classes;
+        HashDeclList hashdecls;
+        //! the parents that hashdecls of the namespace get with the hashdecls added
+        std::vector<HashDeclParentUpdate> hashdecl_parents;
+        FunctionList functions;
+        GlobalVariableList vars;
+        EnumList enums;
+        typedef_map_t typedefs;
+        std::vector<std::string> module_names;
+        //! the new subnamespaces, owned by this object until they are added
+        nsmap_t namespaces;
+        //! the new subnamespaces in the order in which they are added
+        std::vector<QoreNamespace*> namespace_order;
 
-    // merge in source enums
-    enumList.mergeUserPublic(mns.enumList, this);
+        DLLLOCAL Addition(qore_ns_private& ns, ExceptionSink& xsink) : ns(ns), xsink(xsink), constants(&ns) {
+        }
 
-    // merge in source typedefs (with conflict checking)
+        DLLLOCAL ~Addition() {
+            // a hashdecl or an enum that is still referenced does not keep a pointer to the namespace
+            hashdecls.namespaceDeleted(&ns);
+            enums.namespaceDeleted(&ns);
+            classes.releaseMerged(xsink);
+            for (auto& i : typedefs) {
+                delete i.second;
+            }
+            for (auto& i : namespaces) {
+                delete i.second;
+            }
+        }
+
+        Addition(const Addition&) = delete;
+        Addition& operator=(const Addition&) = delete;
+
+        //! returns the subnamespace with the given name that the namespace has or that is added to it, or nullptr
+        DLLLOCAL QoreNamespace* findNamespace(const std::string& name) const {
+            nsmap_t::const_iterator i = ns.nsl.nsmap.find(name);
+            if (i != ns.nsl.nsmap.end()) {
+                return i->second;
+            }
+            i = namespaces.find(name);
+            return i == namespaces.end() ? nullptr : i->second;
+        }
+
+        //! returns the enum with the given name that the namespace has or that is added to it, or nullptr
+        DLLLOCAL QoreEnumDecl* findEnum(const char* name) {
+            QoreEnumDecl* ed = ns.enumList.find(name);
+            return ed ? ed : enums.find(name);
+        }
+
+        //! returns true if the namespace has a type with the given name or if one is added to it
+        DLLLOCAL bool hasType(const std::string& name) {
+            const char* n = name.c_str();
+            return ns.typedefMap.find(name) != ns.typedefMap.end() || typedefs.find(name) != typedefs.end()
+                || ns.classList.find(n) || classes.find(n)
+                || ns.hashDeclList.find(n) || hashdecls.find(n)
+                || findEnum(n);
+        }
+
+        //! makes the new namespace a subnamespace of the namespace, to which commit() adds it
+        DLLLOCAL void addNamespace(std::unique_ptr<QoreNamespace>&& nns);
+
+        DLLLOCAL void prepareTypedefs(const qore_ns_private& mns);
+        DLLLOCAL void prepareModuleNames(const qore_ns_private& mns);
+        DLLLOCAL void reserve();
+        DLLLOCAL void commit() noexcept;
+    };
+
+    //! returns what the merge adds to the given namespace
+    DLLLOCAL Addition& getAddition(qore_ns_private& ns);
+
+    DLLLOCAL void prepareNamespace(qore_ns_private& ns, const qore_ns_private& mns, QoreProgram* module_var_importer);
+    DLLLOCAL void prepareEnumNamespaces(Addition& a, const qore_ns_private& mns);
+    DLLLOCAL void prepareIndexes();
+
+    qore_ns_private& target;
+    //! the root namespace of the importing Program, or nullptr if the namespace is not attached to one
+    qore_root_ns_private* root;
+    //! made before the declarations and destroyed after them
+    ExceptionSink xsink;
+    //! an addition to a namespace comes before the additions to its new subnamespaces
+    std::vector<std::unique_ptr<Addition>> additions;
+    //! the additions by namespace
+    std::unordered_map<const qore_ns_private*, Addition*> addition_map;
+
+    //! the entries for the indexes of the root namespace
+    fmap_t fmap;
+    varmap_t varmap;
+    cnmap_t cnmap;
+    clmap_t clmap;
+    thdmap_t thdmap;
+    edmap_t edmap;
+    tdmap_t tdmap;
+    NamespaceMap nsmap;
+    NamespaceDepthList nshlist;
+};
+
+void QoreNamespaceMerge::Addition::addNamespace(std::unique_ptr<QoreNamespace>&& nns) {
+    qore_ns_private* priv = qore_ns_private::get(*nns);
+    // the namespace has its place in the tree before it can be found there, as its depth and its path, and the root
+    // namespace found through it, are used to prepare what is added to it
+    priv->imported = true;
+    priv->parent = &ns;
+    priv->updateDepthRecursive(ns.depth + 1);
+    QORE_CLASS_COPY_FAULT_POINT();
+    priv->updatePathRecursive();
+    QORE_CLASS_COPY_FAULT_POINT();
+    q_reserve_one(namespace_order);
+    QORE_CLASS_COPY_FAULT_POINT();
+    namespaces.emplace(priv->name, nns.get());
+    namespace_order.push_back(nns.release());
+}
+
+void QoreNamespaceMerge::Addition::prepareTypedefs(const qore_ns_private& mns) {
     for (const auto& i : mns.typedefMap) {
-        if (!i.second->isUserPublic()) {
+        // a typedef that conflicts with an existing type is skipped
+        if (!i.second->isUserPublic() || hasType(i.first)) {
             continue;
         }
-        // skip if typedef already exists
-        if (typedefMap.find(i.first) != typedefMap.end()) {
-            continue;
-        }
-        // skip if conflicts with existing class
-        if (classList.find(i.first.c_str())) {
-            continue;
-        }
-        // skip if conflicts with existing hashdecl
-        if (hashDeclList.find(i.first.c_str())) {
-            continue;
-        }
-        // skip if conflicts with existing enum
-        if (enumList.find(i.first.c_str())) {
-            continue;
-        }
-        TypedefEntry* td = new TypedefEntry(*i.second);
+        QORE_CLASS_COPY_FAULT_POINT();
+        std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
         // the importing Program uses the typedef but does not export it in turn
         td->mod_imported = true;
-        typedefMap[i.first] = td;
+        QORE_CLASS_COPY_FAULT_POINT();
+        typedefs.emplace(i.first, td.get());
+        td.release();
     }
+}
 
+void QoreNamespaceMerge::Addition::prepareModuleNames(const qore_ns_private& mns) {
+    // Merge the source namespace's contributing modules into the destination so
+    // module-name lookups (isFromModule / get_module_root_ns_intern) see every
+    // module that contributed to the merged namespace.  This replaces the old
+    // single-string "fix-up" heuristics that picked one canonical contributor
+    // by namespace-name == module-name matching — that picked the wrong module
+    // whenever (a) the namespace name didn't match its first contributor's
+    // module name (e.g. HttpServerUtil publishing into ::HttpServer), and
+    // (b) a different loaded module happened to share the namespace's name
+    // (e.g. the qorus HttpServer module).
+    for (const auto& m : mns.from_modules) {
+        if (std::find(ns.from_modules.begin(), ns.from_modules.end(), m) == ns.from_modules.end()
+            && std::find(module_names.begin(), module_names.end(), m) == module_names.end()) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            module_names.push_back(m);
+        }
+    }
+}
+
+void QoreNamespaceMerge::Addition::reserve() {
+    ns.constant.reserveMerged(constants);
+    ns.hashDeclList.reserveMerged(hashdecls);
+    ns.func_list.reserveMerged(functions);
+    ns.var_list.reserveMerged(vars);
+    ns.enumList.reserveMerged(enums);
+    q_reserve_nodes(ns.nsl.nsmap, namespaces.size());
+    if (!module_names.empty()) {
+        QORE_CLASS_COPY_FAULT_POINT();
+        q_reserve_more(ns.from_modules, module_names.size());
+    }
+}
+
+void QoreNamespaceMerge::Addition::commit() noexcept {
+    ns.constant.takeMerged(constants);
+    ns.classList.takeMerged(classes);
+    ns.hashDeclList.takeMerged(hashdecls);
+    for (auto& i : hashdecl_parents) {
+        i.apply();
+    }
+    ns.func_list.takeMerged(functions);
+    ns.var_list.takeMerged(vars);
+    ns.enumList.takeMerged(enums);
+    q_take_nodes(ns.typedefMap, typedefs);
+    for (std::string& m : module_names) {
+        ns.from_modules.push_back(std::move(m));
+    }
+    module_names.clear();
+#ifdef DEBUG
+    const size_t buckets = q_bucket_count(ns.nsl.nsmap, 0);
+#endif
+    for (QoreNamespace* nns : namespace_order) {
+        const qore_ns_private* priv = qore_ns_private::get(*nns);
+        assert(priv->parent == &ns);
+        ns.nsl.nsmap.insert(namespaces.extract(priv->name));
+        if ((!priv->builtin && !priv->imported) || priv->may_have_user_exports) {
+            ns.markMayHaveUserExports();
+        }
+    }
+    assert(namespaces.empty());
+#ifdef DEBUG
+    assert(q_bucket_count(ns.nsl.nsmap, 0) == buckets);
+#endif
+}
+
+QoreNamespaceMerge::Addition& QoreNamespaceMerge::getAddition(qore_ns_private& ns) {
+    auto i = addition_map.find(&ns);
+    if (i != addition_map.end()) {
+        return *i->second;
+    }
+    QORE_CLASS_COPY_FAULT_POINT();
+    q_reserve_one(additions);
+    QORE_CLASS_COPY_FAULT_POINT();
+    std::unique_ptr<Addition> a(new Addition(ns, xsink));
+    QORE_CLASS_COPY_FAULT_POINT();
+    addition_map.emplace(&ns, a.get());
+    additions.push_back(std::move(a));
+    return *additions.back();
+}
+
+void QoreNamespaceMerge::prepareEnumNamespaces(Addition& a, const qore_ns_private& mns) {
     // Create namespaces for enum member access (e.g., EnumName::MemberName)
     // This must be done after merging enums since mergeUserPublic only copies the enum declaration
-    {
-        ConstEnumListIterator i(mns.enumList);
-        while (i.next()) {
-            //printd(5, "qore_ns_private::copyMergeCommittedNamespace() checking enum '%s' isUserPublic: %d\n",
-            //    i.getName(), i.isUserPublic());
-            if (!i.isUserPublic()) {
-                continue;
-            }
-            const char* enum_name = i.getName();
-            // Skip if this enum was not actually merged (already existed)
-            QoreEnumDecl* local_ed = enumList.find(enum_name);
-            if (!local_ed) {
-                continue;
-            }
-            // The enum-member namespace and its member constants are (re)created here while
-            // merging a module into this program. Both the QoreNamespace(const char*) ctor and
-            // ConstantList::add() attribute new items to the *current* module-load context
-            // (get_module_context_name()) — i.e. the module being merged, not the module that
-            // declares the enum. When an importing module's self-contained AOT program is merged
-            // in, a dependency's enum (e.g. SqlUtil's "PartitionVerifiedBy") would thus be
-            // falsely tagged as belonging to the importer, and that false attribution accumulates
-            // across every importer. It misdirects module-root resolution that relies on
-            // QoreNamespace::isFromModule() and on the member constants' module attribution
-            // (namespaceHasDirectItemFromModule) — notably the Python qoreloader's
-            // getModuleRootNs(), which then roots `qore.<Module>` at the dependency's enum
-            // namespace and hides the module's real classes. Scope the module context to the
-            // enum's declaring module so the namespace and its member constants are attributed
-            // correctly.
-            QoreModuleNameContextHelper enum_ctx(qore_enum_decl_private::get(*local_ed)->getModuleName());
-            // Check if namespace for this enum already exists
-            QoreNamespace* enum_ns = nsl.find(enum_name);
-            qore_ns_private* ens_priv;
-            if (!enum_ns) {
-                // Create new namespace for enum members
-                enum_ns = new QoreNamespace(enum_name);
-                ens_priv = qore_ns_private::get(*enum_ns);
-                ens_priv->setPublic();
-                ens_priv->imported = true;
-                ens_priv = nsl.runtimeAdd(enum_ns, this);
-            } else {
-                ens_priv = qore_ns_private::get(*enum_ns);
-            }
-            // Add enum members as TAG_ENUM constants in the namespace
-            ens_priv->addEnumMemberConstants(*qore_enum_decl_private::get(*local_ed));
-            qore_root_ns_private* rns = getRoot();
-            if (rns) {
-                rns->rebuildIndexes(ens_priv);
-            }
+    ConstEnumListIterator i(mns.enumList);
+    while (i.next()) {
+        if (!i.isUserPublic()) {
+            continue;
         }
+        const char* enum_name = i.getName();
+        const QoreEnumDecl* local_ed = a.findEnum(enum_name);
+        if (!local_ed) {
+            continue;
+        }
+        const qore_enum_decl_private* ed_priv = qore_enum_decl_private::get(*local_ed);
+        // The enum-member namespace and its member constants are (re)created here while
+        // merging a module into this program. Both the QoreNamespace(const char*) ctor and
+        // ConstantList::add() attribute new items to the *current* module-load context
+        // (get_module_context_name()) — i.e. the module being merged, not the module that
+        // declares the enum. When an importing module's self-contained AOT program is merged
+        // in, a dependency's enum (e.g. SqlUtil's "PartitionVerifiedBy") would thus be
+        // falsely tagged as belonging to the importer, and that false attribution accumulates
+        // across every importer. It misdirects module-root resolution that relies on
+        // QoreNamespace::isFromModule() and on the member constants' module attribution
+        // (namespaceHasDirectItemFromModule) — notably the Python qoreloader's
+        // getModuleRootNs(), which then roots `qore.<Module>` at the dependency's enum
+        // namespace and hides the module's real classes. Scope the module context to the
+        // enum's declaring module so the namespace and its member constants are attributed
+        // correctly.
+        QoreModuleNameContextHelper enum_ctx(ed_priv->getModuleName());
+        // Check if namespace for this enum already exists
+        QoreNamespace* enum_ns = a.findNamespace(enum_name);
+        if (!enum_ns) {
+            // Create new namespace for enum members
+            QORE_CLASS_COPY_FAULT_POINT();
+            std::unique_ptr<QoreNamespace> nns(new QoreNamespace(enum_name));
+            qore_ns_private::get(*nns)->setPublic();
+            enum_ns = nns.get();
+            a.addNamespace(std::move(nns));
+        }
+        // Add enum members as TAG_ENUM constants in the namespace
+        qore_ns_private& ens_priv = *qore_ns_private::get(*enum_ns);
+        qore_ns_private::addEnumMemberConstants(getAddition(ens_priv).constants, &ens_priv.constant, *ed_priv);
     }
+}
 
-    // Namespace merges only add committed objects, so existing root-map entries remain valid. Reindex only the
-    // object categories changed by this merge instead of rescanning every list in the destination namespace. A
-    // repeated diamond import that added no direct item needs no reindexing at all; the namespace's name and depth
-    // are unchanged, so the root namespace and depth indexes do not need updating here either.
-    qore_root_ns_private* rns = getRoot();
-    if (rns) {
-        unsigned flags = 0;
-        if (constant.size() != old_constant_size) {
-            flags |= qore_root_ns_private::RIF_CONSTANTS;
-        }
-        if (classList.size() != old_class_size) {
-            flags |= qore_root_ns_private::RIF_CLASSES;
-        }
-        if (hashDeclList.size() != old_hashdecl_size) {
-            flags |= qore_root_ns_private::RIF_HASHDECLS;
-        }
-        if (func_list.size() != old_function_size) {
-            flags |= qore_root_ns_private::RIF_FUNCTIONS;
-        }
-        if (var_list.vmap.size() != old_var_size) {
-            flags |= qore_root_ns_private::RIF_VARIABLES;
-        }
-        if (enumList.size() != old_enum_size) {
-            flags |= qore_root_ns_private::RIF_ENUMS;
-        }
-        if (typedefMap.size() != old_typedef_size) {
-            flags |= qore_root_ns_private::RIF_TYPEDEFS;
-        }
-        if (flags) {
-            rns->rebuildObjectIndexes(this, flags);
-        }
-    }
+void QoreNamespaceMerge::prepareNamespace(qore_ns_private& ns, const qore_ns_private& mns,
+        QoreProgram* module_var_importer) {
+    printd(5, "QoreNamespaceMerge::prepareNamespace() ns: %p '%s'\n", &ns, ns.name.c_str());
+
+    Addition& a = getAddition(ns);
+
+    a.constants.mergeUserPublic(mns.constant, ns.constant);
+    a.classes.mergeUserPublic(mns.classList, &mns, ns.classList, xsink);
+    a.hashdecls.mergeUserPublic(mns.hashDeclList, &ns, ns.hashDeclList, a.hashdecl_parents);
+    a.functions.mergeUserPublic(mns.func_list, &ns, ns.func_list);
+    // a trusted module's public variables are read-only in the importer when it is restricted (qore#5664)
+    a.vars.mergePublic(mns.var_list, module_var_importer,
+        module_var_importer ? get_merged_module_name(mns) : nullptr, ns.path);
+    a.enums.mergeUserPublic(mns.enumList, &ns, ns.enumList);
+    a.prepareTypedefs(mns);
+    prepareEnumNamespaces(a, mns);
 
     // add sub namespaces
-    for (nsmap_t::const_iterator i = mns.nsl.nsmap.begin(), e = mns.nsl.nsmap.end(); i != e; ++i) {
-        if (!qore_ns_private::isExportedNamespace(*i->second)) {
-            //printd(5, "qore_ns_private::copyMergeCommittedNamespace() this: %p (%p) '%s::' skipping %p (%p) '%s::' "
-            //    "pub: %d builtin: %d\n", this, ns, name.c_str(), i->second->priv, i->second, i->second->getName(),
-            //    i->second->priv->pub, i->second->priv->builtin);
+    for (const auto& i : mns.nsl.nsmap) {
+        if (!qore_ns_private::isExportedNamespace(*i.second)) {
             continue;
         }
 
-        QoreNamespace* nns = nsl.find(i->first);
+        const qore_ns_private& mpriv = *qore_ns_private::get(*i.second);
+        QoreNamespace* nns = a.findNamespace(i.first);
         if (!nns) {
-            qore_ns_private* npns = new qore_ns_private(i->first.c_str(), *i->second->priv);
-            nns = npns->ns;
-            nns->priv->imported = true;
-            nns = nsl.runtimeAdd(nns, this)->ns;
-            // The new namespace was attached directly rather than through addCommitNamespaceIntern(), so add its
-            // name and depth indexes here. Its object indexes are populated selectively by the recursive merge.
-            qore_root_ns_private* rns = getRoot();
-            if (rns) {
-                rns->rebuildNamespaceIndexes(nns->priv);
-            }
+            QORE_CLASS_COPY_FAULT_POINT();
+            std::unique_ptr<QoreNamespace> holder((new qore_ns_private(i.first.c_str(), mpriv))->ns);
+            nns = holder.get();
+            a.addNamespace(std::move(holder));
         }
 
-        // Merge the source namespace's contributing modules into the destination so
-        // module-name lookups (isFromModule / get_module_root_ns_intern) see every
-        // module that contributed to the merged namespace.  This replaces the old
-        // single-string "fix-up" heuristics that picked one canonical contributor
-        // by namespace-name == module-name matching — that picked the wrong module
-        // whenever (a) the namespace name didn't match its first contributor's
-        // module name (e.g. HttpServerUtil publishing into ::HttpServer), and
-        // (b) a different loaded module happened to share the namespace's name
-        // (e.g. the qorus HttpServer module).
-        for (const auto& m : i->second->priv->getModuleNames()) {
-            nns->priv->addModuleName(m);
-        }
-
-        nns->priv->copyMergeCommittedNamespace(*i->second->priv, module_var_importer);
-        //printd(5, "qore_ns_private::copyMergeCommittedNamespace() this: %p '%s::' merged %p '%s::'\n", this,
-        //    name.c_str(), nns, nns->getName());
+        qore_ns_private& npriv = *qore_ns_private::get(*nns);
+        getAddition(npriv).prepareModuleNames(mpriv);
+        prepareNamespace(npriv, mpriv, module_var_importer);
     }
-    //printd(5, "qore_ns_private::copyMergeCommittedNamespace() this: %p '%s' done\n", this, name.c_str());
+}
+
+void QoreNamespaceMerge::prepareIndexes() {
+    // Namespace merges only add committed objects, so existing root-map entries remain valid, and the namespaces' names
+    // and depths are unchanged: only what is added is indexed, in the order of the merge.
+    for (auto& i : additions) {
+        Addition& a = *i;
+        qore_root_ns_private::rebuildFunctionIndexes(fmap, a.functions, &a.ns);
+        qore_root_ns_private::rebuildVariableIndexes(varmap, a.vars, &a.ns);
+        qore_root_ns_private::rebuildConstantIndexes(cnmap, a.constants, &a.ns);
+        qore_root_ns_private::rebuildClassIndexes(clmap, a.classes, &a.ns);
+        qore_root_ns_private::rebuildHashDeclIndexes(thdmap, a.hashdecls, &a.ns);
+        qore_root_ns_private::rebuildEnumIndexes(edmap, a.enums, &a.ns);
+        qore_root_ns_private::rebuildTypedefIndexes(tdmap, a.typedefs, &a.ns);
+        for (QoreNamespace* nns : a.namespace_order) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            nsmap.update(qore_ns_private::get(*nns));
+            QORE_CLASS_COPY_FAULT_POINT();
+            nshlist.add(qore_ns_private::get(*nns));
+        }
+    }
+    root->nsmap.reserveMerged(nsmap);
+    root->nshlist.reserveMerged(nshlist);
+}
+
+void QoreNamespaceMerge::prepare(const qore_ns_private& mns, QoreProgram* module_var_importer) {
+    prepareNamespace(target, mns, module_var_importer);
+    for (auto& i : additions) {
+        i->reserve();
+    }
+    if (root) {
+        prepareIndexes();
+    }
+}
+
+void QoreNamespaceMerge::commit() noexcept {
+#ifdef DEBUG
+    assert_runtime_namespace_write(&target);
+#endif
+    for (auto& i : additions) {
+        i->commit();
+    }
+    if (root) {
+        root->fmap.takeMerged(fmap);
+        root->varmap.takeMerged(varmap);
+        root->cnmap.takeMerged(cnmap);
+        root->clmap.takeMerged(clmap);
+        root->thdmap.takeMerged(thdmap);
+        root->edmap.takeMerged(edmap);
+        root->tdmap.takeMerged(tdmap);
+        root->nsmap.takeMerged(nsmap);
+        root->nshlist.takeMerged(nshlist);
+    }
+}
+
+void qore_ns_private::copyMergeCommittedNamespace(const qore_ns_private& mns, QoreProgram* module_var_importer) {
+    // the sink of the merge
+    QORE_CLASS_COPY_FAULT_POINT();
+    QoreNamespaceMerge merge(*this);
+    merge.prepare(mns, module_var_importer);
+    merge.commit();
 }
 
 void qore_ns_private::parseAssimilate(QoreNamespace* ans) {

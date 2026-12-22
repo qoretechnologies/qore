@@ -13448,6 +13448,10 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
 
         printd(5, "AOT module ns_init '%s': calling copyMergeCommittedNamespace\n", mod_name);
         qore_root_ns_private::copyMergeCommittedNamespace(*target_root, *mod_root);
+        // from here on the Program has the module's declarations, also if the initialization below fails
+        if (module_context_suspender.old) {
+            module_context_suspender.old->setNamespaceMerged();
+        }
         printd(5, "AOT module ns_init '%s': copyMergeCommittedNamespace done\n", mod_name);
     }
 

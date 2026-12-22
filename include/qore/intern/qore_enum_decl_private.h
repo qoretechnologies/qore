@@ -36,6 +36,7 @@
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/intern/ParseWarnOptions.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 #include <atomic>
 #include <map>
@@ -682,6 +683,9 @@ protected:
 public:
     //! the declaration's QoreTypeOwner (issue #5790); the last member, so the layout of the others is not changed
     QoreTypeOwnerOf<qore_enum_decl_private> type_owner{this};
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_ENUM);
 };
 
 class qore_enum_member_iterator_private {

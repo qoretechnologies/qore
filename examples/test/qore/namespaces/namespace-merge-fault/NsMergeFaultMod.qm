@@ -1,0 +1,69 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*  NsMergeFaultMod.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module NsMergeFaultMod {
+    version = "1.0";
+    desc = "test module whose import fails at each allocation (qore#9292)";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+}
+
+#! a module with one or more of each kind of declaration that the import of a module merges
+public namespace NsMergeFaultMod {
+    public const Name = "module";
+    public const Info = {"a": 1, "b": (1, 2)};
+    public enum Color { RED = 1, GREEN = 2 }
+    public hashdecl Base { int id = 1; }
+    public hashdecl Child inherits Base { string name = "child"; }
+    public typedef Names = list<string>;
+    public our int counter;
+
+    int sub internal_value() { return 7; }
+    public int sub count() { return ++counter; }
+
+    public class Animal {
+        public {
+            const Legs = 4;
+            static int count = 3;
+            int age = 2;
+        }
+        string speak() { return "none"; }
+    }
+
+    public class Dog inherits Animal {
+        string speak() { return "woof"; }
+    }
+
+    public string sub greet(string name) { return "hello " + name; }
+    public int sub greet(int i) { return i + internal_value(); }
+
+    public namespace Inner {
+        public const Name = "inner";
+        public string sub inner_greet() { return Name; }
+
+        public namespace Deep {
+            public class Leaf { public { int v = 9; } }
+        }
+    }
+}

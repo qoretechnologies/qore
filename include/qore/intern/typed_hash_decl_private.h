@@ -35,6 +35,7 @@
 
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreDeferredRelease.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 #include <algorithm>
 #include <atomic>
@@ -153,6 +154,9 @@ private:
     bool init = false;
     //! the type of the instantiation of a generic hashdecl whose member this is, if it has a default value
     const QoreTypeInfo* default_receiver_type_info = nullptr;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL_MEMBER);
 };
 
 typedef QoreMemberMapBase<HashDeclMemberInfo> HashDeclMemberMap;
@@ -1113,6 +1117,17 @@ public:
         hier_code_init.store(-1, std::memory_order_relaxed);
     }
 
+    //! Exchanges the parent hashdecl and the reference to it with \a parent, which has the same path (qore#9292)
+    /** Allocates and releases nothing: the caller releases the parent that the hashdecl had
+    */
+    DLLLOCAL void swapParentHashDecl(const TypedHashDecl*& parent) noexcept {
+        assert(parent);
+        assert(parentHashDeclName == get(*parent)->getPath());
+        std::swap(parentHashDecl, parent);
+        // the initializers of the hierarchy have changed
+        hier_code_init.store(-1, std::memory_order_relaxed);
+    }
+
     //! Releases the reference to the parent hashdecl, if any, and clears it
     /** The hashdecl keeps its parent, which the Program that declared the parent can have released: a non-public
         parent of a public hashdecl is not copied to a Program that inherits the child
@@ -1550,6 +1565,9 @@ protected:
             ExceptionSink* xsink) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
             bool values_prechecked) const;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL);
 };
 
 #ifdef DEBUG

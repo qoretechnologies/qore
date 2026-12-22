@@ -177,13 +177,16 @@ qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old
     // the destructor does not run if the constructor throws, so what it has made is freed here (qore#8772)
     try {
         setParseLocation(old.loc);
+        QORE_CLASS_COPY_FAULT_POINT();
         typeInfo = new QoreEnumTypeInfo(ed, name.c_str(), path.c_str(), instance_serial);
+        QORE_CLASS_COPY_FAULT_POINT();
         orNothingTypeInfo = new QoreEnumOrNothingTypeInfo(ed, name.c_str(), path.c_str(), instance_serial);
         // Copy members - must ref the value since constructor takes ownership
         for (auto* member : old.members) {
             QoreValue val = member->getValue().refSelf();
             QoreEnumMember* new_member;
             try {
+                QORE_CLASS_COPY_FAULT_POINT();
                 // a copy of a member is the same member: it keeps the identity
                 new_member = new QoreEnumMember(member->getName(), val, ed, member->getIdentity());
             } catch (...) {
@@ -192,11 +195,13 @@ qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old
                 throw;
             }
             try {
+                QORE_CLASS_COPY_FAULT_POINT();
                 members.push_back(new_member);
             } catch (...) {
                 delete new_member;
                 throw;
             }
+            QORE_CLASS_COPY_FAULT_POINT();
             member_map[new_member->getName()] = new_member;
         }
     } catch (...) {

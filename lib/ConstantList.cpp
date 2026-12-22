@@ -246,15 +246,19 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
         // an unpopulated AOT shell keeps its deferred initializer in the copy, so the importing Program can run
         // it from its own entry
         aot_pending_init(old.aot_pending_init),
-        aot_parse_shell_value(old.aot_parse_shell_value.refSelf()),
-        access(old.access), from_module(old.from_module), runtime_dependent_path(old.runtime_dependent_path), domain(old.domain),
-        runtime_compiled_define(old.runtime_compiled_define.refSelf()) {
+        access(old.access), from_module(old.from_module), runtime_dependent_path(old.runtime_dependent_path),
+        domain(old.domain) {
     assert(!old.in_init);
     assert(old.init);
+    QORE_CLASS_COPY_FAULT_POINT();
     // each copy resolves references to itself, so code parsed in the importing Program reads that Program's value
     if (old.runtime_ref) {
         runtime_ref = new RuntimeConstantRefNode(loc, this);
     }
+    // nothing is thrown from here on: the destructor, which would release the values, does not run if the constructor
+    // throws (qore#9292)
+    aot_parse_shell_value = old.aot_parse_shell_value.refSelf();
+    runtime_compiled_define = old.runtime_compiled_define.refSelf();
     // Another thread can store the value while it is copied: importing a module copies the entries of the
     // module's Program, and module code loading another module stores that module's values there.  The value
     // and the flags describing it are taken at one point, or the copy can hold a value its flags say it does not
@@ -1270,10 +1274,25 @@ cnemap_t::iterator ConstantList::add(const char* name, QoreValue value, const Qo
         assert(false);
     }
 #endif
-    ConstantEntry* ce = new ConstantEntry(loc ? loc : &loc_builtin, name, value,
-        typeInfo || (value.hasNode() && value.getInternalNode()->needs_eval()) ? typeInfo : value.getTypeInfo(),
-        true, true, true, access);
-    return cnemap.insert(cnemap_t::value_type(ce->getName(), ce)).first;
+    ConstantEntry* ce;
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        ce = new ConstantEntry(loc ? loc : &loc_builtin, name, value,
+            typeInfo || (value.hasNode() && value.getInternalNode()->needs_eval()) ? typeInfo : value.getTypeInfo(),
+            true, true, true, access);
+    } catch (...) {
+        // the entry owns the value only once it has been made (qore#9292)
+        value.discard(nullptr);
+        throw;
+    }
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        // not addNew(): a module that adds a constant twice, which a debug build does not allow, gets the last one
+        return cnemap.insert(cnemap_t::value_type(ce->getName(), ce)).first;
+    } catch (...) {
+        ce->deref(nullptr);
+        throw;
+    }
 }
 
 ConstantEntry* ConstantList::findEntry(const char* name) {
@@ -1321,47 +1340,77 @@ bool ConstantList::inList(const std::string& name) const {
     return i != cnemap.end() ? true : false;
 }
 
-void ConstantList::mergeUserPublic(const ConstantList& src) {
-    cnemap.reserve(cnemap.size() + src.cnemap.size());
+void ConstantList::mergeUserPublic(const ConstantList& src, const ConstantList& target) {
+    if (src.cnemap.empty()) {
+        return;
+    }
     // Constant lists are normally small, where the compact vector's linear lookup wins.  Large repeated module
     // merges are different: a target/source Cartesian scan can perform millions of strcmp() calls.  Build a
     // transient content-keyed index only when that scan is large enough to amortize hashing the destination.
     std::unique_ptr<std::unordered_set<const char*, qore_hash_str, eqstr>> name_index;
-    if (!cnemap.empty() && src.cnemap.size() > 256 / cnemap.size()) {
+    const size_t known = target.cnemap.size() + cnemap.size();
+    if (known && src.cnemap.size() > 256 / known) {
+        QORE_CLASS_COPY_FAULT_POINT();
         name_index = std::make_unique<std::unordered_set<const char*, qore_hash_str, eqstr>>();
-        name_index->reserve(cnemap.size() + src.cnemap.size());
-        size_t count = 0;
-        for (const auto& i : cnemap) {
-            if (count && !(count % 100) && qore_check_cancel(nullptr, "constant merge index build")) {
-                return;
-            }
+        name_index->reserve(known + src.cnemap.size());
+        for (const auto& i : target.cnemap) {
             name_index->insert(i.first);
-            ++count;
+        }
+        for (const auto& i : cnemap) {
+            name_index->insert(i.first);
         }
     }
 
-    size_t count = 0;
-    for (cnemap_t::const_iterator i = src.cnemap.begin(), e = src.cnemap.end(); i != e; ++i) {
-        if (count && !(count % 100) && qore_check_cancel(nullptr, "constant merge")) {
-            return;
-        }
-        ++count;
-        if (!src.isUserPublic(*i->second)) {
+    for (const auto& i : src.cnemap) {
+        if (!src.isUserPublic(*i.second)) {
             continue;
         }
 
         // skip constants that already exist (same module re-imported via different dependency paths,
         // e.g. QUnit -> Util and FsUtil -> Util); scanMergeCommittedNamespace already validated
         // that any existing constant has the same identity
-        if (name_index ? !name_index->insert(i->first).second : inList(i->first)) {
+        if (name_index ? !name_index->insert(i.first).second : (target.inList(i.first) || inList(i.first))) {
             continue;
         }
 
-        ConstantEntry* n = new ConstantEntry(*i->second);
+        QORE_CLASS_COPY_FAULT_POINT();
+        ConstantEntry* n = new ConstantEntry(*i.second);
         // the importing Program uses the constant but does not export it in turn
         n->setModuleImported();
-        cnemap.append(cnemap_t::value_type(n->getName(), n));
+        addNew(n);
     }
+}
+
+cnemap_t::iterator ConstantList::addNew(ConstantEntry* ce) {
+    // the entry is released if it cannot be added (qore#9292)
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        return cnemap.append(cnemap_t::value_type(ce->getName(), ce));
+    } catch (...) {
+        ce->deref(nullptr);
+        throw;
+    }
+}
+
+void ConstantList::reserveMerged(const ConstantList& merged) {
+    // an empty list takes the whole container
+    if (!cnemap.empty() && !merged.cnemap.empty()) {
+        QORE_CLASS_COPY_FAULT_POINT();
+        cnemap.reserveMore(merged.cnemap.size());
+    }
+}
+
+void ConstantList::takeMerged(ConstantList& merged) noexcept {
+    if (cnemap.empty()) {
+        cnemap.swap(merged.cnemap);
+        return;
+    }
+    assert(cnemap.size() + merged.cnemap.size() <= cnemap.capacity());
+    for (auto& i : merged.cnemap) {
+        assert(!inList(i.first));
+        cnemap.append(i);
+    }
+    merged.cnemap.clear();
 }
 
 int ConstantList::importSystemConstants(const ConstantList& src, ExceptionSink* xsink) {

@@ -49,6 +49,7 @@
 #include "qore/intern/QoreParseTypeInfo.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreRetryableOnce.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 class qore_class_private;
 class QoreIRFunction;
@@ -1586,6 +1587,13 @@ DLLLOCAL const QoreProgramLocation* get_current_builtin_src_loc();
 
 class AbstractQoreFunctionVariant : protected QoreReferenceCounter {
 public:
+#ifdef DEBUG
+    //! returns the number of references to the variant (see dbg_namespace_merge_fault(), qore#9292)
+    DLLLOCAL int debugReferenceCount() const {
+        return reference_count();
+    }
+#endif
+
     DLLLOCAL AbstractQoreFunctionVariant(int64 n_flags, bool n_is_user = false)
             : flags(n_flags), is_user(n_is_user) {
         // Pick up the thread-local builtin source location if one has
@@ -3199,6 +3207,10 @@ DLLLOCAL void qore_class_copy_fault_point();
     @return the number of fault points that the call reached
 */
 DLLLOCAL int qore_class_copy_fault_run(int step, void (*f)(void*), void* arg, bool& fault);
+
+//! Returns the reference counts of a class and of its copies as a string, to compare (qore#7841, qore#9292); debug
+//! builds only
+DLLLOCAL std::string qore_dbg_class_ref_state(const qore_class_private& qc);
 #else
 #define QORE_CLASS_COPY_FAULT_POINT()
 #endif
@@ -3563,7 +3575,11 @@ public:
                 }
             }
 
-            vlist.push_back((*i)->ref());
+            // the list releases the variants if the constructor throws, so the reference is taken once the variant is in
+            // it (qore#9292)
+            QORE_CLASS_COPY_FAULT_POINT();
+            vlist.push_back(*i);
+            (*i)->ref();
         }
 
         if (no_user && has_user) {
@@ -3580,6 +3596,7 @@ public:
         assert(old.ilist.front().func == &old);
 
         // resolve initial ilist entry to this function
+        QORE_CLASS_COPY_FAULT_POINT();
         ilist.push_back(INode(this, Public));
 
         // the rest of ilist is copied in method base class
@@ -4467,6 +4484,9 @@ protected:
 
     DLLLOCAL const AbstractQoreFunctionVariant* checkVariantDomain(ExceptionSink* xsink, const QoreParseOptions& ppo,
         const AbstractQoreFunctionVariant* variant) const;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_FUNCTION);
 };
 
 //! Holds the Programs whose code is read without running it, so that their teardowns do not free it meanwhile
