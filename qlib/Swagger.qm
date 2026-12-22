@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.9
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.30
 
 %allow-weak-references
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -145,6 +145,11 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_11 Swagger v2.11
+    - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
+      and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section swagger_2_10 Swagger v2.10
     - external reference resolution checks file-access permission before environment-variable substitution and
@@ -414,6 +419,15 @@ RestHandler handler(NOTHING, swagger);
 
 #! main namespace for all public %Swagger declarations
 public namespace Swagger {
+#! Returns @ref True if a cache that the validation of a request fills on a miss may be written in the object
+/** A shared or published (registered) schema object is read by other threads and by publication walks, which take its
+    member lock only if it is free; such an object fills its validation caches when it is created or deserialized, and
+    a miss later is computed without caching (qore#6947; as RestSchemaValidator's may_cache_on_validation())
+*/
+bool sub may_cache_on_validation(object obj) {
+    return !SandboxManager::isSharedObject(obj) && !SandboxManager::isRegisteredObject(obj);
+}
+
 #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
 /** A schema or schema object that trusted code created is shared by every Program of the process, so it can only be
     changed by sandboxed code, or code that acts for it, in an update scope (qore#6843; see
@@ -623,6 +637,9 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             "maximum", "minimum", "exclusiveMax", "exclusiveMin",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
             "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+
+        # the copy compiles its pattern into its own cache (qore#6947)
+        checkPattern();
     }
 
     #! Private constructor
@@ -848,6 +865,8 @@ public class ParameterGroup inherits ObjectBase {
 
     #! Adds a parameter to the group
     addParameter(string key, AbstractSwaggerParameterObject p) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "add a parameter");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "add a parameter");
         if (p.inLoc == "query" && cast<OtherParameter>(p).type == "object") {
@@ -1119,6 +1138,25 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         constructorIntern(schema_source, oh, opts);
     }
 
+    #! Runs a publication of values that reach this schema with its type build lock held
+    /** This class inherits @ref DataProvider::PublishedSchemaObject "PublishedSchemaObject" also through
+        ParameterGroup, whose @ref DataProvider::PublishedSchemaObject::runPublication() "runPublication()" takes no
+        lock and would be found first; this method runs
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runPublication(), which holds the type build lock of
+        the schema while \a publish runs (qore#6947)
+
+        @param publish the publication
+
+        @return the value that \a publish returns
+
+        @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
+
+        @since Swagger 2.11
+    */
+    auto runPublication(code publish) {
+        return AbstractRestSchemaValidator::runPublication(publish);
+    }
+
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
         hash_str = schema_source.toSHA256();
@@ -1287,6 +1325,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
+        # a published document is immutable, except in its type builds, which cache the schema objects that they
+        # create (qore#6947)
+        if (!isTypeBuildActive()) {
+            RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
+        }
         so_map{name}{hash_str} := so;
     }
 
@@ -1508,6 +1551,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             bool had_outer = exists typemap && typemap.hasKey(id);
             recordTypeBuildUndo({
                 "restore": getTypeUndoRestore(),
+                "apply": getTypeApply(),
+                "val": rv,
+                "stage_kind": "typemap",
+                "stage_key": id + ":" + key,
                 "id": id,
                 "key": key,
                 "prev": typemap{id}{key},
@@ -1523,6 +1570,24 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     #! Returns the code that restores a record of getType(); it binds no variable of a caller
     private:internal code getTypeUndoRestore() {
         return sub (hash<auto> record) { undoCachedType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getType(); it binds no variable of a caller
+    private:internal code getTypeApply() {
+        return sub (hash<auto> record) { applyCachedType(record); };
+    }
+
+    #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyCachedType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !exists record.val
+                || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (!typemap{record.id}{record.key}) {
+                typemap{record.id}{record.key} = record.val;
+            }
+        });
     }
 
     #! Restores an entry of the type cache in the failure path of the type build that made the record (qore#6843)
@@ -1586,7 +1651,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
-        return typemap{id}{required ? "Y" : "N"};
+        string k = required ? "Y" : "N";
+        return typemap{id}{k} ?? (isTypeBuildActive() ? getStagedBatchValue("typemap", id + ":" + k) : NOTHING);
     }
 
     #! Returns the data type corresponding to the values
@@ -1662,6 +1728,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     setReadOnlyProperties() {
         # a shared schema cannot be changed by sandboxed code; a call that changes nothing is not refused (qore#6843)
         if (!readonly_properties) {
+            # a published document is immutable, except in its type builds, which can create schema objects
+            # (qore#6947)
+            if (!isTypeBuildActive()) {
+                RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self,
+                    "record a read-only property");
+            }
             SandboxManager::checkSharedObjectChange(self, "record a read-only property");
         }
         readonly_properties = True;
@@ -1756,6 +1828,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # scope, also one that the tenant's build in another document opened (qore#8966)
         if (AbstractDataProviderType::inTenantTypeBuild()) {
             return AbstractDataProviderType::runNonTenantTypeBuild(AbstractDataProviderType sub () {
+                return getResponseDataType(type);
+            });
+        }
+        # they are written in a type build of the document, with its lock held, as its other caches are (qore#6947)
+        if (!isTypeBuildActive()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
                 return getResponseDataType(type);
             });
         }
@@ -1937,7 +2015,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         @throws MISSING-TARGET-URL no target URL provided for the schema
     */
     private string getTargetUrlImpl() {
-        return sprintf("%s://%s%s", schemes ? schemes.firstKey() : "http", host, basePath);
+        return sprintf("%s://%s%s", schemes ? schemes.firstKey() : "http", host,
+            getEffectiveBasePath(basePath) ?? "");
     }
 
     #! processes a client-side REST request and returns a hash that can be used to make the outgoing client-side HTTP request
@@ -2136,9 +2215,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             path = "/" + path;
         }
         # issue #4087: remove the base path if it matches the prefix of the path
-        if (basePath) {
-            if (!path.comparePartial(basePath)) {
-                splice path, 0, basePath.length();
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (bp) {
+            if (!path.comparePartial(bp)) {
+                splice path, 0, bp.length();
             }
         }
     }
@@ -2422,8 +2503,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
 
         # add the basePath to the request
-        if (exists basePath) {
-            rv.uri_path = h.method = basePath + (h.method =~ /^\// ? "" : "/") + h.method;
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (exists bp) {
+            rv.uri_path = h.method = bp + (h.method =~ /^\// ? "" : "/") + h.method;
         }
 
         # rebuild URI query after processing
@@ -3159,6 +3242,8 @@ public class PathItemObject inherits ParameterGroup, RestSchemaValidator::Abstra
 
     #! Try to merge another PathItemObject description for the same path into this one
     merge(string path, hash<auto> oh, SwaggerSchema swagger) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "merge a path item");
         foreach string m in ("get", "put", "post", "delete", "options", "head", "patch") {
             *OperationObject op = operations{m};
             if (!op) {
@@ -3274,9 +3359,9 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
-    /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
-        as the operation may be shared or registered (qore#8934)
+    /** The pattern is compiled when the operation is created or deserialized (compilePathTemplate()), before other
+        code can read it; a miss in the code of a request compiles it without caching it for a shared or registered
+        operation (see may_cache_on_validation(); qore#6947)
     */
     private Regex getPathTemplateRegex() {
         *Regex re = path_template_re;
@@ -3284,8 +3369,25 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             return re;
         }
         re = new Regex(PathComponent::getTemplatePattern(path));
-        update_shared_cache(self, sub () { path_template_re = re; });
+        if (may_cache_on_validation(self)) {
+            path_template_re = re;
+        }
         return re;
+    }
+
+    #! Compiles the pattern of the path template into the cache, if the path has a parameter (qore#6603, qore#6947)
+    private compilePathTemplate() {
+        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
+        if (path =~ /\{[^}]+\}/) {
+            Regex re(PathComponent::getTemplatePattern(path));
+            update_shared_cache(self, sub () { path_template_re = re; });
+        }
+    }
+
+    #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        compilePathTemplate();
     }
 
     #! Constructor.
@@ -3302,11 +3404,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         self.path = path;
         self.method = method.upr();
         # the path template is checked and its pattern compiled here, so that a template that is not valid is an error
-        # of the schema, not of each request (qore#6603)
-        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
-        if (path =~ /\{[^}]+\}/) {
-            getPathTemplateRegex();
-        }
+        # of the schema, not of each request (qore#6603, qore#6947)
+        compilePathTemplate();
         string objType = "Operation";
         *list<auto> tagsObj;
         if (optional_field(objType, oh, "tags", NT_LIST, \tagsObj)) {

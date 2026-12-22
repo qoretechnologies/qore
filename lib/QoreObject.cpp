@@ -1901,7 +1901,12 @@ int qore_object_private::completePendingForGoverned(const QoreObject* o, const q
     try {
         std::string reason = "an object of class '";
         reason += theclass->getName();
-        reason += "' that is registered, but whose contents could not all be read to be marked as registered: ";
+        if (qore_registered_mark_failure_is_bound(fail.reason)) {
+            // a bound of the walk, which the error names (qore#6947)
+            reason += "' that is registered, and what it holds was refused as ";
+        } else {
+            reason += "' that is registered, but whose contents could not all be read to be marked as registered: ";
+        }
         reason += qore_registered_mark_failure_desc(fail);
         parent->raiseRegisteredChangeError(what, reason.c_str(), xsink);
     } catch (const std::bad_alloc&) {
@@ -2803,9 +2808,15 @@ int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue ch
     if (qore_sandbox_mark_registered_values(&child, 1, decision != 0 && decision != 2, fail, xsink)) {
         try {
             std::string desc = qore_registered_mark_failure_desc(fail);
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "an object of class '%s' that a process-wide "
-                "registration accepted cannot hand out a value whose objects cannot all be marked as registered: %s",
-                parent->getClassName(), desc.c_str());
+            if (qore_registered_mark_failure_is_bound(fail.reason)) {
+                // a bound of the walk, which the error names (qore#6947)
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "an object of class '%s' that a process-wide "
+                    "registration accepted cannot hand out %s", parent->getClassName(), desc.c_str());
+            } else {
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "an object of class '%s' that a process-wide "
+                    "registration accepted cannot hand out a value whose objects cannot all be marked as registered: "
+                    "%s", parent->getClassName(), desc.c_str());
+            }
         } catch (...) {
             xsink->outOfMemory();
         }
@@ -7206,3 +7217,27 @@ int qore_object_ops::parseInitImpl(QoreObject* b, QoreValue& val, QoreParseConte
     parse_context.typeInfo = b->priv->theclass->getTypeInfo();
     return 0;
 }
+
+#ifdef DEBUG
+void qore_dbg_object_with_write_lock(QoreObject* obj, const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+    assert(obj);
+    assert(code);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    // the lock that a write of one member holds, held while the code runs, so that a test orders a publication walk
+    // against a member write of another thread without waiting for a time (qore#6947)
+    if (priv->rml.hasWriteLock(q_gettid()) || priv->rml.hasRSectionLock(q_gettid())) {
+        xsink->raiseException("DEBUG-ERROR", "the calling thread already holds the lock of the object");
+        return;
+    }
+    QoreVarRWLock& lock = priv->rml;
+    qore_var_rwlock_ops(lock).wrlock();
+    // released on every exit: an exception or a cancellation in the code is raised in xsink and returns here
+    struct WriteLockHolder {
+        QoreVarRWLock& l;
+        ~WriteLockHolder() {
+            l.unlock();
+        }
+    } holder{lock};
+    code->execValue(nullptr, xsink).discard(xsink);
+}
+#endif

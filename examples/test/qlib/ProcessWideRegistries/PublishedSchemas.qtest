@@ -1,0 +1,494 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires EdifactUtil
+%requires Hl7v2Util
+
+%exec-class PublishedSchemasTest
+
+#! The publication of the schemas of the process-wide EDIFACT and HL7 v2 schema registries (qore#8245)
+/** Every caller of these registries gets the schema that the registry keeps, so a schema is published to every
+    Program (registered, and frozen as a shared object) before the registry stores it: code that a trusted (governed)
+    sandbox governs cannot delete it, and restricted code cannot change, delete or copy it.  A
+    publication that a lock held elsewhere stops fails the load or registration, which stores nothing.  The storage of
+    the registries is \c private:internal, so a subclass cannot reach it.
+*/
+class PublishedSchemasTest inherits QUnit::Test {
+    public {
+        #! the code of the tenants
+        const TenantSource = "%requires EdifactUtil
+%requires Hl7v2Util
+
+string sub run(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub change_edifact(EdifactUtil::EdifactSchema s) {
+    return run(sub () { s.release = 'tenant'; });
+}
+
+string sub change_hl7(Hl7v2Util::Hl7v2Schema s) {
+    return run(sub () { s.version = 'tenant'; });
+}
+
+string sub delete_it(object o) {
+    return run(sub () { delete o; });
+}
+
+string sub copy_it(object o) {
+    return run(sub () { object c = o.copy(); });
+}
+";
+
+        #! the code of a caller that a sandbox governs or that a parse option restricts without a sandbox
+        const RestrictedSource = "%requires EdifactUtil
+%requires Hl7v2Util
+
+EdifactUtil::EdifactSchema sub load_release(string dir, string cache_dir) {
+    return EdifactUtil::EdifactSchemaRegistry::loadRelease('D21A', {'dir': dir, 'cache_dir': cache_dir,
+        'skip_cache_read': True, 'reload': True});
+}
+
+EdifactUtil::EdifactSchema sub load_cached(string cache_dir) {
+    return EdifactUtil::EdifactSchemaRegistry::loadRelease('D21A', {'cache_dir': cache_dir, 'cache_only': True,
+        'reload': True});
+}
+
+Hl7v2Util::Hl7v2Schema sub load_file(string path) {
+    return Hl7v2Util::Hl7v2SchemaRegistry::loadFile(path);
+}
+
+string sub edifact_provider(string dir, string cache_dir) {
+    EdifactUtil::EdifactSchemaDataProvider p({'release': 'D21A', 'dir': dir, 'cache_dir': cache_dir,
+        'skip_cache_read': True});
+    return 'created';
+}
+
+string sub hl7_provider(string path) {
+    Hl7v2Util::Hl7v2SchemaDataProvider p({'path': path});
+    return 'created';
+}
+
+string sub register_own(string version) {
+    try {
+        Hl7v2Util::Hl7v2SchemaRegistry::registerSchema(new Hl7v2Util::Hl7v2Schema(version));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+Hl7v2Util::Hl7v2Schema sub new_schema(string version) {
+    return new Hl7v2Util::Hl7v2Schema(version);
+}
+
+string sub register_given(Hl7v2Util::Hl7v2Schema schema) {
+    Hl7v2Util::Hl7v2SchemaRegistry::registerSchema(schema);
+    return 'registered';
+}
+
+Hl7v2Util::Hl7v2Schema sub load_version(string version, string schema_dir) {
+    return Hl7v2Util::Hl7v2SchemaRegistry::loadVersion(version, schema_dir);
+}
+
+# calls code of the host (a closure that the host gives it)
+auto sub call_it(code c) {
+    return c();
+}
+
+# calls a method of an object of a library class that the host created and gave it
+string sub factory_create(object factory, hash<auto> opts) {
+    factory.create(opts);
+    return 'created';
+}
+";
+
+        #! a subclass that writes the storage of a registry
+        const SubclassSource = "%requires EdifactUtil
+%requires Hl7v2Util
+
+class EdifactWriter inherits EdifactUtil::EdifactSchemaRegistry {
+    static clearIt() {
+        registry = {};
+    }
+}
+
+class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
+    static clearIt() {
+        schema_cache = {};
+    }
+}
+";
+    }
+
+    private {
+        string fixture_dir = normalize_dir(get_script_dir() + "/../EdifactUtil/fixtures/D21A") + DirSep;
+        TmpDir tmp("q8245f-");
+        int seq;
+    }
+
+    constructor() : QUnit::Test("PublishedSchemasTest", "1.0", \ARGV) {
+        addTestCase("the EDIFACT release schemas are published", \edifactTest());
+        addTestCase("the HL7 v2 schemas are published", \hl7Test());
+        addTestCase("a busy publication stores nothing", \busyTest());
+        addTestCase("a sandboxed caller gets schemas of its own", \restrictedCallerTest(), True);
+        addTestCase("a caller that only a parse option restricts shares the schemas", \restrictedCallerTest(), False);
+        addTestCase("code that sandboxed code calls gets schemas of its own", \restrictedCallChainTest(), True);
+        addTestCase("code that code with only a restricting parse option calls shares the schemas",
+            \restrictedCallChainTest(), False);
+        addTestCase("a subclass cannot reach the storage of the registries", \storageTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! loads the fixture release into the registry, with a cache directory of its own
+    private EdifactSchema loadEdifact(*string cache_dir) {
+        return EdifactSchemaRegistry::loadRelease("D21A", {
+            "dir": fixture_dir,
+            "cache_dir": cache_dir ?? newDir(),
+            "skip_cache_read": True,
+            "reload": True,
+        });
+    }
+
+    private string newDir() {
+        string dir = sprintf("%s%sd%d", tmp.path, DirSep, ++seq);
+        mkdir(dir);
+        return dir;
+    }
+
+    #! writes a schema file that Hl7v2SchemaRegistry::loadFile() reads
+    private string hl7File(string version) {
+        string path = sprintf("%s%sschema.qv", newDir(), DirSep);
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(Hl7v2SchemaValueSerializer::serializeSchema(new Hl7v2Schema(version)));
+        f.close();
+        return path;
+    }
+
+    #! checks that the schema is published and that sandboxed code cannot change it
+    private checkPublished(object s, string change_func, string what) {
+        assertTrue(SandboxManager::isRegisteredObject(s), what + ": registered");
+        assertTrue(SandboxManager::isSharedObject(s), what + ": shared");
+        # code that a trusted (governed) sandbox governs cannot delete what every caller gets (the registered mark; it
+        # changes plain data as the rules of registered objects allow)
+        Program governed = tenant(manager("trusted"));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", governed.callFunction("delete_it", s),
+            what + ": governed delete");
+        Program restricted = tenant(manager("restricting"));
+        assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction(change_func, s), what + ": restricted change");
+        assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("delete_it", s), what + ": restricted delete");
+        assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("copy_it", s), what + ": restricted copy");
+    }
+
+    edifactTest() {
+        EdifactSchema s = loadEdifact();
+        assertEq(s, EdifactSchemaRegistry::getRelease("D21A"), "the registry hands out the schema itself");
+        checkPublished(s, "change_edifact", "EDIFACT");
+        assertEq("D21A", s.release, "unchanged");
+        # from the disk cache, a schema that the registry did not have
+        string cache_dir = newDir();
+        loadEdifact(cache_dir);
+        EdifactSchema cached = EdifactSchemaRegistry::loadRelease("D21A", {
+            "cache_dir": cache_dir,
+            "cache_only": True,
+            "reload": True,
+        });
+        assertEq(cached, EdifactSchemaRegistry::getRelease("D21A"));
+        checkPublished(cached, "change_edifact", "EDIFACT from the cache");
+    }
+
+    hl7Test() {
+        Hl7v2Schema file_schema = Hl7v2SchemaRegistry::loadFile(hl7File("2.5.1"));
+        checkPublished(file_schema, "change_hl7", "HL7 v2 file");
+        assertEq("2.5.1", file_schema.version, "unchanged");
+
+        Hl7v2Schema registered("q8245f-2.9");
+        Hl7v2SchemaRegistry::registerSchema(registered);
+        assertEq(registered, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-2.9"));
+        checkPublished(registered, "change_hl7", "HL7 v2 registered");
+    }
+
+    busyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only in a debug build");
+        }
+        # EDIFACT: the registry keeps the schema that it had, and the disk cache gets nothing
+        EdifactSchema before = loadEdifact();
+        string cache_dir = newDir();
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", sub () { loadEdifact(cache_dir); });
+        assertEq(before, EdifactSchemaRegistry::getRelease("D21A"), "EDIFACT: nothing stored");
+        assertThrows("EDIFACT-CACHE-MISS", \EdifactSchemaRegistry::loadRelease(), ("D21A", {
+            "cache_dir": cache_dir,
+            "cache_only": True,
+            "reload": True,
+        }), "EDIFACT: nothing cached on disk");
+
+        # HL7 v2: a registered schema
+        Hl7v2Schema registered("q8245f-busy");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", \Hl7v2SchemaRegistry::registerSchema(), registered);
+        assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-busy"), "HL7 v2: nothing stored");
+        assertFalse(SandboxManager::isSharedObject(registered), "HL7 v2: nothing frozen");
+        # not retried: the next registration publishes it
+        Hl7v2SchemaRegistry::registerSchema(registered);
+        assertEq(registered, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-busy"));
+        assertTrue(SandboxManager::isSharedObject(registered));
+
+        # HL7 v2: a schema file; the next load builds and publishes a schema
+        string path = hl7File("2.3");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("SANDBOX-REGISTRATION-BUSY", \Hl7v2SchemaRegistry::loadFile(), path);
+        Hl7v2Schema loaded = Hl7v2SchemaRegistry::loadFile(path);
+        assertTrue(SandboxManager::isSharedObject(loaded));
+        assertEq(loaded, Hl7v2SchemaRegistry::loadFile(path), "HL7 v2: cached once published");
+    }
+
+    storageTest() {
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> err;
+        try {
+            p.parse(SubclassSource, "subclass");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "the subclass cannot be parsed");
+        assertRegex("registry|schema_cache", err.desc ?? "");
+    }
+
+    #! A sandboxed caller gets schemas of its own, which are neither published nor stored, as what it creates records
+    #! its sandbox; a caller that only a parse option restricts (PO_NO_TERMINAL_IO) records nothing and shares the
+    #! schemas of the registries as any other code (only a sandbox restricts; qore#8245)
+    restrictedCallerTest(bool sandboxed) {
+        Program p = restricted(sandboxed, PO_NO_TERMINAL_IO);
+
+        # EDIFACT from a directory: a schema of its own; the registry keeps the one that it had, the disk cache gets
+        # nothing
+        EdifactSchema before = loadEdifact();
+        string cache_dir = newDir();
+        EdifactSchema own = p.callFunction("load_release", fixture_dir, cache_dir);
+        assertEq("D21A", own.release);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(own), "EDIFACT: published");
+        checkEdifact(sandboxed, before, own, cache_dir, "EDIFACT");
+
+        # EDIFACT from the disk cache
+        string filled = newDir();
+        loadEdifact(filled);
+        EdifactSchema stored = EdifactSchemaRegistry::getRelease("D21A");
+        EdifactSchema cached = p.callFunction("load_cached", filled);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(cached), "EDIFACT from the cache: published");
+        assertEq(sandboxed ? stored : cached, EdifactSchemaRegistry::getRelease("D21A"), "EDIFACT from the cache: stored");
+
+        # HL7 v2 from a file: a schema of its own, not cached
+        string path = hl7File("2.4");
+        Hl7v2Schema file_schema = p.callFunction("load_file", path);
+        assertEq("2.4", file_schema.version);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(file_schema), "HL7 v2 file: published");
+        Hl7v2Schema host_schema = Hl7v2SchemaRegistry::loadFile(path);
+        assertEq(!sandboxed, host_schema == file_schema, "HL7 v2 file: cached");
+        assertTrue(SandboxManager::isSharedObject(host_schema), "HL7 v2 file: the host's schema is published");
+
+        # HL7 v2 by version: a schema of its own, not cached
+        string version_path = hl7File("2.5");
+        string schema_dir = dirname(dirname(version_path));
+        string version = basename(dirname(version_path));
+        Hl7v2Schema version_schema = p.callFunction("load_version", version, schema_dir);
+        assertEq("2.5", version_schema.version);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(version_schema), "HL7 v2 version: published");
+        checkCached(sandboxed, version_path, "HL7 v2 version");
+
+        # the schema data providers (they give no access to their schema): nothing is stored
+        before = EdifactSchemaRegistry::getRelease("D21A");
+        string provider_cache = newDir();
+        assertEq("created", p.callFunction("edifact_provider", fixture_dir, provider_cache), "EDIFACT data provider");
+        # the provider finds the release that the registry keeps, or builds one of its own
+        assertNotStoredEdifact(before, provider_cache, "EDIFACT data provider");
+        string provider_path = hl7File("2.6");
+        assertEq("created", p.callFunction("hl7_provider", provider_path), "HL7 v2 data provider");
+        checkCached(sandboxed, provider_path, "HL7 v2 data provider");
+
+        if (sandboxed) {
+            string refused = p.callFunction("register_own", "q8245f-sandbox");
+            assertRegex("^(SANDBOX|DATA-PROVIDER)-REGISTRATION-", refused, "the registration of a sandboxed caller");
+            assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-sandbox"), "not stored");
+            return;
+        }
+
+        # an explicit registration of its own schema is accepted and published: only a sandbox refuses a value for
+        # its origin, a parse option refuses nothing (qore#8245 Part 1)
+        string result = p.callFunction("register_own", "q8245f-po");
+        assertEq("registered", result);
+        Hl7v2Schema own_registered = Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po");
+        assertEq("q8245f-po", own_registered.version, "stored");
+        assertTrue(SandboxManager::isSharedObject(own_registered), "a schema of parse-option-restricted code is "
+            "published");
+        # a schema that unrestricted code created is registered and published
+        Hl7v2Schema given("q8245f-po-given");
+        assertEq("registered", p.callFunction("register_given", given));
+        assertEq(given, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po-given"));
+        assertTrue(SandboxManager::isSharedObject(given), "a schema of unrestricted code is published");
+        # the host's registration of a schema that the restricted code created is accepted as well
+        Hl7v2Schema returned = p.callFunction("new_schema", "q8245f-po-returned");
+        Hl7v2SchemaRegistry::registerSchema(returned);
+        assertEq(returned, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po-returned"),
+            "host registration of a schema of parse-option-restricted code");
+        assertTrue(SandboxManager::isSharedObject(returned), "host registration: published");
+    }
+
+    #! Code of the host that a restricted Program calls, a closure and a method of an object of a library class (a schema
+    #! data provider factory), decides as the Program's own code by the rule by which a new object records restrictions
+    #! (SandboxManager::recordsCreationProvenance()): called by sandboxed code it gets schemas of its own, called by code
+    #! that only a parse option restricts it shares those of the registries (qore#8245)
+    restrictedCallChainTest(bool sandboxed) {
+        # a closure of the host called by a Program that PO_NO_TERMINAL_IO restricts
+        Program p = restricted(sandboxed, PO_NO_TERMINAL_IO);
+
+        EdifactSchema before = loadEdifact();
+        string cache_dir = newDir();
+        code load_release = EdifactSchema sub () {
+            return EdifactSchemaRegistry::loadRelease("D21A", {"dir": fixture_dir, "cache_dir": cache_dir,
+                "skip_cache_read": True, "reload": True});
+        };
+        EdifactSchema own = p.callFunction("call_it", load_release);
+        assertEq("D21A", own.release);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(own), "callback EDIFACT: published");
+        checkEdifact(sandboxed, before, own, cache_dir, "callback EDIFACT");
+
+        string path = hl7File("2.4");
+        Hl7v2Schema file_schema = p.callFunction("call_it",
+            Hl7v2Schema sub () { return Hl7v2SchemaRegistry::loadFile(path); });
+        assertEq("2.4", file_schema.version);
+        assertEq(!sandboxed, SandboxManager::isSharedObject(file_schema), "callback HL7 v2 file: published");
+        checkCached(sandboxed, path, "callback HL7 v2 file");
+
+        string cb_version = "q8245f-cb-" + sandboxed;
+        string result = p.callFunction("call_it", string sub () {
+            try {
+                Hl7v2SchemaRegistry::registerSchema(new Hl7v2Schema(cb_version));
+                return "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+        });
+        if (sandboxed) {
+            assertRegex("^(SANDBOX|DATA-PROVIDER)-REGISTRATION-", result, "callback registration for sandboxed code");
+            assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema(cb_version), "callback registration: not stored");
+        } else {
+            # its registration is accepted: a parse option refuses nothing (qore#8245)
+            assertEq("registered", result, "callback registration");
+            assertEq(cb_version, Hl7v2SchemaRegistry::getRegisteredSchema(cb_version).version,
+                "callback registration: stored");
+        }
+
+        # the same closure called by the host stores and publishes the schema
+        EdifactSchema host_schema = load_release();
+        assertTrue(SandboxManager::isSharedObject(host_schema), "host EDIFACT: published");
+        assertEq(host_schema, EdifactSchemaRegistry::getRelease("D21A"), "host EDIFACT: stored");
+
+        # an object of a library class that the host created, called by a Program that PO_NO_NETWORK restricts
+        Program n = restricted(sandboxed, PO_NO_NETWORK);
+        Hl7v2SchemaDataProviderFactory hl7_factory();
+        string lent_path = hl7File("2.3");
+        assertEq("created", n.callFunction("factory_create", hl7_factory, {"path": lent_path}), "lent HL7 v2 factory");
+        checkCached(sandboxed, lent_path, "lent HL7 v2 factory");
+
+        EdifactSchemaDataProviderFactory edifact_factory();
+        before = EdifactSchemaRegistry::getRelease("D21A");
+        string lent_cache = newDir();
+        assertEq("created", n.callFunction("factory_create", edifact_factory, {"release": "D21A", "dir": fixture_dir,
+            "cache_dir": lent_cache, "skip_cache_read": True}), "lent EDIFACT factory");
+        assertNotStoredEdifact(before, lent_cache, "lent EDIFACT factory");
+
+        # the host's own use of the same factory caches the schema: with the file removed, the host still gets it
+        string host_path = hl7File("2.3");
+        hl7_factory.create({"path": host_path});
+        unlink(host_path);
+        Hl7v2Schema host_cached = Hl7v2SchemaRegistry::loadFile(host_path);
+        assertEq("2.3", host_cached.version, "host factory: cached");
+        assertTrue(SandboxManager::isSharedObject(host_cached), "host factory: published");
+    }
+
+    #! a caller that a sandbox governs, or that only the parse option restricts
+    private Program restricted(bool sandboxed, int po) {
+        Program p(PO_NEW_STYLE | (sandboxed ? 0 : po));
+        p.parse(RestrictedSource, "restricted");
+        if (sandboxed) {
+            p.setSandboxManager(PublishedSchemasTest::manager("restricting"));
+        }
+        return p;
+    }
+
+    #! checks whether \a schema was stored in the registry and in the disk cache: for a caller that no sandbox governs
+    private checkEdifact(bool sandboxed, EdifactSchema before, EdifactSchema schema, string cache_dir, string what) {
+        if (sandboxed) {
+            assertNotStoredEdifact(before, cache_dir, what);
+            return;
+        }
+        assertEq(schema, EdifactSchemaRegistry::getRelease("D21A"), what + ": stored");
+        assertEq("D21A", EdifactSchemaRegistry::loadRelease("D21A", {"cache_dir": cache_dir, "cache_only": True,
+            "reload": True}).release, what + ": cached on disk");
+    }
+
+    #! checks whether a schema of the file \a path is cached: for a caller that no sandbox governs
+    private checkCached(bool sandboxed, string path, string what) {
+        if (sandboxed) {
+            assertNotCached(path, what);
+            return;
+        }
+        # with the file removed, the host still gets the cached schema
+        unlink(path);
+        assertTrue(SandboxManager::isSharedObject(Hl7v2SchemaRegistry::loadFile(path)), what + ": cached");
+    }
+
+    #! checks that the EDIFACT registry still keeps \a before and that nothing was written to the disk cache
+    private assertNotStoredEdifact(EdifactSchema before, string cache_dir, string what) {
+        assertEq(before, EdifactSchemaRegistry::getRelease("D21A"), what + ": nothing stored");
+        assertThrows("EDIFACT-CACHE-MISS", \EdifactSchemaRegistry::loadRelease(), ("D21A", {
+            "cache_dir": cache_dir,
+            "cache_only": True,
+            "reload": True,
+        }), what + ": nothing cached on disk");
+    }
+
+    #! checks that no schema of the file \a path is cached: with the file removed, the host cannot load it
+    private assertNotCached(string path, string what) {
+        unlink(path);
+        *hash<ExceptionInfo> err;
+        try {
+            Hl7v2SchemaRegistry::loadFile(path);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, what + ": nothing cached");
+    }
+}

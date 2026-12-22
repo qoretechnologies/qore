@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires DataProvider
 %requires ConnectionProvider
 
@@ -26,6 +27,15 @@ class Callbacks {
 
         #! Callbacks that return no type: app/action -> True
         static hash<string, bool> no_type = {};
+
+        #! An output supplied after the action was registered
+        static hash<string, HashDataType> supplied;
+
+        #! Code that a callback runs first: app/action -> code
+        static hash<string, code> before = {};
+
+        #! The thread of the last call per app/action
+        static hash<string, int> tids = {};
     }
 
     #! Returns the output-type callback of an action
@@ -33,11 +43,18 @@ class Callbacks {
         string key = app + "/" + action;
         return *AbstractDataProviderType sub () {
             ++Callbacks::calls{key};
+            Callbacks::tids{key} = gettid();
+            if (*code c = Callbacks::before{key}) {
+                c();
+            }
             if (*string err = Callbacks::failing{key}) {
                 throw err, sprintf("the output type of %s cannot be built", key);
             }
             if (Callbacks::no_type{key}) {
                 return;
+            }
+            if (exists Callbacks::supplied{key}) {
+                return Callbacks::supplied{key};
             }
             HashDataType rv(key);
             rv.addField(new QoreDataField("id", "the ID", AbstractDataProviderTypeMap."string"));
@@ -49,6 +66,22 @@ class Callbacks {
     static int count(string app, string action) {
         return Callbacks::calls{app + "/" + action} ?? 0;
     }
+}
+
+#! A trusted provider creates its action definition in a detached registration
+sub register_eager_output(string app) {
+    DataProviderActionCatalog::registerAction(SandboxManager::callDetached(hash<DataProviderActionInfo> sub () {
+        return <DataProviderActionInfo>{
+            "app": app, "action": "eager", "path": "/eager",
+            "display_name": "Eager", "short_desc": "Eager output type", "desc": "Eager output type",
+            "action_code": DPAT_API, "get_output_type": HashDataType sub () { return new HashDataType("eager-output"); },
+        };
+    }));
+}
+
+#! The host's code that a reader with restricting parse options calls: reads a deferred output type for it
+string sub host_read_output(string app, string action) {
+    return DataProviderActionCatalog::getAppActionEx(app, action).output_type.getName();
 }
 
 #! Verifies when the catalog builds deferred output types and how it reports a callback that fails
@@ -80,6 +113,12 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             \scopedFailureTest());
         addTestCase("a getter returning every action retains a failure without raising or retrying it",
             \globalFailureTest());
+        addTestCase("both catalog lookups return the published graph of the callback result", \publicationTest());
+        addTestCase("a trusted provider publishes the result of its eager callback", \eagerPublicationTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("a deferred publication failure leaves the callback available for retry", \publicationRetryTest());
+        }
+        addTestCase("a rejected action can reuse its private type", \rejectedActionTest());
         addTestCase("application getters build no output types", \appGetterTest());
         addTestCase("a getter builds only the output types it returns", \scopeTest());
         addTestCase("a repeated failure leaves the catalog revision, and a recovery clears the failure",
@@ -90,7 +129,13 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         addTestCase("a resolved action registered again with its callback is the same action",
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
+        addTestCase("a cleanup of a publication batch that fails is logged, and the others run",
+            \batchCleanupFailureTest());
         addTestCase("metadata and options do not build a deferred output type", \metadataTest());
+        addTestCase("a host function that a restricted reader calls resolves output types on the worker only for a "
+            "sandboxed reader", \routedReaderTest());
+        addTestCase("a sandboxed reader in module load context gets DATA-PROVIDER-LAZY-INIT-ERROR for deferred output",
+            \moduleContextDeferredOutputTest());
         set_return_value(main());
     }
 
@@ -206,6 +251,44 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertEq(2, Callbacks::count(app, "meta"));
     }
 
+    #! the host's code that a sandboxed reader calls resolves a deferred output type on the catalog worker: on its own
+    #! thread what the callback creates would record the reader's sandbox; for a reader that only parse options restrict
+    #! it runs on the reader's thread, as parse options alone restrict nothing
+    #! (DataProviderActionCatalog::mayResolveOutputTypes(), Qore::SandboxManager::recordsCreationProvenance();
+    #! qore#8804, qore#8245)
+    routedReaderTest() {
+        foreach string kind in (("parse options", "sandbox")) {
+            string app = registerFixture(("routed",));
+            Program p(PO_NEW_STYLE | (kind == "parse options" ? PO_NO_TERMINAL_IO : 0));
+            p.importFunction("host_read_output");
+            p.parse("string sub read(string app) { return host_read_output(app, 'routed'); }", "routed-reader");
+            if (kind == "sandbox") {
+                p.setSandboxManager(new SandboxManager());
+            }
+            assertEq(app + "/routed", p.callFunction("read", app), kind);
+            assertEq(1, Callbacks::count(app, "routed"), kind);
+            assertEq(kind == "parse options", gettid() == Callbacks::tids{app + "/routed"},
+                kind + ": the callback ran on the reader's thread only for a reader that no sandbox governs");
+            assertTrue(SandboxManager::isSharedObject(getStored(app, "routed").output_type),
+                kind + ": the result is published");
+            assertEq((), getFailures(app), kind + ": no failure retained");
+        }
+
+        # a Program that parse options restrict and that reads the catalog itself: on the catalog worker, as what
+        # trusted code registered must not run with the restrictions of the code that reads it
+        foreach int po in ((PO_NO_TERMINAL_IO, PO_NO_UNCONTROLLED_APIS)) {
+            string app = registerFixture(("direct",));
+            Program p(PO_NEW_STYLE | po);
+            p.loadModule("DataProvider");
+            p.parse("string sub read(string app) { return DataProviderActionCatalog::getAppActionEx(app, 'direct')"
+                ".output_type.getName(); }", "direct-reader");
+            assertEq(app + "/direct", p.callFunction("read", app));
+            assertEq(1, Callbacks::count(app, "direct"));
+            assertNeq(gettid(), Callbacks::tids{app + "/direct"}, "the callback ran on the catalog worker");
+            assertTrue(SandboxManager::isSharedObject(getStored(app, "direct").output_type), "the result is published");
+        }
+    }
+
     recoveryLogTest() {
         string app = registerFixture(("uncached",));
         string key = app + "/uncached";
@@ -223,6 +306,56 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         string expected = sprintf("[caller Program %d] [app %y] Cannot resolve action output types: "
             "ACTION-OUTPUT-TYPE-ERROR:", p.getProgramId(), app);
         assertTrue((select logger.messages, $1.startsWith(expected)).size() > 0, "the diagnostic identifies the caller");
+    }
+
+    #! the error of a cleanup is logged and not raised: the other cleanups run, and the reader gets the output types
+    #! or the error of its callback, also if the logger fails (qore#6947)
+    batchCleanupFailureTest() {
+        *LoggerInterface previous = ProviderIndexUtil::getGlobalLogger();
+        on_exit ProviderIndexUtil::setGlobalLogger(previous);
+        assertEq(0, DataProvider::getPublicationBatchId(), "no batch outside of a callback");
+        # ignored without a batch
+        bool stray;
+        DataProvider::registerPublicationBatchCleanup(sub () { stray = True; });
+
+        foreach string kind in (("ok", "callback fails", "logger fails")) {
+            RecoveryLogger logger();
+            ProviderIndexUtil::setGlobalLogger(kind == "logger fails" ? new FailingLogger() : logger);
+            string app = registerFixture(("one", "two"));
+            string key = app + "/one";
+            int ran = 0;
+            list<int> ids = ();
+            Callbacks::before{key} = sub () {
+                ids += DataProvider::getPublicationBatchId();
+                DataProvider::registerPublicationBatchCleanup(sub () { throw "TEST-CLEANUP-ERROR", "cleanup of " + app; });
+                DataProvider::registerPublicationBatchCleanup(sub () { ++ran; });
+            };
+            Callbacks::before{app + "/two"} = sub () { ids += DataProvider::getPublicationBatchId(); };
+            if (kind == "callback fails") {
+                Callbacks::failing{key} = CallbackError;
+            }
+            on_exit {
+                remove Callbacks::before{key};
+                remove Callbacks::before{app + "/two"};
+                remove Callbacks::failing{key};
+            }
+            if (kind == "callback fails") {
+                assertThrows("ACTION-OUTPUT-TYPE-ERROR", CallbackError, \DataProviderActionCatalog::getActions(), app);
+                assertNeq(ids[0], ids[1], kind + ": a failed callback ends the batch");
+            } else {
+                list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app);
+                assertEq((key, app + "/two"), (map $1.output_type.getName(), actions), kind + ": the output types");
+                assertEq(ids[0], ids[1], kind + ": one batch");
+            }
+            assertGt(0, ids[0], kind + ": the callback runs in a batch");
+            assertEq(1, ran, kind + ": the other cleanup ran once");
+            if (kind != "logger fails") {
+                assertEq(1, (select logger.messages, $1 =~ /publication batch: TEST-CLEANUP-ERROR: cleanup of /).size(),
+                    kind + ": the failure is logged once");
+            }
+        }
+        assertNothing(stray, "a cleanup registered without a batch is ignored");
+        assertEq(0, DataProvider::getPublicationBatchId(), "no batch after the callbacks");
     }
 
     scopedFailureTest() {
@@ -321,6 +454,104 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertEq(0, Callbacks::count(app, "two"), "application getters do not build output types");
         assertTrue(exists getStored(app, "one").get_output_type, "the action is still unresolved");
         assertFalse(exists getStored(app, "one").output_type, "the action is still unresolved");
+    }
+
+    publicationTest() {
+        string app = registerFixture(("single", "by-app"));
+        AbstractDataProviderType single = DataProviderActionCatalog::getAppActionEx(app, "single").output_type;
+        assertTrue(SandboxManager::isSharedObject(single));
+        assertTrue(SandboxManager::isSharedObject(single.getFields().id));
+        AbstractDataProviderType by_app = DataProviderActionCatalog::getActionHashEx(app){"by-app"}.output_type;
+        assertTrue(SandboxManager::isSharedObject(by_app));
+        assertTrue(SandboxManager::isSharedObject(by_app.getFields().id));
+        assertEq(app + "/by-app", DataProviderActionCatalog::getAppActionEx(app, "by-app").output_type.getName());
+        assertEq(1, Callbacks::count(app, "by-app"));
+
+        string first_read = registerFixture(("reader",));
+        Program reader(PO_NEW_STYLE);
+        reader.loadModule("DataProvider");
+        reader.parse("string sub read(string app) { return DataProviderActionCatalog::getAppActionEx(app, "
+            "'reader').output_type.getName(); }", "first-reader");
+        reader.setSandboxManager(new SandboxManager());
+        assertEq(first_read + "/reader", reader.callFunction("read", first_read));
+        assertTrue(SandboxManager::isSharedObject(getStored(first_read, "reader").output_type));
+        assertEq((), getFailures(first_read));
+
+        string po_read = registerFixture(("reader",));
+        Program limited(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        limited.loadModule("DataProvider");
+        limited.parse("string sub read(string app) { return DataProviderActionCatalog::getActionHashEx(app).reader"
+            ".output_type.getName(); }", "first-reader-options");
+        assertEq(po_read + "/reader", limited.callFunction("read", po_read));
+        assertTrue(SandboxManager::isSharedObject(getStored(po_read, "reader").output_type));
+    }
+
+    publicationRetryTest() {
+        string app = registerFixture(("retry",));
+        string key = app + "/retry";
+        HashDataType candidate("ready");
+        QoreDataField child("id", "the ID", AbstractDataProviderTypeMap."string");
+        candidate.addField(child);
+        Callbacks::supplied{key} = candidate;
+        on_exit remove Callbacks::supplied{key};
+        {
+            Counter held(1);
+            Counter release(1);
+            int tid = background sub () {
+                call_function("dbg_with_object_storage_locked", child, sub () {
+                    held.dec();
+                    release.waitForZero(30s);
+                });
+            }();
+            on_exit {
+                release.dec();
+                thread_join(tid);
+            }
+            assertEq(0, held.waitForZero(30s));
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "retry"));
+            assertEq("SANDBOX-REGISTRATION-BUSY", getFailures(app)[0].error);
+            assertNothing(getStored(app, "retry").output_type);
+        }
+        AbstractDataProviderType result = DataProviderActionCatalog::getActionHashEx(app).retry.output_type;
+        assertEq("ready", result.getName());
+        assertTrue(SandboxManager::isSharedObject(result));
+        assertEq(2, Callbacks::count(app, "retry"));
+        assertEq((), getFailures(app));
+    }
+
+    eagerPublicationTest() {
+        string app = registerFixture(());
+        Program provider(PO_NEW_STYLE);
+        provider.importFunction("register_eager_output");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        provider.setSandboxManager(sm);
+        provider.parse("sub install(string name) { register_eager_output(name); }", "provider");
+        provider.callFunction("install", app);
+        hash<DataProviderActionInfo> action = getStored(app, "eager");
+        assertFalse(exists action.get_output_type);
+        assertEq("eager-output", action.output_type.getName());
+        assertTrue(SandboxManager::isSharedObject(action.output_type));
+        assertTrue(SandboxManager::isSharedObject(DataProviderActionCatalog::getAppActionEx(app, "eager").output_type));
+    }
+
+    rejectedActionTest() {
+        string app = registerFixture(("original",));
+        HashDataType candidate("revised");
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
+            "app": app, "action": "original", "path": "/original",
+            "display_name": "Replacement", "desc": "Replacement", "short_desc": "Replacement",
+            "action_code": DPAT_API, "output_type": candidate,
+        };
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerAction(), (action,));
+        assertFalse(SandboxManager::isSharedObject(candidate));
+        assertFalse(SandboxManager::isRegisteredObject(candidate));
+        assertEq(app + "/original", DataProviderActionCatalog::getAppActionEx(app, "original").output_type.getName());
+        action.action = "new-action";
+        DataProviderActionCatalog::registerAction(action);
+        AbstractDataProviderType published = DataProviderActionCatalog::getAppActionEx(app, "new-action").output_type;
+        assertEq("revised", published.getName());
+        assertTrue(SandboxManager::isSharedObject(published));
     }
 
     scopeTest() {
@@ -467,6 +698,45 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertEq(2, calls.getCount(), "each reader called the callback once");
         assertEq((), getFailures(app));
     }
+
+    moduleContextDeferredOutputTest() {
+        string app = registerFixture(("modctx",));
+        string dir = make_tmp_dir("qore-6947-modctx-");
+        on_exit remove_tree(dir);
+        string mod_name = sprintf("QoreTestDeferredModCtx%d", ++fixture_id);
+        string mod_path = dir + DirSep + mod_name + ".qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("%%modern\n"
+                "%%requires DataProvider\n"
+                "module %s {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"deferred output module-context test\";\n"
+                "    author = \"Qore\";\n"
+                "    init = sub () {\n"
+                "        DataProviderActionCatalog::getAppActionEx(%y, \"modctx\");\n"
+                "    };\n"
+                "}\n", mod_name, app));
+        }
+
+        Program tenant(PO_NEW_STYLE, True);
+        tenant.parse("%requires DataProvider\n"
+            "sub load_mod(string path) { load_module(path); }\n", "deferred-modctx-tenant");
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        tenant.setSandboxManager(sm);
+
+        assertThrows("DATA-PROVIDER-LAZY-INIT-ERROR", sub () {
+            tenant.callFunction("load_mod", mod_path);
+        });
+        assertEq(0, Callbacks::count(app, "modctx"),
+            "callback was not run from sandboxed module load context");
+        # The callback remains pending and succeeds for a subsequent host reader
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx(app, "modctx");
+        assertTrue(exists act.output_type, "host reader resolves deferred output type after module-context refusal");
+        assertEq(1, Callbacks::count(app, "modctx"));
+    }
 }
 
 class RecoveryLogger inherits Qore::Logger::Logger {
@@ -479,5 +749,12 @@ class RecoveryLogger inherits Qore::Logger::Logger {
 
     logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
         push messages, vsprintf(fmt, args);
+    }
+}
+
+#! A logger that cannot log
+class FailingLogger inherits RecoveryLogger {
+    logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
+        throw "TEST-LOGGER-ERROR", "the logger fails";
     }
 }

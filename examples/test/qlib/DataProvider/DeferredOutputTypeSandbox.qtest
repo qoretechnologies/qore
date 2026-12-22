@@ -640,7 +640,11 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
 
     #! Checks that a reader whose sandbox cannot be determined has the worker resolve the output type (it fails closed)
     /** SandboxManager::isSandboxed() reports such a reader as not governed; it may not change a process-wide registry
-        all the same (SandboxManager::isProcessWideRegistrationAllowed()), and the catalog follows that rule
+        all the same (SandboxManager::isProcessWideRegistrationAllowed()), and the catalog follows that rule: the
+        reader does not call the callback, the catalog worker does.  While no sandbox can be determined on any thread,
+        the worker's included, the publication of what the callback builds fails closed as well, so the reader gets the
+        failure and nothing is published; a reader that may publish calls the callback again once the sandboxes can be
+        determined (qore#6947)
     */
     failClosedTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -649,7 +653,7 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         string app = registerFixture();
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
 
-        hash<DataProviderActionInfo> info;
+        *hash<ExceptionInfo> err;
         bool sandboxed;
         bool allowed;
         {
@@ -658,16 +662,30 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
             on_exit call_function("dbg_sandbox_fail_next_resolutions", 0);
             sandboxed = SandboxManager::isSandboxed();
             allowed = SandboxManager::isProcessWideRegistrationAllowed();
-            info = DataProviderActionCatalog::getAppActionEx(app, "act");
+            try {
+                DataProviderActionCatalog::getAppActionEx(app, "act");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
         }
         # the two rules differ for this reader
         assertFalse(sandboxed);
         assertFalse(allowed);
-        assertTrue(info.output_type instanceof HashDataType, "the reader gets the output type");
-        assertNothing(info.get_output_type);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", err.err, "the reader gets the failure of the publication");
+        assertRegex("DATA-PROVIDER-REGISTRATION-DENIED", err.desc, "the publication of the type fails closed");
         assertEq(1, Calls::tids{app + "/act"}.size());
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
-        assertPublishedByHost(app);
+        assertTrue(exists DataProviderActionCatalog::getActionsNoInit(app)[0].get_output_type,
+            "nothing is published");
+
+        # once the sandboxes can be determined, the reader, which may publish, calls the callback again and publishes
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertTrue(info.output_type instanceof HashDataType, "the reader gets the output type");
+        assertNothing(info.get_output_type);
+        assertEq(2, Calls::tids{app + "/act"}.size());
+        assertEq(gettid(), Calls::tids{app + "/act"}[1], "the reader that may publish ran the callback");
+        # two attempts: the worker's, whose publication failed closed, and the reader's
+        assertPublishedByHost(app, 2);
     }
 
     #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS and no sandbox has the worker resolve its type

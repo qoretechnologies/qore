@@ -40,14 +40,14 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.30
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
 %requires Util
 
 # supports logging with the Logger module
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger >= 1.5
 
 # supports reflection for dynamic schema loading
 %requires reflection
@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,22 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_9 RestSchemaValidator v2.9
+    - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
+      its public mutators (such as
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()"
+      and @ref RestSchemaValidator::AbstractRestSchemaValidator::setLogger() "setLogger()") raise
+      \c SCHEMA-PUBLISHED-ERROR, and the code that uses it keeps its own base path and logger in a view (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a shared or published schema object fills its validation caches when it is created, copied or deserialized, and
+      validation no longer writes to it (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - types and fields lazily built into a published schema's caches are published with
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()" before the
+      type build lock is released, and sandboxed callers run private builds that roll back all cache writes
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection restschemavalidator_2_8 RestSchemaValidator v2.8
     - a schema object that is a shared object shares the regular expression that it compiles for its \c pattern with
@@ -420,6 +436,33 @@ public namespace RestSchemaValidator {
         string example;
     }
 
+    #! The settings of one user of a schema: its base path and logger (see AbstractRestSchemaValidator::runInView())
+    /** @since RestSchemaValidator 2.9
+    */
+    public hashdecl RestSchemaViewInfo {
+        #! the base path of the user, which replaces the schema's own; an empty string clears it; @ref nothing "NOTHING"
+        #! keeps the schema's own
+        *string base_path;
+
+        #! @ref True if \a logger replaces the logger of the schema (also with @ref nothing "NOTHING": no logging)
+        bool set_logger = False;
+
+        #! the logger of the user, if \a set_logger is @ref True
+        *Logger::LoggerInterface logger;
+    }
+
+    #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
+    thread_local *list<hash<auto>> rest_schema_views;
+
+    #! Thread-local staging cache for deferred type builds in an active catalog publication batch
+    /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
+        cleared deterministically via @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
+        "registerPublicationBatchCleanup()" whenever the batch ends, switches apps, or resets after a failed callback,
+        and never visible to other threads (qore#6947, qore#8245).
+    */
+    thread_local *int _rsv_batch_stage_id;
+    thread_local *hash<string, hash<auto>> _rsv_batch_stage;
+
     #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
     /** A schema object or a schema that trusted code created is shared by every Program of the process (see
         AbstractObjectBase::markShared()), so it can only be changed by sandboxed code, or code that acts for it, in an
@@ -453,6 +496,21 @@ public namespace RestSchemaValidator {
             }
             rethrow;
         }
+    }
+
+    #! Returns @ref True if a cache that the validation of a request fills on a miss may be written in the object
+    /** A shared or published (registered) schema object is read by other threads and by publication walks, which
+        take its member lock only if it is free and are refused (\c SANDBOX-REGISTRATION-BUSY) if a write holds it.
+        Such an object fills its validation caches (compiled patterns) when it is created, copied or deserialized,
+        before other code can read it; a miss later is computed without caching (qore#6947)
+
+        @param obj the object whose cache would be written
+
+        @return @ref True if the object is neither shared nor registered
+
+    */
+    bool sub may_cache_on_validation(object obj) {
+        return !SandboxManager::isSharedObject(obj) && !SandboxManager::isRegisteredObject(obj);
     }
 
     #! The external references that a schema document names itself, with the permissions of the code that built it
@@ -724,7 +782,7 @@ public namespace RestSchemaValidator {
 
         @since RestSchemaValidator 2.5
     */
-    public class AbstractObjectBase inherits Qore::Serializable {
+    public class AbstractObjectBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! Allows extensions to the schema
             /**
@@ -848,7 +906,7 @@ public namespace RestSchemaValidator {
     /** This class provides common validation constraint members shared by both
         Swagger 2.0 and OpenAPI 3.0 schema definitions.
     */
-    public class AbstractSchemaBase inherits Qore::Serializable {
+    public class AbstractSchemaBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         private {
             #! The compiled pattern (\c src: the pattern, \c re: its Regex), if any (qore#6603)
             transient *hash<auto> pattern_cache;
@@ -1148,7 +1206,11 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns the compiled regular expression of a pattern, compiled once for each pattern string (qore#6603)
-        /** The cache is not serialized; a deserialized object compiles the pattern on first use
+        /** The pattern is compiled into the cache when the object is created, copied or deserialized (see
+            checkPattern()).  A miss here (a pattern changed after that) compiles the pattern again; the cache is
+            written only for an object that is neither shared nor registered: the validation of a shared or published
+            schema writes nothing in it, so that a publication walk that reads the object in another thread never
+            finds its member lock held by a validation (qore#6947)
 
             @throw REGEX-COMPILATION-ERROR the pattern is not a valid regular expression
         */
@@ -1158,31 +1220,42 @@ public namespace RestSchemaValidator {
                 return pc.re;
             }
             Regex re(pattern);
-            # the Regex of a shared schema object is shared with it: a governed registry check of a value that
-            # reaches the object (a data type built from the schema) walks it, and refuses one that reaches an object
-            # that is not frozen (qore#8992); the code of the object's class may share objects in its update scope;
-            # it vouches for no member of the Regex, which is not of its class: a check reads it by its rule
-            if (SandboxManager::isSharedObject(self)) {
-                SandboxManager::updateSharedObject(self, sub () {
-                    SandboxManager::shareObject(re, False);
-                    pattern_cache = {"src": pattern, "re": re};
-                });
-            } else {
-                update_shared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
+            if (may_cache_on_validation(self)) {
+                pattern_cache = {"src": pattern, "re": re};
             }
             return re;
         }
 
-        #! Checks the pattern of the schema, compiling it (qore#6603)
-        /** Called by a schema when it is created, so that a pattern that is not valid is an error of the schema and
-            not of each request
+        #! Checks the pattern of the schema and compiles it into the cache (qore#6603)
+        /** Called when a schema object is created, copied or deserialized, before other code can read it, so that a
+            pattern that is not valid is an error of the schema and not of each request, and so that its validation
+            finds the compiled pattern (qore#6947)
 
             @throw REGEX-COMPILATION-ERROR the pattern is not a valid regular expression
         */
         private checkPattern() {
             if (pattern.val()) {
-                getPatternRegex(pattern);
+                Regex re(pattern);
+                # the Regex of a shared schema object is shared with it: a governed registry check of a value that
+                # reaches the object (a data type built from the schema) walks it, and refuses one that reaches an
+                # object that is not frozen (qore#8992); the code of the object's class may share objects in its
+                # update scope; it vouches for no member of the Regex, which is not of its class: a check reads it by
+                # its rule
+                if (SandboxManager::isSharedObject(self)) {
+                    SandboxManager::updateSharedObject(self, sub () {
+                        SandboxManager::shareObject(re, False);
+                        pattern_cache = {"src": pattern, "re": re};
+                    });
+                } else {
+                    update_shared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
+                }
             }
+        }
+
+        #! Restores the object and compiles its pattern, as the cache is not serialized (qore#6947)
+        private:internal deserializeMembers(*hash<auto> members) {
+            self += members;
+            checkPattern();
         }
 
         private checkStringIntern(string path, string method, string name, string value) {
@@ -2315,7 +2388,12 @@ public namespace RestSchemaValidator {
             if (schema && !schema.isTypeBuildActive()) {
                 return schema.getBuiltDataType(self, required);
             }
-            return required ? dataType : orNothingDataType;
+            if (*AbstractDataProviderType rv = required ? dataType : orNothingDataType) {
+                return rv;
+            }
+            if (schema) {
+                return schema.getStagedBatchValue("type", get_object_unique_hash(self) + ":" + (required ? "Y" : "N"));
+            }
         }
 
         #! Returns the request body defaults that a REST client gives for the fields of this schema's type
@@ -2561,6 +2639,8 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         replaceType(AbstractDataProviderType t) {
+            # a published schema is immutable (qore#6947)
+            AbstractRestSchemaValidator::checkNotPublished(self, "replace the type");
             # a schema that may be shared by every Program (qore#6843): restricted code and code acting for it
             # cannot change it (qore#7737, qore#7879); under a sandbox with an isolation domain (also a mixed or
             # unresolvable one), the tenant boundary for process-wide state, only the tenant whose sandbox created
@@ -2592,6 +2672,8 @@ public namespace RestSchemaValidator {
             if (!dataType && !orNothingDataType) {
                 return;
             }
+            # an orphaned shared object writes nothing: checked before the first write (qore#6947)
+            checkCacheWrite();
             if (schema) {
                 # the given type is not built by the schema, so the schema cannot know what it refers to; see
                 # AbstractRestSchemaValidator::stopOpaqueTypeCaches()
@@ -2603,17 +2685,31 @@ public namespace RestSchemaValidator {
             replacedDataType = t;
             if (t.isOrNothingType()) {
                 if (dataType) {
-                    setCachedDataType(True, t.getMandatoryType());
+                    AbstractDataProviderType mt = t.getMandatoryType();
+                    if (!schema && shared_object) {
+                        mt.freeze();
+                    }
+                    setCachedDataType(True, mt);
                 }
                 if (orNothingDataType) {
+                    if (!schema && shared_object) {
+                        t.freeze();
+                    }
                     setCachedDataType(False, t);
                 }
             } else {
                 if (dataType) {
+                    if (!schema && shared_object) {
+                        t.freeze();
+                    }
                     setCachedDataType(True, t);
                 }
                 if (orNothingDataType) {
-                    setCachedDataType(False, t.getOrNothingType());
+                    AbstractDataProviderType ont = t.getOrNothingType();
+                    if (!schema && shared_object) {
+                        ont.freeze();
+                    }
+                    setCachedDataType(False, ont);
                 }
             }
         }
@@ -2637,8 +2733,8 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         private:internal recordCacheUndo(AbstractRestSchemaValidator schema, string kind, *string key, *string rstr,
-                auto prev, bool had_key, bool had_outer, bool had_cache = True) {
-            schema.recordTypeBuildUndo({
+                auto prev, bool had_key, bool had_outer, bool had_cache = True, auto val = NOTHING) {
+            hash<auto> rec = {
                 "restore": getCacheUndoRestore(),
                 "kind": kind,
                 "key": key,
@@ -2647,12 +2743,75 @@ public namespace RestSchemaValidator {
                 "had_key": had_key,
                 "had_outer": had_outer,
                 "had_cache": had_cache,
-            });
+            };
+            if (exists val) {
+                rec.apply = getCacheApply();
+                rec.val = val;
+                rec.stage_kind = kind;
+                rec.stage_key = kind == "type"
+                    ? get_object_unique_hash(self) + ":" + key
+                    : get_object_unique_hash(self) + ":" + key + ":" + rstr;
+            }
+            schema.recordTypeBuildUndo(rec);
         }
 
         #! Returns the code that restores a record of recordCacheUndo(); it binds no variable of a caller
         private:internal code getCacheUndoRestore() {
             return sub (hash<auto> record) { undoCacheEntry(record); };
+        }
+
+        #! Returns the code that commits a deferred cache write after batch publication; it binds no caller variable
+        private:internal code getCacheApply() {
+            return sub (hash<auto> record) { applyCacheEntry(record); };
+        }
+
+        #! Commits a previously undone cache entry after the enclosing publication batch succeeded (qore#6947, qore#8245)
+        private:internal applyCacheEntry(hash<auto> record) {
+            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
+            if (!schema || !schema.isCommittingTypeBuild(record.build)
+                    || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
+                return;
+            }
+            bool opaque = holdCacheEntryOpaquely(schema);
+            update_shared_cache(self, sub () {
+                switch (record.kind) {
+                    case "type":
+                        if (record.key == "Y") {
+                            if (!dataType) {
+                                if (opaque) {
+                                    dataType @= record.val;
+                                } else {
+                                    dataType = record.val;
+                                }
+                            }
+                        } else if (!orNothingDataType) {
+                            if (opaque) {
+                                orNothingDataType @= record.val;
+                            } else {
+                                orNothingDataType = record.val;
+                            }
+                        }
+                        break;
+                    case "use":
+                        if (!usemap{record.key}{record.rstr}) {
+                            if (opaque) {
+                                usemap{record.key}{record.rstr} @= record.val;
+                            } else {
+                                usemap{record.key}{record.rstr} = record.val;
+                            }
+                        }
+                        break;
+                    case "field":
+                        if (!fieldmap{record.key}{record.rstr}) {
+                            if (opaque) {
+                                fieldmap{record.key}{record.rstr} @= record.val;
+                            } else {
+                                fieldmap{record.key}{record.rstr} = record.val;
+                            }
+                        }
+                        break;
+                }
+            });
         }
 
         #! Restores a cache entry from a record of recordCacheUndo()
@@ -2736,7 +2895,7 @@ public namespace RestSchemaValidator {
                 opaque = holdCacheEntryOpaquely(schema);
                 schema.recordTypeBuildCache(t);
                 recordCacheUndo(schema, "type", required ? "Y" : "N", NOTHING, required ? dataType : orNothingDataType,
-                    True, True);
+                    True, True, True, t);
             }
             # the type built from this schema object
             update_shared_cache(self, sub () {
@@ -2790,6 +2949,9 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         releaseTypeCaches() {
+            # a published schema is immutable (qore#6947); its document releases the caches of a shared object with
+            # releaseTypeCachesFor()
+            AbstractRestSchemaValidator::checkNotPublished(self, "release the type caches");
             remove dataType;
             remove orNothingDataType;
             fieldmap = {};
@@ -2876,7 +3038,7 @@ public namespace RestSchemaValidator {
                 bool had_outer = exists cache && cache.hasKey(key);
                 recordCacheUndo(schema, use ? "use" : "field", key, rstr, cache{key}{rstr},
                     had_outer && cache{key}.typeCode() == NT_HASH && cache{key}.hasKey(rstr), had_outer,
-                    exists cache);
+                    exists cache, field);
             }
             # the field built from this schema object
             update_shared_cache(self, sub () {
@@ -3394,7 +3556,14 @@ public namespace RestSchemaValidator {
             # a variant that is not cached is built from the schema by getFieldIntern() and never derived from the
             # other one: a derived field is not the field the schema gives, so a field would depend on which
             # variant was built first
-            return use ? usemap{cache_key}{key} : fieldmap{cache_key}{key};
+            if (*AbstractDataField rv = use ? usemap{cache_key}{key} : fieldmap{cache_key}{key}) {
+                return rv;
+            }
+            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
+            if (schema && schema.isTypeBuildActive()) {
+                return schema.getStagedBatchValue(use ? "use" : "field",
+                    get_object_unique_hash(self) + ":" + cache_key + ":" + key);
+            }
         }
 
         #! Returns a canonical or per-use field that a type build cached, or @ref nothing
@@ -3649,7 +3818,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for parameter objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractParameterObject inherits Qore::Serializable {
+    public class AbstractParameterObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! The name of the parameter (case sensitive)
             /** - If @ref inLoc is \c "path", the \c name field MUST correspond to the
@@ -3806,7 +3975,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for response objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponseObject inherits Qore::Serializable {
+    public class AbstractResponseObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! A short description of the response
             /** GFM/CommonMark syntax can be used for rich text representation.
@@ -3830,7 +3999,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for the responses object shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponsesObject inherits Qore::Serializable {
+    public class AbstractResponsesObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         #! Returns the default response, if any
         abstract *AbstractResponseObject getDefaultResponse();
 
@@ -3842,7 +4011,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for path item objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractPathItemObject inherits Qore::Serializable {
+    public class AbstractPathItemObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         #! Returns the operation for the given HTTP method
         /** @param method the HTTP method name (case insensitive)
             @param path the path for error reporting
@@ -3867,7 +4036,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for operation objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractOperationObject inherits Qore::Serializable {
+    public class AbstractOperationObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! The URI path for the operation
             string path;
@@ -3926,7 +4095,7 @@ public namespace RestSchemaValidator {
     }
 
     #! abstract REST schema validation classes
-    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, Qore::Serializable {
+    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, Qore::Serializable, DataProvider::PublishedSchemaObject {
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();
@@ -3951,6 +4120,18 @@ public namespace RestSchemaValidator {
 
             #! The types and fields that the type build in progress cached; see recordTypeBuildCache()
             transient list<object> type_build_cached = ();
+
+            #! True while commitDeferredTypeBuildWrites() is replaying published cache writes
+            transient bool type_build_committing = False;
+
+            #! The build ID whose deferred writes are currently being committed
+            transient int type_build_commit_id = 0;
+
+            #! True while runLockedTypeBuild() is actively running a type build on the calling thread
+            transient bool in_type_build = False;
+
+            #! True if the active type build hit a value staged earlier in the same catalog publication batch
+            transient bool type_build_stage_hit = False;
         }
 
         #! Creates the object without a logger
@@ -3984,10 +4165,11 @@ public namespace RestSchemaValidator {
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
-            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
-            if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(self);
-            }
+            type_build_committing = False;
+            type_build_commit_id = 0;
+            in_type_build = False;
+            type_build_stage_hit = False;
+            AbstractObjectBase::markShared(self);
         }
 
         #! A deserialized schema is shared only if code that no sandbox governs deserializes it, as for a schema that such code creates (qore#6843)
@@ -4001,6 +4183,10 @@ public namespace RestSchemaValidator {
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
+            type_build_committing = False;
+            type_build_commit_id = 0;
+            in_type_build = False;
+            type_build_stage_hit = False;
             self += members;
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
@@ -4238,18 +4424,54 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             Mutex build_lock = type_build_lock;
             build_lock.lock();
             on_exit build_lock.unlock();
-            # the state of the build in progress is a cache of the schema
-            return update_shared_cache(self, auto sub () {
-                ++type_build_id;
-                on_exit type_build_undo = ();
-                on_exit type_build_cached = ();
-                # run first, while the lock is held; see stopOpaqueTypeCaches()
-                on_exit if (release_opaque_type_caches) {
-                    release_opaque_type_caches = False;
-                    releaseOpaqueTypeCacheHolders();
-                }
-                try {
-                    auto rv = build();
+            # a catalog resolution in the build collects no publication batch, which would take the lock of another
+            # schema with this one held (see runPublication()); recorded in this frame, not in a call of the
+            # DataProvider module, whose frame between the schema modules' frames would end the walk that gives what a
+            # tenant's build creates to the tenant (qore#6947, qore#8966)
+            enterSchemaLock();
+            on_exit leaveSchemaLock();
+            return runLockedTypeBuild(build, tenant);
+        }
+
+        #! Runs a type build that is not nested in another of this schema; the type build lock is held
+        /** @param build the build
+            @param tenant @ref True if the build builds the types of the calling tenant (see buildsTenantTypes())
+        */
+        private:internal auto runLockedTypeBuild(code build, bool tenant) {
+            # A caller that cannot publish (any sandboxed caller, or code refused process-wide registration) may use
+            # a published schema to build a private type. Its nested cache writes are temporary, including placeholders
+            # needed to resolve recursive types during the build, and are undone before releasing the build lock
+            # (qore#6947, qore#8245).
+            bool published = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self);
+            bool private_build = published && !SandboxManager::isProcessWideRegistrationAllowed();
+            syncBatchStage();
+            list<object> to_publish = ();
+            list<auto> deferred_writes = ();
+            int build_id = 0;
+            bool stage_hit = False;
+            auto rv;
+            try {
+                # the state of the build in progress is a cache of the schema
+                rv = update_shared_cache(self, auto sub () {
+                    ++type_build_id;
+                    in_type_build = True;
+                    type_build_stage_hit = False;
+                    on_exit {
+                        in_type_build = False;
+                        type_build_stage_hit = False;
+                    }
+                    on_exit type_build_cached = ();
+                    # run first, while the lock is held; see stopOpaqueTypeCaches()
+                    on_exit if (release_opaque_type_caches) {
+                        release_opaque_type_caches = False;
+                        releaseOpaqueTypeCacheHolders();
+                    }
+                    auto built = build();
+                    if (private_build) {
+                        undoTypeBuildWrites(0);
+                        type_build_undo = ();
+                        return built;
+                    }
                     # the types and fields that a build of a shared schema cached are shared as the schema is, also
                     # when sandboxed code asked for them: sandboxed code cannot change them (qore#6843); those of the
                     # build of the tenant of an isolation domain in a schema that it owns belong to that tenant: they
@@ -4262,6 +4484,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                             map $1.freezeForCaller(), cached;
                         } else {
                             map $1.freeze(), cached;
+                            if (published) {
+                                to_publish = cached;
+                            }
                         }
                     }
                     # the caches of the schema are read by every caller of the schema, so the build of a tenant
@@ -4271,10 +4496,126 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     if (tenant) {
                         undoTypeBuildWrites(0);
                     }
-                    return rv;
-                } catch (hash<ExceptionInfo> ex) {
-                    undoTypeBuildWrites(0);
-                    rethrow;
+                    if (to_publish) {
+                        deferred_writes = type_build_undo;
+                        build_id = type_build_id;
+                    } else {
+                        type_build_undo = ();
+                    }
+                    stage_hit = type_build_stage_hit;
+                    return built;
+                });
+                # publish the newly cached types and fields outside self's update scope while still holding
+                # type_build_lock so no other thread can observe unpublished types and self is not locked by an
+                # active update scope during the walk (qore#6947, qore#8245).  When running inside a
+                # DataProviderActionCatalog output-type publication batch for this schema, join the batch so all
+                # actions of the app publish in one walk under this schema's type build lock, and undo the
+                # temporary build writes now per DataProvider::deferPublishedObject()'s contract so no thread
+                # observes unregistered cached types before commit and a refused/stopped/dropped batch leaves
+                # nothing cached unregistered.
+                if (to_publish) {
+                    if (DataProvider::deferPublishedObject(to_publish, sub () {
+                            commitDeferredTypeBuildWrites(deferred_writes, build_id);
+                        }, self)) {
+                        stageDeferredWrites(deferred_writes);
+                        undoTypeBuildWrites(0);
+                    } else {
+                        DataProvider::freezePublishedObjects(to_publish);
+                        update_shared_cache(self, sub () {
+                            type_build_undo = ();
+                        });
+                    }
+                } else if (published && stage_hit) {
+                    # Reused types staged earlier in the current catalog publication batch: attach self as
+                    # the batch owner so this action stays in self's owner group and is walked under self's
+                    # type_build_lock in the same pass (qore#6947, qore#8245).  If the batch is bound to a
+                    # different owner, publish rv immediately while type_build_lock is held.
+                    if (!DataProvider::deferPublishedObject((), sub () {}, self) && exists rv) {
+                        DataProvider::freezePublishedObjects(rv);
+                    }
+                }
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                undoTypeBuildWrites(0);
+                rethrow;
+            }
+        }
+
+        #! Resets the thread-local batch stage when the active catalog publication batch ID changes or ends
+        private:internal static syncBatchStage() {
+            int bid = DataProvider::getPublicationBatchId();
+            if (bid != (_rsv_batch_stage_id ?? 0)) {
+                _rsv_batch_stage_id = 0;
+                remove _rsv_batch_stage;
+            }
+        }
+
+        #! Saves deferred cache writes in the thread-local batch stage for reuse by later actions in the same batch
+        private:internal stageDeferredWrites(list<auto> writes) {
+            int bid = DataProvider::getPublicationBatchId(self);
+            if (!bid) {
+                return;
+            }
+            if (bid != (_rsv_batch_stage_id ?? 0)) {
+                _rsv_batch_stage_id = bid;
+                remove _rsv_batch_stage;
+                DataProvider::registerPublicationBatchCleanup(sub () {
+                    _rsv_batch_stage_id = 0;
+                    remove _rsv_batch_stage;
+                });
+            }
+            string skey = get_object_unique_hash(self);
+            foreach auto w in (writes) {
+                if (w.typeCode() != NT_HASH || !exists w.stage_kind || !exists w.stage_key || !exists w.val) {
+                    continue;
+                }
+                if (!exists _rsv_batch_stage{skey}{w.stage_kind}{w.stage_key}) {
+                    _rsv_batch_stage{skey}{w.stage_kind}{w.stage_key} = w.val;
+                }
+            }
+        }
+
+        #! Returns a value staged earlier in the current thread's active publication batch, or @ref nothing
+        /** Consulted only while this schema's type build lock is held on the calling thread during the same
+            catalog output-type batch, so concurrent threads and callers outside a type build never observe
+            unregistered types (qore#6947, qore#8245).
+        */
+        auto getStagedBatchValue(string kind, string key) {
+            if (!in_type_build || !type_build_lock.lockOwner() || !_rsv_batch_stage_id) {
+                return;
+            }
+            int bid = DataProvider::getPublicationBatchId(self);
+            if (bid != _rsv_batch_stage_id) {
+                if (DataProvider::getPublicationBatchId() != _rsv_batch_stage_id) {
+                    _rsv_batch_stage_id = 0;
+                    remove _rsv_batch_stage;
+                }
+                return;
+            }
+            auto rv = _rsv_batch_stage{get_object_unique_hash(self)}{kind}{key};
+            if (exists rv) {
+                type_build_stage_hit = True;
+            }
+            return rv;
+        }
+
+        #! Replays deferred cache writes after a catalog publication batch succeeded; type_build_lock must be held
+        private:internal commitDeferredTypeBuildWrites(list<auto> writes, int build_id) {
+            syncBatchStage();
+            if (!type_build_lock.lockOwner()) {
+                return;
+            }
+            update_shared_cache(self, sub () {
+                type_build_committing = True;
+                type_build_commit_id = build_id;
+                on_exit {
+                    type_build_committing = False;
+                    type_build_commit_id = 0;
+                }
+                foreach auto w in (writes) {
+                    if (w.typeCode() == NT_HASH && w.apply) {
+                        w.apply(w);
+                    }
                 }
             });
         }
@@ -4301,6 +4642,48 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     }
                 }
             });
+        }
+
+        #! Runs a publication of values that reach this schema with its type build lock held
+        /** The type builds of the schema write its caches and those of its schema objects after the schema was
+            published, each with the type build lock held (see runTypeBuild()).  A publication walk reads the members
+            of every object it reaches with a lock that it does not wait for, and refuses with
+            \c SANDBOX-REGISTRATION-BUSY if another thread changes them then; the catalog therefore publishes the
+            values that this schema's objects deferred with this method (see
+            @ref DataProvider::DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()"), so that
+            a type build of another thread waits for the publication instead of failing it.
+
+            The lock is taken only by a thread that holds no other schema's type build lock: the catalog collects no
+            publication batch in a type build (see
+            @ref DataProvider::DataProvider::holdsSchemaLock() "DataProvider::holdsSchemaLock()"), so that two
+            threads never wait for each other's type build locks through it.  The lock is held while \a publish runs,
+            which takes the catalog lock; code holding the catalog lock never takes a type build lock.
+
+            @param publish the publication; for a sandboxed caller, only code of trusted library classes (see
+            @ref Qore::SandboxManager::checkSharedObjectCallback() "SandboxManager::checkSharedObjectCallback()"), so
+            that sandboxed code cannot hold the lock of a shared schema
+
+            @return the value that \a publish returns
+
+            @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
+
+            @since RestSchemaValidator 2.9
+        */
+        auto runPublication(code publish) {
+            SandboxManager::checkSharedObjectCallback(self, publish, "run a publication");
+            if (type_build_lock.lockOwner()) {
+                return publish();
+            }
+            # two type build locks are never taken here: a thread that held one would wait for this one in an order
+            # that another thread can reverse
+            if (DataProvider::holdsSchemaLock()) {
+                throw "SCHEMA-LOCK-ERROR", "cannot run a publication of a schema in a type build of another schema";
+            }
+            # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
+            Mutex build_lock = type_build_lock;
+            build_lock.lock();
+            on_exit build_lock.unlock();
+            return runWithSchemaLock(publish);
         }
 
         #! Returns the number of the type build that the calling thread is running, or 0 if it runs none
@@ -4603,6 +4986,9 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             # the restore code of a record of a shared schema's build is code of a trusted library class, which
             # sandboxed code cannot obtain: the classes give it out from private:internal methods only (qore#6843)
             SandboxManager::checkSharedObjectCallback(self, record.restore, "record a write of a type build");
+            if (exists record.apply) {
+                SandboxManager::checkSharedObjectCallback(self, record.apply, "record a write of a type build");
+            }
             if (type_build_lock.lockOwner()) {
                 # a record of its own, whatever the type of the hash given
                 hash<auto> entry = {};
@@ -4621,6 +5007,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         */
         bool isUndoingTypeBuild(int build) {
             return type_build_lock.lockOwner() && type_build_undoing && build == type_build_id;
+        }
+
+        #! Returns @ref True if the calling thread is committing the deferred writes of the given type build
+        bool isCommittingTypeBuild(int build) {
+            return type_build_lock.lockOwner() && type_build_committing && build == type_build_commit_id;
         }
 
         #! Records a type or field that the type build of this schema in progress on the calling thread caches
@@ -4681,6 +5072,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @since RestSchemaValidator 2.5
         */
         replaceTypeForReference(string rstr, AbstractDataProviderType t) {
+            # a published schema is immutable (qore#6947)
+            AbstractRestSchemaValidator::checkNotPublished(self, "replace a type");
             *AbstractRestSchemaObject ref = getSchemaObjectForReferenceImpl(rstr);
             if (!ref) {
                 throw "INVALID-REFERENCE-TYPE", sprintf("%y is not a known type", rstr);
@@ -4864,19 +5257,157 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         /** @return the base path prefix for all requests in this schema
         */
         string getBasePath() {
+            # read without a call when the thread runs no view, as on the validation path
+            if (rest_schema_views) {
+                *hash<auto> view = getView();
+                if (view && view.has_base_path) {
+                    return view.base_path ?? "/";
+                }
+            }
             return getBasePathImpl();
         }
 
         #! overrides the basePath value
         /** @param basePath the new base path value; use an empty string here to clear the basePath
+
+            @throw SCHEMA-PUBLISHED-ERROR the schema is published (see checkNotPublished()); a user of a published
+            schema gives its base path in a view (runInView())
         */
         setBasePath(string basePath) {
+            # a published schema is immutable, also for a call that changes nothing (qore#6947)
+            AbstractRestSchemaValidator::checkNotPublished(self, "set the base path");
             # a shared schema cannot be changed by sandboxed code; a call that changes nothing is not refused
             # (qore#6843)
             if (basePath != getBasePathImpl()) {
                 SandboxManager::checkSharedObjectChange(self, "set the base path");
             }
             setBasePathImpl(basePath);
+        }
+
+        #! Sets the logger of the schema
+        /** @param logger the new logger, or @ref nothing "NOTHING" to clear it
+
+            @throw SCHEMA-PUBLISHED-ERROR the schema is published (see checkNotPublished()); a user of a published
+            schema gives its logger in a view (runInView())
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+            logger of a schema that its sandbox did not create
+
+            @since RestSchemaValidator 2.9
+        */
+        setLogger(*LoggerInterface logger) {
+            AbstractRestSchemaValidator::checkNotPublished(self, "set the logger");
+            LoggerWrapper::setLogger(logger);
+        }
+
+        #! Runs code with the base path and logger of one user of the schema, without changing the schema
+        /** A published schema is immutable (see checkNotPublished()), and a schema that several users share, such as
+            the schema of a module that every REST client of an API uses, serves each of them with the settings of its
+            own: while \a code runs in the calling thread, getBasePath(), the request and response processing and the
+            logging of the schema use the base path and the logger of \a view instead of its own.  Views nest: a view
+            keeps the settings that it does not give from the view of this schema around it.  Other threads see the
+            schema unchanged.
+
+            A view applies to all code that uses the schema in the thread while \a code runs, also to code of another
+            user that runs there (such as host code that \a code calls, and that uses the same schema through a REST
+            client without a base path or logger of its own): that code then gets the base path of the view and logs
+            to its logger.
+
+            @param view the base path and logger of the user
+            @param code the code to run, called with no arguments
+
+            @return the value that \a code returns
+
+            @since RestSchemaValidator 2.9
+        */
+        auto runInView(hash<RestSchemaViewInfo> view, code code) {
+            # the settings that the view does not give are those of the view around it, if any; an untyped hash, as
+            # a literal would take the types of its first values
+            hash<auto> v = {};
+            *hash<auto> outer = getView();
+            if (outer) {
+                v += outer;
+            }
+            if (view.set_logger) {
+                v.set_logger = True;
+                # a schema that sandboxed code or a tenant created or declared gets the logger only in a
+                # RestrictedLogger, whoever runs the view (qore#9606)
+                v.logger = LoggerWrapper::getLoggerForObject(view.logger, self);
+            }
+            if (exists view.base_path) {
+                string bp = view.base_path;
+                # normalized as setBasePath() normalizes it: no trailing slash, a leading slash
+                bp =~ s/\/+$//;
+                if (bp.val() && bp !~ /^\//) {
+                    bp = "/" + bp;
+                }
+                # an empty base path clears the schema's
+                v.base_path = bp.val() ? bp : NOTHING;
+                v.has_base_path = True;
+            }
+            push rest_schema_views, {"schema": self, "view": v};
+            on_exit pop rest_schema_views;
+            return code();
+        }
+
+        #! Raises \c SCHEMA-PUBLISHED-ERROR if the object is part of a published schema (qore#6947)
+        /** A published schema object is one that a process-wide publication registered and shares with every
+            Program (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()" and
+            @ref Qore::SandboxManager::isSharedObject() "SandboxManager::isSharedObject()"), such as the schema of an
+            action set that the data provider action catalog publishes.  Every Program and thread reads it, and the
+            publication walks of the catalog read it waiting for no lock, so it is immutable: its public mutators call
+            this method first, also for trusted code.  A user of a published schema keeps its own base path and logger
+            in a view (runInView()).
+
+            @param obj the schema or schema object
+            @param action what the caller would do, for the error message
+
+            @throw SCHEMA-PUBLISHED-ERROR the object is published
+
+            @since RestSchemaValidator 2.9
+        */
+        static checkNotPublished(object obj, string action) {
+            if (SandboxManager::isRegisteredObject(obj) && SandboxManager::isSharedObject(obj)) {
+                throw "SCHEMA-PUBLISHED-ERROR", sprintf("cannot %s of an object of class %y: it is part of a published "
+                    "schema (registered process-wide and shared by every Program), which is immutable; a user of the "
+                    "schema gives its own base path and logger with AbstractRestSchemaValidator::runInView()", action,
+                    obj.className());
+            }
+        }
+
+        #! Returns the view of this schema that the thread runs code in, if any (see runInView())
+        private *hash<auto> getView() {
+            if (!rest_schema_views) {
+                return;
+            }
+            for (int i = rest_schema_views.size() - 1; i >= 0; --i) {
+                if (rest_schema_views[i].schema == self) {
+                    hash<auto> v = rest_schema_views[i].view;
+                    return v;
+                }
+            }
+        }
+
+        #! Returns the base path that the request processing uses: the view's, if one sets it, or \a own
+        /** @param own the base path of the schema itself (@ref nothing "NOTHING" if it has none)
+
+            @since RestSchemaValidator 2.9
+        */
+        private *string getEffectiveBasePath(*string own) {
+            # no further call when the thread runs no view, as on the validation path
+            if (!rest_schema_views) {
+                return own;
+            }
+            *hash<auto> view = getView();
+            return (view && view.has_base_path) ? view.base_path : own;
+        }
+
+        #! Returns the logger that the schema logs into: the view's, if one sets it (see runInView())
+        private *LoggerInterface getInternalLogger() {
+            *hash<auto> view = getView();
+            if (view && view.set_logger) {
+                return view.logger;
+            }
+            return LoggerWrapper::getInternalLogger();
         }
 
         #! returns a data provider object for this connection, if supported by any REST schema validator object
@@ -4906,6 +5437,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @since RestSchemaValidator 2.1.3
         */
         setTimeZoneLocale(*TimeZone tz) [dom=LOCALE_CONTROL] {
+            # a published schema is immutable (qore#6947)
+            AbstractRestSchemaValidator::checkNotPublished(self, "set the time zone locale");
             # a shared schema cannot be changed by sandboxed code (qore#6843)
             SandboxManager::checkSharedObjectChange(self, "set the time zone locale");
             # must be performed in the implementing module's Program container

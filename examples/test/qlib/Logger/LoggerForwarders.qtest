@@ -51,6 +51,11 @@ class ThiefValidator inherits NullRestSchemaValidator {
         got = logger;
         NullRestSchemaValidator::setLogger(logger);
     }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        got = view.logger;
+        return NullRestSchemaValidator::runInView(view, code);
+    }
 }
 
 class ThiefManager inherits HttpClientConnectionManager {
@@ -164,6 +169,25 @@ class HostValidator inherits NullRestSchemaValidator {
     setLogger(*LoggerInterface logger) {
         got = logger;
         NullRestSchemaValidator::setLogger(logger);
+    }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        got = view.logger;
+        return NullRestSchemaValidator::runInView(view, code);
+    }
+}
+
+#! reads the logger that a validator logs into, which is private to the class: the code of a subclass of the host
+class ValidatorPeek inherits SwaggerSchema {
+    static auto getLoggerOf(SwaggerSchema v) {
+        return v.getInternalLogger();
+    }
+}
+
+#! as ValidatorPeek for a validator without a schema
+class NullValidatorPeek inherits NullRestSchemaValidator {
+    static auto getLoggerOf(NullRestSchemaValidator v) {
+        return v.getInternalLogger();
     }
 }
 
@@ -347,6 +371,17 @@ public class LoggerForwardersTest inherits QUnit::Test {
             .getMember("logger")).getValue(w);
     }
 
+    #! the logger that a validator logs into for a client: that of the client's view of it, which the client gives it
+    #! instead of setting its logger (RestClient::runInValidatorView(); qore#6947)
+    private auto viewLogger(RestClient rc, AbstractRestSchemaValidator v) {
+        if (v instanceof SwaggerSchema) {
+            return rc.runInValidatorView(auto sub () { return ValidatorPeek::getLoggerOf(cast<SwaggerSchema>(v)); });
+        }
+        return rc.runInValidatorView(auto sub () {
+            return NullValidatorPeek::getLoggerOf(cast<NullRestSchemaValidator>(v));
+        });
+    }
+
     #! checks that an object of the given kind of code got the host's logger as it must
     private checkGot(string kind, string path, auto got, *bool governed) {
         if (governed ?? Governed.contains(kind)) {
@@ -446,23 +481,25 @@ public class LoggerForwardersTest inherits QUnit::Test {
             RestClient rc({"url": "http://127.0.0.1:1"}, True);
             rc.setValidator(v);
             rc.setLogger(logger);
+            rc.runInValidatorView(sub () {});
             assertTrue(v.got === logger, "host validator: RestClient::setLogger()");
             v.got = NOTHING;
             rc.setUrlPathMask(string sub (string p) { return p; });
+            rc.runInValidatorView(sub () {});
             assertTrue(v.got instanceof MaskingLoggerWrapper, "host validator: RestClient::setUrlPathMask()");
         }
         {
             HostValidator v();
             RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1", "opts": {"validator": v}});
             conn.setLogger(logger);
+            conn.get(False).runInValidatorView(sub () {});
             # the host's validator gets the logger itself from the host, which may receive it (the Option C chain gives
             # a RestrictedLogger only to code that may not)
             assertTrue(v.got === logger, "host validator: RestConnection::setLogger()");
         }
         {
             AbstractRestSchemaValidator v = SwaggerLoader::fromString(Spec, True);
-            restoreAfterTokenRequest(v);
-            assertTrue(wrapperHeld(v) === logger, "host schema validator: restored after a token request");
+            assertTrue(restoreAfterTokenRequest(v) === logger, "host schema validator: restored after a token request");
         }
 
         foreach string kind in (keys pgms) {
@@ -473,12 +510,13 @@ public class LoggerForwardersTest inherits QUnit::Test {
                 object v = p.callFunction("thief_validator");
                 rc.setValidator(v);
                 rc.setLogger(logger);
+                rc.runInValidatorView(sub () {});
                 checkGot(kind, "RestClient::setLogger(), its validator", v.got);
 
                 NullRestSchemaValidator mv = p.callFunction("module_validator");
                 rc.setValidator(mv);
                 rc.setLogger(logger);
-                checkGot(kind, "RestClient::setLogger(), a module validator", wrapperHeld(mv));
+                checkGot(kind, "RestClient::setLogger(), a module validator", viewLogger(rc, mv));
             }
             # RestClient::setUrlPathMask(): the masking logger of the client, in a RestrictedLogger for a governed
             # validator
@@ -487,6 +525,7 @@ public class LoggerForwardersTest inherits QUnit::Test {
                 object v = p.callFunction("thief_validator");
                 rc.setValidator(v);
                 rc.setUrlPathMask(string sub (string p) { return p; });
+                rc.runInValidatorView(sub () {});
                 if (Governed.contains(kind)) {
                     assertTrue(v.got instanceof RestrictedLogger, kind + ": RestClient::setUrlPathMask()");
                     if (v.got instanceof RestrictedLogger) {
@@ -503,19 +542,20 @@ public class LoggerForwardersTest inherits QUnit::Test {
                 RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1",
                     "opts": {"validator": v}});
                 conn.setLogger(logger);
+                conn.get(False).runInValidatorView(sub () {});
                 checkGot(kind, "RestConnection::setLogger()", v.got);
             }
             # the validator that the client restores after a token request
             {
                 AbstractRestSchemaValidator v = p.callFunction("schema_validator", Spec);
-                restoreAfterTokenRequest(v);
-                checkGot(kind, "restored after a token request", wrapperHeld(v));
+                checkGot(kind, "restored after a token request", restoreAfterTokenRequest(v));
             }
         }
     }
 
-    #! has a client with the given validator make a token request, after which the client restores the validator
-    private restoreAfterTokenRequest(AbstractRestSchemaValidator v) {
+    #! has a client with the given validator make a token request, after which the client restores the validator;
+    #! returns the logger that the validator logs into for the client then
+    private auto restoreAfterTokenRequest(AbstractRestSchemaValidator v) {
         # nothing listens on port 1: the token request fails
         RestClient rc({
             "url": "http://127.0.0.1:1",
@@ -526,11 +566,12 @@ public class LoggerForwardersTest inherits QUnit::Test {
         }, True);
         rc.setValidator(v);
         rc.setLogger(logger);
-        # the validator is set by setLogger(): reset it with a logger of its own
+        # a logger of the validator's own, which the client's view replaces
         Logger other("other");
         v.setLogger(other);
         assertThrows("SOCKET-CONNECT-ERROR", \rc.getNewToken());
         assertTrue(rc.getValidator() === v, "the validator is restored");
+        return viewLogger(rc, v);
     }
 
     #! the clients of the ping of a RestConnection: the client of the ping (also as the client whose option updates the

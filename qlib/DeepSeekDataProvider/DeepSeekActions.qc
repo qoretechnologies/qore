@@ -154,8 +154,12 @@ public class DeepSeekActions {
     }
 
     #! Registers documented REST actions
-    /** @throw DATA-PROVIDER-ACTION-ERROR invalid action metadata */
+    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+
+        @throw DATA-PROVIDER-ACTION-ERROR invalid action metadata
+    */
     static registerActions() [dom=PROCESS_CONTROL] {
+        list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (Operations.pairIterator()) {
             hash<DeepSeekActionInfo> op = entry.value;
             string action = entry.key;
@@ -166,15 +170,16 @@ public class DeepSeekActions {
                 options.limit.preselected = True;
                 options.order.preselected = True;
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "billing": op.billing,
                 "app": AppName, "action": action, "path": "/" + action,
                 "display_name": op.display_name, "short_desc": op.short_desc, "desc": op.desc,
                 "groups": (op.group,), "action_code": DPAT_API,
                 "mutates_state": action == "upload-file" || action == "delete-file",
                 "options": options, "output_type": op.response_type,
-            });
+            };
         }
+        DataProviderActionCatalog::registerActions(batch);
     }
 }
 }

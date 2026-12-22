@@ -163,7 +163,7 @@ public hashdecl RestSchemaActionSetOptionInfo {
     @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", whose
     output types, and the checks of the manifest entries that shape them, are deferred to first use.
 */
-public class RestSchemaActionSet {
+public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
     public {
         #! The options of a set that builds its output types on first use
         /** @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types"
@@ -301,7 +301,7 @@ public class RestSchemaActionSet {
         # (qore#7714)
         foreach hash<auto> i in (opmap.pairIterator()) {
             if (i.value.isResponseTypeDeferred()) {
-                output_type_callbacks{i.key} = RestSchemaActionSet::makeOutputTypeCallback(i.value);
+                output_type_callbacks{i.key} = RestSchemaActionSet::makeOutputTypeCallback(i.value, schema);
             }
         }
         ++construction_count;
@@ -448,6 +448,13 @@ DataProviderActionCatalog::getActions("Stripe");
         @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", an
         action whose output type is built on first use has a \c get_output_type callback in place of an
         \c output_type
+
+        @note In a registration scope of the calling thread (a deferred action registration of the catalog, or
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()"), the set's
+        schema is recorded as the owner of the definition's application and action, so that its registration
+        publishes it with the schema's type build lock held (see
+        @ref DataProvider::DataProvider::noteRegistrationOwner() "DataProvider::noteRegistrationOwner()"); register
+        the definitions of each schema's set in a list of their own
     */
     hash<DataProviderActionInfo> getActionInfo(string app, string action, *hash<auto> common) {
         RestSchemaActionOperation op = getOperationEx(action);
@@ -486,6 +493,12 @@ DataProviderActionCatalog::getActions("Stripe");
         if (common) {
             rv += common;
         }
+        # in a registration scope, the registration of the definition publishes it with the schema's type build lock
+        # held (see DataProvider::DataProvider::runRegistrationScope()); the definition reaches the schema through its
+        # output type or the operation that its callback holds (qore#6947)
+        if (rv.app.typeCode() == NT_STRING && rv.action.typeCode() == NT_STRING) {
+            DataProvider::noteRegistrationOwner(rv.app, rv.action, schema);
+        }
         return rv;
     }
 
@@ -494,25 +507,45 @@ DataProviderActionCatalog::getActions("Stripe");
         # created when the set was built (qore#7714)
         AutoLock al(callback_lock);
         return output_type_callbacks{action}
-            ?? (output_type_callbacks{action} = RestSchemaActionSet::makeOutputTypeCallback(op));
+            ?? (output_type_callbacks{action} = RestSchemaActionSet::makeOutputTypeCallback(op, schema));
     }
 
     #! Returns a new callback building an operation's output type
-    /** Static, so that the closure refers to the operation only and the set holding it creates no reference
-        cycle
+    /** Static, so that the closure refers to the operation and the schema only and the set holding it creates no
+        reference cycle
+
+        An output type that is already committed when the catalog calls the callback (another thread read it from the
+        operation first, or committed it while this thread waited for the schema's type build lock) is named for the
+        catalog's batch with the schema as its owner and nothing to commit: the batch then walks it with the schema's
+        type build lock held, as it walks a deferred type, so that a type build of another thread, which writes the
+        schema, does not make the walk fail as busy (qore#6947)
     */
-    private static code makeOutputTypeCallback(RestSchemaActionOperation op) {
+    private static code makeOutputTypeCallback(RestSchemaActionOperation op, AbstractRestSchemaValidator schema) {
         return *AbstractDataProviderType sub () {
-            return op.getResponseType();
+            *AbstractDataProviderType rv = op.getResponseType();
+            # a deferred type is still pending: it is committed by the batch
+            if (rv && !op.isResponseTypePending() && SandboxManager::isSharedObject(op)
+                    && SandboxManager::isRegisteredObject(op)) {
+                DataProvider::deferPublishedObject(rv, sub () {}, schema);
+            }
+            return rv;
         };
     }
 
-    #! Registers every action in the set for the given application
-    /** @param app the application name
+    #! Registers every action in the set for the given application in one publication pass
+    /** All actions in the set are published together as a single list through
+        @ref DataProvider::DataProviderActionCatalog::registerActions() so the shared schema and type graph is walked
+        once per set rather than once per action, with the schema's type build lock held, so that a type build of
+        the schema in another thread waits for the walk instead of making it fail as busy (see
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()").
+
+        @param app the application name
         @param common values merged into every generated action definition
     */
     registerActions(string app, *hash<auto> common) [dom=PROCESS_CONTROL] {
-        map DataProviderActionCatalog::registerAction($1), getActionInfoList(app, common);
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerActions(getActionInfoList(app, common));
+        });
     }
 
     #! Verifies that every action in the set resolves to a data provider under the given root

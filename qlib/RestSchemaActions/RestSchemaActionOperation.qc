@@ -57,7 +57,7 @@ public namespace RestSchemaActions {
     Rather than silently choose one, the collision is reported, and the manifest resolves it by renaming
     either side through a location-qualified overlay key (\c "body.id").
 */
-public class RestSchemaActionOperation {
+public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObject {
     public {
         #! The order in which transport locations contribute fields to the action request
         /** The host key comes first: it names the object the request is addressed to, and until it has a
@@ -321,7 +321,33 @@ public class RestSchemaActionOperation {
                     # a shared operation is changed only by code that may change shared state (qore#7714)
                     if (DataProvider::mayRegisterShared() && (!SandboxManager::isSharedObject(self)
                             || SandboxManager::isProcessWideRegistrationAllowed())) {
-                        publishResponseValues(built);
+                        if (built.type && SandboxManager::isSharedObject(self)
+                                && SandboxManager::isRegisteredObject(self)
+                                && DataProvider::deferPublishedObject(built.type, sub () {
+                                    schema.runTypeBuild(sub () {
+                                        if (response_pending) {
+                                            built.type.freeze();
+                                            response_type = built.type;
+                                            response_conv = built.conv;
+                                            remove response_schema;
+                                            response_pending = False;
+                                        } else if (response_type !== built.type
+                                                && SandboxManager::isRegisteredObject(built.type)) {
+                                            # Another thread resolved this operation directly while the catalog's
+                                            # batch was publishing built.type; align the operation's cached type
+                                            # with the published type the catalog just stored (qore#6947).
+                                            built.type.freeze();
+                                            response_type = built.type;
+                                            response_conv = built.conv;
+                                        }
+                                    });
+                                }, schema)) {
+                            # published with the catalog batch with the schema's type build lock held, so that a
+                            # type build of another thread does not change the schema while the walk reads it, and
+                            # committed after
+                        } else {
+                            publishResponseValues(built);
+                        }
                     }
                 }
             });
@@ -1571,6 +1597,9 @@ public class RestSchemaActionOperation {
     private publishResponseValues(hash<auto> values) {
         # the types of a shared operation are shared with it (qore#7714); only code that may change it publishes them
         if (values.type && SandboxManager::isSharedObject(self)) {
+            if (SandboxManager::isRegisteredObject(self)) {
+                DataProvider::freezePublishedObjects(values.type);
+            }
             values.type.freeze();
         }
         response_type = values.type;
