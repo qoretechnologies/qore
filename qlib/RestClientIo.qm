@@ -264,10 +264,13 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::clearAltTokenSigner() "clearAltTokenSigner()", and
       @ref RestClientIo::RestClientIo::setOAuth2Options() "setOAuth2Options()" with the
       \c oauth2_client_assertion_provider option now raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose
-      sandbox did not create the client (see @ref sandbox_object_ownership;
+      sandbox did not create the client, or host code that it calls; host code calls
+      @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" for a client that
+      it creates before it calls them (see @ref sandbox_object_ownership;
       <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - added @ref RestClientIo::RestClientIo::copyWithValidator() "copyWithValidator()", which returns a copy of the
-      client with another schema validator (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+      client with its current state and another schema validator
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - a copy of a client has the token signer of the client, so that its token requests are signed
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
@@ -1427,6 +1430,22 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 exists_function("make_cbor") && exists_function("parse_cbor")
             ;
 
+            #! The members that public methods change after the client is created, which takeStateIntern() copies
+            /** \c validator is given to the constructor of the copy, and copyWithUrlIntern() copies the members with an
+                own rule: the sealed credentials, sensitive headers, cookie jar, URL path mask and token signer
+            */
+            const list<string> ChangeableState = (
+                "logger", "request_timeout_override", "allow_any_response", "connection_path", "body_encoding",
+                "basic_auth_user", "basic_auth_pass", "headers", "ds", "sct", "seh", "token_type_val", "token_val",
+                "token_timestamp", "refresh_token", "oauth2_token_expiry", "oauth2_token_refresh_time",
+                "oauth2_token_expiry_hint", "oauth2_grant_type", "oauth2_client_id", "oauth2_client_secret",
+                "oauth2_client_assertion_type", "oauth2_client_assertion", "oauth2_client_assertion_provider",
+                "oauth2_token_url", "oauth2_alt_token_url", "oauth2_scopes", "oauth2_scope_separator_char",
+                "oauth2_auth_args", "oauth2_token_args", "oauth2_auth_url", "oauth2_redirect_url",
+                "oauth2_auto_refresh", "oauth2_token_use_basic_auth", "oauth2_token_auth_secret_only", "username",
+                "password", "update_options",
+            );
+
             const list<auto> AcceptList = (
                 MimeTypeYaml, MimeTypeYamlRpc,
 %ifndef NoXml
@@ -2356,8 +2375,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Returns a copy of this client that uses another REST schema validator
         /** The copy is the client that @ref copyWithUrl() returns for the URL of this client, except that it is created
-            with \a new_validator, which uses its own base path.  This client does not change, so code that was lent it,
-            and that cannot set its validator (see @ref setValidator()), can use the copy with a validator of its own.
+            with \a new_validator, which uses its own base path, and that it has the current state of this client: the
+            default headers, user and password, connection path, token, OAuth2 options, encodings, serialization,
+            logger, request timeout and the other settings that were changed after this client was created.  This client
+            does not change, so code that was lent it, and that cannot set its validator (see @ref setValidator()), can
+            use the copy with a validator of its own.  Later changes of one of the clients do not apply to the other.
 
             The copy is made by copyWithUrl(), so that the override of a subclass gives the copy its state as for any
             other copy; an override must return the copy that the first call of the copyWithUrl() of this class in it
@@ -2368,7 +2390,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @return a new client of the class of this client
 
             @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
-            copyWithUrl() of this class in it made, or the class of this client does not use the \c validator option
+            copyWithUrl() of this class in it made, the class of this client does not use the \c validator option, or
+            the calling code cannot construct a client of that class, as with a class of a %Program that it has no
+            access to, or one whose constructor takes other arguments
 
             @par Example:
             @code{.py}
@@ -2382,7 +2406,18 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             *hash<auto> old = rest_io_validator_copy;
             rest_io_validator_copy = {"src": self, "validator": new_validator, "done": False, "copy": NOTHING};
             on_exit rest_io_validator_copy = old;
-            RestClient::AbstractRestClient rv = copyWithUrl(url);
+            RestClient::AbstractRestClient rv;
+            try {
+                rv = copyWithUrl(url);
+            } catch (hash<ExceptionInfo> ex) {
+                # the two ways in which copySelf() cannot construct a client of a class with its own needs
+                if (ex.err != "REFLECTION-ACCESS-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
+                    rethrow;
+                }
+                throw "REST-COPY-ERROR", sprintf("the calling code cannot copy a client of class %s to use it with "
+                    "another schema validator (%s: %s); the owner of the client can give it a client that has the "
+                    "validator already, or the class can override copySelf()", self.className(), ex.err, ex.desc);
+            }
             if (!rest_io_validator_copy.copy || rest_io_validator_copy.copy != rv
                     || rv.getValidator() != new_validator) {
                 throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy with the given validator "
@@ -2528,6 +2563,10 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             copy.setOwnerProgramId(owner_pgm_id);
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
+            # the copy with another validator is used in place of this client: it has its current state (qore#9686)
+            if (new_validator) {
+                copy.takeStateIntern(self);
+            }
             # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
             hash<auto> signer = self{"alt_token_signer", "alt_token_signer_header"};
             if (signer.alt_token_signer) {
@@ -2535,6 +2574,38 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 copy.alt_token_signer_header = signer.alt_token_signer_header;
             }
             return copy;
+        }
+
+        #! Gives a new copy the state that the methods of the original changed after its creation (qore#9686)
+        /** The copy was created with the constructor options of the original; copyWithUrlIntern() gives it the sealed
+            credentials, the sensitive headers, the cookie jar, the URL path mask and the token signer.  The timeouts of
+            the connections are those of the connection manager, which the clients share
+
+            @param original the client that this client is a new copy of
+        */
+        private:internal nothing takeStateIntern(RestClientIo original) {
+            hash<auto> state;
+            {
+                AutoReadLock al(original.config_lock);
+                state = original{ChangeableState};
+            }
+            AutoWriteLock al(config_lock);
+            # a member without a value in the original is cleared
+            foreach string member in (ChangeableState) {
+                if (exists state{member}) {
+                    self{member} = state{member};
+                } else {
+                    remove self{member};
+                }
+            }
+            # not shared: the authenticator has the state of the exchange with the server
+            basic_auth = exists basic_auth_user
+                ? new HttpAuthenticator(basic_auth_user, basic_auth_pass ?? "")
+                : NOTHING;
+            # the copy masks what it logs with the mask that it has
+            if (log_masker) {
+                log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+            }
         }
 
         #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
