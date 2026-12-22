@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%try-module process
+%define NoProcess
+%endtry
+
+%exec-class BgCompileMortalTypesTest
+
+#! The background JIT compile thread looks up types built on the declarations of a child Program (issue #9691)
+/** Such a type can be freed with its Program, so that a lookup of it is recorded in the Program that is being parsed in
+    the current thread; the compile thread is not a Qore thread and has no current Program, and the lookup crashed there.
+
+    Each case runs in a child process, so that a crash fails an assertion rather than the test run, and waits for the
+    compile thread with the debug functions, so that the compile is made on every run.
+*/
+class BgCompileMortalTypesTest inherits QUnit::Test {
+    public {
+        #! milliseconds to wait for each step of a child
+        const StepTimeout = 60000;
+
+        #! the longest that a child can run; a child that hangs fails its case
+        const ChildTimeout = 120s;
+
+        #! the execution modes of the child Programs
+        const Modes = ("tiered", "jit");
+
+        #! the start of a child script
+        const Header = "%modern
+%no-child-restrictions
+
+const T = " + StepTimeout + ";
+ExecMode em = ARGV[0] == \"jit\" ? EM_JIT : EM_TIERED;
+";
+
+        #! the declarations that the types are built on
+        const Decls = "public hashdecl L { int days = 90; } public class K { public { int days = 90; } } ";
+
+        #! label -> the type of the parameter and result, and a value of it
+        const Types = {
+            "hash": ("hash<string, hash<L>>", "{\"P\": <L>{}}"),
+            "or-nothing hash": ("*hash<string, hash<L>>", "{\"P\": <L>{}}"),
+            "list": ("list<hash<L>>", "(<L>{},)"),
+            "or-nothing list": ("*list<hash<L>>", "(<L>{},)"),
+            "softlist": ("softlist<hash<L>>", "(<L>{},)"),
+            "or-nothing softlist": ("*softlist<hash<L>>", "(<L>{},)"),
+            "nested": ("*hash<string, list<hash<L>>>", "{\"P\": (<L>{},)}"),
+            "hashdecl": ("*hash<L>", "<L>{}"),
+            "class": ("*K", "new K()"),
+            "hash of objects": ("*hash<string, K>", "{\"P\": new K()}"),
+            "list of objects": ("*list<K>", "(new K(),)"),
+        };
+    }
+
+    private {
+        string qore_bin;
+    }
+
+    constructor() : QUnit::Test("BgCompileMortalTypesTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (Modes) {
+            addTestCase(mode + ": types of the Program's own declarations", \typesTest(), (mode, False));
+            addTestCase(mode + ": types of imported declarations", \typesTest(), (mode, True));
+            addTestCase(mode + ": reference types", \referenceTest(), (mode,));
+            addTestCase(mode + ": the members of a class", \memberTest(), (mode,));
+            addTestCase(mode + ": the Program is deleted after the hot call", \deleteTest(), (mode,));
+            addTestCase(mode + ": the declaring Program is deleted during the lowering", \deleteDonorTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! returns the code that makes the Program \c p with the declarations, imported from \c donor or its own
+    private static string makeProgram(bool imported) {
+        if (!imported) {
+            return "Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+string decls = '" + Decls + "';
+";
+        }
+        return "Program donor(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+donor.parse('" + Decls + "sub give(Program p) { p.importHashDecl(\"L\"); p.importClass(\"K\"); }', \"donor\");
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+donor.callFunction(\"give\", p);
+string decls = '';
+";
+    }
+
+    typesTest(string mode, bool imported) {
+        checkDebug();
+        int n = 0;
+        string code;
+        string calls;
+        foreach hash<auto> i in (Types.pairIterator()) {
+            ++n;
+            code += sprintf("%s sub f%d(%s v) { %s x = v; return x; } "
+                "int sub r%d() { %s v = %s; int c = 0; for (int i = 0; i < 20; ++i) { if (f%d(v)) { ++c; } } return c; } ",
+                i.value[0], n, i.value[0], i.value[0], n, i.value[0], i.value[1], n);
+            calls += sprintf("for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r%d\"); }\n", n);
+        }
+        hash<auto> r = runChild(Header + BgCompileMortalTypesTest::makeProgram(imported)
+            + "p.parse(decls + '" + code + "', \"p\");\nint sum = 0;\n" + calls + "
+call_function(\"dbg_wait_bg_compile_idle\");
+" + calls + "printf(\"sum=%d\\n\", sum);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex(sprintf("sum=%d\\b", n * 200), r.output);
+        # each function was compiled in the background
+        for (int i = 1; i <= n; ++i) {
+            assertRegex(sprintf("\\[BG-JIT\\] compiling '[fr]%d@", i), r.output, keys Types[i - 1]);
+        }
+    }
+
+    referenceTest(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + BgCompileMortalTypesTest::makeProgram(False) + "
+p.parse(decls + 'sub f(reference<*hash<string, hash<L>>> v) { v.P = <L>{\"days\": v.P.days + 1}; } "
+    "int sub r() { *hash<string, hash<L>> v = {\"P\": <L>{}}; for (int i = 0; i < 20; ++i) { f(\\v); } return v.P.days; }',
+    \"p\");
+int sum = 0;
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r\"); }
+call_function(\"dbg_wait_bg_compile_idle\");
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r\"); }
+printf(\"sum=%d\\n\", sum);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=1100\\b", r.output);
+        assertRegex("\\[BG-JIT\\] compiling '[fr]@", r.output, "a function was compiled in the background");
+    }
+
+    #! the code of the report
+    memberTest(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + BgCompileMortalTypesTest::makeProgram(False) + "
+p.parse(decls + 'class R { public { *hash<string, hash<L>> m; } *hash<L> get(string n) { return m{n}; } "
+    "hash<string, hash<L>> all() { return m ?? {}; } set(*hash<string, hash<L>> v) { m = v; } } "
+    "int sub run() { R r(); int n = 0; for (int i = 0; i < 20; ++i) { r.set({\"P\": <L>{}}); if (r.get(\"P\")) { ++n; } "
+    "n += r.all().size(); } return n; }', \"p\");
+int sum = 0;
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"run\"); }
+call_function(\"dbg_wait_bg_compile_idle\");
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"run\"); }
+printf(\"sum=%d\\n\", sum);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=400\\b", r.output);
+        assertRegex("\\[BG-JIT\\] compiling '", r.output, "a function was compiled in the background");
+    }
+
+    #! deletes the Programs, and frees the types, right after the compile has looked the types up, repeatedly
+    /** The compile is held at the start of its LLVM phase, when the teardown detaches it instead of waiting for it
+    */
+    deleteTest(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + "
+int sum = 0;
+int held = 0;
+for (int j = 0; j < 20; ++j) {
+" + BgCompileMortalTypesTest::makeProgram(True) + "
+    p.parse('*hash<string, hash<L>> sub f(*hash<string, hash<L>> v) { *hash<string, hash<L>> x = v; return x; } "
+    "int sub r() { *hash<string, hash<L>> v = {\"P\": <L>{}}; int c = 0; for (int i = 0; i < 20; ++i) { if (f(v)) { ++c; } } "
+    "return c; }', \"p\");
+    call_function(\"dbg_hold_bg_compile\", \"llvm\", \"r\");
+    for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r\"); }
+    if (call_function(\"dbg_wait_bg_compile_held\", \"llvm\", T)) { ++held; }
+    delete donor;
+    delete p;
+    call_function(\"dbg_type_retirement_free\");
+    call_function(\"dbg_continue_bg_compile\", T);
+    call_function(\"dbg_wait_bg_compile_idle\");
+}
+printf(\"sum=%d held=%d\\n\", sum, held);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=2000 held=20\\b", r.output);
+    }
+
+    #! the Program that declares the hashdecl is deleted, and its types are freed if nothing holds them, while the
+    #! compile of the code that uses them is held before it looks them up
+    deleteDonorTest(string mode) {
+        checkDebug();
+        hash<auto> r = runChild(Header + BgCompileMortalTypesTest::makeProgram(True) + "
+p.parse('*hash<string, hash<L>> sub f(*hash<string, hash<L>> v) { *hash<string, hash<L>> x = v; return x; } "
+    "int sub r() { *hash<string, hash<L>> v = {\"P\": <L>{}}; int c = 0; for (int i = 0; i < 20; ++i) { if (f(v)) { ++c; } } "
+    "return c; }', \"p\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\");
+int sum = 0;
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r\"); }
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+delete donor;
+call_function(\"dbg_type_retirement_free\");
+call_function(\"dbg_type_retirement_free\");
+bool still_held = call_function(\"dbg_bg_compile_held\");
+bool continued = call_function(\"dbg_continue_bg_compile\", T);
+call_function(\"dbg_wait_bg_compile_idle\");
+for (int i = 0; i < 5; ++i) { sum += p.callFunction(\"r\"); }
+printf(\"sum=%d held=%y still_held=%y continued=%y\\n\", sum, held, still_held, continued);
+", mode);
+        assertEq(0, r.rc, r.output);
+        assertRegex("sum=200 held=True still_held=True continued=True", r.output);
+    }
+
+    #! returns the argument quoted for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the background compile hooks require a debug build");
+        }
+    }
+
+    #! runs a child script and returns its exit status and output
+    /** @param code the script
+        @param mode the execution mode of the child Programs, given to the script as its argument
+        @param main_mode the execution mode of the child process's own Program; \c ast keeps its code out of the JIT,
+        so that only the child Programs' functions are compiled in the background
+    */
+    private hash<auto> runChild(string code, string mode, string main_mode = "ast") {
+        TmpDir tmp("qore-bg-compile-mortal-types-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        # every function is submitted for native compilation at its first call
+        hash<string, string> env = {"QORE_JIT_THRESHOLD": "1", "QORE_JIT_TIMING": "1"};
+        list<string> args = ("--enable-debug", "--exec-mode=" + main_mode, script, mode);
+%ifdef NoProcess
+        # the variables are assigned by the shell, which runs the child itself
+        string output = backquote(sprintf("%s %s %s 2>&1; echo \"rc=$?\"",
+            (map sprintf("%s=%s", $1.key, $1.value), env.pairIterator()).join(" "), shellQuote(qore_bin),
+            (map shellQuote($1), args).join(" ")));
+        *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
+        assertTrue(exists rc, "the child's status is known: " + output);
+        return {"rc": rc[0].toInt(), "output": output};
+%else
+        StringOutputStream out();
+        StringOutputStream err();
+        Process p(qore_bin, args, {"stdout": out, "stderr": err, "env": Process::getEnvironment() + env});
+        # a hang fails the case instead of stalling the run
+        bool done = p.wait(ChildTimeout);
+        if (!done) {
+            p.terminate();
+            p.wait();
+        }
+        string output = out.getData() + err.getData();
+        assertTrue(done, "the child ended: " + output);
+        return {"rc": p.exitCode(), "output": output};
+%endif
+    }
+}
