@@ -76,6 +76,9 @@ public auto sub publish_library(string what) {
 public code sub make_closure() { return sub () { return 1; }; }
 public object sub make_detached() { return SandboxManager::callDetached(sub () { return new Own(); }); }
 public code sub make_detached_closure() { return SandboxManager::callDetached(sub () { return sub () { return 1; }; }); }
+public code sub make_call_ref() { return \\make(); }
+public object sub make_library() { return new Mutex(); }
+public code sub make_detached_call_ref() { return SandboxManager::callDetached(sub () { return \\make(); }); }
 ";
 
 #! an object that a process-wide registration accepted
@@ -118,6 +121,7 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
         addTestCase("sandboxed code: values created detached", \sandboxedCodeTest());
         addTestCase("sandboxed code: a registered object stored in a registered object", \registeredChangeTest());
         addTestCase("the cause of a refused publication check is given as a code", \causeCodeTest());
+        addTestCase("the check of a restricted origin accepts every sandbox cause", \restrictedOriginTest());
         set_return_value(main());
     }
 
@@ -272,6 +276,59 @@ public auto sub store_own() { try { Holder h = get_holder(); h.v = new Holder();
         assertEq({"err": NOTHING, "cause": NOTHING}, getCause(sub () {
             SandboxManager::checkPublication({"m": new Mutex()});
         }));
+    }
+
+    #! SandboxManager::checkUnrestrictedOrigin() refuses no value for its origin, also when a sandbox is its cause
+    /** The value of each row is refused by a publication check for its sandbox cause, which proves that it has that
+        cause, and accepted by the check of a restricted origin, alone and nested in a container: the provenance of a
+        sandbox and the code of a sandboxed Program are checked as themselves when they run (qore#8245).  A value that
+        the check cannot read is still refused, so the check is not vacuous.
+    */
+    restrictedOriginTest() {
+        # [maker, expected cause of a publication check]
+        list<list<string>> rows = (
+            ("make", "sandbox-provenance"),
+            ("make_closure", "sandbox-provenance"),
+            ("make_call_ref", "sandbox-provenance"),
+            ("make_library", "sandbox-provenance"),
+            ("make_detached", "sandboxed-code"),
+            ("make_detached_closure", "sandboxed-code"),
+            ("make_detached_call_ref", "sandboxed-code"),
+        );
+        checkRestrictedOrigin(tenant(), "tenant", rows);
+        # a Program that is sandboxed by its flag only (a manager was set for it and removed with the C++ API), which
+        # cannot call SandboxManager::callDetached(): its values run the code of a sandboxed Program
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            Program f(PO_NEW_STYLE);
+            f.parse(Source, "flag-only");
+            call_function("dbg_make_program_flag_only", f);
+            checkRestrictedOrigin(f, "flag-only", (
+                ("make", "sandboxed-code"),
+                ("make_closure", "sandboxed-code"),
+                ("make_call_ref", "sandboxed-code"),
+                ("make_library", "sandboxed-code"),
+            ));
+        }
+        # a value that the check cannot read to the end is refused (fails closed)
+        assertEq("SANDBOX-REGISTRATION-ERROR", getCause(sub () {
+            SandboxManager::checkUnrestrictedOrigin({"i": new ListIterator((1, 2))});
+        }).err, "unreadable private data");
+    }
+
+    #! checks the values that the makers of \a p return: refused by a publication check for the cause given,
+    #! accepted by SandboxManager::checkUnrestrictedOrigin()
+    private checkRestrictedOrigin(Program p, string label, list<list<string>> rows) {
+        foreach list<string> row in (rows) {
+            string what = label + ": " + row[0];
+            auto v = p.callFunction(row[0]);
+            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": row[1]},
+                getCause(sub () { SandboxManager::checkPublication(v); }), what + ": publication cause");
+            assertEq({"err": NOTHING, "cause": NOTHING},
+                getCause(sub () { SandboxManager::checkUnrestrictedOrigin(v); }), what + ": restricted origin");
+            assertEq({"err": NOTHING, "cause": NOTHING},
+                getCause(sub () { SandboxManager::checkUnrestrictedOrigin({"a": (1, v)}); }),
+                what + ": restricted origin, nested");
+        }
     }
 
     #! returns the error of \a c and the cause that its arg gives
