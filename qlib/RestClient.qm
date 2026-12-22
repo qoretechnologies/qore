@@ -9141,19 +9141,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         {
             AutoLock al(log_mask_lock);
             if (!(validator instanceof NullRestSchemaValidator)) {
-                v = remove self.validator;
+                # the placeholder is made before the validator is taken out, so that a failure to make it leaves the
+                # client with its validator
                 placeholder = new NullRestSchemaValidator(log_masker ?? logger);
+                v = self.validator;
                 self.validator = placeholder;
             }
         }
         on_exit if (v) {
             AutoLock al(log_mask_lock);
             if (self.validator === placeholder) {
-                # a URL path mask set meanwhile applies to the restored validator too
+                # the validator is put back first, so that a failure of its setLogger() below (it is the code of a
+                # validator, and a sandbox can refuse the code that is calling) does not leave the client with the
+                # placeholder; the failure is reported with the others
+                self.validator = v;
+                # a URL path mask or a logger set meanwhile applies to the restored validator too
                 if (logger) {
                     v.setLogger(validatorLogger());
                 }
-                self.validator = v;
             }
         }
 

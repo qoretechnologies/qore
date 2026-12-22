@@ -37,6 +37,26 @@ class RecordingValidator inherits NullRestSchemaValidator {
     }
 }
 
+#! the document of the schemas of ArmedSchema
+const SpecHash = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}};
+
+#! a schema (not a NullRestSchemaValidator, so that a client swaps it out for an OAuth2 token request) whose setLogger() fails while it is armed
+class ArmedSchema inherits OpenApi3Schema {
+    public {
+        bool armed = False;
+    }
+
+    constructor(string spec, hash<auto> parsed) : OpenApi3Schema(spec, parsed) {
+    }
+
+    setLogger(*LoggerInterface l) {
+        if (armed) {
+            throw "ARMED-SETLOGGER", "setLogger() of the validator is refused";
+        }
+        OpenApi3Schema::setLogger(l);
+    }
+}
+
 #! the logger that GlobalRecordingValidator was given last (a validator that code of a sandbox holds is a shared object whose members the host cannot write)
 our auto last_seen;
 
@@ -109,6 +129,8 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             \connectionLoggerTest());
         addTestCase("the validator restored after an OAuth2 token request", \oauth2RestoreTest());
         addTestCase("a validator that the host sets during an OAuth2 token request is kept", \oauth2RaceTest());
+        addTestCase("the validator is restored after an OAuth2 token request also when its logger is refused",
+            \oauth2RestoreFailureTest());
         addTestCase("the logger that a connection gives its validator", \connectionValidatorLoggerTest());
         addTestCase("the logger that a copy of a client gives its validator", \copyValidatorLoggerTest());
         set_return_value(main());
@@ -511,6 +533,49 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         # a later logger change reaches the host's validator as the host's own: the logger itself
         rc.setLogger(logger);
         assertTrue(hv.seen === logger, "the host's validator gets the logger itself");
+    }
+
+    oauth2RestoreFailureTest() {
+        # the validator that a client had before an OAuth2 token request is back after the request also when its
+        # setLogger() fails: the client is not left with the placeholder, and the failure is reported with the one of
+        # the token request
+        const string Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        ArmedSchema av(Spec, SpecHash);
+        RestClient rc({"url": "http://127.0.0.1:1", "validator": av, "logger": logger,
+            "oauth2_grant_type": "client_credentials", "oauth2_token_url": "http://127.0.0.1:1/token",
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret"}, True);
+        assertTrue(rc.getValidator() === av, "the validator is set");
+        # a control: the token request alone fails, and the validator is back
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(!exists ex.next, "only the failure of the request: " + ex.err);
+        }
+        assertTrue(rc.getValidator() === av, "the validator is back after a failed token request");
+        # the validator refuses its logger when it is put back
+        av.armed = True;
+        list<string> errs;
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                errs += e.err;
+            }
+        }
+        assertTrue(inlist("ARMED-SETLOGGER", errs), "the failure of the validator is reported: " + errs.join(","));
+        assertTrue(rc.getValidator() === av, "the validator is back although its logger was refused");
+        # the client works again with the validator
+        av.armed = False;
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(!exists ex.next, "only the failure of the request: " + ex.err);
+        }
+        assertTrue(rc.getValidator() === av, "the validator is still the client's");
     }
 
     connectionValidatorLoggerTest() {
