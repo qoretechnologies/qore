@@ -35,6 +35,8 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
         addTestCase("descriptors", \testDescriptors());
         addTestCase("missing values", \testMissing());
         addTestCase("valid definition", \testValid());
+        addTestCase("nesting", \testNesting());
+        addTestCase("one exception", \testOneException());
         set_return_value(main());
     }
 
@@ -44,6 +46,50 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
             s = replace(s, c, "\\" + c);
         }
         return "^" + s + "$";
+    }
+
+    #! returns the definition of a message with the given number of message levels
+    static hash<auto> nested(int levels, hash<auto> innermost = {}) {
+        hash<auto> msg = innermost;
+        while (--levels > 0) {
+            msg = {"nested_messages": {"N": msg}};
+        }
+        return {"messages": {"M": msg}};
+    }
+
+    testNesting() {
+        # protobuf 3.21 accepts 31 levels; at least 10 must work with every version
+        ProtobufSchema s(nested(10));
+        assertEq("M" + strmul(".N", 9), s.messageSchema("M" + strmul(".N", 9)).name);
+        # the error gives the whole location also in a deep message
+        string path = "messages.M" + strmul(".nested_messages.N", 31) + ".fields";
+        assertThrows("PROTOBUF-SCHEMA-ERROR", exact(sprintf("'%s' must be a list; got type 'integer' instead", path)),
+            sub () { ProtobufSchema s1(nested(32, {"fields": 1})); });
+        # without a limit, a deep definition exhausted the stack, and the locations needed memory in proportion to the
+        # square of the depth
+        string desc = "message 'messages.M" + strmul(".nested_messages.N", 32) + "' is nested more than 32 levels deep";
+        try {
+            ProtobufSchema s1(nested(32));
+        } catch (hash<ExceptionInfo> ex) {
+            # protobuf can refuse fewer levels
+            assertNeq(desc, ex.desc, "32 levels");
+        }
+        foreach int levels in (33, 8000, 60000) {
+            hash<auto> def = nested(levels);
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc),
+                sub () { ProtobufSchema s1(def); }, NOTHING, sprintf("%d levels", levels));
+        }
+    }
+
+    testOneException() {
+        # the first value of the wrong type ends the constructor
+        try {
+            ProtobufSchema s({"enums": {"A": 1, "B": 2}});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("'enums.A' must be a hash; got type 'integer' instead", ex.desc);
+            assertEq(NOTHING, ex.next);
+        }
     }
 
     #! asserts that the definition made with each value of the wrong type is refused with the location

@@ -5,7 +5,7 @@
     @tableofcontents
 
     |!Exception|!Description
-    |\c PROTOBUF-SCHEMA-ERROR|Schema loading, parsing, or building failed, a value in a schema definition that must be a hash or a list has another type, or a path, file name, or a name, type, or label in a schema definition contains a NUL character
+    |\c PROTOBUF-SCHEMA-ERROR|Schema loading, parsing, or building failed, a value in a schema definition that must be a hash or a list has another type, messages in a schema definition are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), or a path, file name, or a name, type, or label in a schema definition contains a NUL character
     |\c PROTOBUF-LIBRARY-CONFLICT|Another version of the protobuf library is loaded in the process, and the module could not isolate its own from it (see @ref protobuflibraryconflict); the description names the libraries
     |\c PROTOBUF-TYPE-ERROR|Message or enum type not found in schema, a type name contains a NUL character, or a field value, repeated element, map key, or map value cannot be converted to the field's protobuf type during \c encode() or \c toJson() (for example: non-numeric, malformed, whitespace-padded, or out-of-range strings; fractional or non-finite numbers for integer/enum fields; negative values for unsigned fields; finite values overflowing \c float or \c double range; non-\c bool values for \c bool fields; or any string for \c enum fields)
     |\c PROTOBUF-FIELD-ERROR|Unknown field name in hash during encoding

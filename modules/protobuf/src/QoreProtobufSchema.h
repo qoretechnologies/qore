@@ -38,6 +38,8 @@
 #include <memory>
 #include <vector>
 
+class DefinitionPath;
+
 //! Wraps protobuf Importer + DynamicMessageFactory for dynamic proto schema handling
 class QoreProtobufSchema : public AbstractPrivateData {
 public:
@@ -136,10 +138,11 @@ private:
     /** @param msg the message to build
         @param msg_def the definition of the message
         @param path the location of the definition in the schema definition, for error messages
+        @param depth the nesting depth of the message, starting with 1
         @param xsink Qore-language exceptions are raised here
     */
     DLLLOCAL void buildMessage(google::protobuf::DescriptorProto* msg,
-        const QoreHashNode* msg_def, const std::string& path, ExceptionSink* xsink);
+        const QoreHashNode* msg_def, const DefinitionPath& path, unsigned depth, ExceptionSink* xsink);
 
     //! Error collector for protobuf parser errors
     class ErrorCollector : public google::protobuf::compiler::MultiFileErrorCollector {

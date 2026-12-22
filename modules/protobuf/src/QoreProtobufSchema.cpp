@@ -922,6 +922,59 @@ static google::protobuf::FieldDescriptorProto::Label resolveFieldLabel(const cha
     return FDP::LABEL_OPTIONAL;
 }
 
+//! The maximum nesting depth of the messages of a schema definition
+/** the recursion limit of protobuf for nested messages (version 3.21 accepts 31 levels), which protobuf checks only
+    after the whole definition has been converted; without a limit here, a deeply nested definition exhausts the stack
+*/
+static constexpr unsigned MaxDefinitionDepth = 32;
+
+//! The location of a value in a schema definition
+/** Each location refers to the location around it, and the text is made only for an exception: a text for each level
+    would need memory in proportion to the square of the nesting depth.  The locations and keys that a location refers
+    to must exist as long as it is used.
+*/
+class DefinitionPath {
+public:
+    //! a key of the schema definition
+    DLLLOCAL explicit DefinitionPath(const char* key) : key(key) {
+    }
+
+    //! a key of the hash at a location
+    DLLLOCAL DefinitionPath(const DefinitionPath& parent, const char* key) : parent(&parent), key(key) {
+    }
+
+    //! an element of the list at a location
+    DLLLOCAL DefinitionPath(const DefinitionPath& parent, size_t index) : parent(&parent), index(index) {
+    }
+
+    //! Returns the text of the location (ex: "messages.Person.fields[0]")
+    DLLLOCAL std::string toString() const {
+        std::vector<const DefinitionPath*> steps;
+        for (const DefinitionPath* p = this; p; p = p->parent) {
+            steps.push_back(p);
+        }
+        std::string rv;
+        for (auto i = steps.rbegin(), e = steps.rend(); i != e; ++i) {
+            const DefinitionPath& step = **i;
+            if (!step.key) {
+                rv += "[" + std::to_string(step.index) + "]";
+                continue;
+            }
+            if (step.parent) {
+                rv += ".";
+            }
+            rv += step.key;
+        }
+        return rv;
+    }
+
+private:
+    const DefinitionPath* parent = nullptr;
+    //! the key, or nullptr for a list element
+    const char* key = nullptr;
+    size_t index = 0;
+};
+
 //! Returns the hash in a value of a schema definition, or nullptr if there is no value or the value is not a hash
 /** QoreValue::get() does not check the type of the value, so the type must be checked first (qore#9697)
 
@@ -929,13 +982,13 @@ static google::protobuf::FieldDescriptorProto::Label resolveFieldLabel(const cha
     @param path the location of the value in the definition
     @param xsink a Qore-language exception is raised here if the value has another type
 */
-static const QoreHashNode* get_definition_hash(const QoreValue& val, const std::string& path, ExceptionSink* xsink) {
+static const QoreHashNode* get_definition_hash(const QoreValue& val, const DefinitionPath& path, ExceptionSink* xsink) {
     if (val.isNullOrNothing()) {
         return nullptr;
     }
     if (val.getType() != NT_HASH) {
-        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be a hash; got type '%s' instead", path.c_str(),
-            val.getFullTypeName());
+        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be a hash; got type '%s' instead",
+            path.toString().c_str(), val.getFullTypeName());
         return nullptr;
     }
     return val.get<const QoreHashNode>();
@@ -946,21 +999,16 @@ static const QoreHashNode* get_definition_hash(const QoreValue& val, const std::
     @param path the location of the value in the definition
     @param xsink a Qore-language exception is raised here if the value has another type
 */
-static const QoreListNode* get_definition_list(const QoreValue& val, const std::string& path, ExceptionSink* xsink) {
+static const QoreListNode* get_definition_list(const QoreValue& val, const DefinitionPath& path, ExceptionSink* xsink) {
     if (val.isNullOrNothing()) {
         return nullptr;
     }
     if (val.getType() != NT_LIST) {
-        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be a list; got type '%s' instead", path.c_str(),
-            val.getFullTypeName());
+        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be a list; got type '%s' instead",
+            path.toString().c_str(), val.getFullTypeName());
         return nullptr;
     }
     return val.get<const QoreListNode>();
-}
-
-//! Returns the location of a list element in a schema definition
-static std::string get_element_path(const std::string& path, size_t i) {
-    return path + "[" + std::to_string(i) + "]";
 }
 
 // Check if a type name matches a defined enum in the message or top-level schema
@@ -978,7 +1026,7 @@ static bool isEnumType(const QoreHashNode* msg_def, const char* type_name) {
     @param xsink a Qore-language exception is raised here if a value has the wrong type
 */
 template <typename F>
-static void build_enums(const QoreValue& enums_val, const std::string& path, F add_enum, ExceptionSink* xsink) {
+static void build_enums(const QoreValue& enums_val, const DefinitionPath& path, F add_enum, ExceptionSink* xsink) {
     const QoreHashNode* enums = get_definition_hash(enums_val, path, xsink);
     if (!enums) {
         return;
@@ -988,7 +1036,7 @@ static void build_enums(const QoreValue& enums_val, const std::string& path, F a
         google::protobuf::EnumDescriptorProto* edp = add_enum();
         edp->set_name(ehi.getKey());
 
-        const std::string enum_path = path + "." + ehi.getKey();
+        const DefinitionPath enum_path(path, ehi.getKey());
         const QoreHashNode* enum_def = get_definition_hash(ehi.get(), enum_path, xsink);
         if (*xsink) {
             return;
@@ -996,8 +1044,8 @@ static void build_enums(const QoreValue& enums_val, const std::string& path, F a
         if (!enum_def) {
             continue;
         }
-        const QoreHashNode* values = get_definition_hash(enum_def->getKeyValue("values"), enum_path + ".values",
-            xsink);
+        const QoreHashNode* values = get_definition_hash(enum_def->getKeyValue("values"),
+            DefinitionPath(enum_path, "values"), xsink);
         if (*xsink) {
             return;
         }
@@ -1014,18 +1062,27 @@ static void build_enums(const QoreValue& enums_val, const std::string& path, F a
 }
 
 void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
-        const QoreHashNode* msg_def, const std::string& path, ExceptionSink* xsink) {
+        const QoreHashNode* msg_def, const DefinitionPath& path, unsigned depth, ExceptionSink* xsink) {
+    if (depth > MaxDefinitionDepth) {
+        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "message '%s' is nested more than %u levels deep",
+            path.toString().c_str(), MaxDefinitionDepth);
+        return;
+    }
+    if (q_check_stack(xsink)) {
+        return;
+    }
+
     // Process fields
     QoreValue fields_val = msg_def->getKeyValue("fields");
     if (!fields_val.isNullOrNothing()) {
-        const std::string fields_path = path + ".fields";
+        const DefinitionPath fields_path(path, "fields");
         const QoreListNode* fields = get_definition_list(fields_val, fields_path, xsink);
         if (!fields) {
             return;
         }
         for (size_t i = 0; i < fields->size(); ++i) {
             QoreValue fval = fields->retrieveEntry(i);
-            const std::string field_path = get_element_path(fields_path, i);
+            const DefinitionPath field_path(fields_path, i);
             const QoreHashNode* field_def = get_definition_hash(fval, field_path, xsink);
             if (*xsink) {
                 return;
@@ -1145,7 +1202,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             // options (optional)
             QoreValue opts_val = field_def->getKeyValue("options");
             if (!opts_val.isNullOrNothing()) {
-                const QoreHashNode* opts = get_definition_hash(opts_val, field_path + ".options", xsink);
+                const QoreHashNode* opts = get_definition_hash(opts_val, DefinitionPath(field_path, "options"), xsink);
                 if (!opts) {
                     return;
                 }
@@ -1160,7 +1217,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
     // Process oneofs
     QoreValue oneofs_val = msg_def->getKeyValue("oneofs");
     if (!oneofs_val.isNullOrNothing()) {
-        const std::string oneofs_path = path + ".oneofs";
+        const DefinitionPath oneofs_path(path, "oneofs");
         const QoreHashNode* oneofs = get_definition_hash(oneofs_val, oneofs_path, xsink);
         if (!oneofs) {
             return;
@@ -1171,7 +1228,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             odp->set_name(ohi.getKey());
 
             // Process oneof member fields
-            const std::string oneof_path = oneofs_path + "." + ohi.getKey();
+            const DefinitionPath oneof_path(oneofs_path, ohi.getKey());
             const QoreHashNode* oneof_def = get_definition_hash(ohi.get(), oneof_path, xsink);
             if (*xsink) {
                 return;
@@ -1183,7 +1240,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             if (oneof_fields_val.isNullOrNothing()) {
                 continue;
             }
-            const std::string oneof_fields_path = oneof_path + ".fields";
+            const DefinitionPath oneof_fields_path(oneof_path, "fields");
             const QoreListNode* oneof_fields = get_definition_list(oneof_fields_val, oneof_fields_path, xsink);
             if (!oneof_fields) {
                 return;
@@ -1192,7 +1249,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             int oneof_index = msg->oneof_decl_size() - 1;
             for (size_t j = 0; j < oneof_fields->size(); ++j) {
                 QoreValue ofval = oneof_fields->retrieveEntry(j);
-                const QoreHashNode* ofield_def = get_definition_hash(ofval, get_element_path(oneof_fields_path, j),
+                const QoreHashNode* ofield_def = get_definition_hash(ofval, DefinitionPath(oneof_fields_path, j),
                     xsink);
                 if (*xsink) {
                     return;
@@ -1239,7 +1296,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
 
     // Process nested enums
     QoreValue enums_val = msg_def->getKeyValue("enums");
-    build_enums(enums_val, path + ".enums", [msg]() { return msg->add_enum_type(); }, xsink);
+    build_enums(enums_val, DefinitionPath(path, "enums"), [msg]() { return msg->add_enum_type(); }, xsink);
     if (*xsink) {
         return;
     }
@@ -1247,7 +1304,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
     // Process nested messages
     QoreValue nested_val = msg_def->getKeyValue("nested_messages");
     if (!nested_val.isNullOrNothing()) {
-        const std::string nested_path = path + ".nested_messages";
+        const DefinitionPath nested_path(path, "nested_messages");
         const QoreHashNode* nested = get_definition_hash(nested_val, nested_path, xsink);
         if (!nested) {
             return;
@@ -1256,10 +1313,10 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
         while (nhi.next()) {
             google::protobuf::DescriptorProto* nested_msg = msg->add_nested_type();
             nested_msg->set_name(nhi.getKey());
-            const std::string nested_msg_path = nested_path + "." + nhi.getKey();
+            const DefinitionPath nested_msg_path(nested_path, nhi.getKey());
             const QoreHashNode* nested_def = get_definition_hash(nhi.get(), nested_msg_path, xsink);
             if (nested_def) {
-                buildMessage(nested_msg, nested_def, nested_msg_path, xsink);
+                buildMessage(nested_msg, nested_def, nested_msg_path, depth + 1, xsink);
             }
             if (*xsink) {
                 return;
@@ -1303,7 +1360,7 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
 
     // Process top-level enums
     QoreValue enums_val = schema_def->getKeyValue("enums");
-    build_enums(enums_val, "enums", [&fdp]() { return fdp.add_enum_type(); }, xsink);
+    build_enums(enums_val, DefinitionPath("enums"), [&fdp]() { return fdp.add_enum_type(); }, xsink);
     if (*xsink) {
         return;
     }
@@ -1311,7 +1368,8 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
     // Process messages
     QoreValue msgs_val = schema_def->getKeyValue("messages");
     if (!msgs_val.isNullOrNothing()) {
-        const QoreHashNode* messages = get_definition_hash(msgs_val, "messages", xsink);
+        const DefinitionPath messages_path("messages");
+        const QoreHashNode* messages = get_definition_hash(msgs_val, messages_path, xsink);
         if (!messages) {
             return;
         }
@@ -1319,10 +1377,10 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
         while (hi.next()) {
             google::protobuf::DescriptorProto* msg = fdp.add_message_type();
             msg->set_name(hi.getKey());
-            const std::string msg_path = std::string("messages.") + hi.getKey();
+            const DefinitionPath msg_path(messages_path, hi.getKey());
             const QoreHashNode* msg_def = get_definition_hash(hi.get(), msg_path, xsink);
             if (msg_def) {
-                buildMessage(msg, msg_def, msg_path, xsink);
+                buildMessage(msg, msg_def, msg_path, 1, xsink);
             }
             if (*xsink) {
                 return;
@@ -1333,7 +1391,8 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
     // Process services
     QoreValue svcs_val = schema_def->getKeyValue("services");
     if (!svcs_val.isNullOrNothing()) {
-        const QoreHashNode* services = get_definition_hash(svcs_val, "services", xsink);
+        const DefinitionPath services_path("services");
+        const QoreHashNode* services = get_definition_hash(svcs_val, services_path, xsink);
         if (!services) {
             return;
         }
@@ -1341,7 +1400,7 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
         while (shi.next()) {
             google::protobuf::ServiceDescriptorProto* sdp = fdp.add_service();
             sdp->set_name(shi.getKey());
-            const std::string svc_path = std::string("services.") + shi.getKey();
+            const DefinitionPath svc_path(services_path, shi.getKey());
             const QoreHashNode* svc_def = get_definition_hash(shi.get(), svc_path, xsink);
             if (*xsink) {
                 return;
@@ -1353,14 +1412,14 @@ void QoreProtobufSchema::buildFromHash(const QoreHashNode* schema_def, Exception
             if (methods_val.isNullOrNothing()) {
                 continue;
             }
-            const std::string methods_path = svc_path + ".methods";
+            const DefinitionPath methods_path(svc_path, "methods");
             const QoreListNode* methods = get_definition_list(methods_val, methods_path, xsink);
             if (!methods) {
                 return;
             }
             for (size_t i = 0; i < methods->size(); ++i) {
                 QoreValue mval = methods->retrieveEntry(i);
-                const QoreHashNode* method_def = get_definition_hash(mval, get_element_path(methods_path, i), xsink);
+                const QoreHashNode* method_def = get_definition_hash(mval, DefinitionPath(methods_path, i), xsink);
                 if (*xsink) {
                     return;
                 }
