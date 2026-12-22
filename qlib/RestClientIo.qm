@@ -6715,6 +6715,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
             @param signer_header the header name for the signature
 
+            @note Any code that can use the client, also a borrower of it, can read the header and the signature of its
+            token requests (@ref startOAuth2PollRefreshToken() returns them) and send them to another server, so a
+            signature must be valid only for its \c url and \c body and for a short time
+
             @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
         setAltTokenSigner(code signer, string signer_header) {

@@ -8028,6 +8028,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @note The code cannot see the proxy or the TLS options of the client: where another user chooses these, a check
         of the \c url does not tell who can read the signature. Restrict these options too in this case.
 
+        @note The code itself is not given out, but any code that can use the client, also a borrower of it, can read
+        the header and the signature of its token requests, for example in the events of the client or in the request
+        that @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "startOAuth2PollRefreshToken()" returns,
+        and can send them to another server. A signature must therefore not be a secret that can be used again: bind it
+        to the \c url and the \c body, and let it expire after a short time.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
         @since %RestClient 2.2
@@ -11050,8 +11056,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         - alt_token_signer (optional code): the code that signs the token requests to the \c oauth2_alt_token_url, as
           with @ref setAltTokenSigner(); the creator of the connection gives it before any other code can use the
           connection, so host code that sandboxed code calls can give it as well; the code cannot see the proxy or the
-          TLS options of the connection, so whoever lets another user choose these restricts them too (since
-          %RestClient 2.19)
+          TLS options of the connection, so whoever lets another user choose these restricts them too; any code that
+          can use the connection can read the signatures, so they must be valid only for one request and a short time
+          (since %RestClient 2.19)
         - alt_token_signer_header (string; required with \c alt_token_signer and only given with it): the header of
           the signature (since %RestClient 2.19)
 
@@ -11750,6 +11757,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         options of the connection: where another user chooses these, a check of the \c url does not tell who can read
         the signature. Restrict these options too in this case.
 
+        @note Any code that can use the connection, also a borrower of it, can read the signatures of its token
+        requests and send them to another server, so a signature must be valid only for its \c url and \c body and for
+        a short time; see @ref RestClient::setAltTokenSigner()
+
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
     */
@@ -11759,8 +11770,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         alt_token_signer_header = signer_header;
     }
 
-    #! Returns True if the connection has a token signer; the signer and its header are not given out
-    /** @see @ref setAltTokenSigner()
+    #! Returns True if the connection has a token signer; the signer itself is not given out
+    /** @see @ref setAltTokenSigner(), also for who can read the signatures
 
         @since %RestClient 2.19
     */
