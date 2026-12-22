@@ -1917,9 +1917,17 @@ public hashdecl HttpListenerOptionInfo {
         all the streams that wait for it are ended.  A buffered or pumped body is charged until the client has taken
         it (on HTTP/2, until its \c END_STREAM frame has been written to the socket; on HTTP/3, until the client has
         acknowledged all its data), and a stream that the client takes nothing of is also ended after
-        @ref HttpServer::StreamStallTimeout "StreamStallTimeout".  The rest of an HTTP/2 body whose \c END_STREAM
-        frame has been sent is in the connection's send buffer, which a reset does not free: a client that does not
-        take it has its connection closed.
+        @ref HttpServer::StreamStallTimeout "StreamStallTimeout".  Streams pushed directly through the session
+        (@ref Qore::Socket::sendHttp2StreamData() "Socket::sendHttp2StreamData()",
+        @ref Qore::Socket::submitQuicStreamData() "Socket::submitQuicStreamData()", SSE, WebSocket, and Connect over
+        HTTP/2 and HTTP/3) are charged in the same way while they have data that has not been written to the network
+        yet (in the session's buffers, or held back by the client's flow-control credit), not while written data waits
+        for the client's acknowledgement, and not between writes; with \c stream_send_min_rate set to \c 0, they are
+        still bounded by @ref HttpServer::StreamStallTimeout "StreamStallTimeout".  A stream whose handler waits for
+        the client to take its data (as the SSE, WebSocket and Connect handlers do) is not reset by the connection for
+        the minimum rate: the wait ends with \c STREAM-SEND-TIMEOUT, and the handler ends the stream.  The rest of an
+        HTTP/2 body whose \c END_STREAM frame has been sent is in the connection's send buffer, which a reset does not
+        free: a client that does not take it has its connection closed.
 
         The rate also bounds the Server-Sent Events streams of the listener whose handler sets no rate of its own
         (see @ref httpserverasyncio_sse_send_rate): on HTTP/1.x, a send that waits for the client; on HTTP/2 and
