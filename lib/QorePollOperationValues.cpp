@@ -97,7 +97,9 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketSetupPollOperation),
         &typeid(SocketDataAvailablePollOperation),
         &typeid(HttpIdlePollOperationPriv),
-        // the session of the socket, and the request received or the response, as strings and binary data
+        // the request received or the response, as strings and binary data, and the session of the socket: the queues
+        // and streams that code gives to an HTTP/2 or QUIC session with a Socket method belong to the socket, and the
+        // visitor of Socket does not give them (see the design document)
         &typeid(SocketHttp2ServerPollOperation),
         &typeid(SocketHttp2SendResponsePollOperation),
         &typeid(SocketHttp2FlushPollOperation),
@@ -129,25 +131,26 @@ int poll_operation_add_values(const SocketPollOperationBase* op, QoreListNode& v
     QoreValue sock = m ? m->getReferencedPollMember("sock") : QoreValue();
     if (sock) {
         values.push(sock, nullptr);
-    } else if (inner) {
-        // the values of the socket itself, as no object gives them
+    } else {
+        // the values of the socket itself, as no object may give them; the object of an operation that has one can have
+        // the socket as a member, which is then read twice
         const SocketPollSocketOperationBase* so = dynamic_cast<const SocketPollSocketOperationBase*>(op);
         QoreSocketObject* s = so ? qore_socket_poll_claim::getSocket(so) : nullptr;
-        if (!s) {
+        if (s) {
+            ExceptionSink xs;
+            ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+            ReferenceHolder<QoreListNode> l(qore_socket_check_values(s), &xs);
+            if (!l) {
+                return -1;
+            }
+            ConstListIterator i(*l);
+            while (i.next()) {
+                values.push(i.getReferencedValue(), nullptr);
+            }
+        } else if (inner) {
             return -1;
-        }
-        ExceptionSink xs;
-        ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-        ReferenceHolder<QoreListNode> l(qore_socket_check_values(s), &xs);
-        if (!l) {
-            return -1;
-        }
-        ConstListIterator i(*l);
-        while (i.next()) {
-            values.push(i.getReferencedValue(), nullptr);
         }
     }
-    // otherwise the socket is a member of the object of the operation, which is read with the object
     return v ? v->getValuesForCheck(values) : 0;
 }
 }

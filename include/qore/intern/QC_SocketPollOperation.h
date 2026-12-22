@@ -804,7 +804,7 @@ protected:
     }
 };
 
-class SocketAcceptPollOperation : public SocketAcceptPollSocketOperationBase, public QoreLastAttemptPollOperation,
+class SocketAcceptPollOperation final : public SocketAcceptPollSocketOperationBase, public QoreLastAttemptPollOperation,
         public QorePollOperationValues {
 public:
     DLLLOCAL SocketAcceptPollOperation(ExceptionSink* xsink, QoreSocketObject* sock);

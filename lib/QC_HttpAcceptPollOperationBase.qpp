@@ -187,9 +187,21 @@ bool HttpAcceptPollOperationPriv::enterSslHandshake(const char* site) {
 int HttpAcceptPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
     ExceptionSink xs;
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-    // released after the lock; the operation by a callback worker if this is the last reference
+    // released after the lock, by a callback worker if this is the last reference
     QorePollOpOffThreadRef<SocketPollOperationBase> op;
-    ReferenceHolder<QoreSocketObject> client(&xs);
+    // the values of a socket that no object gives; read with op_lock held, so that no temporary reference to the socket
+    // can be the last one: the locks of its values are leaf locks
+    auto add_socket = [&values, &xs](QoreSocketObject* s) {
+        ReferenceHolder<QoreListNode> v(qore_socket_check_values(s), &xs);
+        if (!v) {
+            return -1;
+        }
+        ConstListIterator i(*v);
+        while (i.next()) {
+            values.push(i.getReferencedValue(), nullptr);
+        }
+        return 0;
+    };
     {
         QorePollOperationValueLock l(op_lock);
         if (!l) {
@@ -203,22 +215,16 @@ int HttpAcceptPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
         }
         if (client_sock_obj) {
             values.push(client_sock_obj->refSelf(), nullptr);
-        } else if (client_sock) {
-            client_sock->ref();
-            client = client_sock;
+        } else if (client_sock && add_socket(client_sock)) {
+            return -1;
+        }
+        // the listener is no member of the object (see the constructor), and the accept operation, which has it as a
+        // member, is released once the connection is accepted
+        if (listener_sock && add_socket(listener_sock)) {
+            return -1;
         }
     }
     // peer_info and socket_info are not read, as no lock protects them: they hold strings and numbers
-    if (client) {
-        ReferenceHolder<QoreListNode> v(qore_socket_check_values(*client), &xs);
-        if (!v) {
-            return -1;
-        }
-        ConstListIterator i(*v);
-        while (i.next()) {
-            values.push(i.getReferencedValue(), nullptr);
-        }
-    }
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
@@ -296,12 +302,15 @@ void HttpAcceptPollOperationPriv::cleanup(ExceptionSink* xsink) {
     {
         QoreSocketObject* sock;
         QoreObject* sock_obj;
+        QoreSocketObject* listener;
         {
             AutoLocker al(op_lock);
             sock = client_sock;
             sock_obj = client_sock_obj;
+            listener = listener_sock;
             client_sock = nullptr;
             client_sock_obj = nullptr;
+            listener_sock = nullptr;
         }
         if (sock) {
             sock->deref(xsink);
@@ -309,10 +318,9 @@ void HttpAcceptPollOperationPriv::cleanup(ExceptionSink* xsink) {
         if (sock_obj) {
             sock_obj->deref(xsink);
         }
-    }
-    if (listener_sock) {
-        listener_sock->deref(xsink);
-        listener_sock = nullptr;
+        if (listener) {
+            listener->deref(xsink);
+        }
     }
     if (cert) {
         cert->deref(xsink);

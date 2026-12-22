@@ -321,11 +321,15 @@ public:
         @param handler the handler (ref'd, ownership transferred), or nullptr to clear
     */
     DLLLOCAL void setIoFrameHandler(WsIoThreadFrameHandler* handler) {
-        if (io_frame_handler) {
-            ExceptionSink xsink;
-            io_frame_handler->deref(&xsink);
+        {
+            // a registration check reads the type of the handler under the lock in any thread (qore#9732)
+            AutoLocker al(m);
+            std::swap(io_frame_handler, handler);
         }
-        io_frame_handler = handler;
+        if (handler) {
+            ExceptionSink xsink;
+            handler->deref(&xsink);
+        }
     }
 
     //! Sets the RSV bits that the negotiated extensions define (bit 2 = RSV1, bit 1 = RSV2, bit 0 = RSV3)
