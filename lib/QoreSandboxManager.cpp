@@ -8150,12 +8150,13 @@ private:
     //! moves a value that a closure captured to the visited nodes, unless an attempt that stopped for a lock kept it
     //! already (see retry_kept), and returns the value kept
     QoreValue keepCaptured(QoreValue& c) {
-        if (!c.hasNode()) {
+        if (!c.needsRef()) {
             QoreValue rv = c;
             c = QoreValue();
             return rv;
         }
-        const void* p = c.getInternalNode();
+        // An inline enum owns its declaration. Its base value can have no node, or share one with another value.
+        const void* p = c.isEnum() ? static_cast<const void*>(c.getEnumMember()) : c.getInternalNode();
         if (!retry_kept.empty() && retry_kept.count(p)) {
             // the walk keeps another reference to it: this one is not the last
             QoreValue rv = c;
@@ -8177,7 +8178,7 @@ private:
     //! a value read that is released when the walk is released if the thread holds a lock (\a no_wait), as its
     //! release can run a destructor; released now otherwise
     void releaseRead(QoreValue& v) {
-        if (!v.hasNode()) {
+        if (!v.needsRef()) {
             return;
         }
         if (no_wait) {
@@ -8622,7 +8623,7 @@ private:
             struct ReadHolder {
                 QoreValue val;
                 ~ReadHolder() {
-                    if (val.hasNode()) {
+                    if (val.needsRef()) {
                         ExceptionSink xs;
                         val.discard(&xs);
                         xs.clear();

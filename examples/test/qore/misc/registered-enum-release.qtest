@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%exec-class RegisteredEnumReleaseTest
+
+enum Label : string { First = "first", Second = "second" }
+enum Count { One = 1 }
+
+class EnumBox {
+    private {
+        Label label = Label::First;
+        Count count = Count::One;
+    }
+
+    list<auto> read() {
+        return (label, count);
+    }
+}
+
+# The registration walk temporarily owns each member and each captured value (qore#9762).
+class RegisteredEnumReleaseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RegisteredEnumRelease", "1.0", \ARGV) {
+        addTestCase("object members", \members());
+        addTestCase("closure captures", \captures());
+        addTestCase("captured references", \references());
+        set_return_value(main());
+    }
+
+    static code capture() {
+        Label label = Label::First;
+        Count count = Count::One;
+        return auto sub () { return (label, count); };
+    }
+
+    static code captureRefs(reference<auto> label, reference<auto> count) {
+        return auto sub () { return (label, count); };
+    }
+
+    static code byRef() {
+        auto label = Label::First;
+        auto count = Count::One;
+        return captureRefs(\label, \count);
+    }
+
+    static object box() {
+        return new EnumBox();
+    }
+
+%ifdef QoreDebug
+    static int labels() {
+        return dbg_enum_decl_reference_count(Label::First);
+    }
+
+    static int counts() {
+        return dbg_enum_decl_reference_count(Count::One);
+    }
+%endif
+
+    members() {
+        checkBalance(\RegisteredEnumReleaseTest::box());
+    }
+
+    captures() {
+        checkBalance(\RegisteredEnumReleaseTest::capture());
+    }
+
+    references() {
+        checkBalance(\RegisteredEnumReleaseTest::byRef());
+    }
+
+    checkBalance(code make) {
+        string key = "registered-enum-release";
+        on_exit set_app_registry(key, NOTHING);
+        # Warm the call sites before comparing declaration counts. A fresh object is walked on each pass.
+        for (int i = 0; i < 10; ++i) {
+%ifdef QoreDebug
+            int before_label = labels();
+            int before_count = counts();
+%endif
+            set_app_registry(key, make());
+            {
+                auto value = get_app_registry(key);
+                assertEq((Label::First, Count::One), value instanceof EnumBox ? value.read() : value());
+            }
+            set_app_registry(key, NOTHING);
+%ifdef QoreDebug
+            if (i) {
+                assertEq(before_label, labels(), "string enum");
+                assertEq(before_count, counts(), "integer enum");
+            }
+%endif
+        }
+    }
+}
