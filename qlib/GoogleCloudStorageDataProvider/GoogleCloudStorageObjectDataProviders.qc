@@ -39,9 +39,7 @@ public class GoogleCloudStorageObjectUtil {
         };
 
         #! The UTC time zone, used to normalize dates before they are written as RFC 3339
-        /** A constant, as every Program of the process shares it (qore#7938)
-        */
-        const TimeZone UtcZone = new TimeZone("UTC");
+        static TimeZone UtcZone("UTC");
     }
 
     #! Converts a Google Cloud Storage Object resource to this module's object metadata hash

@@ -129,8 +129,8 @@ public class KeapCreateTaskDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType ResponseType = new KeapTaskDataType();
-        const AbstractDataProviderType RequestType = new KeapCreateTaskRequestDataType();
+        static *AbstractDataProviderType ResponseType = new KeapTaskDataType();
+        static *AbstractDataProviderType RequestType = new KeapCreateTaskRequestDataType();
     }
 
     constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {

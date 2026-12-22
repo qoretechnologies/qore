@@ -61,11 +61,10 @@ public class InstantlyGetEmailVerificationStatusDataProvider inherits InstantlyD
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetEmailVerificationStatusRequestDataType RequestType =
-            new InstantlyGetEmailVerificationStatusRequestDataType();
+        static InstantlyGetEmailVerificationStatusRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetEmailVerificationStatusResponse");
+        static HashDataType ResponseType("GetEmailVerificationStatusResponse");
     }
 
     #! Creates the object with a REST client

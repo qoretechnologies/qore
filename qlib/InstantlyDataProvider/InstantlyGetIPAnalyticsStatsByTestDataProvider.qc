@@ -61,11 +61,10 @@ public class InstantlyGetIPAnalyticsStatsByTestDataProvider inherits InstantlyDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetIPAnalyticsStatsByTestRequestDataType RequestType =
-            new InstantlyGetIPAnalyticsStatsByTestRequestDataType();
+        static InstantlyGetIPAnalyticsStatsByTestRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetIPAnalyticsStatsByTestResponse");
+        static HashDataType ResponseType("GetIPAnalyticsStatsByTestResponse");
     }
 
     #! Creates the object with a REST client

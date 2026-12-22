@@ -67,11 +67,10 @@ public class InstantlyMoveLeadToSubsequenceDataProvider inherits InstantlyDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyMoveLeadToSubsequenceRequestDataType RequestType =
-            new InstantlyMoveLeadToSubsequenceRequestDataType();
+        static InstantlyMoveLeadToSubsequenceRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("MoveLeadToSubsequenceResponse");
+        static HashDataType ResponseType("MoveLeadToSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

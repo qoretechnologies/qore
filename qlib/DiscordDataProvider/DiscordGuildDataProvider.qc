@@ -26,11 +26,8 @@
 public namespace DiscordDataProvider {
 #! The parent class for Discord guild REST APIs
 public class DiscordGuildDataProvider inherits DiscordDataProviderBase {
-    private:internal {
-        #! Provider info; see getProviderInfo()
-        /** private:internal: every Program of the process reads it, and only registerChild() changes it
-            (qore#7938)
-        */
+    public {
+        #! Provider info
         static hash<DataProviderInfo> ProviderInfo = <DataProviderInfo>{
             "name": "guild",
             "desc": "Discord guild data provider; parent provider for APIs related to guilds",
@@ -46,21 +43,11 @@ public class DiscordGuildDataProvider inherits DiscordDataProviderBase {
             "supports_children": True,
             "children_can_support_apis": True,
         };
-    }
 
-    #! Returns the provider info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderInfo> getProviderInfo() {
-        return ProviderInfo;
-    }
-
-    #! Returns the provider summary info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderSummaryInfo> getProviderSummaryInfo() {
-        return cast<hash<DataProviderSummaryInfo>>(
-            getProviderInfo(){AbstractDataProvider::DataProviderSummaryInfoKeys});
+        #! Provider summary info
+        static hash<DataProviderSummaryInfo> ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+            AbstractDataProvider::DataProviderSummaryInfoKeys
+        });
     }
 
     private:internal {
@@ -130,22 +117,31 @@ public class DiscordGuildDataProvider inherits DiscordDataProviderBase {
         ImplicitModuleTransaction::add(sub () { DiscordGuildDataProvider::deregisterChild(pathname); });
 
         hash<DataProviderSummaryInfo> info = cls.getConstant("ProviderSummaryInfo").getValue();
-        # the guild's parents and grandparent take these flags from the guild's information (see getChildFlags())
-        if (info.children_can_support_observers || info.supports_observable) {
+        if ((info.children_can_support_observers || info.supports_observable)
+            && !ProviderInfo.children_can_support_observers) {
             ProviderInfo.children_can_support_observers = True;
+            ProviderSummaryInfo.children_can_support_observers = True;
+
+            # update parents
+            DiscordGuildsDataProvider::ProviderInfo.children_can_support_observers = True;
+            DiscordGuildsByNameDataProvider::ProviderInfo.children_can_support_observers = True;
+
+            # update grandparent
+            DiscordDataProvider::ProviderInfo.children_can_support_observers = True;
         }
-        if (info.children_can_support_messages || info.supports_messages != MSG_None) {
+
+        if ((info.children_can_support_messages || info.supports_messages)
+            && !ProviderInfo.children_can_support_messages) {
             ProviderInfo.children_can_support_messages = True;
+            ProviderSummaryInfo.children_can_support_messages = True;
+
+            # update parent
+            DiscordGuildsDataProvider::ProviderInfo.children_can_support_messages = True;
+            DiscordGuildsByNameDataProvider::ProviderInfo.children_can_support_observers = True;
+
+            # update grandparent
+            DiscordDataProvider::ProviderInfo.children_can_support_messages = True;
         }
-    }
-
-    #! Returns the flags of the children registered with registerChild(); the guild's parents and grandparent take them
-    /** @return a hash with \c children_can_support_observers and \c children_can_support_messages
-
-        @since DiscordDataProvider 2.4
-    */
-    static hash<auto> getChildFlags() {
-        return ProviderInfo{"children_can_support_observers", "children_can_support_messages"};
     }
 
     #! Deregister the named child data provider
@@ -182,7 +178,7 @@ public class DiscordGuildDataProvider inherits DiscordDataProviderBase {
 
     #! Returns data provider static info
     hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
-        return getProviderInfo();
+        return ProviderInfo;
     }
 }
 }

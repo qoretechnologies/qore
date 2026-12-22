@@ -34,8 +34,8 @@ public class EasyPostGetEventDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostGetEventRequestDataType RequestType = new EasyPostGetEventRequestDataType();
-        const EasyPostEventType ResponseType = new EasyPostEventType();
+        static EasyPostGetEventRequestDataType RequestType();
+        static EasyPostEventType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

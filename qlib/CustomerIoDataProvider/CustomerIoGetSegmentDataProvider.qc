@@ -62,10 +62,10 @@ public class CustomerIoGetSegmentDataProvider inherits CustomerIoDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoGetSegmentRequestDataType RequestType = new CustomerIoGetSegmentRequestDataType();
+        static CustomerIoGetSegmentRequestDataType RequestType();
 
         #! Response type
-        const CustomerIoSegmentDataType ResponseType = new CustomerIoSegmentDataType();
+        static CustomerIoSegmentDataType ResponseType();
     }
 
     #! Creates the object with a REST client

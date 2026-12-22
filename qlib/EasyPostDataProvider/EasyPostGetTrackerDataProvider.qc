@@ -34,8 +34,8 @@ public class EasyPostGetTrackerDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostGetTrackerRequestDataType RequestType = new EasyPostGetTrackerRequestDataType();
-        const EasyPostTrackerType ResponseType = new EasyPostTrackerType();
+        static EasyPostGetTrackerRequestDataType RequestType();
+        static EasyPostTrackerType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

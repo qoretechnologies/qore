@@ -61,11 +61,10 @@ public class InstantlyPauseCampaignSubsequenceDataProvider inherits InstantlyDat
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyPauseCampaignSubsequenceRequestDataType RequestType =
-            new InstantlyPauseCampaignSubsequenceRequestDataType();
+        static InstantlyPauseCampaignSubsequenceRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("PauseCampaignSubsequenceResponse");
+        static HashDataType ResponseType("PauseCampaignSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

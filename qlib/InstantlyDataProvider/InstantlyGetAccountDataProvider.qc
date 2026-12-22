@@ -61,10 +61,10 @@ public class InstantlyGetAccountDataProvider inherits InstantlyDataProviderBase 
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetAccountRequestDataType RequestType = new InstantlyGetAccountRequestDataType();
+        static InstantlyGetAccountRequestDataType RequestType();
 
         #! Response type
-        const InstantlyAccountDataType ResponseType = new InstantlyAccountDataType();
+        static InstantlyAccountDataType ResponseType();
     }
 
     #! Creates the object with a REST client

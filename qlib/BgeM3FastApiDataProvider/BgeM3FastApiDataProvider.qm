@@ -35,7 +35,7 @@
 module BgeM3FastApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for BGE-M3 FastAPI sidecar services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -164,9 +164,6 @@ module BgeM3FastApiDataProvider {
     extra round trip.
 
     @section BgeM3FastApiDataProviderRelnotes Release Notes
-
-    @subsection BgeM3FastApiDataProviderv1_2 BgeM3FastApiDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection BgeM3FastApiDataProviderv1_1 BgeM3FastApiDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

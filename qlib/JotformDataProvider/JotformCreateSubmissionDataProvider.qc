@@ -41,10 +41,10 @@ public class JotformCreateSubmissionDataProvider inherits JotformDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the submission data to create
-        const JotformSubmissionCreateDataType RequestType = new JotformSubmissionCreateDataType();
+        static JotformSubmissionCreateDataType RequestType();
 
         #! Response type - the created submission
-        const JotformSubmissionDataType ResponseType = new JotformSubmissionDataType();
+        static JotformSubmissionDataType ResponseType();
     }
 
     #! Creates the object with a REST client

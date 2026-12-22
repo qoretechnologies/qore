@@ -95,7 +95,7 @@ public class CustomerIoMergeCustomersDataProvider inherits CustomerIoDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoMergeCustomersRequestDataType RequestType = new CustomerIoMergeCustomersRequestDataType();
+        static CustomerIoMergeCustomersRequestDataType RequestType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

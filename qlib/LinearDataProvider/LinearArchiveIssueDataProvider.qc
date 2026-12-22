@@ -41,10 +41,10 @@ public class LinearArchiveIssueDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the issue ID to archive
-        const LinearArchiveIssueRequestDataType RequestType = new LinearArchiveIssueRequestDataType();
+        static LinearArchiveIssueRequestDataType RequestType();
 
         #! Response type - success status
-        const LinearArchiveIssueResponseDataType ResponseType = new LinearArchiveIssueResponseDataType();
+        static LinearArchiveIssueResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

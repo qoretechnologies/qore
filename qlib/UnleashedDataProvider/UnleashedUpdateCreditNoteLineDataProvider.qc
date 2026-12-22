@@ -41,11 +41,10 @@ public class UnleashedUpdateCreditNoteLineDataProvider inherits UnleashedDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const UnleashedUpdateCreditNoteLineRequestDataType RequestType =
-            new UnleashedUpdateCreditNoteLineRequestDataType();
+        static UnleashedUpdateCreditNoteLineRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("UnleashedCreditNoteLine");
+        static HashDataType ResponseType("UnleashedCreditNoteLine");
     }
 
     #! Creates the object with a REST client

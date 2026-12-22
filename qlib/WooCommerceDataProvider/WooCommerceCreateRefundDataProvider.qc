@@ -84,10 +84,10 @@ public class WooCommerceCreateRefundDataProvider inherits WooCommerceDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceCreateRefundRequestDataType RequestType = new WooCommerceCreateRefundRequestDataType();
+        static WooCommerceCreateRefundRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceRefundDataType ResponseType = new WooCommerceRefundDataType();
+        static WooCommerceRefundDataType ResponseType();
     }
 
     #! Creates the object with a REST client

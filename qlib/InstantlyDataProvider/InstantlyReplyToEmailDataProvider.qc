@@ -74,10 +74,10 @@ public class InstantlyReplyToEmailDataProvider inherits InstantlyDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyReplyToEmailRequestDataType RequestType = new InstantlyReplyToEmailRequestDataType();
+        static InstantlyReplyToEmailRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("ReplyToEmailResponse");
+        static HashDataType ResponseType("ReplyToEmailResponse");
     }
 
     #! Creates the object with a REST client

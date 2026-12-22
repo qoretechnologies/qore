@@ -68,8 +68,7 @@ public class CustomerIoGetCampaignMetricsDataProvider inherits CustomerIoDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoGetCampaignMetricsRequestDataType RequestType =
-            new CustomerIoGetCampaignMetricsRequestDataType();
+        static CustomerIoGetCampaignMetricsRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

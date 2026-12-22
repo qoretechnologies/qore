@@ -93,11 +93,10 @@ public class ShipStationRemoveTagFromOrderDataProvider inherits ShipStationDataP
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationRemoveTagFromOrderRequestDataType RequestType =
-            new ShipStationRemoveTagFromOrderRequestDataType();
+        static ShipStationRemoveTagFromOrderRequestDataType RequestType();
 
         #! Response type
-        const ShipStationRemoveTagResponseDataType ResponseType = new ShipStationRemoveTagResponseDataType();
+        static ShipStationRemoveTagResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

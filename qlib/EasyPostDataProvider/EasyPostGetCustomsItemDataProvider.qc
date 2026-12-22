@@ -33,8 +33,8 @@ public class EasyPostGetCustomsItemDataProvider inherits EasyPostDataProviderBas
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostGetCustomsItemRequestDataType RequestType = new EasyPostGetCustomsItemRequestDataType();
-        const EasyPostCustomsItemType ResponseType = new EasyPostCustomsItemType();
+        static EasyPostGetCustomsItemRequestDataType RequestType();
+        static EasyPostCustomsItemType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

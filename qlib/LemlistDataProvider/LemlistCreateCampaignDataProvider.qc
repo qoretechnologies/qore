@@ -61,10 +61,10 @@ public class LemlistCreateCampaignDataProvider inherits LemlistDataProviderBase 
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const LemlistCreateCampaignRequestDataType RequestType = new LemlistCreateCampaignRequestDataType();
+        static LemlistCreateCampaignRequestDataType RequestType();
 
         #! Response type
-        const LemlistCampaignDataType ResponseType = new LemlistCampaignDataType();
+        static LemlistCampaignDataType ResponseType();
     }
 
     #! Creates the object with a REST client

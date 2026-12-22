@@ -124,8 +124,8 @@ public class KeapCreateOrderDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType ResponseType = new KeapOrderDataType();
-        const AbstractDataProviderType RequestType = new KeapCreateOrderRequestDataType();
+        static *AbstractDataProviderType ResponseType = new KeapOrderDataType();
+        static *AbstractDataProviderType RequestType = new KeapCreateOrderRequestDataType();
     }
 
     constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {

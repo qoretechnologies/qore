@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider
 %requires(reexport) RestClientIo
 
 %requires json
@@ -34,15 +34,11 @@
 %requires NdjsonDataProvider
 
 module SearchIndexDataProvider {
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing common data provider helpers for REST search-index backends";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
-    init = sub () {
-        # register the module's data provider type constants so sandboxed code cannot mutate them in place (qore#7938)
-        DataProvider::registerModuleTypeConstants(Class::forName("SearchIndexDataProvider::SearchIndexDataProviderBase"));
-    };
 }
 
 /** @mainpage SearchIndexDataProvider Module
@@ -64,10 +60,6 @@ module SearchIndexDataProvider {
     - O(n) newline-delimited JSON formatting for bulk document operations
 
     @section searchindexdataprovider_relnotes Release Notes
-
-    @subsection searchindexdataprovider_v1_1 SearchIndexDataProvider v1.1
-    - registered the module's data provider type constants at module initialization so sandboxed code cannot mutate
-      them in place (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection searchindexdataprovider_v1_0 SearchIndexDataProvider v1.0
     - initial release

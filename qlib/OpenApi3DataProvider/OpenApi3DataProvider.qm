@@ -32,14 +32,14 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) OpenApi3 >= 1.4
 %requires(reexport) RestClientIo >= 1.5
 
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -103,11 +103,6 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
-
-    @subsection openapi3dataprovider_v1_1 OpenApi3DataProvider v1.1
-    - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider::getInfo() "OpenApi3RequestDataProvider::getInfo()"
-      publishes provider info types handed to sandboxed code so trusted tenants cannot mutate shared types in place
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection openapi3dataprovider_v1_0 OpenApi3DataProvider v1.0
     - initial release

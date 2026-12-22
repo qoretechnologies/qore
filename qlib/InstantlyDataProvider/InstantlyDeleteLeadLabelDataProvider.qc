@@ -67,10 +67,10 @@ public class InstantlyDeleteLeadLabelDataProvider inherits InstantlyDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyDeleteLeadLabelRequestDataType RequestType = new InstantlyDeleteLeadLabelRequestDataType();
+        static InstantlyDeleteLeadLabelRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("DeleteLeadLabelResponse");
+        static HashDataType ResponseType("DeleteLeadLabelResponse");
     }
 
     #! Creates the object with a REST client

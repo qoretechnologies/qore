@@ -110,10 +110,10 @@ public class LemlistCreateLeadDataProvider inherits LemlistDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const LemlistCreateLeadRequestDataType RequestType = new LemlistCreateLeadRequestDataType();
+        static LemlistCreateLeadRequestDataType RequestType();
 
         #! Response type
-        const LemlistLeadDataType ResponseType = new LemlistLeadDataType();
+        static LemlistLeadDataType ResponseType();
     }
 
     #! Creates the object with a REST client

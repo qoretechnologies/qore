@@ -163,12 +163,10 @@ public class CustomerIoSendTransactionalEmailDataProvider inherits CustomerIoDat
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoSendTransactionalEmailRequestDataType RequestType =
-            new CustomerIoSendTransactionalEmailRequestDataType();
+        static CustomerIoSendTransactionalEmailRequestDataType RequestType();
 
         #! Response type
-        const CustomerIoSendTransactionalEmailResponseDataType ResponseType =
-            new CustomerIoSendTransactionalEmailResponseDataType();
+        static CustomerIoSendTransactionalEmailResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

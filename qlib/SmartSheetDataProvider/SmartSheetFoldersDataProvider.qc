@@ -93,8 +93,8 @@ public class SmartSheetFoldersDataProvider inherits SmartSheetDataProviderBase {
 #! Create folder action
 public class SmartSheetCreateFolderDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetCreateFolderRequestDataType RequestType = new SmartSheetCreateFolderRequestDataType();
-        const SmartSheetFolderDataType ResponseType = new SmartSheetFolderDataType();
+        static SmartSheetCreateFolderRequestDataType RequestType();
+        static SmartSheetFolderDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",
@@ -123,8 +123,8 @@ public class SmartSheetCreateFolderDataProvider inherits SmartSheetDataProviderB
 #! Update folder action
 public class SmartSheetUpdateFolderDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetUpdateFolderRequestDataType RequestType = new SmartSheetUpdateFolderRequestDataType();
-        const SmartSheetFolderDataType ResponseType = new SmartSheetFolderDataType();
+        static SmartSheetUpdateFolderRequestDataType RequestType();
+        static SmartSheetFolderDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "update",
@@ -154,7 +154,7 @@ public class SmartSheetUpdateFolderDataProvider inherits SmartSheetDataProviderB
 #! Delete folder action
 public class SmartSheetDeleteFolderDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetDeleteFolderRequestDataType RequestType = new SmartSheetDeleteFolderRequestDataType();
+        static SmartSheetDeleteFolderRequestDataType RequestType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",

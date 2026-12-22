@@ -102,8 +102,8 @@ public class SmartSheetUsersDataProvider inherits SmartSheetDataProviderBase {
 #! Create user action
 public class SmartSheetCreateUserDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetCreateUserRequestDataType RequestType = new SmartSheetCreateUserRequestDataType();
-        const SmartSheetUserDataType ResponseType = new SmartSheetUserDataType();
+        static SmartSheetCreateUserRequestDataType RequestType();
+        static SmartSheetUserDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",
@@ -132,8 +132,8 @@ public class SmartSheetCreateUserDataProvider inherits SmartSheetDataProviderBas
 #! Update user action
 public class SmartSheetUpdateUserDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetUpdateUserRequestDataType RequestType = new SmartSheetUpdateUserRequestDataType();
-        const SmartSheetUserDataType ResponseType = new SmartSheetUserDataType();
+        static SmartSheetUpdateUserRequestDataType RequestType();
+        static SmartSheetUserDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "update",
@@ -163,7 +163,7 @@ public class SmartSheetUpdateUserDataProvider inherits SmartSheetDataProviderBas
 #! Delete user action
 public class SmartSheetDeleteUserDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetDeleteUserRequestDataType RequestType = new SmartSheetDeleteUserRequestDataType();
+        static SmartSheetDeleteUserRequestDataType RequestType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",

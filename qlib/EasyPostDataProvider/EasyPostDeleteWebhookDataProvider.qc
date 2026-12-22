@@ -51,8 +51,8 @@ public class EasyPostDeleteWebhookDataProvider inherits EasyPostDataProviderBase
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostDeleteWebhookRequestDataType RequestType = new EasyPostDeleteWebhookRequestDataType();
-        const EasyPostDeleteResponseType ResponseType = new EasyPostDeleteResponseType();
+        static EasyPostDeleteWebhookRequestDataType RequestType();
+        static EasyPostDeleteResponseType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

@@ -61,11 +61,10 @@ public class InstantlyGetIPBlacklistReportDataProvider inherits InstantlyDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetIPBlacklistReportRequestDataType RequestType =
-            new InstantlyGetIPBlacklistReportRequestDataType();
+        static InstantlyGetIPBlacklistReportRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetIPBlacklistReportResponse");
+        static HashDataType ResponseType("GetIPBlacklistReportResponse");
     }
 
     #! Creates the object with a REST client

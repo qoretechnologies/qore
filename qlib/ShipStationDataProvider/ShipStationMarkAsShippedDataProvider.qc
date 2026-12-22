@@ -117,10 +117,10 @@ public class ShipStationMarkAsShippedDataProvider inherits ShipStationDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationMarkAsShippedRequestDataType RequestType = new ShipStationMarkAsShippedRequestDataType();
+        static ShipStationMarkAsShippedRequestDataType RequestType();
 
         #! Response type
-        const ShipStationMarkAsShippedResponseDataType ResponseType = new ShipStationMarkAsShippedResponseDataType();
+        static ShipStationMarkAsShippedResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

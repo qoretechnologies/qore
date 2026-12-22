@@ -38,8 +38,8 @@ public class SendCloudUpdateParcelDataProvider inherits SendCloudDataProviderBas
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType RequestType = new SendCloudParcelUpdateRequestDataType();
-        const AbstractDataProviderType ResponseType = new SendCloudParcelDataType();
+        static *AbstractDataProviderType RequestType = new SendCloudParcelUpdateRequestDataType();
+        static *AbstractDataProviderType ResponseType = new SendCloudParcelDataType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : SendCloudDataProviderBase(rest) {

@@ -631,7 +631,7 @@ public class CdsEventsDataProvider inherits DataProvider::AbstractDataProvider {
         };
 
         #! Provider summary info
-        const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(
+        static hash<DataProviderSummaryInfo> ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(
             ProviderInfo{AbstractDataProvider::DataProviderSummaryInfoKeys}
         );
     }

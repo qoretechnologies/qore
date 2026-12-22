@@ -81,10 +81,10 @@ public class SegmentCreateLabelDataProvider inherits SegmentDataProviderBase {
         });
 
         #! Request type
-        const SegmentCreateLabelRequestDataType RequestType = new SegmentCreateLabelRequestDataType();
+        static SegmentCreateLabelRequestDataType RequestType();
 
         #! Response type
-        const SegmentLabelDataType ResponseType = new SegmentLabelDataType();
+        static SegmentLabelDataType ResponseType();
     }
 
     #! Creates the object with a REST client

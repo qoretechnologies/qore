@@ -26,8 +26,8 @@ public namespace SmartSheetDataProvider {
 #! Smartsheet create sheet action data provider
 public class SmartSheetCreateSheetDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetCreateSheetRequestDataType RequestType = new SmartSheetCreateSheetRequestDataType();
-        const SmartSheetSheetDataType ResponseType = new SmartSheetSheetDataType();
+        static SmartSheetCreateSheetRequestDataType RequestType();
+        static SmartSheetSheetDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",

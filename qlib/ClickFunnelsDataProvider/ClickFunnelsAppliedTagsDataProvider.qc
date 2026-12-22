@@ -164,8 +164,8 @@ public class ClickFunnelsCreateAppliedTagDataProvider inherits ClickFunnelsDataP
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsAppliedTagDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsCreateAppliedTagRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsAppliedTagDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateAppliedTagRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)

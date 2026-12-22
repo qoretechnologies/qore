@@ -82,10 +82,10 @@ public class ShipStationCreateWarehouseDataProvider inherits ShipStationDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationCreateWarehouseRequestDataType RequestType = new ShipStationCreateWarehouseRequestDataType();
+        static ShipStationCreateWarehouseRequestDataType RequestType();
 
         #! Response type
-        const ShipStationWarehouseDataType ResponseType = new ShipStationWarehouseDataType();
+        static ShipStationWarehouseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

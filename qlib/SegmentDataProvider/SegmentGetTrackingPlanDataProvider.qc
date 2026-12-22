@@ -64,10 +64,10 @@ public class SegmentGetTrackingPlanDataProvider inherits SegmentDataProviderBase
         });
 
         #! Request type
-        const SegmentGetTrackingPlanRequestDataType RequestType = new SegmentGetTrackingPlanRequestDataType();
+        static SegmentGetTrackingPlanRequestDataType RequestType();
 
         #! Response type
-        const SegmentTrackingPlanDataType ResponseType = new SegmentTrackingPlanDataType();
+        static SegmentTrackingPlanDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -56,8 +56,8 @@ public class CircleDeleteSpaceDataProvider inherits CircleDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const CircleDeleteSpaceRequestDataType RequestType = new CircleDeleteSpaceRequestDataType();
-        const CircleDeleteSpaceResponseDataType ResponseType = new CircleDeleteSpaceResponseDataType();
+        static CircleDeleteSpaceRequestDataType RequestType();
+        static CircleDeleteSpaceResponseDataType ResponseType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

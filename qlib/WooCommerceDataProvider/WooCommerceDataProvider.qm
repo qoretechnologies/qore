@@ -38,7 +38,7 @@
 module WooCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "User module providing a data provider API for WooCommerce e-commerce services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2319,9 +2319,6 @@ module WooCommerceDataProvider {
     |no-stock|Fires when a product goes out of stock
 
     @section woocommercedataproviderrelnotes Release Notes
-
-    @subsection woocommercedataproviderv1_2 WooCommerceDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection woocommercedataproviderv1_1 WooCommerceDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

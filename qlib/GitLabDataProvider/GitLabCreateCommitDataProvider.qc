@@ -262,7 +262,7 @@ public class GitLabCreateCommitDataProvider inherits DataProvider::AbstractDataP
         };
 
         #! The request type
-        const GitLabCreateCommitRequestDataType RequestType = new GitLabCreateCommitRequestDataType();
+        static GitLabCreateCommitRequestDataType RequestType();
     }
 
     private {

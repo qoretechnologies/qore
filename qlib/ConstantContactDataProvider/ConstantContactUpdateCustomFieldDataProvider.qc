@@ -41,11 +41,10 @@ public class ConstantContactUpdateCustomFieldDataProvider inherits ConstantConta
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        const ConstantContactUpdateCustomFieldRequestDataType RequestType =
-            new ConstantContactUpdateCustomFieldRequestDataType();
+        static ConstantContactUpdateCustomFieldRequestDataType RequestType();
 
         #! Static response type
-        const ConstantContactCustomFieldDataType ResponseType = new ConstantContactCustomFieldDataType();
+        static ConstantContactCustomFieldDataType ResponseType();
     }
 
     #! Creates the object with a REST client

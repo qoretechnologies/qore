@@ -49,8 +49,8 @@ public class EasyPostBatchLabelDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostBatchLabelRequestDataType RequestType = new EasyPostBatchLabelRequestDataType();
-        const EasyPostBatchType ResponseType = new EasyPostBatchType();
+        static EasyPostBatchLabelRequestDataType RequestType();
+        static EasyPostBatchType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

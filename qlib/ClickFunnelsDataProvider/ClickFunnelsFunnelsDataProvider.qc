@@ -111,8 +111,8 @@ public class ClickFunnelsUpdateFunnelDataProvider inherits ClickFunnelsDataProvi
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "update", "desc": "Update a funnel in ClickFunnels", "type": "ClickFunnelsUpdateFunnelDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsFunnelDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateFunnelRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsFunnelDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateFunnelRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "update"; }

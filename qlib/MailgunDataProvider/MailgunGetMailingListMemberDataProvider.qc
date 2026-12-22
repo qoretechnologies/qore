@@ -69,10 +69,10 @@ public class MailgunGetMailingListMemberDataProvider inherits MailgunDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const MailgunGetMailingListMemberRequestDataType RequestType = new MailgunGetMailingListMemberRequestDataType();
+        static MailgunGetMailingListMemberRequestDataType RequestType();
 
         #! Response type
-        const MailgunMailingListMemberDataType ResponseType = new MailgunMailingListMemberDataType();
+        static MailgunMailingListMemberDataType ResponseType();
     }
 
     #! Creates the object with a REST client

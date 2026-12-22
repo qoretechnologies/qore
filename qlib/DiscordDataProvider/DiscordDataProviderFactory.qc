@@ -49,7 +49,7 @@ public class DiscordDataProviderFactory inherits DataProvider::AbstractDataProvi
     /** @note the \c name and \c children attributes are not returned as they are dynamic attributes
     */
     private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
-        return DiscordDataProvider::getProviderInfo();
+        return DiscordDataProvider::ProviderInfo;
     }
 
     #! Returns the class for the data provider object

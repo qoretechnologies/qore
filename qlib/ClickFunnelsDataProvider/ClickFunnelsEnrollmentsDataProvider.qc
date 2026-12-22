@@ -124,8 +124,8 @@ public class ClickFunnelsCreateEnrollmentDataProvider inherits ClickFunnelsDataP
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "create", "desc": "Create a course enrollment in ClickFunnels", "type": "ClickFunnelsCreateEnrollmentDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsEnrollmentDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsCreateEnrollmentRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsEnrollmentDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateEnrollmentRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "create"; }
@@ -156,8 +156,8 @@ public class ClickFunnelsUpdateEnrollmentDataProvider inherits ClickFunnelsDataP
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "update", "desc": "Update a course enrollment in ClickFunnels", "type": "ClickFunnelsUpdateEnrollmentDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsEnrollmentDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateEnrollmentRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsEnrollmentDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateEnrollmentRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "update"; }

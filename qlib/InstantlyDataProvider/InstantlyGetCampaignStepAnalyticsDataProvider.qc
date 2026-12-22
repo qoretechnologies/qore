@@ -61,11 +61,10 @@ public class InstantlyGetCampaignStepAnalyticsDataProvider inherits InstantlyDat
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCampaignStepAnalyticsRequestDataType RequestType =
-            new InstantlyGetCampaignStepAnalyticsRequestDataType();
+        static InstantlyGetCampaignStepAnalyticsRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetCampaignStepAnalyticsResponse");
+        static HashDataType ResponseType("GetCampaignStepAnalyticsResponse");
     }
 
     #! Creates the object with a REST client

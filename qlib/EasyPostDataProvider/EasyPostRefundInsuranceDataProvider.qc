@@ -34,8 +34,8 @@ public class EasyPostRefundInsuranceDataProvider inherits EasyPostDataProviderBa
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostRefundInsuranceRequestDataType RequestType = new EasyPostRefundInsuranceRequestDataType();
-        const EasyPostInsuranceType ResponseType = new EasyPostInsuranceType();
+        static EasyPostRefundInsuranceRequestDataType RequestType();
+        static EasyPostInsuranceType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

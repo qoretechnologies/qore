@@ -40,7 +40,7 @@
 module ChargebeeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "User module providing a data provider API for Chargebee subscription billing and revenue management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1090,9 +1090,6 @@ printf("Created subscription: %s\n", result.id);
     @endcode
 
     @section chargebeedataproviderrelnotes Release Notes
-
-    @subsection chargebeedataproviderv1_2 ChargebeeDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection chargebeedataproviderv1_1 ChargebeeDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

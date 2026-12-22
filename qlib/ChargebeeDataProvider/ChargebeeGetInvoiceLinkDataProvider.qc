@@ -78,10 +78,10 @@ public class ChargebeeGetInvoiceLinkDataProvider inherits ChargebeeDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ChargebeeGetInvoiceLinkRequestDataType RequestType = new ChargebeeGetInvoiceLinkRequestDataType();
+        static ChargebeeGetInvoiceLinkRequestDataType RequestType();
 
         #! Response type
-        const ChargebeeGetInvoiceLinkResponseDataType ResponseType = new ChargebeeGetInvoiceLinkResponseDataType();
+        static ChargebeeGetInvoiceLinkResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -20,7 +20,6 @@
 %requires HttpServer
 
 %requires json
-%requires reflection
 
 %exec-class Main
 
@@ -44,9 +43,6 @@ public class Main inherits QUnit::Test {
         addTestCase("rate limit", \testRateLimit());
         addTestCase("rate limit with retries suppressed", \testRateLimitSuppressed());
         addTestCase("synchronous client", \testSyncClient());
-        addTestCase("root child provider summaries", \testRootChildSummaries());
-        # registers a child for the whole process: the last test
-        addTestCase("guild child registration flags", \testGuildChildFlags());
 
         try {
             setupConnection();
@@ -60,73 +56,6 @@ public class Main inherits QUnit::Test {
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
-    }
-
-    #! The root provider describes each of its fixed children once
-    testRootChildSummaries() {
-        DiscordDataProvider prov(new MockRateLimitedRest());
-        list<hash<DataProviderSummaryInfo>> summary = prov.getChildProviderSummaryInfo();
-        assertEq(("guilds", "guilds-by-name", "user-info"), sort(map $1.name, summary));
-        hash<string, hash<DataProviderSummaryInfo>> by_name = map {$1.name: $1}, summary;
-        assertEq("DiscordGuildsDataProvider", by_name.guilds.type);
-        assertEq("DiscordGuildsByNameDataProvider", by_name."guilds-by-name".type);
-        assertEq("DiscordUserInfoGetDataProvider", by_name."user-info".type);
-        assertTrue(by_name."user-info".supports_request);
-    }
-
-    #! A guild child sets the observer and message flags of the guild, its parents and its grandparent that it supports
-    testGuildChildFlags() {
-        foreach hash<DataProviderInfo> info in (Main::flagInfo()) {
-            assertFalse(info.children_can_support_messages, info.name);
-            assertFalse(info.children_can_support_observers, info.name);
-        }
-
-        # a child that supports observers and no messages
-        DiscordGuildDataProvider::registerChild("q7938-observable", Class::forName("DiscordTestObservableChild"));
-        foreach hash<DataProviderInfo> info in (Main::flagInfo()) {
-            assertTrue(info.children_can_support_observers, info.name);
-            assertFalse(info.children_can_support_messages, info.name);
-        }
-        Main::checkRootSummaries(self, True, False);
-
-        # a child that supports messages
-        DiscordGuildDataProvider::registerChild("q7938-messages", Class::forName("DiscordTestMessagesChild"));
-        foreach hash<DataProviderInfo> info in (Main::flagInfo()) {
-            assertTrue(info.children_can_support_observers, info.name);
-            assertTrue(info.children_can_support_messages, info.name);
-        }
-        Main::checkRootSummaries(self, True, True);
-    }
-
-    #! Returns the information of the guild provider, its parents and its grandparent
-    static list<hash<DataProviderInfo>> flagInfo() {
-        return (
-            DiscordGuildDataProvider::getProviderInfo(),
-            DiscordGuildsDataProvider::getProviderInfo(),
-            DiscordGuildsByNameDataProvider::getProviderInfo(),
-            DiscordDataProvider::getProviderInfo(),
-        );
-    }
-
-    #! Checks the flags in the summaries that the root provider gives of the guild parents
-    static checkRootSummaries(Main t, bool observers, bool messages) {
-        DiscordDataProvider prov(new MockRateLimitedRest());
-        hash<string, hash<DataProviderSummaryInfo>> summary = map {$1.name: $1}, prov.getChildProviderSummaryInfo();
-        foreach string name in ("guilds", "guilds-by-name") {
-            t.assertEq(observers, summary{name}.children_can_support_observers, name + ": observers");
-            t.assertEq(messages, summary{name}.children_can_support_messages, name + ": messages");
-        }
-        # the information of the factory and of the providers' objects too
-        hash<DataProviderInfo> info = (new DiscordDataProviderFactory()).getProviderInfo();
-        t.assertEq(observers, info.children_can_support_observers, "factory: observers");
-        t.assertEq(messages, info.children_can_support_messages, "factory: messages");
-        info = prov.getInfo();
-        t.assertEq(observers, info.children_can_support_observers, "root: observers");
-        t.assertEq(messages, info.children_can_support_messages, "root: messages");
-        # the user-info provider takes no flags from the guilds
-        hash<DataProviderSummaryInfo> user_info = DiscordUserInfoGetDataProvider::getProviderSummaryInfo();
-        t.assertFalse(user_info.children_can_support_observers);
-        t.assertFalse(user_info.children_can_support_messages);
     }
 
     checkModule() {
@@ -391,30 +320,6 @@ class RateLimitedGuildsHandler inherits AbstractHttpRequestHandler {
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json(({"id": "1", "name": "guild-1"},)),
-        };
-    }
-}
-
-#! A guild child that supports observers and no messages, for DiscordGuildDataProvider::registerChild()
-class DiscordTestObservableChild {
-    public {
-        const ProviderSummaryInfo = <DataProviderSummaryInfo>{
-            "name": "q7938-observable",
-            "desc": "a guild child of the test that supports observers",
-            "type": "DiscordTestObservableChild",
-            "supports_observable": True,
-        };
-    }
-}
-
-#! A guild child that supports messages, for DiscordGuildDataProvider::registerChild()
-class DiscordTestMessagesChild {
-    public {
-        const ProviderSummaryInfo = <DataProviderSummaryInfo>{
-            "name": "q7938-messages",
-            "desc": "a guild child of the test that supports messages",
-            "type": "DiscordTestMessagesChild",
-            "supports_messages": MSG_Async,
         };
     }
 }

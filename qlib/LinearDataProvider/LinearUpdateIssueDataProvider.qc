@@ -41,10 +41,10 @@ public class LinearUpdateIssueDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the issue ID and update data
-        const LinearIssueUpdateRequestDataType RequestType = new LinearIssueUpdateRequestDataType();
+        static LinearIssueUpdateRequestDataType RequestType();
 
         #! Response type - the updated issue
-        const LinearIssueDataType ResponseType = new LinearIssueDataType();
+        static LinearIssueDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -37,9 +37,11 @@ public class OllamaChatCompletionDataProvider inherits OllamaDataProviderCommon 
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        const OllamaChatCompletionRequestDataType RequestType = new OllamaChatCompletionRequestDataType();
+        static OllamaChatCompletionRequestDataType RequestType =
+            new OllamaChatCompletionRequestDataType();
 
-        const OllamaChatCompletionResponseDataType ResponseType = new OllamaChatCompletionResponseDataType();
+        static OllamaChatCompletionResponseDataType ResponseType =
+            new OllamaChatCompletionResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : OllamaDataProviderCommon(rest) {

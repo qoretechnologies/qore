@@ -166,10 +166,10 @@ public class WooCommerceCreateCouponDataProvider inherits WooCommerceDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceCreateCouponRequestDataType RequestType = new WooCommerceCreateCouponRequestDataType();
+        static WooCommerceCreateCouponRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceCouponDataType ResponseType = new WooCommerceCouponDataType();
+        static WooCommerceCouponDataType ResponseType();
     }
 
     #! Creates the object with a REST client

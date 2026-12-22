@@ -77,7 +77,7 @@ public class BitlyDeleteBitlinkDataProvider inherits BitlyDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const BitlyDeleteBitlinkResponseDataType ResponseType = new BitlyDeleteBitlinkResponseDataType();
+        static BitlyDeleteBitlinkResponseDataType ResponseType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : BitlyDataProviderBase(rest) {

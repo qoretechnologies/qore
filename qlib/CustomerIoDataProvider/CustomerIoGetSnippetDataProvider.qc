@@ -61,10 +61,10 @@ public class CustomerIoGetSnippetDataProvider inherits CustomerIoDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoGetSnippetRequestDataType RequestType = new CustomerIoGetSnippetRequestDataType();
+        static CustomerIoGetSnippetRequestDataType RequestType();
 
         #! Response type
-        const CustomerIoSnippetDataType ResponseType = new CustomerIoSnippetDataType();
+        static CustomerIoSnippetDataType ResponseType();
     }
 
     #! Creates the object with a REST client

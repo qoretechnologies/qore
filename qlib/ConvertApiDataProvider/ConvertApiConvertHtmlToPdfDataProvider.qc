@@ -375,7 +375,7 @@ public class ConvertApiConvertHtmlToPdfDataProvider inherits ConvertApiConversio
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        const ConvertApiConvertHtmlToPdfRequestDataType RequestType = new ConvertApiConvertHtmlToPdfRequestDataType();
+        static ConvertApiConvertHtmlToPdfRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

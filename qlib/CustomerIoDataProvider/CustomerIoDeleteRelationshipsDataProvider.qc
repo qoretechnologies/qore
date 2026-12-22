@@ -77,8 +77,7 @@ public class CustomerIoDeleteRelationshipsDataProvider inherits CustomerIoDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoDeleteRelationshipsRequestDataType RequestType =
-            new CustomerIoDeleteRelationshipsRequestDataType();
+        static CustomerIoDeleteRelationshipsRequestDataType RequestType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

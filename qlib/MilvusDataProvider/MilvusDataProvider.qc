@@ -179,7 +179,8 @@ public class MilvusListCollectionsDataProvider inherits MilvusDataProviderCommon
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const MilvusListCollectionsResponseDataType ResponseType = new MilvusListCollectionsResponseDataType();
+        static MilvusListCollectionsResponseDataType ResponseType =
+            new MilvusListCollectionsResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : MilvusDataProviderCommon(rest) {}

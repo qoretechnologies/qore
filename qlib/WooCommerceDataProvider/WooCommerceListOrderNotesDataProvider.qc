@@ -71,11 +71,10 @@ public class WooCommerceListOrderNotesDataProvider inherits WooCommerceDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceListOrderNotesRequestDataType RequestType = new WooCommerceListOrderNotesRequestDataType();
+        static WooCommerceListOrderNotesRequestDataType RequestType();
 
         #! Response type - list of notes
-        const AbstractDataProviderType ResponseType =
-            new ListDataType("OrderNoteList", new WooCommerceOrderNoteDataType(), True);
+        static *AbstractDataProviderType ResponseType = new ListDataType("OrderNoteList", new WooCommerceOrderNoteDataType(), True);
     }
 
     #! Creates the object with a REST client

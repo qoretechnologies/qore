@@ -33,7 +33,7 @@
 module FireworksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for Fireworks AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,9 +170,6 @@ auto models = provider.getChildProvider("list-models").doRequest({
     to retrieve more results.
 
     @section FireworksDataProviderRelnotes Release Notes
-
-    @subsection FireworksDataProviderv1_2 FireworksDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection FireworksDataProviderv1_1 FireworksDataProvider v1.1
     - initial release

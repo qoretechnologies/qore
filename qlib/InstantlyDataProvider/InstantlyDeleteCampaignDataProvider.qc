@@ -61,10 +61,10 @@ public class InstantlyDeleteCampaignDataProvider inherits InstantlyDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyDeleteCampaignRequestDataType RequestType = new InstantlyDeleteCampaignRequestDataType();
+        static InstantlyDeleteCampaignRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("DeleteCampaignResponse");
+        static HashDataType ResponseType("DeleteCampaignResponse");
     }
 
     #! Creates the object with a REST client

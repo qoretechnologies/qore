@@ -41,8 +41,7 @@ public class WooCommerceListShippingZonesDataProvider inherits WooCommerceDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type - list of shipping zones
-        const AbstractDataProviderType ResponseType =
-            new ListDataType("ShippingZoneList", new WooCommerceShippingZoneDataType(), True);
+        static *AbstractDataProviderType ResponseType = new ListDataType("ShippingZoneList", new WooCommerceShippingZoneDataType(), True);
     }
 
     #! Creates the object with a REST client

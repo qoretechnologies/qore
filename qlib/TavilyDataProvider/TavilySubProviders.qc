@@ -34,8 +34,8 @@ public class TavilySearchDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilySearchRequestDataType RequestType = new TavilySearchRequestDataType();
-        const TavilySearchResponseDataType ResponseType = new TavilySearchResponseDataType();
+        static TavilySearchRequestDataType RequestType = new TavilySearchRequestDataType();
+        static TavilySearchResponseDataType ResponseType = new TavilySearchResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -62,8 +62,9 @@ public class TavilyExtractDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyExtractRequestDataType RequestType = new TavilyExtractRequestDataType();
-        const TavilyExtractResponseDataType ResponseType = new TavilyExtractResponseDataType();
+        static TavilyExtractRequestDataType RequestType = new TavilyExtractRequestDataType();
+        static TavilyExtractResponseDataType ResponseType =
+            new TavilyExtractResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -90,8 +91,8 @@ public class TavilyCrawlDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyCrawlRequestDataType RequestType = new TavilyCrawlRequestDataType();
-        const TavilyCrawlResponseDataType ResponseType = new TavilyCrawlResponseDataType();
+        static TavilyCrawlRequestDataType RequestType = new TavilyCrawlRequestDataType();
+        static TavilyCrawlResponseDataType ResponseType = new TavilyCrawlResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -118,8 +119,8 @@ public class TavilyMapDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyMapRequestDataType RequestType = new TavilyMapRequestDataType();
-        const TavilyMapResponseDataType ResponseType = new TavilyMapResponseDataType();
+        static TavilyMapRequestDataType RequestType = new TavilyMapRequestDataType();
+        static TavilyMapResponseDataType ResponseType = new TavilyMapResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -147,8 +148,8 @@ public class TavilyResearchDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyResearchRequestDataType RequestType = new TavilyResearchRequestDataType();
-        const TavilyResearchTaskDataType ResponseType = new TavilyResearchTaskDataType();
+        static TavilyResearchRequestDataType RequestType = new TavilyResearchRequestDataType();
+        static TavilyResearchTaskDataType ResponseType = new TavilyResearchTaskDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -176,8 +177,8 @@ public class TavilyGetResearchDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyGetResearchRequestDataType RequestType = new TavilyGetResearchRequestDataType();
-        const TavilyResearchReportDataType ResponseType = new TavilyResearchReportDataType();
+        static TavilyGetResearchRequestDataType RequestType = new TavilyGetResearchRequestDataType();
+        static TavilyResearchReportDataType ResponseType = new TavilyResearchReportDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -207,8 +208,8 @@ public class TavilyUsageDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyUsageRequestDataType RequestType = new TavilyUsageRequestDataType();
-        const TavilyUsageResponseDataType ResponseType = new TavilyUsageResponseDataType();
+        static TavilyUsageRequestDataType RequestType = new TavilyUsageRequestDataType();
+        static TavilyUsageResponseDataType ResponseType = new TavilyUsageResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}
@@ -238,8 +239,8 @@ public class TavilyLogsDataProvider inherits TavilyDataProviderCommon {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-        const TavilyLogsRequestDataType RequestType = new TavilyLogsRequestDataType();
-        const TavilyLogsResponseDataType ResponseType = new TavilyLogsResponseDataType();
+        static TavilyLogsRequestDataType RequestType = new TavilyLogsRequestDataType();
+        static TavilyLogsResponseDataType ResponseType = new TavilyLogsResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TavilyDataProviderCommon(rest) {}

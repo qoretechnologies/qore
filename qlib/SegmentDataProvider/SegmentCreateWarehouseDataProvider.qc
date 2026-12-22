@@ -91,8 +91,8 @@ public class SegmentCreateWarehouseDataProvider inherits SegmentDataProviderBase
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        const SegmentCreateWarehouseRequestDataType RequestType = new SegmentCreateWarehouseRequestDataType();
-        const SegmentWarehouseDataType ResponseType = new SegmentWarehouseDataType();
+        static SegmentCreateWarehouseRequestDataType RequestType();
+        static SegmentWarehouseDataType ResponseType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

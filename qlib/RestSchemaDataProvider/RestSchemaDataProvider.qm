@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) RestSchemaValidator
 %requires(reexport) RestClientIo >= 1.5
 %requires(reexport) Swagger
@@ -41,7 +41,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.4";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,11 +92,6 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
-
-    @subsection restschemamdataprovider_v2_5 RestSchemaDataProvider v2.5
-    - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider::getInfo() "RestSchemaRequestDataProvider::getInfo()"
-      publishes provider info types handed to sandboxed code so trusted tenants cannot mutate shared types in place
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection restschemamdataprovider_v2_4 RestSchemaDataProvider v2.4
     - initial release

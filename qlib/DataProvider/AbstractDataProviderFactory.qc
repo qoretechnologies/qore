@@ -175,11 +175,7 @@ public class AbstractDataProviderFactory {
     /** @note The \a name and \a children attributes are not returned as they are dynamic attributes
     */
     hash<DataProviderInfo> getProviderInfo() {
-        hash<DataProviderInfo> rv = getProviderInfoImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishProviderInfo(rv);
-        }
-        return rv;
+        return getProviderInfoImpl();
     }
 
     #! Returns a data provider given the example data and constructor options as arguments

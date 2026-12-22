@@ -27,17 +27,7 @@ public namespace DiscordDataProvider {
 #! Data provider API for retrieving a specific user
 public class DiscordUserInfoGetDataProvider inherits DiscordDataProviderBase {
     public {
-        #! Request type
-        const RequestType = AbstractDataProviderTypeMap."nothing";
-
-        #! Response type
-        const ResponseType = new DiscordUserDataType();
-    }
-
-    private:internal {
-        #! Provider info; see getProviderInfo()
-        /** private:internal: every Program of the process reads it (qore#7938)
-        */
+        #! Provider info
         static hash<DataProviderInfo> ProviderInfo = <DataProviderInfo>{
             "name": "user-info",
             "desc": "Discord API for retrieving the current user",
@@ -45,21 +35,17 @@ public class DiscordUserInfoGetDataProvider inherits DiscordDataProviderBase {
             "constructor_options": DiscordDataProvider::ConstructorOptions,
             "supports_request": True,
         };
-    }
 
-    #! Returns the provider info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderInfo> getProviderInfo() {
-        return ProviderInfo;
-    }
+        #! Provider summary info
+        static hash<DataProviderSummaryInfo> ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+            AbstractDataProvider::DataProviderSummaryInfoKeys
+        });
 
-    #! Returns the provider summary info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderSummaryInfo> getProviderSummaryInfo() {
-        return cast<hash<DataProviderSummaryInfo>>(
-            getProviderInfo(){AbstractDataProvider::DataProviderSummaryInfoKeys});
+        #! Request type
+        const RequestType = AbstractDataProviderTypeMap."nothing";
+
+        #! Response type
+        const ResponseType = new DiscordUserDataType();
     }
 
     #! Creates the object from constructor options
@@ -110,7 +96,7 @@ public class DiscordUserInfoGetDataProvider inherits DiscordDataProviderBase {
 
     #! Returns data provider static info
     hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
-        return getProviderInfo();
+        return ProviderInfo;
     }
 }
 }

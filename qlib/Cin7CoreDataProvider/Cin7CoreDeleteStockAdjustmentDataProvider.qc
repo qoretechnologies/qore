@@ -41,11 +41,10 @@ public class Cin7CoreDeleteStockAdjustmentDataProvider inherits Cin7CoreDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const Cin7CoreDeleteStockAdjustmentRequestDataType RequestType =
-            new Cin7CoreDeleteStockAdjustmentRequestDataType();
+        static Cin7CoreDeleteStockAdjustmentRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType();
+        static HashDataType ResponseType();
     }
 
     #! Creates the object with a REST client

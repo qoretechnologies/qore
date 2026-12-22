@@ -56,8 +56,8 @@ public class CircleUntagMemberDataProvider inherits CircleDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const CircleUntagMemberRequestDataType RequestType = new CircleUntagMemberRequestDataType();
-        const CircleUntagMemberResponseDataType ResponseType = new CircleUntagMemberResponseDataType();
+        static CircleUntagMemberRequestDataType RequestType();
+        static CircleUntagMemberResponseDataType ResponseType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

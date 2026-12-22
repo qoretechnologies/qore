@@ -38,8 +38,8 @@ public class UnbounceCreateLeadDataProvider inherits UnbounceDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType ResponseType = new UnbounceLeadDataType();
-        const AbstractDataProviderType RequestType = new UnbounceCreateLeadRequestDataType();
+        static *AbstractDataProviderType ResponseType = new UnbounceLeadDataType();
+        static *AbstractDataProviderType RequestType = new UnbounceCreateLeadRequestDataType();
     }
 
     #! Creates the object with a REST client

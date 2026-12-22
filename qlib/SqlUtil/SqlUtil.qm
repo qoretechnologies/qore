@@ -29,7 +29,7 @@
 %requires Util >= 3.0
 
 # requires the DataProvider module
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.19
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -45,17 +45,13 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.21.0";
+    version = "3.20.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
     domains = "DATABASE,PROCESS_CONTROL";
-    init = sub () {
-        # register the module's data provider type constants so sandboxed code cannot mutate them in place (qore#7938)
-        DataProvider::registerModuleTypeConstants(Class::forName("SqlUtil::AbstractTable"));
-    };
 }
 
 # version history is included below in the docs
@@ -913,12 +909,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
-
-    @section sqlutilv3_21_0 SqlUtil v3.21.0
-    - registered the module's data provider type constants (including
-      @ref SqlUtil::DataProviderSignatureTableValueType "DataProviderSignatureTableValueType" and
-      @ref SqlUtil::DefaultOpMap "DefaultOpMap") at module initialization so sandboxed code cannot mutate them in
-      place (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @section sqlutilv3_20_0 SqlUtil v3.20.0
     - on a database such as PostgreSQL that does not describe a key's index as an ordinary index of the table,

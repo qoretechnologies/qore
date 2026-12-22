@@ -61,11 +61,10 @@ public class InstantlyDeleteCampaignSubsequenceDataProvider inherits InstantlyDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyDeleteCampaignSubsequenceRequestDataType RequestType =
-            new InstantlyDeleteCampaignSubsequenceRequestDataType();
+        static InstantlyDeleteCampaignSubsequenceRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("DeleteCampaignSubsequenceResponse");
+        static HashDataType ResponseType("DeleteCampaignSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

@@ -93,10 +93,10 @@ public class WooCommerceUpdateWebhookDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceUpdateWebhookRequestDataType RequestType = new WooCommerceUpdateWebhookRequestDataType();
+        static WooCommerceUpdateWebhookRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceWebhookDataType ResponseType = new WooCommerceWebhookDataType();
+        static WooCommerceWebhookDataType ResponseType();
     }
 
     #! Creates the object with a REST client

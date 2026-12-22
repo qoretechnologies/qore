@@ -41,10 +41,10 @@ public class ConstantContactUpdateTagDataProvider inherits ConstantContactDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        const ConstantContactUpdateTagRequestDataType RequestType = new ConstantContactUpdateTagRequestDataType();
+        static ConstantContactUpdateTagRequestDataType RequestType();
 
         #! Static response type
-        const ConstantContactTagDataType ResponseType = new ConstantContactTagDataType();
+        static ConstantContactTagDataType ResponseType();
     }
 
     #! Creates the object with a REST client

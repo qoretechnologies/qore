@@ -64,12 +64,10 @@ public class ConstantContactGetEmailSummaryDataProvider inherits ConstantContact
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        const ConstantContactGetEmailSummaryRequestDataType RequestType =
-            new ConstantContactGetEmailSummaryRequestDataType();
+        static ConstantContactGetEmailSummaryRequestDataType RequestType();
 
         #! Static response type
-        const ConstantContactEmailCampaignSummaryDataType ResponseType =
-            new ConstantContactEmailCampaignSummaryDataType();
+        static ConstantContactEmailCampaignSummaryDataType ResponseType();
     }
 
     #! Creates the object with a REST client

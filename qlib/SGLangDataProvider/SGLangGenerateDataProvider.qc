@@ -50,10 +50,10 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
         });
 
         #! Request type
-        const SGLangGenerateRequestDataType RequestType = new SGLangGenerateRequestDataType();
+        static SGLangGenerateRequestDataType RequestType = new SGLangGenerateRequestDataType();
 
         #! Response type
-        const SGLangGenerateResponseDataType ResponseType = new SGLangGenerateResponseDataType();
+        static SGLangGenerateResponseDataType ResponseType = new SGLangGenerateResponseDataType();
 
         #! Flattened sampling parameter keys merged into <tt>sampling_params</tt>
         const FlatSamplingKeys = ("temperature", "max_new_tokens", "json_schema", "regex", "ebnf");
