@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema examples use time zones and epoch conversions
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+# test-exec-mode: children - each zone runs the schema generators in all four execution modes
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires json
+
+%exec-class TimeExamplesTest
+
+class TimeExamplesTest inherits QUnit::Test {
+    constructor() : Test("Time examples", "1.0", \ARGV) {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase("examples in four time zones in " + mode, \examples(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    examples(string mode) {
+        # A thread override alone does not change the process zone used by soft date-to-integer conversions.
+        list<auto> expected = (1726733382, 1726733382, 1234567890, (1987-05-23T00:00:00Z).getEpochSeconds(),
+            (1987-05-23T07:45:30Z).getEpochSeconds(), (2024-01-01T22:04:05Z).getEpochSeconds());
+        int t = 1726733382;
+        hash<auto> rows = {
+            "Object": {"t": t}, "Nested": {"o": {"t": t}},
+            "Records": ({"t": t},), "Extra": {"k": t},
+            "Both": {"t": t, "u": t + 1}, "Ref": {"t": t},
+        };
+        hash<string, string> hours = {"UTC": "08", "Europe/Prague": "10", "America/New_York": "04",
+            "Asia/Kolkata": "13"};
+        foreach string zone in (keys hours) {
+            string cmd = sprintf("TZ=%s %s --exec-mode=%s %s", zone, shellQuote(TestInterpreter::qore_interpreter()),
+                mode, shellQuote(get_script_dir() + DirSep + "TimeExamples.q"));
+            hash<auto> r = ExecModeHarness::run_command(cmd);
+            assertEq(0, r.rc, r.stderr);
+            assertEq("", r.stderr);
+            hash<auto> data = parse_json(r.stdout);
+            assertEq(hours{zone}, data.hour, zone);
+            assertEq((expected, expected), data.examples, zone);
+            assertEq((rows, rows), data.nested, zone);
+            assertEq((t, t + 1), data.array, zone + " array");
+            assertEq(((t, t + 1),), data.matrix, zone + " nested arrays");
+            assertEq(t, data.one, zone + " oneOf");
+            assertEq(t, data.any, zone + " anyOf");
+            assertEq(t, data.parameter, zone + " Swagger parameter");
+        }
+    }
+}

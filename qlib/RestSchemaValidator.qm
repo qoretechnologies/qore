@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -112,10 +112,14 @@ module RestSchemaValidator {
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
-    @subsection restschemavalidator_2_8 RestSchemaValidator v2.8
+    @subsection restschemavalidator_2_9 RestSchemaValidator v2.9
     - added @ref RestSchemaValidator::AbstractRestSchemaValidator::usesLazyHashFields() "usesLazyHashFields()" and
       deferred population of object schema @ref DataProvider::HashDataType "HashDataType" fields on first access
       (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
+    - @ref RestSchemaValidator::RestSchemaExampleDataField::getExampleValue() "Example values" preserve Unix
+      timestamps in seconds even in nested examples, and generated placeholder dates use UTC (qore#9665)
+
+    @subsection restschemavalidator_2_8 RestSchemaValidator v2.8
     - a schema object that is a shared object shares the regular expression that it compiles for its \c pattern with
       it, and a copy compiles its own, and the example data field of a schema freezes the type of its constraints with
       it, so that restricted code cannot change or delete them for the other callers of a registry that holds the
@@ -1207,7 +1211,7 @@ public namespace RestSchemaValidator {
                         rv = rv.toInt();
                         switch (format) {
                             case "unix-time":
-                                rv = localtime(rv);
+                                rv = gmtime(rv);
                                 break;
                         }
                         break;
@@ -1231,7 +1235,7 @@ public namespace RestSchemaValidator {
                     switch (format) {
                         case "byte":
                         case "binary": return <feedface>;
-                        case "date": return 1987-05-23;
+                        case "date": return 1987-05-23T00:00:00Z;
                         case "date-time": return 1987-05-23T07:45:30Z;
                         case "uuid": return "d242e639-4ed6-4930-a375-b139c13f89da";
                         default:
@@ -3595,13 +3599,33 @@ public namespace RestSchemaValidator {
             return (example, defaultVal);
         }
 
+        #! Restores Unix seconds where validation turned an integer example into a local date
+        /** Follow the checked value through objects and arrays, including those reached through a reference or
+            composition. Keep all other conversions, such as a date-time string converted to a date.
+        */
+        private static auto keepEpochSeconds(auto declared, auto checked) {
+            if (declared.typeCode() == NT_INT && checked.typeCode() == NT_DATE) {
+                return declared;
+            }
+            if (declared.typeCode() == NT_HASH && checked.typeCode() == NT_HASH) {
+                return checked + (map {$1.key: AbstractRestSchemaObject::keepEpochSeconds(declared{$1.key}, $1.value)},
+                    checked.pairIterator(), exists declared{$1.key});
+            }
+            if (declared.typeCode() == NT_LIST && checked.typeCode() == NT_LIST) {
+                return map AbstractRestSchemaObject::keepEpochSeconds(declared[$#], $1), checked;
+            }
+            return checked;
+        }
+
         #! Checks declared candidates against the schema before they are attached to a field
         private list<auto> getValidatedExampleCandidates() {
             list<auto> rv = ();
             foreach auto candidate in (getExampleCandidates()) {
                 if (exists candidate) {
                     try {
+                        auto declared = candidate;
                         check(False, True, "/", "POST", name, \candidate);
+                        candidate = AbstractRestSchemaObject::keepEpochSeconds(declared, candidate);
                         push rv, candidate;
                     } catch (hash<ExceptionInfo> ex) {
                         # Specifications can contain invalid examples, including invalid nested properties.
@@ -3921,6 +3945,8 @@ public namespace RestSchemaValidator {
     /** Schema fields initially carry placeholder types to break recursive graphs. Validation is deferred until
         an example is requested so that it sees the finished type, including any action-specific conversions.
         Candidates are immutable and copied with the field when its type or presentation changes.
+        Generated placeholder dates use UTC. A Unix timestamp example keeps its epoch seconds in every time
+        zone, including in objects and arrays. These choices do not change request or response deserialization.
 
         @par Example:
         A product identifier constrained by a pattern uses the vendor's valid example identifier; an invalid
