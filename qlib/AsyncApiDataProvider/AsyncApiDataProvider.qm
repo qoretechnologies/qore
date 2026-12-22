@@ -80,7 +80,8 @@ module AsyncApiDataProvider {
 
     - @ref AsyncApiDataProvider::WebSocketTransport "WebSocketTransport" - Built-in WebSocket transport supporting
       both outbound (\c send) and inbound (\c receive) AsyncAPI operations, with automatic connection management
-      and JSON/YAML serialization/deserialization
+      and JSON/YAML serialization/deserialization (unsubscribing the last receiver keeps an owned connection open for
+      reuse until @ref AsyncApiDataProvider::WebSocketTransport::disconnect() "disconnect()" or transport destruction)
     - MQTT transport - Available via MqttDataProvider module (planned)
     - Kafka transport - Available via KafkaDataProvider module (planned)
 

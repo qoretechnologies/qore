@@ -112,7 +112,11 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Stops any active receive subscription when the provider is destroyed
     destructor() {
-        stopEvents();
+        try {
+            stopEvents();
+        } catch () {
+            # ignore teardown errors
+        }
     }
 
     #! Returns the data provider name
@@ -187,13 +191,22 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     }
 
     #! Starts observing inbound messages for receive operations
+    /** If a subscription is already registered but the transport is disconnected (for example after connection loss),
+        reconnects the transport while keeping the existing subscription handle.
+    */
     observersReady() {
-        if (op.action != "receive" || subscription) {
+        if (op.action != "receive") {
             return;
         }
         if (!transport) {
             throw "TRANSPORT-ERROR", sprintf("No transport configured; cannot observe receive operation %y",
                 operation_id);
+        }
+        if (subscription) {
+            if (!isActive()) {
+                transport.connect();
+            }
+            return;
         }
         subscription = transport.subscribe(channel_name, \handleIncomingMessage(), {
             "operation": operation_id,

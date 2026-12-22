@@ -145,7 +145,11 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
     }
 
     #! Unsubscribes a handle returned by @ref subscribe()
-    /** @param subscription the subscription handle returned by @ref subscribe()
+    /** Unsubscribing the last active subscriber leaves an owned WebSocket connection open so subsequent @ref send()
+        or @ref subscribe() calls can reuse it; call @ref disconnect() or destroy the transport to close the
+        connection.
+
+        @param subscription the subscription handle returned by @ref subscribe()
 
         @since AsyncApiDataProvider 1.2
     */

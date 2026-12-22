@@ -74,6 +74,35 @@ class EventQueueObserver inherits DataProvider::Observer {
     }
 }
 
+class ThrowingUnsubscribeTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
+    public {
+        bool unsubscribe_called = False;
+    }
+
+    send(string channel, auto msg, *hash<auto> headers) {
+    }
+
+    string getProtocol() {
+        return "test";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+
+    auto subscribe(string channel, code<nothing(auto, *hash<auto>)> callback, *hash<auto> options) {
+        return "sub-1";
+    }
+
+    unsubscribe(auto subscription) {
+        unsubscribe_called = True;
+        throw "UNSUBSCRIBE-ERROR", "simulated teardown failure";
+    }
+}
+
 public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
     private {
         HttpServer::HttpServer server;
@@ -144,8 +173,14 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         addTestCase("validation failure rejects invalid message and keeps stream alive", \validationFailureTest());
         addTestCase("unsubscribe stops event delivery", \unsubscribeTest());
         addTestCase("connection loss updates state cleanly", \connectionLossTest());
+        addTestCase("observersReady reconnects after connection loss and resumes delivery",
+            \reconnectAfterLossTest());
         addTestCase("connect failure cleans up subscription", \connectFailureTest());
         addTestCase("external WebSocketClient lifecycle", \externalWebSocketClientTest());
+        addTestCase("destroying op provider on shared transport unsubscribes cleanly",
+            \sharedTransportProviderDeleteTest());
+        addTestCase("destructor ignores custom transport unsubscribe errors",
+            \throwingCustomTransportDestructorTest());
         addTestCase("multi-subscriber routing on shared WebSocketTransport", \multiSubscriberRoutingTest());
         set_return_value(main());
     }
@@ -402,6 +437,54 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         assertFalse(transport.isConnected());
     }
 
+    reconnectAfterLossTest() {
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": ShopEventsSchema,
+            "url": ws_url,
+        });
+        AsyncApiDataProvider::WebSocketTransport transport = cast<AsyncApiDataProvider::WebSocketTransport>(
+            provider.getTransport()
+        );
+        EventQueueObserver close_observer();
+        transport.getWebSocketClient().registerObserver(close_observer, WebSocketClient::EVENT_WS_CLOSED);
+
+        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer();
+        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        on_exit {
+            cast<DataProvider::DelayedObservable>(receiveOp).stopEvents();
+            transport.disconnect();
+        }
+
+        ShopWsConnection conn1 = ws_handler.connections.get(HangGuard);
+        conn1.send(make_json({
+            "event": "order-created",
+            "order": {"id": 21, "region": "EU", "amount": 15},
+        }));
+        assertEq(21, observer.get(HangGuard).data.order.id);
+
+        # Server drops the connection
+        conn1.stop();
+        assertEq(WebSocketClient::EVENT_WS_CLOSED, close_observer.get(HangGuard).event_id);
+        assertFalse(transport.isConnected());
+        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Calling observersReady() again without stopEvents() reconnects and keeps the subscription active
+        cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+        assertTrue(transport.isConnected());
+        assertTrue(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        ShopWsConnection conn2 = ws_handler.connections.get(HangGuard);
+        conn2.send(make_json({
+            "event": "order-created",
+            "order": {"id": 22, "region": "US", "amount": 35},
+        }));
+        hash<auto> ev2 = observer.get(HangGuard);
+        assertEq("OrderCreated", ev2.event_id);
+        assertEq(22, ev2.data.order.id);
+    }
+
     connectFailureTest() {
         # Reserve and immediately close a local port to get a guaranteed-refused address
         Socket s();
@@ -409,9 +492,11 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         int closed_port = s.getSocketInfo().port;
         s.close();
 
+        string later_url = sprintf("ws://127.0.0.1:%d/events", closed_port);
+        AsyncApiDataProvider::WebSocketTransport transport({"url": later_url});
         AsyncApiDataProvider::AsyncApiDataProvider provider({
             "schema": ShopEventsSchema,
-            "url": sprintf("ws://127.0.0.1:%d/events", closed_port),
+            "transport": transport,
         });
         AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
         EventQueueObserver observer();
@@ -420,8 +505,42 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         assertThrows("TRANSPORT-ERROR", sub () {
             cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
         });
-        assertFalse(provider.getTransport().isConnected());
+        assertFalse(transport.isConnected());
         assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+
+        # Also test direct subscribe() failure cleanup by later bringing up a server on the same port
+        # and verifying that the failed callback is never invoked once connected
+        Queue leaked_q();
+        assertThrows("TRANSPORT-ERROR", sub () {
+            transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
+                leaked_q.push(msg);
+            });
+        });
+
+        Logger logger2("test2", LoggerLevel::getLevelFatal());
+        ShopWsHandler ws_handler2(logger2);
+        HttpServer server2(<HttpServerOptionInfo>{"logger": logger2});
+        server2.setHandler("ws-events", "/events", MimeTypeHtml, ws_handler2);
+        server2.addListener(<HttpListenerOptionInfo>{"service": closed_port, "node": "127.0.0.1"});
+        on_exit {
+            transport.disconnect();
+            server2.stop();
+        }
+
+        Queue witness_q();
+        auto witness_sub = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
+            witness_q.push(msg);
+        });
+        on_exit transport.unsubscribe(witness_sub);
+
+        ShopWsConnection conn2 = ws_handler2.connections.get(HangGuard);
+        conn2.send(make_json({
+            "event": "order-created",
+            "order": {"id": 88, "region": "EU", "amount": 12},
+        }));
+        assertEq(88, witness_q.get(HangGuard).order.id);
+        assertTrue(leaked_q.empty(), "callback from failed subscribe() was cleaned up and not invoked");
+        assertTrue(observer.empty(), "op provider callback from failed observersReady() was cleaned up");
     }
 
     externalWebSocketClientTest() {
@@ -434,10 +553,12 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
             wsc.disconnect();
         }
         ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+        int obs_before = wsc.getObserverCount();
 
         {
             AsyncApiDataProvider::WebSocketTransport transport(wsc);
             assertTrue(transport.isConnected());
+            assertEq(obs_before + 1, wsc.getObserverCount(), "transport registers internal observer on external wsc");
 
             AsyncApiDataProvider::AsyncApiDataProvider provider({
                 "schema": ShopEventsSchema,
@@ -457,7 +578,70 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         }
 
         # Destroying a transport wrapping an externally supplied client must not disconnect it
+        # and must deregister the transport's internal observer
         assertTrue(wsc.isOpen());
+        assertEq(obs_before, wsc.getObserverCount(), "transport deregisters internal observer on destruction");
+    }
+
+    sharedTransportProviderDeleteTest() {
+        AsyncApiDataProvider::WebSocketTransport transport({"url": ws_url});
+        EventQueueObserver err_observer();
+        transport.getWebSocketClient().registerObserver(err_observer, WebSocketClient::EVENT_WS_ERROR);
+        on_exit transport.disconnect();
+
+        ShopWsConnection conn;
+        {
+            AsyncApiDataProvider::AsyncApiDataProvider provider1({
+                "schema": ShopEventsSchema,
+                "transport": transport,
+            });
+            AbstractDataProvider receiveOp1 = provider1.getChildProviderPath("events/receiveEvents");
+            EventQueueObserver observer1();
+            cast<DataProvider::Observable>(receiveOp1).registerObserver(observer1);
+            cast<DataProvider::DelayedObservable>(receiveOp1).observersReady();
+
+            conn = ws_handler.connections.get(HangGuard);
+            conn.send(make_json({
+                "event": "order-created",
+                "order": {"id": 71, "region": "EU", "amount": 10},
+            }));
+            assertEq(71, observer1.get(HangGuard).data.order.id);
+            # Intentionally do NOT call stopEvents(); destroying receiveOp1 must unsubscribe cleanly
+        }
+
+        # Attach a second provider on the same shared transport and send a valid message as a data barrier
+        AsyncApiDataProvider::AsyncApiDataProvider provider2({
+            "schema": ShopEventsSchema,
+            "transport": transport,
+        });
+        AbstractDataProvider receiveOp2 = provider2.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver observer2();
+        cast<DataProvider::Observable>(receiveOp2).registerObserver(observer2);
+        cast<DataProvider::DelayedObservable>(receiveOp2).observersReady();
+        on_exit cast<DataProvider::DelayedObservable>(receiveOp2).stopEvents();
+
+        conn.send(make_json({
+            "event": "order-created",
+            "order": {"id": 72, "region": "US", "amount": 20},
+        }));
+        assertEq(72, observer2.get(HangGuard).data.order.id);
+        assertTrue(err_observer.empty(), "deleted provider callback was removed and raised no EVENT_WS_ERROR");
+    }
+
+    throwingCustomTransportDestructorTest() {
+        ThrowingUnsubscribeTransport transport();
+        {
+            AsyncApiDataProvider::AsyncApiDataProvider provider({
+                "schema": ShopEventsSchema,
+                "transport": transport,
+            });
+            AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
+            EventQueueObserver observer();
+            cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+            cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+            # Destructor calls stopEvents() -> transport.unsubscribe() which throws; must not propagate
+        }
+        assertTrue(transport.unsubscribe_called);
     }
 
     multiSubscriberRoutingTest() {
