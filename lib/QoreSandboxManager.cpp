@@ -5046,9 +5046,11 @@ bool qore_caller_owns_object(const QoreObject& obj) {
 }
 
 bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx) {
+    // "restricted" is recorded only where a sandbox or a sandboxed Program is involved, never for the restrictions of
+    // parse options alone, which are the origin restrictions: it counts also if no manager is recorded (fails closed)
     return ctx.manager || ctx.policy_manager || ctx.provenance_manager || ctx.provenance_policy_manager
-        || ctx.isolation || ctx.in_build || ctx.origin_sandboxed || ctx.capturer_sandboxed || ctx.pgm_id
-        || ctx.app_id || !ctx.program_ids.empty();
+        || ctx.restricted || ctx.isolation || ctx.in_build || ctx.origin_sandboxed || ctx.capturer_sandboxed
+        || ctx.pgm_id || ctx.app_id || !ctx.program_ids.empty();
 }
 
 bool qore_object_is_sandbox_governed(const QoreObject& obj) {
