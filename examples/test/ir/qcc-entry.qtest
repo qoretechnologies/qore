@@ -74,12 +74,27 @@ class QccEntryTest inherits QUnit::Test {
         assertRegex("-e/--entry.*compile-only.*link", r.stderr);
         assertNothing(stat(tmp.path + "/app.qo"));
 
-        string mod = sourceFile(tmp.path + "/EntryTest.qm", "module EntryTest { version = \"1.0\"; "
+        string dir = tmp.path + "/EntryTest";
+        mkdir(dir);
+        string mod = sourceFile(dir + "/EntryTest.qm", "module EntryTest { version = \"1.0\"; "
             "desc = \"entry test\"; author = \"Qore\"; license = \"MIT\"; }\n");
         string out = TestBuildTools::shell_quote(tmp.path + "/EntryTest.qmod");
         foreach string mode in (("", "-m")) {
             r = run_executable(sprintf("%s %s --entry=start -o %s %s", qcc, mode, out, mod));
             assertEq(1, r.rc);
+            assertRegex("-e/--entry.*module", r.stderr);
+            assertNothing(stat(tmp.path + "/EntryTest.qmod"));
+        }
+
+        # A plain -m also goes through the late module check. --from-objects returns before that
+        # check, so only the early check can reject the entry in both commands.
+        string ctx = TestBuildTools::shell_quote(dir);
+        r = run_executable(sprintf("%s -c --context=%s -o %s %s", qcc, ctx, obj, mod));
+        assertEq(0, r.rc, r.stderr);
+        assertTrue(is_file(tmp.path + "/app.qo"));
+        foreach string mode in (("", "--from-objects --context=" + ctx)) {
+            r = run_executable(sprintf("%s -m -e start %s -o %s %s", qcc, mode, out, obj));
+            assertEq(1, r.rc, mode);
             assertRegex("-e/--entry.*module", r.stderr);
             assertNothing(stat(tmp.path + "/EntryTest.qmod"));
         }
