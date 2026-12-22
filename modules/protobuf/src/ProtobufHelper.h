@@ -80,7 +80,9 @@ private:
     DLLLOCAL static bool setFieldFromQore(google::protobuf::Message* msg,
         const google::protobuf::FieldDescriptor* field,
         const google::protobuf::Reflection* ref,
-        QoreValue val, ExceptionSink* xsink);
+        QoreValue val, ExceptionSink* xsink,
+        const google::protobuf::Descriptor* owner_desc = nullptr,
+        const google::protobuf::FieldDescriptor* map_field = nullptr);
 
     DLLLOCAL static bool setRepeatedFieldFromList(google::protobuf::Message* msg,
         const google::protobuf::FieldDescriptor* field,
