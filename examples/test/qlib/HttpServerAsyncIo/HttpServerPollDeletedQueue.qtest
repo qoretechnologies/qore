@@ -1,0 +1,577 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# HttpServerPollDeletedQueue.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# qore#9678: a Queue registered with an HTTP server poll operation can be deleted while it is registered: what the
+# operation would push to it is discarded, over HTTP/3 as over HTTP/2.  The HTTP/3 operation kept a raw pointer to the
+# private data of the Queue, which the deletion freed; run this test with valgrind to see the invalid accesses
+
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class HttpServerPollDeletedQueueTest
+
+#! counts the notifications of a stream's listener
+class StreamListener {
+    public {
+        int calls = 0;
+    }
+
+    notifyIo() {
+        ++calls;
+    }
+}
+
+#! an HTTP/3 server operation that has read the request of a client that waits for its response
+class PendingRequest {
+    public {
+        Http3ServerPollOperation op;
+        int session_id;
+        int port;
+    }
+
+    private {
+        Socket udp();
+        list<HttpClientIo::HttpClientConnectionManager> mgrs();
+        Counter clients();
+    }
+
+    constructor() {
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        port = udp.getSocketInfo(False).port;
+        op = new Http3ServerPollOperation(udp, 1s);
+        startClient();
+        run(bool sub () { return op.goalReached(); });
+        # the operation reads the next request then
+        session_id = op.getOutput().session_id;
+    }
+
+    #! starts a client on a connection of its own; its request gets no response
+    startClient() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": 60s,
+            "connect_timeout": 60s,
+            "max_request_retries": 0,
+        });
+        mgrs += mgr;
+        clients.inc();
+        background sub () {
+            on_exit clients.dec();
+            try {
+                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ends with the connection
+            }
+        }();
+    }
+
+    #! closes the connection of the first client
+    closeFirstClient() {
+        mgrs[0].closeAll();
+    }
+
+    #! runs the steps of the operation until \a stop returns True
+    run(code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !stop()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! ends the operation, if it still exists, and the clients
+    end() {
+        map $1.closeAll(), mgrs;
+        # there is no operation in the member after it was deleted
+        if (op) {
+            op.abort();
+        }
+        clients.waitForZero(60s);
+        udp.close();
+    }
+}
+
+#! the number of objects destroyed
+class Releases {
+    public {
+        int count = 0;
+    }
+}
+
+#! uses a server operation when it is destroyed, which hangs if the operation destroys it with one of its locks held
+class OperationUser {
+    private {
+        AbstractPollOperation op;
+        Releases releases;
+    }
+
+    constructor(AbstractPollOperation op, Releases releases) {
+        # the operation has a reference to the object
+        self.op := op;
+        self.releases = releases;
+    }
+
+    destructor() {
+        # takes the locks of the operation
+        if (op instanceof Http2PollOperationBase) {
+            # stream 0 is no request
+            cast<Http2PollOperationBase>(op).setStreamWebSocketMessageLimit(0, 0);
+        } else {
+            cast<Http3ServerPollOperation>(op).getStreamRegistrationInfo();
+        }
+        ++releases.count;
+    }
+}
+
+class ReleasedQueue inherits Queue {
+    private {
+        OperationUser user;
+    }
+
+    constructor(AbstractPollOperation op, Releases releases) {
+        user = new OperationUser(op, releases);
+    }
+}
+
+class ReleasedListener inherits StreamListener {
+    private {
+        OperationUser user;
+    }
+
+    constructor(AbstractPollOperation op, Releases releases) {
+        user = new OperationUser(op, releases);
+    }
+}
+
+class ReleasedNotifier inherits EventNotifier {
+    private {
+        OperationUser user;
+    }
+
+    constructor(AbstractPollOperation op, Releases releases) {
+        user = new OperationUser(op, releases);
+    }
+}
+
+#! an HTTP/2 server operation that has read the request for a tunnel, whose stream stays open
+class PendingTunnel {
+    public {
+        Http2PollOperationBase op;
+        RawHttp2Client client;
+        int stream_id;
+        Releases releases();
+    }
+
+    private {
+        Socket s;
+    }
+
+    constructor() {
+        Socket ls();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getSocketInfo(False).port;
+        Queue<auto> connected();
+        background sub () {
+            try {
+                connected.push(new RawHttp2Client(port));
+            } catch (hash<ExceptionInfo> ex) {
+                connected.push(ex);
+            }
+        }();
+        s = ls.accept(60s);
+        s.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        s.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        s.setAlpnProtocols(("h2",));
+        s.upgradeServerToSSL(60s);
+        auto c = connected.get(60s);
+        if (c.typeCode() == NT_HASH) {
+            throw c.err, c.desc;
+        }
+        client = c;
+        op = new Http2PollOperationBase(s, s.startPollReadHttp2Request(), True);
+        stream_id = client.connectWebSocket("/");
+        run(bool sub () { return op.goalReached(); });
+        assertRequest(op.getOutput());
+        op.continueReading();
+    }
+
+    private assertRequest(*hash<auto> request) {
+        if (request.stream_id != stream_id) {
+            throw "TEST-ERROR", sprintf("expected a request on stream %d, got %y", stream_id, request);
+        }
+    }
+
+    #! registers a new Queue, with a notifier or with a frame state
+    register(bool frame_state) {
+        if (frame_state) {
+            op.registerStreamFrameState(stream_id, new ReleasedQueue(op, releases));
+        } else {
+            op.registerStreamQueue(stream_id, new ReleasedQueue(op, releases), new ReleasedNotifier(op, releases));
+        }
+    }
+
+    #! runs the steps of the operation until \a stop returns True
+    run(code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline || op.isClosed()) {
+                throw "TEST-TIMEOUT", sprintf("state: %s; released: %d", op.getState(), releases.count);
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !stop()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    end() {
+        op.abort();
+        client.close();
+        s.close();
+    }
+}
+
+class HttpServerPollDeletedQueueTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerPollDeletedQueue", "1.0", \ARGV) {
+        addTestCase("HTTP/3: abort() ends the stream of a Queue", \testAbort());
+        addTestCase("HTTP/3: a deleted Queue has no data for a listener", \testListener());
+        addTestCase("HTTP/3: a deleted Queue when its session closes", \testSessionClose());
+        addTestCase("HTTP/3: a replaced Queue", \testReplaced());
+        addTestCase("HTTP/3: objects that use the operation when they are released", \testReleased());
+        addTestCase("HTTP/3: an operation deleted while a controller has it", \testOperationDeleted());
+        addTestCase("HTTP/2: a deleted Queue", \testHttp2());
+        addTestCase("HTTP/2: a replaced Queue", \testHttp2Replaced());
+        addTestCase("HTTP/2: the data that a replaced Queue had no room for", \testHttp2Pending());
+        addTestCase("HTTP/2: a Queue registered twice", \testHttp2Twice());
+        addTestCase("HTTP/2: the Queue of a persistent session", \testHttp2PersistentSession());
+        set_return_value(main());
+    }
+
+    testAbort() {
+        foreach bool del in (False, True) {
+            PendingRequest req();
+            on_exit req.end();
+            Queue stream_queue();
+            Queue session_queue();
+            req.op.registerStreamQueue(req.session_id, 0, stream_queue);
+            req.op.registerPersistentSessionQueue(req.session_id, session_queue);
+            if (del) {
+                delete stream_queue;
+                delete session_queue;
+            }
+            req.op.abort();
+            if (!del) {
+                assertEq(1, stream_queue.size(), "the Queue gets one value");
+                assertNothing(stream_queue.get(), "which is the end of the stream");
+                assertEq(0, session_queue.size(), "an abort does not report the close of the session");
+            }
+            assertEq(0, req.op.getStreamRegistrationInfo().queues, sprintf("no Queue is registered (deleted: %y)", del));
+        }
+    }
+
+    testListener() {
+        PendingRequest req();
+        on_exit req.end();
+        Queue full();
+        full.push({"data": "x"});
+        Queue deleted();
+        deleted.push({"data": "x"});
+        req.op.registerStreamQueue(req.session_id, 0, full);
+        req.op.registerStreamQueue(req.session_id, 4, deleted);
+        delete deleted;
+
+        StreamListener full_listener();
+        StreamListener deleted_listener();
+        req.op.registerStreamListener(req.session_id, 0, full_listener);
+        req.op.registerStreamListener(req.session_id, 4, deleted_listener);
+        assertEq(1, full_listener.calls, "the listener of a Queue with data is told when it registers");
+        assertEq(0, deleted_listener.calls, "the listener of a deleted Queue is not");
+
+        # the steps that read the request of another connection check the Queues
+        req.startClient();
+        req.op.getAndClearDataReadyStreams();
+        req.run(bool sub () { return req.op.goalReached(); });
+        assertNeq(req.session_id, req.op.getOutput().session_id, "the operation read the request of the other client");
+        list<string> ready = req.op.getAndClearDataReadyStreams();
+        assertTrue(inlist(req.session_id + ":0", ready), "the stream of the Queue with data is ready");
+        assertFalse(inlist(req.session_id + ":4", ready), "the stream of the deleted Queue is not");
+        assertEq(2, req.op.getStreamRegistrationInfo().queues, "the deleted Queue is registered until its stream ends");
+    }
+
+    testSessionClose() {
+        foreach bool del in (False, True) {
+            PendingRequest req();
+            on_exit req.end();
+            Queue stream_queue();
+            Queue session_queue();
+            req.op.registerStreamQueue(req.session_id, 0, stream_queue);
+            req.op.registerPersistentSessionQueue(req.session_id, session_queue);
+            if (del) {
+                delete stream_queue;
+                delete session_queue;
+            }
+            req.closeFirstClient();
+            req.run(bool sub () { return !req.op.getStreamRegistrationInfo().queues; });
+            if (!del) {
+                assertEq(1, stream_queue.size(), "the Queue of the stream gets one value");
+                assertNothing(stream_queue.get(), "which is the end of the stream");
+                assertEq("close", session_queue.get(60s).type, "the Queue of the session gets its close");
+            }
+            assertFalse(req.op.hasError(), sprintf("the operation continues (deleted: %y)", del));
+        }
+    }
+
+    testReplaced() {
+        PendingRequest req();
+        on_exit req.end();
+        # the operation has the last references to the first Queues
+        req.op.registerStreamQueue(req.session_id, 0, new Queue());
+        req.op.registerPersistentSessionQueue(req.session_id, new Queue());
+        Queue stream_queue();
+        Queue session_queue();
+        req.op.registerStreamQueue(req.session_id, 0, stream_queue);
+        req.op.registerPersistentSessionQueue(req.session_id, session_queue);
+        assertEq(1, req.op.getStreamRegistrationInfo().queues, "the Queue replaces the first one");
+        req.op.abort();
+        assertEq(1, stream_queue.size(), "the new Queue gets the end of the stream");
+        # a Queue that is not registered, as the operation has ended, gets the end of its stream at once
+        Queue late();
+        req.op.registerStreamQueue(req.session_id, 8, late);
+        assertEq(1, late.size(), "a refused Queue gets the end of the stream");
+        assertEq(1, req.op.getStreamRegistrationInfo().queue_objs,
+            "and is not kept; the object of the ended stream is kept until the operation is released");
+    }
+
+    #! the operation releases the objects without its locks, as a destructor can use the operation
+    testReleased() {
+        PendingRequest req();
+        on_exit req.end();
+        Releases r();
+        req.op.registerStreamQueue(req.session_id, 0, new ReleasedQueue(req.op, r));
+        req.op.registerStreamQueue(req.session_id, 0, new ReleasedQueue(req.op, r));
+        assertEq(1, r.count, "a replaced Queue is released");
+        req.op.registerStreamListener(req.session_id, 0, new ReleasedListener(req.op, r));
+        req.op.registerStreamListener(req.session_id, 0, new ReleasedListener(req.op, r));
+        assertEq(2, r.count, "a replaced listener is released");
+        req.op.deregisterStreamListener(req.session_id, 0);
+        assertEq(3, r.count, "a deregistered listener is released");
+        req.op.registerPersistentSessionQueue(req.session_id, new ReleasedQueue(req.op, r));
+        req.op.registerPersistentSessionQueue(req.session_id, new ReleasedQueue(req.op, r));
+        assertEq(4, r.count, "a replaced Queue of a persistent session is released");
+        req.op.deregisterPersistentSessionQueue(req.session_id);
+        assertEq(5, r.count, "a deregistered Queue of a persistent session is released");
+        req.op.registerPersistentSessionQueue(req.session_id, new ReleasedQueue(req.op, r));
+        req.op.abort();
+        assertEq(6, r.count, "abort() releases the Queue of a persistent session");
+        req.op.registerPersistentSessionQueue(req.session_id, new ReleasedQueue(req.op, r));
+        assertEq(7, r.count, "a Queue that is refused is released");
+        # it replaces the object of the stream that abort() ended, which must not outlive the operation here: its
+        # destructor uses the operation
+        req.op.registerStreamQueue(req.session_id, 0, new ReleasedQueue(req.op, r));
+        assertEq(9, r.count, "so are a refused Queue of a stream and the one before it");
+    }
+
+    testOperationDeleted() {
+        foreach bool del in (False, True) {
+            PendingRequest req();
+            on_exit req.end();
+            # the operation has the only reference to the Queue
+            req.op.registerStreamQueue(req.session_id, 0, new Queue());
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": req.op.getSocket(),
+                "spop": req.op,
+                "owner": "deleted-operation",
+                "to": 60s,
+            });
+            assertTrue(AsyncIoController::waitForProcessing(60s), "the controller has the operation");
+            if (del) {
+                # the members, and so the Queue, are released at once, and the operation later by the controller, which
+                # cancels it
+                delete req.op;
+                assertTrue(AsyncIoController::waitForProcessing(60s), "the controller processes the deletion");
+            }
+            assertEq(del ? 0 : 1, AsyncIoController::cancelByOwner("deleted-operation"),
+                sprintf("the controller still has an operation that was not deleted (deleted: %y)", del));
+        }
+    }
+
+    #! the same for HTTP/2, whose operation always held a reference to the private data of the Queue
+    testHttp2() {
+        foreach bool del in (False, True) {
+            Socket ls();
+            ls.bindINET("127.0.0.1", "0", True);
+            ls.listen();
+            on_exit ls.close();
+            int port = ls.getSocketInfo(False).port;
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "accept_all_certs": True,
+                "request_timeout": 60s,
+                "connect_timeout": 60s,
+                "max_request_retries": 0,
+            });
+            Counter client(1);
+            on_exit {
+                mgr.closeAll();
+                client.waitForZero(60s);
+            }
+            background sub () {
+                on_exit client.dec();
+                try {
+                    mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the request ends with the connection
+                }
+            }();
+
+            Socket s = ls.accept(60s);
+            on_exit s.close();
+            s.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            s.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            s.setAlpnProtocols(("h2",));
+            s.upgradeServerToSSL(60s);
+            Http2PollOperationBase op(s, s.startPollReadHttp2Request(), False);
+            int deadline = clock_get_monotonic_us() + 60000000;
+            while (!op.goalReached()) {
+                if (clock_get_monotonic_us() > deadline) {
+                    throw "TEST-TIMEOUT", op.getState();
+                }
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (info && !op.goalReached()) {
+                    Socket::poll((info,), 100ms);
+                }
+            }
+            Queue stream_queue();
+            op.registerStreamQueue(op.getOutput().stream_id, stream_queue);
+            if (del) {
+                delete stream_queue;
+            }
+            op.abort();
+            if (!del) {
+                assertEq(1, stream_queue.size(), "the Queue gets one value");
+                assertNothing(stream_queue.get(), "which is the end of the stream");
+            }
+            assertTrue(op.isClosed(), sprintf("the operation is closed (deleted: %y)", del));
+        }
+    }
+
+    #! the operation releases what it no longer uses without its locks, as a destructor can use the operation
+    testHttp2Replaced() {
+        foreach bool frame_state in (False, True) {
+            # the objects of one registration
+            int objects = frame_state ? 1 : 2;
+            string what = frame_state ? "with a frame state" : "with a notifier";
+            {
+                PendingTunnel t();
+                on_exit t.end();
+                t.register(frame_state);
+                t.register(frame_state);
+                assertEq(0, t.releases.count, "the registrations are applied by the next step");
+                t.op.continuePoll();
+                assertEq(objects, t.releases.count, "the step releases the replaced registration " + what);
+                t.register(frame_state);
+                t.op.continuePoll();
+                assertEq(2 * objects, t.releases.count, "also one that an earlier step applied");
+                t.client.sendReset(t.stream_id);
+                t.run(bool sub () { return t.releases.count == 3 * objects; });
+                assertFalse(t.op.isClosed(), "the end of the stream releases the last one; the connection goes on");
+            }
+            {
+                PendingTunnel t();
+                on_exit t.end();
+                t.register(frame_state);
+                t.op.continuePoll();
+                t.register(frame_state);
+                assertEq(0, t.releases.count, "both registrations are kept until the operation continues");
+                t.op.abort();
+                assertEq(2 * objects, t.releases.count, "abort() releases both registrations " + what);
+                t.register(frame_state);
+                assertEq(3 * objects, t.releases.count, "a registration that is refused is released at once");
+            }
+            {
+                PendingTunnel t();
+                on_exit t.end();
+                t.register(frame_state);
+                t.op.clearStreamQueues();
+                assertEq(objects, t.releases.count, "clearStreamQueues() releases the registration " + what);
+            }
+        }
+    }
+
+    #! a Queue that replaces a full one gets the data that the full one had no room for
+    testHttp2Pending() {
+        PendingTunnel t();
+        on_exit t.end();
+        Queue full(1);
+        full.push("full");
+        t.op.registerStreamQueue(t.stream_id, full);
+        t.client.sendData(t.stream_id, binary("first"));
+        # the server reads the frames in order: with the request, the data has been taken from the tunnel's stream
+        int stream_id = t.client.get("/");
+        t.run(bool sub () { return t.op.goalReached(); });
+        assertEq(stream_id, t.op.getOutput().stream_id, "the request after the data was read");
+        t.op.continueReading();
+        assertEq(1, full.size(), "the full Queue has no more values");
+
+        Queue q();
+        t.op.registerStreamQueue(t.stream_id, q);
+        t.client.sendData(t.stream_id, binary("second"));
+        binary data = binary();
+        t.run(bool sub () {
+            while (q.size()) {
+                data += q.get();
+            }
+            return data.size() >= 11;
+        });
+        assertEq(binary("firstsecond"), data, "the new Queue gets all data in order");
+        assertEq("full", full.get(), "the replaced Queue keeps its value");
+        assertEq(0, full.size(), "and gets nothing more");
+    }
+
+    #! each registration has references of its own
+    testHttp2Twice() {
+        foreach bool step in (False, True) {
+            PendingTunnel t();
+            on_exit t.end();
+            sub () {
+                ReleasedQueue q(t.op, t.releases);
+                t.op.registerStreamQueue(t.stream_id, q);
+                if (step) {
+                    t.op.continuePoll();
+                }
+                t.op.registerStreamQueue(t.stream_id, q);
+            }();
+            assertEq(0, t.releases.count, "the operation keeps the Queue");
+            t.op.abort();
+            assertEq(1, t.releases.count, sprintf("the Queue is destroyed (step between: %y)", step));
+        }
+    }
+
+    testHttp2PersistentSession() {
+        PendingTunnel t();
+        on_exit t.end();
+        t.op.registerPersistentSessionQueue(new ReleasedQueue(t.op, t.releases));
+        t.op.registerPersistentSessionQueue(new ReleasedQueue(t.op, t.releases));
+        assertEq(1, t.releases.count, "the Queue replaces the first one");
+        t.client.sendReset(t.stream_id);
+        t.run(bool sub () { return t.releases.count == 2; });
+        assertTrue(t.op.isStreamPeerClosed(t.stream_id), "the reset of a stream ends the session");
+    }
+}
