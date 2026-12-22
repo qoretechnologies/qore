@@ -35,19 +35,19 @@ class FakeUnstructuredRestClientIo inherits UnstructuredRestClient::Unstructured
     }
     constructor() : UnstructuredRestClientIo({"apikey": "fake-key"}) {}
 
-    list<hash<auto>> partitionText(string text, *hash<auto> options) {
+    hash<auto> partitionTextWithInfo(string text, *hash<auto> options) {
         last_text = text;
         last_options = options;
-        return canned_elements;
+        return {"elements": canned_elements, "page_count": 3};
     }
 
-    list<hash<auto>> partition(string filename, string content_type, data body,
+    hash<auto> partitionWithInfo(string filename, string content_type, data body,
             *hash<auto> options) {
         last_filename = filename;
         last_content_type = content_type;
         last_body = body;
         last_options = options;
-        return canned_elements;
+        return {"elements": canned_elements, "page_count": 3};
     }
 }
 
@@ -258,6 +258,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             hash<DataProviderBillingInfo> billing = metered;
             switch (action.action) {
                 case "extract":
+                case "parse":
                 case "partition-file":
                 case "partition-text":
                     billing.unit = "page";
@@ -294,7 +295,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         # platformActionOptionTest()
         list<hash<DataProviderActionInfo>> partition_actions = select actions,
             $1.path !~ /^\/platform/;
-        assertEq(("extract", "partition-file", "partition-text"),
+        assertEq(("extract", "parse", "partition-file", "partition-text"),
             sort((map $1.action, partition_actions)));
         map assertEq(DPAT_API, $1.action_code, $1.action), partition_actions;
         # partitioning returns the elements and stores nothing: the actions declare that they are read-only, which
@@ -351,7 +352,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertTrue(prov.getChildProviderNames().contains("platform"));
 
         # summary info is published for every child
-        assertEq(("extract", "partition-file", "partition-text", "platform"),
+        assertEq(("extract", "parse", "partition-file", "partition-text", "platform"),
             sort((map $1.name, prov.getChildProviderSummaryInfo())));
 
         assertThrows("INVALID-CHILD-PROVIDER", sub () {
@@ -478,7 +479,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         AbstractDataProviderType resp = pt.getResponseType();
         # both actions share one response type
         assertEq("UnstructuredPartitionResponse", resp.getName());
-        assertEq(("elt_list",), keys resp.getFields());
+        assertEq(("elt_list", "page_count"), sort(keys resp.getFields()));
         assertEq("UnstructuredElementList", resp.getFields().elt_list.getType().getName());
 
         # the element and its metadata are typed, not bare hashes
@@ -507,6 +508,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         # text was removed from options before forwarding
         assertEq(NOTHING, fake.last_options.text);
         assertEq(2, resp.elt_list.size());
+        assertEq(3, resp.page_count);
         assertEq("Title", resp.elt_list[0].type);
         assertEq("Section One", resp.elt_list[0].text);
         assertEq(1, resp.elt_list[0].metadata.page_number);
@@ -567,6 +569,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         map assertEq(NOTHING, fake.last_options{$1}, $1),
             ("file_data", "file_path", "filename");
         assertEq(2, resp.elt_list.size());
+        assertEq(3, resp.page_count);
 
         # by path: the file is read and the base name is used when no filename is given
         TmpFile tmp("unstructured-", ".pdf");
