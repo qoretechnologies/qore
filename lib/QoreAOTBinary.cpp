@@ -1570,6 +1570,18 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     }
 }
 
+static const QoreMethod* qore_aot_find_default_static_method(const QoreClass* qc, const char* name) {
+    if (!qc || !name || !*name) {
+        return nullptr;
+    }
+    // A default is read during class loading. The loader's access can hide the local method
+    // and expose just the parent's overloads, as for a deferred call in the body (qore#9756).
+    if (const QoreMethod* local = qore_class_private::get(*qc)->parseFindLocalStaticMethod(name)) {
+        return local;
+    }
+    return qc->findStaticMethod(name);
+}
+
 //! binds the builtin variant that a deserialized no-argument static method call default resolves to
 static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNode* smcn, const QoreMethod* m) {
     assert(smcn);
@@ -18437,15 +18449,7 @@ bool QoreAOTBinaryDeserializer::finalizePreIndex(std::string& error) {
             const QoreClass* qc = !pd.class_path.empty()
                 ? resolveClassRefForSession(pd.class_path.c_str())
                 : nullptr;
-            const QoreMethod* m = nullptr;
-            if (qc && !pd.method_name.empty()) {
-                m = qc->findStaticMethod(pd.method_name.c_str());
-                if (!m) {
-                    qore_class_private* qcp = qore_class_private::get(
-                        *const_cast<QoreClass*>(qc));
-                    m = qcp->parseFindLocalStaticMethod(pd.method_name.c_str());
-                }
-            }
+            const QoreMethod* m = qore_aot_find_default_static_method(qc, pd.method_name.c_str());
             if (!m) {
                 error = "cannot resolve deferred static method default '";
                 error += qoreAOTDescribeClassRef(pd.class_path.c_str());
@@ -21913,15 +21917,7 @@ static bool readAndSetupVariantSignature(
             const QoreClass* qc = (class_path && *class_path)
                 ? qoreAOTResolveClassRefForDeserialization(pgm, class_path)
                 : nullptr;
-            const QoreMethod* m = nullptr;
-            if (qc && mname && *mname) {
-                m = qc->findStaticMethod(mname);
-                if (!m) {
-                    qore_class_private* qcp = qore_class_private::get(
-                        *const_cast<QoreClass*>(qc));
-                    m = qcp->parseFindLocalStaticMethod(mname);
-                }
-            }
+            const QoreMethod* m = qore_aot_find_default_static_method(qc, mname);
             if (m) {
                 StaticMethodCallNode* smcn = new StaticMethodCallNode(call_loc, m, (QoreParseListNode*)nullptr);
                 param_defaults[j] = QoreValue(smcn);

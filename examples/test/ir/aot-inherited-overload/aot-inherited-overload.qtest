@@ -20,6 +20,7 @@ class InheritedOverloadTest inherits QUnit::Test {
         const Expected = "access own/default/internal internal/internal/internal/own/default/internal/own/own "
             "own/base base first\nerrors " + Denied + " / " + Denied + "\n"
             "closures base own base/base base/own\n"
+            "default own\n"
             "static body body body body\ninstance method/method/body method\n"
             "references body method value\nparents string visible multi concrete 0\n"
             "constructors string string function string\n";

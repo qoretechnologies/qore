@@ -159,6 +159,15 @@ class PrivatePath inherits private:internal ClosureBase {
     }
 }
 
+class DefaultBase {
+    static string value(*int i) { return "base"; }
+}
+
+class DefaultChild inherits DefaultBase {
+    private:internal static string value() { return "own"; }
+    string read(string s = DefaultChild::value()) { return s; }
+}
+
 public class Check {
     static string foreign(auto v) {
         try {
@@ -175,6 +184,7 @@ public class Check {
         printf("errors %s / %s\n", foreign(s), outside(s));
         printf("closures %s %s %s %s\n", PrivatePath::nested(), ClosureChild::direct(), Outsider::test(),
             fromOutside());
+        printf("default %s\n", (new DefaultChild()).read());
         Child c();
         code f = \Child::reply();
         code m = \c.method();
