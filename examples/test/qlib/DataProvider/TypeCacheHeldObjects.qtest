@@ -451,6 +451,15 @@ string sub del_tz(string path, string opt) {
         });
         assertNothing(st.getField("a"));
         assertNothing(st.getField("f"));
+        # also for a frozen type that is shared, but not registered: setFieldList() leaves its fields as they were
+        HashDataType frozen();
+        frozen.addField(new QoreDataField("a", "a field", AbstractDataProviderType::get(StringType)));
+        frozen.freeze();
+        SandboxManager::shareObject(frozen);
+        assertFalse(SandboxManager::isRegisteredObject(frozen));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \frozen.setFieldList(),
+            ((new QoreDataField("f", "a field", new HolderType(h3)),),));
+        assertEq(("a",), keys frozen.getFields());
         assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFields(),
             ({"g": new QoreDataField("g", "a field", new HolderType(h3))},));
         assertNothing(ht.getField("g"));
