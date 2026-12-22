@@ -690,6 +690,9 @@ void Http3ServerPollOperationPriv::abortInnerOps(ReferenceHolder<SocketQuicServe
 void Http3ServerPollOperationPriv::startSendResponse(int status_code,
         const QoreHashNode* headers, const AbstractQoreNode* body,
         ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
+    ReferenceHolder<SocketPollOperationBase> new_op(xsink);
     AutoLocker al(op_lock);
     H3State state = h3_state.load(std::memory_order_acquire);
     if (state != H3State::REQUEST_READY) {
@@ -716,12 +719,10 @@ void Http3ServerPollOperationPriv::startSendResponse(int status_code,
     }
 
     // Create the send operation directly
+    new_op = new SocketQuicSendResponsePollOperation(xsink, sock_obj, session_id, stream_id, status_code, headers,
+        body);
+    // the reference of the operation; there is none to release if its constructor throws
     sock_obj->ref();
-    ReferenceHolder<SocketPollOperationBase> new_op(
-        new SocketQuicSendResponsePollOperation(xsink, sock_obj, session_id,
-            stream_id, status_code, headers, body),
-        xsink
-    );
     if (*xsink) {
         return;
     }
@@ -730,9 +731,7 @@ void Http3ServerPollOperationPriv::startSendResponse(int status_code,
     new_op->setSelf(*self);
 
     // Clean up old send op if any
-    if (send_op) {
-        send_op->deref(xsink);
-    }
+    replaced.send_op = send_op;
     send_op = new_op.release();
     h3_state.store(H3State::SENDING, std::memory_order_release);
 }
@@ -740,6 +739,11 @@ void Http3ServerPollOperationPriv::startSendResponse(int status_code,
 void Http3ServerPollOperationPriv::startSendStreamingResponse(int status_code,
         const QoreHashNode* headers, InputStream* body_stream, QoreObject* body_obj,
         int64_t chunk_size, ExceptionSink* xsink) {
+    // released after op_lock, also the references of the body if the response is refused (qore#9678)
+    ReplacedRefs replaced(xsink);
+    ReferenceHolder<QoreObject> body_obj_holder(body_obj, xsink);
+    ReferenceHolder<InputStream> body_holder(body_stream, xsink);
+    ReferenceHolder<SocketPollOperationBase> new_op(xsink);
     AutoLocker al(op_lock);
     H3State state = h3_state.load(std::memory_order_acquire);
     if (state != H3State::REQUEST_READY) {
@@ -765,15 +769,12 @@ void Http3ServerPollOperationPriv::startSendStreamingResponse(int status_code,
         return;
     }
 
-    // Create the streaming send operation directly
-    // body_stream and body_obj ownership transferred to the operation
+    // Create the streaming send operation directly; it takes the reference to the stream at once, and releases it also
+    // when its constructor throws, and the references to the socket and the object once it has been constructed
+    new_op = new SocketQuicSendStreamingResponsePollOperation(xsink, sock_obj, session_id, stream_id, status_code,
+        headers, body_holder.release(), body_obj, chunk_size ? chunk_size : 16384);
     sock_obj->ref();
-    ReferenceHolder<SocketPollOperationBase> new_op(
-        new SocketQuicSendStreamingResponsePollOperation(xsink, sock_obj, session_id,
-            stream_id, status_code, headers, body_stream, body_obj,
-            chunk_size ? chunk_size : 16384),
-        xsink
-    );
+    body_obj_holder.release();
     if (*xsink) {
         return;
     }
@@ -789,14 +790,14 @@ void Http3ServerPollOperationPriv::startSendStreamingResponse(int status_code,
     new_op->setSelf(*self);
 
     // Clean up old send op if any
-    if (send_op) {
-        send_op->deref(xsink);
-    }
+    replaced.send_op = send_op;
     send_op = new_op.release();
     h3_state.store(H3State::SENDING, std::memory_order_release);
 }
 
 void Http3ServerPollOperationPriv::startReadNextRequest(ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
     AutoLocker al(op_lock);
     H3State state = h3_state.load(std::memory_order_acquire);
     if (state != H3State::SENT && state != H3State::REQUEST_READY) {
@@ -804,15 +805,15 @@ void Http3ServerPollOperationPriv::startReadNextRequest(ExceptionSink* xsink) {
             "cannot read next request in state: '%s'", getStateImpl());
         return;
     }
-    if (cached_request) {
-        cached_request->deref(xsink);
-        cached_request = nullptr;
-    }
+    replaced.request = cached_request;
+    cached_request = nullptr;
     request_pending = false;
-    startReadRequest(xsink);
+    startReadRequest(replaced, xsink);
 }
 
 void Http3ServerPollOperationPriv::continueReading(ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReferenceHolder<QoreHashNode> old_request(xsink);
     AutoLocker al(op_lock);
     H3State state = h3_state.load(std::memory_order_acquire);
     if (state == H3State::REQUEST_READY && request_pending) {
@@ -825,10 +826,8 @@ void Http3ServerPollOperationPriv::continueReading(ExceptionSink* xsink) {
             "cannot continue reading in state: '%s'", getStateImpl());
         return;
     }
-    if (cached_request) {
-        cached_request->deref(xsink);
-        cached_request = nullptr;
-    }
+    old_request = cached_request;
+    cached_request = nullptr;
     request_pending = false;
     empty_read_count = 0;
     h3_state.store(H3State::READING, std::memory_order_release);
@@ -895,23 +894,20 @@ void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* x
     abortInnerOps(r, s, wait_inner, xsink);
 }
 
-void Http3ServerPollOperationPriv::startReadRequest(ExceptionSink* xsink) {
-    // Clean up old operations
-    if (read_op) {
-        read_op->deref(xsink);
-        read_op = nullptr;
-    }
-    if (send_op) {
-        send_op->deref(xsink);
-        send_op = nullptr;
-    }
+void Http3ServerPollOperationPriv::startReadRequest(ReplacedRefs& replaced, ExceptionSink* xsink) {
+    // the caller releases the old operations after op_lock
+    replaced.read_op = read_op;
+    read_op = nullptr;
+    replaced.send_op = send_op;
+    send_op = nullptr;
 
     // Create a new SocketQuicServerPollOperation
-    sock_obj->ref();
     ReferenceHolder<SocketQuicServerPollOperation> new_op(
         new SocketQuicServerPollOperation(xsink, sock_obj),
         xsink
     );
+    // the reference of the operation; there is none to release if its constructor throws
+    sock_obj->ref();
     if (*xsink) {
         return;
     }
@@ -1333,7 +1329,8 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
     self->setPrivate(CID_HTTP3SERVERPOLLOPERATION, p);
 
     // Start accepting QUIC connection and reading HTTP/3 request
-    p->startReadRequest(xsink);
+    Http3ServerPollOperationPriv::ReplacedRefs replaced(xsink);
+    p->startReadRequest(replaced, xsink);
 
     // Apply max request body size to the underlying QUIC server operation
     if (!*xsink && max_request_body_size > 0) {

@@ -78,6 +78,11 @@ public:
 
     DLLLOCAL ~Http3QueueRef();
 
+    //! Returns the private data, which this reference keeps, or nullptr if there is none
+    DLLLOCAL const Queue* get() const {
+        return queue;
+    }
+
     //! Returns true if the Queue holds values; a deleted Queue holds none
     DLLLOCAL bool hasData() const;
 
@@ -181,8 +186,8 @@ public:
     /** Creates a SocketQuicSendStreamingResponsePollOperation and transitions to SENDING.
         @param status_code HTTP status code
         @param headers response headers (may be nullptr)
-        @param body_stream InputStream providing body data (ownership transferred)
-        @param body_obj QoreObject wrapping the InputStream (ref'd, ownership transferred)
+        @param body_stream InputStream providing body data (ownership transferred, also on error)
+        @param body_obj QoreObject wrapping the InputStream (ref'd, ownership transferred, also on error)
         @param chunk_size chunk size for reading from the InputStream
         @param xsink exception sink
     */
@@ -576,10 +581,26 @@ public:
     */
     DLLLOCAL void closeSessionStreams(int64_t session_id, Http3QueueRefList& released);
 
-    //! Starts the read request operation (creates a new SocketQuicServerPollOperation)
-    /** Called from the QPP constructor and from startReadNextRequest().
+    //! The references that a method replaces, or gives up on an error, under op_lock (qore#9678)
+    /** Declared before op_lock is taken, so that they are released after it: a send operation can hold the last
+        reference to the InputStream of its body, whose destructor can run any code, also a method of this operation
     */
-    DLLLOCAL void startReadRequest(ExceptionSink* xsink);
+    struct ReplacedRefs {
+        ReferenceHolder<QoreHashNode> request;
+        ReferenceHolder<SocketQuicServerPollOperation> read_op;
+        ReferenceHolder<SocketPollOperationBase> send_op;
+
+        DLLLOCAL explicit ReplacedRefs(ExceptionSink* xsink) : request(xsink), read_op(xsink), send_op(xsink) {
+        }
+    };
+
+    //! Starts the read request operation (creates a new SocketQuicServerPollOperation)
+    /** Called from the QPP constructor and from startReadNextRequest(); op_lock must be held, but in the constructor.
+
+        @param replaced receives the references of the old operations, which the caller releases after op_lock
+        @param xsink exception sink
+    */
+    DLLLOCAL void startReadRequest(ReplacedRefs& replaced, ExceptionSink* xsink);
 
     //! Takes the inner operations to abort once the caller has released op_lock; must be called with op_lock held
     /** The inner operations are taken once: a caller that finds them taken already gets none, so that no two threads

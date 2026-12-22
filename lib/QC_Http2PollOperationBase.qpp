@@ -241,43 +241,53 @@ QoreValue Http2PollOperationPriv::getOutput() const {
     return QoreValue();
 }
 
-void Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
+bool Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
         ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::REQUEST_READY && h2_state != H2ServerState::SENT) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot send response in state: '%s'", getH2StateLocked());
         // Caller retains ownership of send_op/send_op_obj on error — they must deref
-        return;
+        return false;
     }
 
-    releaseCurrentOp(xsink);
-    current_op = send_op;
-    current_op_obj = send_op_obj;
+    replaceCurrentOpLocked(send_op, send_op_obj, replaced);
     h2_state = H2ServerState::SENDING;
+    return true;
 }
 
-void Http2PollOperationPriv::injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
+bool Http2PollOperationPriv::injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
         ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::SENT && h2_state != H2ServerState::REQUEST_READY) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot read next request in state: '%s'", getH2StateLocked());
-        return;
+        return false;
     }
 
-    if (request) {
-        request->deref(xsink);
-        request = nullptr;
-    }
+    replaced.request = request;
+    request = nullptr;
 
-    releaseCurrentOp(xsink);
-    current_op = read_op;
-    current_op_obj = read_op_obj;
+    replaceCurrentOpLocked(read_op, read_op_obj, replaced);
     h2_state = H2ServerState::READING;
+    return true;
+}
+
+void Http2PollOperationPriv::replaceCurrentOpLocked(SocketPollOperationBase* op, QoreObject* op_obj,
+        ReplacedRefs& replaced) {
+    replaced.op = current_op;
+    replaced.op_obj = current_op_obj;
+    current_op = op;
+    current_op_obj = op_obj;
 }
 
 void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReferenceHolder<QoreHashNode> old_request(xsink);
     AutoLocker al(op_lock);
     if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
         // A request was found by continuePoll() but not yet consumed by
@@ -292,10 +302,8 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
             "cannot continue reading in state: '%s'", getH2StateLocked());
         return;
     }
-    if (request) {
-        request->deref(xsink);
-        request = nullptr;
-    }
+    old_request = request;
+    request = nullptr;
     request_pending = false;
     empty_read_count = 0;
     h2_state = H2ServerState::READING;
@@ -1544,6 +1552,9 @@ bool Http2PollOperationBase::isHeadersOnly() [flags=RET_VALUE_ONLY] {
 
     @throw HTTP2-STATE-ERROR if the current state does not allow sending
     @throw HTTP2POLLOPERATIONBASE-ERROR if send_operation is not a SocketPollOperationBase subclass
+
+    @note the operation that \a send_operation replaces is released: an exception of its destructor is raised here
+    although \a send_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED_ARGS] {
     const QoreClass* op_cls = send_operation->getClass();
@@ -1569,8 +1580,8 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
     // Ref the send_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(send_operation)->ref();
 
-    priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), xsink);
-    if (*xsink) {
+    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
+    if (!priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), xsink)) {
         // injectSendOp did not take ownership on error; deref what we ref'd
         send_priv->deref(xsink);
         const_cast<QoreObject*>(send_operation)->deref(xsink);
@@ -1586,6 +1597,9 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
 
     @throw HTTP2-STATE-ERROR if the current state does not allow reading
     @throw HTTP2POLLOPERATIONBASE-ERROR if read_operation is not a SocketPollOperationBase subclass
+
+    @note the operation that \a read_operation replaces is released: an exception of its destructor is raised here
+    although \a read_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED_ARGS] {
     const QoreClass* op_cls = read_operation->getClass();
@@ -1611,8 +1625,8 @@ nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED
     // Ref the read_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(read_operation)->ref();
 
-    priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), xsink);
-    if (*xsink) {
+    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
+    if (!priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), xsink)) {
         // injectReadOp did not take ownership on error; deref what we ref'd
         read_priv->deref(xsink);
         const_cast<QoreObject*>(read_operation)->deref(xsink);

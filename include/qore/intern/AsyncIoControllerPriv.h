@@ -1252,19 +1252,24 @@ public:
     //! raises ASYNC-IO-ERROR and returns -1 if the controller is used in a child process (see forked())
     DLLLOCAL int checkForked(const char* method, ExceptionSink* xsink) const;
 
+private:
+    struct SyncExecCancel;
+
+public:
     //! Submit an async operation
     /** @param self the QoreObject wrapping this controller
         @param info the SocketPollOperationInfo hash
         @param replace if true, cancel any existing operation with the same key
         @param xsink for exception handling
         @param thread_idx if not nullptr, receives the index of the I/O thread the operation was submitted to
-        @param key_out if not nullptr, receives the cache key of the operation (the custom key or the socket's hash)
-        when the operation has been queued to its I/O thread, also if an exception is raised after that; it is not
-        changed if the submission is refused before, or in a call on an I/O thread
+        @param exec_cancel if not nullptr, receives the cache key of the operation (the custom key or the socket's
+        hash) before the operation is queued, and the index of its I/O thread when it has been queued, also if an
+        exception is raised after that; it receives no index if the submission is refused before, or in a call on an
+        I/O thread
         @return a Queue object for receiving the result (or nullptr if callback was provided)
     */
     DLLLOCAL QoreObject* submit(QoreObject* self, QoreHashNode* info, bool replace, ExceptionSink* xsink,
-        int* thread_idx = nullptr, std::string* key_out = nullptr,
+        int* thread_idx = nullptr, SyncExecCancel* exec_cancel = nullptr,
         std::shared_ptr<AsyncIoSyncRelease> sync_release = std::shared_ptr<AsyncIoSyncRelease>());
 
     //! Execute an async operation synchronously
@@ -2420,6 +2425,22 @@ private:
             pending_threads.store(n_pending, std::memory_order_relaxed);
         }
 
+#ifdef DEBUG
+        //! Test hook: the allocation of a completion by this thread fails (qore#9678)
+        DLLLOCAL static thread_local constinit bool dbg_fail_alloc;
+
+        DLLLOCAL static void* operator new(size_t size) {
+            if (dbg_fail_alloc) {
+                throw std::bad_alloc();
+            }
+            return ::operator new(size);
+        }
+
+        DLLLOCAL static void operator delete(void* p) {
+            ::operator delete(p);
+        }
+#endif
+
         //! Called by an I/O thread when it finishes processing its cmd.
         /** Decrements pending_threads and signals the waiter if this was
             the last.  Caller must hold the controller mutex m.  If this
@@ -2835,6 +2856,11 @@ private:
         bool dbg_hold_after_drain = false;
         //! Test hook: true while the thread waits after its last command drain
         bool dbg_held = false;
+        //! Test hook: when set, the thread waits on \c dbg_cond after its last command drain, before it cancels the
+        //! operations that it held, until it is cleared; the thread counts as canceling then (anyThreadInExitDrain())
+        bool dbg_hold_exit_cancel = false;
+        //! Test hook: true while the thread waits before it cancels the operations that it held
+        bool dbg_held_exit_cancel = false;
         //! Test hook: signaled when \c dbg_held is set, and to release the thread
         QoreCondition dbg_cond;
         //! Test hook: called by the thread with the controller's lock held just before it checks its command queue
@@ -3225,15 +3251,69 @@ private:
     DLLLOCAL void dbgHoldBeforeCommands(IoThreadContext& t);
 #endif
 
+    //! What exec() needs to cancel its operation without allocating memory (qore#9678)
+    /** The caller of exec() can destroy the socket when the call returns, so an operation that it gives up must not
+        stay on the controller, also when memory is short: the command of the cancel is made before the operation is
+        submitted, where a failure is only an error of the call.  Each thread keeps its own for its next call
+        (syncExecCancelSlot()), so that a call allocates nothing for it.
+
+        An operation stays on the I/O thread that it was submitted to, so the cancel needs one command, for that
+        thread.  The thread is recorded when the operation is queued: the number of I/O threads can change before that
+        (setMaxIoThreads()).
+    */
+    struct SyncExecCancel {
+        //! The completion of the command; replaced after a cancel has used it
+        AsyncOpCompletion* completion = nullptr;
+        //! The command, which has the key of the operation too; replaced after a cancel has used it
+        std::unique_ptr<MpscQueue<Command>::Node> node;
+        //! The key of the operation
+        std::string key;
+        //! Room for the operation, if a stopped I/O thread keeps its submission
+        std::vector<PollInfo> kept;
+        //! The index of the I/O thread that the operation has been queued to; -1 until then
+        int thread_idx = -1;
+
+        DLLLOCAL SyncExecCancel() = default;
+        SyncExecCancel(const SyncExecCancel&) = delete;
+        SyncExecCancel& operator=(const SyncExecCancel&) = delete;
+
+        DLLLOCAL ~SyncExecCancel() {
+            if (completion) {
+                completion->deref();
+            }
+        }
+
+        //! Allocates what is missing for a cancel
+        DLLLOCAL void prepare();
+
+        //! Records the key of the operation; called before the operation is queued
+        DLLLOCAL void setKey(const std::string& k) {
+            key = k;
+            node->data.key = k;
+        }
+    };
+
+    //! Returns the place where the calling thread keeps its SyncExecCancel between its exec() calls
+    DLLLOCAL static std::unique_ptr<SyncExecCancel>& syncExecCancelSlot();
+
+    //! Cancels the operation that exec() gives up, and waits until no I/O thread uses it (qore#9678)
+    /** Queues the cancel without allocating memory.  If the I/O thread of the operation is stopping and reads no
+        commands any more, waits until it has canceled the operations that it held.
+
+        @param c the prepared cancel, with the key of the operation
+        @param spop_obj the object of the operation, which the caller holds; only the operation of this object is
+        canceled, as another one can have taken its key once it completed
+        @param xsink for exceptions
+    */
+    DLLLOCAL void cancelSyncExec(SyncExecCancel& c, const QoreObject* spop_obj, ExceptionSink* xsink);
+
     //! cancelByKey() from a non-I/O thread with several I/O threads: searches every live I/O thread and waits
     /** @param uh the operation key
         @param xsink for exception handling
-        @param only_spop_obj if not nullptr, only the operation of this object is canceled; the caller holds a
-        reference to it until this function returns
         @return true if an operation was found and canceled
     */
     DLLLOCAL bool cancelByKeyOnAllThreads(const std::string& uh, ExceptionSink* xsink,
-        const QoreObject* only_spop_obj = nullptr, const AioAppRestriction& restrict_app = AioAppRestriction());
+        const AioAppRestriction& restrict_app = AioAppRestriction());
 
     //! Returns the ID of the application Program that the calling code runs for (qore#7010)
     /** The initialization of library code and the code of a trusted build run for no application
@@ -3920,9 +4000,14 @@ private:
     */
     DLLLOCAL void refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink);
 
-    //! Returns the operation of a SubmitOp command as it is described when it is admitted; the payload of \a cmd
-    //! passes to the returned entry, whose cleanup() releases it
-    DLLLOCAL PollInfo takeSubmitPollInfo(Command& cmd);
+    //! Describes the operation of a SubmitOp command as it is when it is admitted; the payload of \a cmd passes to the
+    //! entry, whose cleanup() releases it
+    /** @param cmd the command
+        @param pinfo the entry, as constructed; it is filled where it is, as a PollInfo that is moved is copied, which
+        allocates memory
+        @param dropped if true, the caller drops the command: its strings are moved, and nothing is allocated
+    */
+    DLLLOCAL void takeSubmitPollInfo(Command& cmd, PollInfo& pinfo, bool dropped = false);
 
     //! Takes the preserved submissions of the given Program from a thread that reads no commands (qore#7225)
     /** The caller holds the lock; the operations are appended to \a out, to be canceled by the caller
@@ -3945,6 +4030,17 @@ private:
         @return the number of operations taken
     */
     DLLLOCAL size_t takeKeptSubmitsLocked(IoThreadContext& tp, const std::function<bool(const Command&)>& match,
+        std::vector<PollInfo>& out);
+
+    //! Takes the submission of a given up exec() call, if the thread keeps it, without allocating memory (qore#9678)
+    /** @param tp the thread, which reads no commands
+        @param key the key of the operation
+        @param spop_obj the object of the operation
+        @param out has room for the operation
+
+        @return true if the operation was taken
+    */
+    DLLLOCAL bool takeKeptSyncSubmitLocked(IoThreadContext& tp, const std::string& key, const QoreObject* spop_obj,
         std::vector<PollInfo>& out);
 
     //! Cancels the operations taken from the submissions that threads keep (see takeKeptSubmitsLocked())
@@ -4003,6 +4099,9 @@ private:
     /** Such a thread is canceling the operations that it held, and cancelByProgram() cannot reach them with a command
     */
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD bool anyThreadInExitDrain() const;
+
+    //! Returns true if the given I/O thread is in that state; the caller holds \c m
+    DLLLOCAL static bool inExitDrain(const IoThreadContext& t);
 
     //! Reports the exception of an onComplete() run in the calling thread, as a callback worker reports it
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void reportInlineOnCompleteException(const PollInfo& pinfo,
@@ -4562,6 +4661,9 @@ private:
     std::function<void()> dbg_submit_queued;
     //! test hook: the start of an I/O thread fails (qore#7225)
     bool dbg_fail_io_thread_start = false;
+    //! test hook: called with \c m held by cancelSyncExec() each time before it waits for a stopping I/O thread
+    //! (qore#9678)
+    std::function<void()> dbg_sync_exec_exit_wait;
 #endif
 
     //! Configured max callback workers; 0 = auto

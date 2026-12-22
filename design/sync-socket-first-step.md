@@ -274,9 +274,14 @@ the worker's wake and wait), 6.5 from the result `Queue`.
   `abort()` that runs on a callback worker (one implemented in Qore, that of an operation whose steps run on workers,
   or one that follows a running step), which those of the socket calls do not have, is not waited for.  The same cancel
   ends a submission that was queued although `submit()` failed, as its I/O thread cannot be started.  A cancel by
-  another thread pushes the result before the release, and an I/O thread that stops can have taken the operation from
-  its queue before the call is interrupted, so the operation can still outlive the call: the abort and the
-  destructor of an operation use only what it holds a counted reference to.  The operations of the C++ `QoreSocket` hold
+  another thread (also `stop()`, or `setMaxIoThreads()` for a submission whose thread could not be started) pushes the
+  result before the release, so the operation can still outlive the call: the abort and the
+  destructor of an operation use only what it holds a counted reference to.  The cancel is a
+  command for the I/O thread that the operation was submitted to, where it stays.  If that thread stops, it completes
+  the command after it has canceled the operation; if it is past its last drain and gets no command any more, the
+  caller waits for the end of its cancellations (`inExitDrain()`).  The command is allocated before the operation is
+  submitted and kept by the calling thread for its next call (`SyncExecCancel`), so that the cancel is also made when
+  memory is short.  The operations of the C++ `QoreSocket` hold
   the private data of the socket for this (`QoreSocketOperationRef`), as its caller can destroy the `QoreSocket`.
 - **The operation object of a synchronous call holds its socket with a weak reference.**  Its `sock` member,
   which `SocketPollOperationBase::getReferencedSocketObject()` reads for the poll info, was an ordinary reference:

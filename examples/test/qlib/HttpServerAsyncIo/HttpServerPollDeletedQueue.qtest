@@ -167,6 +167,38 @@ class ReleasedNotifier inherits EventNotifier {
     }
 }
 
+#! an inner operation of an HTTP/2 server operation, which uses that operation when it is destroyed
+class ReleasedInnerOp inherits Http2PollOperationBase {
+    private {
+        *OperationUser user;
+        bool fails = False;
+    }
+
+    constructor(Socket s) : Http2PollOperationBase(s, s.startPollReadHttp2Request(), True) {
+    }
+
+    destructor() {
+        if (fails) {
+            throw "INNER-OP-ERROR", "the destructor fails";
+        }
+    }
+
+    setUser(AbstractPollOperation op, Releases releases, bool fails) {
+        user = new OperationUser(op, releases);
+        self.fails = fails;
+    }
+}
+
+#! returns the body of a response of an HTTP/3 server operation, which uses that operation when it is released
+/** only the final stream classes can be read in an I/O thread, so the object is a member of one
+*/
+StringInputStream sub get_released_body(AbstractPollOperation op, Releases releases) {
+    StringInputStream body("body");
+    object any_object = body;
+    any_object.user = new OperationUser(op, releases);
+    return body;
+}
+
 #! an HTTP/2 server operation that has read the request for a tunnel, whose stream stays open
 class PendingTunnel {
     public {
@@ -180,7 +212,8 @@ class PendingTunnel {
         Socket s;
     }
 
-    constructor() {
+    #! \a inner_op: the inner operation is a ReleasedInnerOp, and the operation has read the request and waits
+    constructor(bool inner_op = False, bool fails = False) {
         Socket ls();
         ls.bindINET("127.0.0.1", "0", True);
         ls.listen();
@@ -204,11 +237,24 @@ class PendingTunnel {
             throw c.err, c.desc;
         }
         client = c;
-        op = new Http2PollOperationBase(s, s.startPollReadHttp2Request(), True);
+        if (inner_op) {
+            ReleasedInnerOp inner(s);
+            op = new Http2PollOperationBase(s, inner, True);
+            inner.setUser(op, releases, fails);
+        } else {
+            op = new Http2PollOperationBase(s, s.startPollReadHttp2Request(), True);
+        }
         stream_id = client.connectWebSocket("/");
         run(bool sub () { return op.goalReached(); });
         assertRequest(op.getOutput());
-        op.continueReading();
+        if (!inner_op) {
+            op.continueReading();
+        }
+    }
+
+    #! returns a new native operation to inject
+    AbstractPollOperation getReadOperation() {
+        return s.startPollReadHttp2Request();
     }
 
     private assertRequest(*hash<auto> request) {
@@ -254,6 +300,8 @@ class HttpServerPollDeletedQueueTest inherits QUnit::Test {
         addTestCase("HTTP/3: a deleted Queue when its session closes", \testSessionClose());
         addTestCase("HTTP/3: a replaced Queue", \testReplaced());
         addTestCase("HTTP/3: objects that use the operation when they are released", \testReleased());
+        addTestCase("HTTP/3: a response body that uses the operation when it is released", \testReleasedBody());
+        addTestCase("HTTP/2: inner operations that use the operation when they are released", \testReleasedInnerOp());
         addTestCase("HTTP/3: an operation deleted while a controller has it", \testOperationDeleted());
         addTestCase("HTTP/2: a deleted Queue", \testHttp2());
         addTestCase("HTTP/2: a replaced Queue", \testHttp2Replaced());
@@ -385,6 +433,68 @@ class HttpServerPollDeletedQueueTest inherits QUnit::Test {
         # destructor uses the operation
         req.op.registerStreamQueue(req.session_id, 0, new ReleasedQueue(req.op, r));
         assertEq(9, r.count, "so are a refused Queue of a stream and the one before it");
+    }
+
+    #! the operation releases a response body without its locks, also that of a response that it refuses
+    testReleasedBody() {
+        PendingRequest req();
+        on_exit req.end();
+        # the request of another client, which is not taken with getOutput(): the operation can answer it
+        req.startClient();
+        req.run(bool sub () { return req.op.goalReached(); });
+        Releases r();
+        req.op.startSendStreamingResponse(200, {"content-type": "text/plain"}, get_released_body(req.op, r));
+        assertEq(0, r.count, "the body is kept while it is sent");
+        req.run(bool sub () { return req.op.getState() != "sending"; });
+        assertThrows("HTTP3-STATE-ERROR", sub () {
+            req.op.startSendStreamingResponse(200, {}, get_released_body(req.op, r));
+        });
+        int refused = r.count;
+        assertGe(1, refused, "the body of a refused response is released");
+        req.op.startReadNextRequest();
+        assertEq(2, r.count, "the body of the last response is released when the next request is read");
+        assertEq("reading", req.op.getState(), "the operation reads the next request");
+    }
+
+    #! the operation releases a replaced inner operation without its locks; an error of its destructor is no refusal
+    testReleasedInnerOp() {
+        foreach bool fails in (False, True) {
+            foreach bool send in (False, True) {
+                string info = sprintf("(send: %y, the destructor fails: %y)", send, fails);
+                PendingTunnel t(True, fails);
+                on_exit t.end();
+                assertEq(0, t.releases.count, "the inner operation is kept " + info);
+                code inject = sub () {
+                    if (send) {
+                        t.op.injectSendOp(t.getReadOperation());
+                    } else {
+                        t.op.injectReadOp(t.getReadOperation());
+                    }
+                };
+                if (fails) {
+                    assertThrows("INNER-OP-ERROR", inject, NOTHING, info);
+                } else {
+                    inject();
+                }
+                assertEq(1, t.releases.count, "the replaced operation is released " + info);
+                assertEq(send ? "sending" : "reading", t.op.getH2State(), "the new operation is taken " + info);
+                # the operation has the references of the new one: a step uses it
+                t.op.continuePoll();
+                assertFalse(t.op.hasError(), info);
+                # it takes no other one now (the operation of another socket, as this one has an operation in progress)
+                Socket other();
+                on_exit other.close();
+                other.bindINET("127.0.0.1", "0", True);
+                other.listen();
+                assertThrows("HTTP2-STATE-ERROR", sub () {
+                    if (send) {
+                        t.op.injectSendOp(other.startPollAccept());
+                    } else {
+                        t.op.injectReadOp(other.startPollAccept());
+                    }
+                }, NOTHING, info);
+            }
+        }
     }
 
     testOperationDeleted() {

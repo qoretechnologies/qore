@@ -250,6 +250,11 @@ public:
                 // a duplicate of it is open), the poll ends, as waiting again could end at once every time
                 return takeEvents(rv, xsink);
             }
+            // nothing was reported and nothing changed until the end of the wait: only a timer can have an event
+            if (!ready && changes == seen && timeout_ms > 0 && q_get_monotonic_us() >= deadline_us
+                    && loop.getTimerWaitUs()) {
+                return 0;
+            }
         }
     }
 

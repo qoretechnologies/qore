@@ -19141,6 +19141,23 @@ public:
         drainedKeyCancelCase(c, false);
         execStartFailedCase(c, false);
         execStartFailedCase(c, true);
+        execStartFailedCase(c, true, true);
+        execGivenUpCase(c, false, true);
+        execGivenUpCase(c, true, false);
+        execGivenUpCase(c, true, true);
+        // the operation is on another thread than the first one: the socket selects the thread, so each attempt has a
+        // socket of its own
+        for (bool stopping : {false, true}) {
+            ExceptionSink xsink;
+            ReferenceHolder<QoreListNode> sockets(new QoreListNode(autoTypeInfo), &xsink);
+            int idx = 0;
+            for (int i = 0; i < 64 && !idx; ++i) {
+                idx = execGivenUpCase(c, stopping, true, 4, *sockets);
+            }
+            UT_ASSERT(c, idx > 0, "exec() has given up an operation on another I/O thread than the first one");
+            sockets = nullptr;
+            xsink.clear();
+        }
         quitBatchSubmitCase(c);
         selfSubmitCase(c);
         heldActionTimeoutCase(c);
@@ -19664,9 +19681,9 @@ private:
     };
 
     //! starts a controller with one I/O thread; returns nullptr on failure
-    static Ctrl* startCtrl(UnitTestCounters& c, ExceptionSink& xsink) {
+    static Ctrl* startCtrl(UnitTestCounters& c, ExceptionSink& xsink, int threads = 1) {
         Ctrl* ctrl = new Ctrl(false, &xsink);
-        ctrl->setMaxIoThreads(1, &xsink);
+        ctrl->setMaxIoThreads(threads, &xsink);
         ctrl->start(&xsink);
         bool ready = !xsink && ctrl->waitReady(5000, &xsink);
         UT_ASSERT(c, ready && !xsink, "preserved-submit controller starts its I/O thread");
@@ -19683,9 +19700,11 @@ private:
                 AutoLocker al(ctrl->m);
                 ctrl->dbg_fail_io_thread_start = false;
                 ctrl->dbg_cancel_by_program_queued = std::function<void()>();
+                ctrl->dbg_sync_exec_exit_wait = std::function<void()>();
                 for (auto& tp : ctrl->io_threads) {
                     tp->dbg_hold_before_drain = false;
                     tp->dbg_hold_after_drain = false;
+                    tp->dbg_hold_exit_cancel = false;
                     tp->dbg_cond.broadcast();
                 }
             }
@@ -19801,7 +19820,7 @@ private:
                 break;
             }
             case CancelBy::KeyOnAllThreads:
-                UT_ASSERT(c, ctrl->cancelByKeyOnAllThreads(key, &xsink, nullptr, AioAppRestriction()),
+                UT_ASSERT(c, ctrl->cancelByKeyOnAllThreads(key, &xsink, AioAppRestriction()),
                     ("the cancellation finds the submission: " + what).c_str());
                 break;
             case CancelBy::Owner: {
@@ -20046,8 +20065,8 @@ private:
 
         @param throws the submission throws a C++ exception after it was queued, as when memory cannot be allocated
     */
-    static void execStartFailedCase(UnitTestCounters& c, bool throws) {
-        const std::string what = throws ? " (C++ exception)" : " (start failed)";
+    static void execStartFailedCase(UnitTestCounters& c, bool throws, bool replaced = false) {
+        const std::string what = replaced ? " (threads replaced)" : throws ? " (C++ exception)" : " (start failed)";
         ExceptionSink xsink;
         Ctrl* ctrl = startCtrl(c, xsink);
         CtrlStop cs{ctrl, xsink};
@@ -20070,7 +20089,7 @@ private:
             ctrl->dbg_fail_io_thread_start = true;
             // the submitter sees the thread running before it queues the operation, and not after that
             ctrl->io_threads[0]->running.store(true, std::memory_order_release);
-            ctrl->dbg_submit_queued = [ctrl, &kept, throws]() {
+            ctrl->dbg_submit_queued = [ctrl, &kept, throws, replaced]() {
                 {
                     AutoLocker al(ctrl->m);
                     Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
@@ -20078,6 +20097,13 @@ private:
                     t.running.store(false, std::memory_order_release);
                     t.dbg_hold_after_drain = false;
                     t.dbg_cond.broadcast();
+                }
+                if (replaced) {
+                    // as by another thread, before the operation is given up
+                    ExceptionSink replace_xsink;
+                    ctrl->waitStop(&replace_xsink);
+                    ctrl->setMaxIoThreads(2, &replace_xsink);
+                    replace_xsink.clear();
                 }
                 if (throws) {
                     throw std::bad_alloc();
@@ -20092,6 +20118,8 @@ private:
             thrown = true;
         }
         UT_ASSERT(c, kept, ("the operation of exec() is kept by the stopping thread" + what).c_str());
+        UT_ASSERT_EQ(c, replaced ? 2 : 1, (int)ctrl->io_threads.size(), ("the number of I/O threads" + what).c_str());
+        UT_ASSERT(c, op_obj->is_unique(), ("nothing holds the operation of a failed exec()" + what).c_str());
         UT_ASSERT(c, !result && (throws ? thrown : (!thrown && xsink)), ("exec() ends with an error" + what).c_str());
         xsink.clear();
         {
@@ -20106,6 +20134,105 @@ private:
         UT_ASSERT(c, processed && !xsink, ("the thread starts after a failed exec()" + what).c_str());
         xsink.clear();
         UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation of a failed exec() is not admitted" + what).c_str());
+    }
+
+    //! exec() gives up an operation that the I/O thread has (qore#9678)
+    /** When exec() returns, no I/O thread may use the operation: the caller can destroy the socket then
+
+        @param stopping the I/O thread stops: it is past its last command drain, and has not canceled the operations
+        that it held yet, when exec() gives its operation up
+        @param no_memory the command of a cancel cannot be allocated any more at that time
+        @param threads the number of I/O threads
+        @param sockets if not nullptr, keeps the socket, so that another call gets another one
+
+        @return the index of the I/O thread of the operation
+    */
+    static int execGivenUpCase(UnitTestCounters& c, bool stopping, bool no_memory, int threads = 1,
+            QoreListNode* sockets = nullptr) {
+        const std::string what = std::string(stopping ? " (stopping thread" : " (running thread")
+            + (no_memory ? ", no memory" : "") + ", " + std::to_string(threads) + " I/O threads)";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink, threads);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return 0;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("exec-given-up", sock_obj, info, xsink)) {
+            UT_ASSERT(c, false, "the operation for exec() is created");
+            return 0;
+        }
+        if (sockets) {
+            sockets->push(sock_obj->objectRefSelf(), &xsink);
+        }
+        int admitted = 0;
+        int waits = 0;
+        // the thread of the operation
+        int idx = 0;
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = [&]() {
+                ExceptionSink wait_xsink;
+                {
+                    // the hook runs before submit() wakes the thread
+                    AutoLocker al(ctrl->m);
+                    for (auto& tp : ctrl->io_threads) {
+                        tp->notifier->notify();
+                    }
+                }
+                if (ctrl->waitForProcessing(30000, &wait_xsink)) {
+                    admitted = ctrl->getCacheSize();
+                }
+                while (idx + 1 < threads && !ctrl->io_threads[idx]->cache_size.load(std::memory_order_relaxed)) {
+                    ++idx;
+                }
+                wait_xsink.clear();
+                if (stopping) {
+                    AutoLocker al(ctrl->m);
+                    Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+                    t.dbg_hold_exit_cancel = true;
+                    Ctrl::Command cmd;
+                    cmd.cmd = Ctrl::IoCommand::Quit;
+                    t.cmdq.push(std::move(cmd));
+                    t.notifier->notify();
+                    waitHeldLocked(*ctrl, t, t.dbg_held_exit_cancel);
+                }
+                Ctrl::AsyncOpCompletion::dbg_fail_alloc = no_memory;
+                throw std::bad_alloc();
+            };
+            ctrl->dbg_sync_exec_exit_wait = [&]() {
+                ++waits;
+                Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+                t.dbg_hold_exit_cancel = false;
+                t.dbg_cond.broadcast();
+            };
+        }
+        ReferenceHolder<QoreHashNode> result(&xsink);
+        bool thrown = false;
+        try {
+            result = ctrl->exec(nullptr, info.release(), false, &xsink);
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        Ctrl::AsyncOpCompletion::dbg_fail_alloc = false;
+        UT_ASSERT_EQ(c, 1, admitted, ("the I/O thread has the operation of exec()" + what).c_str());
+        UT_ASSERT(c, !result && thrown, ("exec() ends without a result" + what).c_str());
+        xsink.clear();
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = std::function<void()>();
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+            if (stopping) {
+                UT_ASSERT(c, waits > 0, ("exec() waits for the stopping thread" + what).c_str());
+                UT_ASSERT(c, !t.tid || t.exit_cancel_done,
+                    ("the stopping thread has canceled the operation when exec() returns" + what).c_str());
+            } else {
+                UT_ASSERT_EQ(c, 0, waits, ("exec() waits for no stopping thread" + what).c_str());
+            }
+        }
+        UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation is gone when exec() returns" + what).c_str());
+        return idx;
     }
 
     //! a restricted cancel by owner (of sandboxed code, for its application) made while the I/O thread is past its

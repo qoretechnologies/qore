@@ -127,21 +127,27 @@ public:
     DLLLOCAL QoreValue getOutput() const override;
 
     //! Injects a send inner op (from Qore wrapper's startSendResponse)
-    /** Called from the handler thread under op_lock.
-        @param send_op the SocketPollOperationBase priv (ref'd, ownership transferred)
-        @param send_op_obj the QoreObject wrapping send_op (ref'd for DGC)
-        @param xsink exception sink
+    /** Called from the handler thread; takes op_lock.
+        @param send_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
+        @param send_op_obj the QoreObject wrapping send_op (ref'd for DGC, ownership transferred on success)
+        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
+        is released after op_lock (qore#9678)
+
+        @return true if the operation has taken the references, false if not (an exception was raised)
     */
-    DLLLOCAL void injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
+    DLLLOCAL bool injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
         ExceptionSink* xsink);
 
     //! Injects a read inner op (from Qore wrapper's startReadNextRequest)
-    /** Called from the handler thread under op_lock.
-        @param read_op the SocketPollOperationBase priv (ref'd, ownership transferred)
-        @param read_op_obj the QoreObject wrapping read_op (ref'd for DGC)
-        @param xsink exception sink
+    /** Called from the handler thread; takes op_lock.
+        @param read_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
+        @param read_op_obj the QoreObject wrapping read_op (ref'd for DGC, ownership transferred on success)
+        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
+        is released after op_lock (qore#9678)
+
+        @return true if the operation has taken the references, false if not (an exception was raised)
     */
-    DLLLOCAL void injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
+    DLLLOCAL bool injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
         ExceptionSink* xsink);
 
     //! Continues reading without creating a new read operation
@@ -628,10 +634,34 @@ private:
     */
     DLLLOCAL void applyPendingRegistrations(ReleasedRegistrations& released, bool close);
 
+    //! The references that a method replaces under op_lock (qore#9678)
+    /** Declared before op_lock is taken, so that they are released after it: the release can run the destructor of an
+        object, which can run any code, also a method of this operation
+    */
+    struct ReplacedRefs {
+        ReferenceHolder<QoreHashNode> request;
+        ReferenceHolder<QoreObject> op_obj;
+        // released first
+        ReferenceHolder<SocketPollOperationBase> op;
+
+        DLLLOCAL explicit ReplacedRefs(ExceptionSink* xsink) : request(xsink), op_obj(xsink), op(xsink) {
+        }
+    };
+
+    //! Replaces the inner operation; op_lock must be held
+    /** @param op the new inner operation (takes the reference)
+        @param op_obj its object (takes the reference)
+        @param replaced receives the references of the old one, which the caller releases after op_lock
+    */
+    DLLLOCAL void replaceCurrentOpLocked(SocketPollOperationBase* op, QoreObject* op_obj, ReplacedRefs& replaced);
+
     //! Maximum consecutive empty reads before closing the connection
     static constexpr int MAX_EMPTY_READS = 100;
 
-    //! Releases the current inner operation and its wrapper object
+    //! Releases the current inner operation and its wrapper object, when no other thread uses this operation
+    /** Must be called without op_lock: the destructor of the object of an operation that a subclass implements can call
+        the methods of this one (see replaceCurrentOpLocked())
+    */
     DLLLOCAL void releaseCurrentOp(ExceptionSink* xsink);
 
     //! Drives the read state (INIT, READING, WAIT_READ)

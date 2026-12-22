@@ -339,6 +339,10 @@ private:
 //! process at its end) or sets the number of I/O threads
 static thread_local bool io_command_placeholder = false;
 
+#ifdef DEBUG
+thread_local constinit bool AsyncIoControllerPriv::AsyncOpCompletion::dbg_fail_alloc = false;
+#endif
+
 namespace {
 //! sets io_command_placeholder while the context of an I/O thread is created
 class IoCommandPlaceholderHelper {
@@ -6087,7 +6091,8 @@ void AsyncIoControllerPriv::flushCallbacksByOwner(const std::string& owner) {
 // --- Public API ---
 
 QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, bool replace,
-        ExceptionSink* xsink, int* thread_idx, std::string* key_out, std::shared_ptr<AsyncIoSyncRelease> sync_release) {
+        ExceptionSink* xsink, int* thread_idx, SyncExecCancel* exec_cancel,
+        std::shared_ptr<AsyncIoSyncRelease> sync_release) {
     // Callers transfer ownership of `info`; hold it here so it is deref'd on
     // any return path.  Otherwise the submission hash (spop ref, owner
     // string, sock ref, etc.) leaks for every FTP connect/command and every
@@ -6211,10 +6216,9 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
     } else {
         uh = getSocketHash(sock);
     }
-    // given to the caller once the operation has been queued; made here, where an allocation can fail
-    std::string published_key;
-    if (key_out) {
-        published_key = uh;
+    // recorded before the operation is queued, where an allocation can fail
+    if (exec_cancel) {
+        exec_cancel->setKey(uh);
     }
 
     // Route key: that of the socket (see getRouteKey()), so that every operation on one socket - whatever its cache
@@ -6751,8 +6755,8 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 throw;
             }
             socket_async_io_guard.release();
-            if (key_out) {
-                key_out->swap(published_key);
+            if (exec_cancel) {
+                exec_cancel->thread_idx = target->thread_idx;
             }
         }
 #ifdef DEBUG
@@ -6878,7 +6882,16 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
     // the operation is held until exec() returns, so that it can be canceled by its object (see below)
     spop_obj->ref();
     ReferenceHolder<QoreObject> spop_holder(spop_obj, xsink);
-    std::string key;
+    // what the cancel of the operation needs is allocated here, before the operation is submitted; the thread keeps it for
+    // its next call.  A call that this one makes meanwhile (the code of a logger, for example) uses one of its own.
+    std::unique_ptr<SyncExecCancel> exec_cancel = std::move(syncExecCancelSlot());
+    if (!exec_cancel) {
+        exec_cancel = std::make_unique<SyncExecCancel>();
+    }
+    auto keep_exec_cancel = MakeGuard([&]() {
+        syncExecCancelSlot() = std::move(exec_cancel);
+    });
+    exec_cancel->prepare();
 #ifdef DEBUG
     // the controller holds a handle of its own, so that a test can wait until it is done with the operation
     // (dbg_async_io_wait_sync_releases())
@@ -6889,19 +6902,18 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
     // Ends an operation that has no result when exec() returns: the caller can destroy the socket then.  submit() can
     // also raise an exception after it has queued the operation (the I/O thread stopped meanwhile and cannot be
     // started again): the submission is kept for the next start of the thread, which would run it (qore#9678).  A
-    // submission that was refused before it was queued has no key here, and must not cancel another submission of the
-    // same object.
-    // The guard acts on every way out without a result, also when a C++ exception is thrown; it runs after the holders
-    // declared below have released the result Queue, and before the wait for the controller's references ends.
+    // submission that was refused before it was queued is not marked here, and must not cancel another submission of
+    // the same object.
+    // The guard acts on every way out without a result, also when a C++ exception is thrown, as when memory is short:
+    // the cancel allocates nothing before it is queued.  It runs after the holders declared below have released the
+    // result Queue, and before the wait for the controller's references ends.
     auto give_up = MakeGuard([&]() {
-        if (!key.empty()) {
-            ExceptionSink cancel_xsink;
-            cancelByKeyOnAllThreads(key, &cancel_xsink, spop_obj);
-            xsink->assimilate(cancel_xsink);
+        if (exec_cancel->thread_idx >= 0) {
+            cancelSyncExec(*exec_cancel, spop_obj, xsink);
         }
     });
-    ReferenceHolder<QoreObject> queue_obj(submit(self, info_holder.release(), replace, xsink, nullptr, &key,
-        controller_sync_release), xsink);
+    ReferenceHolder<QoreObject> queue_obj(submit(self, info_holder.release(), replace, xsink, nullptr,
+        exec_cancel.get(), controller_sync_release), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -7633,7 +7645,7 @@ bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink
     // a restricted cancel waits for its own completion: the condition that waiters on the key share is signaled
     // only by cancels that canceled an operation, or that are not restricted
     if (multi || restrict_app.restricted) {
-        return cancelByKeyOnAllThreads(uh, xsink, nullptr, restrict_app);
+        return cancelByKeyOnAllThreads(uh, xsink, restrict_app);
     }
 
     bool rv = false;
@@ -7791,7 +7803,7 @@ bool AsyncIoControllerPriv::cancelByKeyOnIoThread(const std::string& uh, int own
 }
 
 bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, ExceptionSink* xsink,
-        const QoreObject* only_spop_obj, const AioAppRestriction& restrict_app) {
+        const AioAppRestriction& restrict_app) {
     // Send a Cancel command to every live I/O thread and wait until all have processed it.  A stopped thread's
     // cache is empty: a thread only stops by autostop once every cache is empty, or after its exit cleanup has
     // canceled its operations; the submissions that it keeps until it starts again are taken here (qore#7311).
@@ -7805,9 +7817,8 @@ bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, Excep
         // starts again: it is taken here, also when no thread runs
         for (auto& tp : io_threads) {
             if (!readsCommands(*tp)) {
-                takeKeptSubmitsLocked(*tp, [&uh, only_spop_obj, &restrict_app](const Command& cmd) {
-                    return cmd.key == uh && (!only_spop_obj || cmd.submit_spop_obj == only_spop_obj)
-                        && submitInProgram(cmd, restrict_app);
+                takeKeptSubmitsLocked(*tp, [&uh, &restrict_app](const Command& cmd) {
+                    return cmd.key == uh && submitInProgram(cmd, restrict_app);
                 }, kept_pinfos);
             }
         }
@@ -7823,7 +7834,6 @@ bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, Excep
                     Command cmd;
                     cmd.cmd = IoCommand::Cancel;
                     cmd.key = uh;
-                    cmd.cancel_spop_obj = only_spop_obj;
                     cmd.restrict_app = restrict_app;
                     completion->ROreference();  // one ref per cmd
                     cmd.completion = completion;
@@ -7861,6 +7871,98 @@ bool AsyncIoControllerPriv::cancelByKeyOnAllThreads(const std::string& uh, Excep
     // Release the caller's ref outside the lock; an I/O thread may still hold a cmd ref
     completion->deref();
     return rv;
+}
+
+void AsyncIoControllerPriv::SyncExecCancel::prepare() {
+    thread_idx = -1;
+    if (!completion) {
+        completion = new AsyncOpCompletion(0);
+    }
+    kept.reserve(1);
+    if (!node) {
+        // a command that waits here is no work of the module cleanup (see io_command_placeholder)
+        IoCommandPlaceholderHelper placeholder;
+        node = std::make_unique<MpscQueue<Command>::Node>();
+    }
+}
+
+std::unique_ptr<AsyncIoControllerPriv::SyncExecCancel>& AsyncIoControllerPriv::syncExecCancelSlot() {
+    static thread_local std::unique_ptr<SyncExecCancel> slot;
+    return slot;
+}
+
+void AsyncIoControllerPriv::cancelSyncExec(SyncExecCancel& c, const QoreObject* spop_obj, ExceptionSink* xsink) {
+    assert(c.thread_idx >= 0);
+    AsyncOpCompletion* completion = nullptr;
+    // nothing is allocated until the command is queued
+    std::vector<PollInfo> kept;
+    kept.swap(c.kept);
+    // Returns the thread of the operation.  If the threads were replaced after the submission (setMaxIoThreads()), the
+    // submission was canceled with its thread, which had stopped, and another thread, if any, has the index: it finds
+    // no operation of the object
+    auto thread = [&]() -> IoThreadContext* {
+        return (size_t)c.thread_idx < io_threads.size() ? io_threads[c.thread_idx].get() : nullptr;
+    };
+    {
+        AutoLocker al(m);
+        IoThreadContext* t = thread();
+        if (t && readsCommands(*t)) {
+            completion = c.completion;
+            c.completion = nullptr;
+            completion->pending_threads.store(1, std::memory_order_relaxed);
+            MpscQueue<Command>::Node* node = c.node.release();
+            Command& cmd = node->data;
+            cmd.cmd = IoCommand::Cancel;
+            cmd.module_cleanup_delegate = commandModuleCleanupDelegation();
+            cmd.cancel_spop_obj = spop_obj;
+            completion->ROreference();  // the ref of the command
+            cmd.completion = completion;
+            t->cmdq.pushNode(node);
+            ++submit_seq;
+            ++t->submit_seq;
+            // notify() does not block; notifying under m keeps the context alive until it returns
+            t->notifier->notify();
+        } else if (t) {
+            // the thread would admit the submission that it keeps when it starts again (qore#7311)
+            takeKeptSyncSubmitLocked(*t, c.key, spop_obj, kept);
+        }
+    }
+
+    if (!kept.empty()) {
+        try {
+            cancelTakenSubmits(kept, c.key, xsink);
+        } catch (const std::exception&) {
+            // out of memory: the operation has never run and cannot run any more; its references are released
+            for (PollInfo& pinfo : kept) {
+                pinfo.cleanup(xsink);
+            }
+            if (!c.key.empty()) {
+                AutoLocker al(m);
+                signalCancelLocked(c.key);
+            }
+        }
+    }
+    // a child that a cancellation forked does not wait for the parent's threads (qore#7224)
+    if (!forked()) {
+        AutoLocker al(m);
+        if (completion) {
+            // also if the thread is stopping: it completes the command after it has canceled the operation
+            completion->waitForCompletion(m);
+        }
+        // a stopping thread that reads no commands any more has ended the operation when its cancellations have ended
+        for (IoThreadContext* t = thread(); t && inExitDrain(*t); t = thread()) {
+#ifdef DEBUG
+            if (dbg_sync_exec_exit_wait) {
+                dbg_sync_exec_exit_wait();
+            }
+#endif
+            exit_drain_cond.wait(m);
+        }
+    }
+    if (completion) {
+        // outside the lock; an I/O thread may still hold a cmd ref
+        completion->deref();
+    }
 }
 
 int AsyncIoControllerPriv::cancelByOwner(const QoreStringNode* owner, ExceptionSink* xsink) {
@@ -10000,7 +10102,9 @@ void AsyncIoControllerPriv::setMaxIoThreads(int num_threads, ExceptionSink* xsin
     if (checkForked("setMaxIoThreads", xsink)) {
         return;
     }
-    AutoLocker al(m);
+    // released after the lock
+    std::vector<std::unique_ptr<IoThreadContext>> new_threads;
+    SafeLocker sl(m);
     // Cannot change while running
     for (auto& tp : io_threads) {
         if (tp->tid) {
@@ -10017,7 +10121,6 @@ void AsyncIoControllerPriv::setMaxIoThreads(int num_threads, ExceptionSink* xsin
     }
     // Prepare the replacement before changing the usable controller. Context
     // destructors release both resources if any allocation/setup fails.
-    std::vector<std::unique_ptr<IoThreadContext>> new_threads;
     new_threads.reserve(num_threads);
     for (int i = 0; i < num_threads; ++i) {
         std::unique_ptr<IoThreadContext> tp;
@@ -10047,6 +10150,15 @@ void AsyncIoControllerPriv::setMaxIoThreads(int num_threads, ExceptionSink* xsin
     num_io_threads = num_threads;
     sock_to_thread.clear();
     obj_to_sock_hash.clear();
+    sl.unlock();
+    // the submissions kept for a replaced thread, whose start failed, are canceled as in stop(): no thread admits them
+    // any more, and exec() relies on it that they are gone (qore#9678); the cleanup takes the lock itself where it
+    // needs it (see cleanupAbandonedCommand())
+    for (auto& tp : new_threads) {
+        for (auto& cmd : tp->preserved_submits) {
+            cleanupAbandonedCommand(cmd, xsink);
+        }
+    }
 }
 
 // --- Internal methods ---
@@ -12313,6 +12425,15 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             }
             t.dbg_held = false;
         }
+        // test hook: holds the stopping thread before it cancels the operations that it held (qore#9678)
+        if (t.dbg_hold_exit_cancel) {
+            t.dbg_held_exit_cancel = true;
+            t.dbg_cond.broadcast();
+            while (t.dbg_hold_exit_cancel) {
+                t.dbg_cond.wait(m);
+            }
+            t.dbg_held_exit_cancel = false;
+        }
 #endif
     }
 
@@ -13733,7 +13854,8 @@ void AsyncIoControllerPriv::cancelAdmittedAfterModuleCleanupDeadline(IoThreadCon
 }
 
 void AsyncIoControllerPriv::refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink) {
-    PollInfo pinfo = takeSubmitPollInfo(cmd);
+    PollInfo pinfo;
+    takeSubmitPollInfo(cmd, pinfo);
     doCancelIntern(pinfo, xsink, cancel_ex);
     pinfo.cleanup(xsink);
 }
@@ -13785,7 +13907,9 @@ size_t AsyncIoControllerPriv::takeKeptSubmitsLocked(IoThreadContext& tp,
     for (auto& cmd : tp.preserved_submits) {
         if (match(cmd)) {
             ASYNC_IO_TRACE("preserved submit CANCEL key='%s' owner='%s'\n", cmd.key.c_str(), cmd.owner.c_str());
-            out.push_back(takeSubmitPollInfo(cmd));
+            // there is room, so nothing is allocated
+            out.emplace_back();
+            takeSubmitPollInfo(cmd, out.back(), true);
             ++taken;
         } else {
             keep.push_back(std::move(cmd));
@@ -13795,14 +13919,29 @@ size_t AsyncIoControllerPriv::takeKeptSubmitsLocked(IoThreadContext& tp,
     return taken;
 }
 
-AsyncIoControllerPriv::PollInfo AsyncIoControllerPriv::takeSubmitPollInfo(Command& cmd) {
+bool AsyncIoControllerPriv::takeKeptSyncSubmitLocked(IoThreadContext& tp, const std::string& key,
+        const QoreObject* spop_obj, std::vector<PollInfo>& out) {
+    assert(out.capacity() > out.size());
+    for (auto i = tp.preserved_submits.begin(), e = tp.preserved_submits.end(); i != e; ++i) {
+        if (i->submit_spop_obj == spop_obj && i->key == key) {
+            ASYNC_IO_TRACE("preserved submit CANCEL_SYNC_EXEC key='%s'\n", i->key.c_str());
+            out.emplace_back();
+            takeSubmitPollInfo(*i, out.back(), true);
+            // the other submissions keep their order
+            tp.preserved_submits.erase(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void AsyncIoControllerPriv::takeSubmitPollInfo(Command& cmd, PollInfo& pinfo, bool dropped) {
     // the submission is not admitted: its key is free for the next one (qore#7624)
     releaseSubmitKey(cmd);
     // the operation is described as it is when it is admitted (processCommands(), SubmitOp), so that its abort() and
     // onComplete() run, and its result is delivered, as for an admitted operation that is canceled: with the
     // sandbox context of the code that submitted it (and its module cleanup state), the owner that it inherited, and
     // the state events that it asked for; a refused submission does not run with less than it was submitted with
-    PollInfo pinfo;
     pinfo.sock_obj = cmd.submit_sock_obj;
     pinfo.sock = cmd.submit_sock;
     pinfo.spop_obj = cmd.submit_spop_obj;
@@ -13815,12 +13954,13 @@ AsyncIoControllerPriv::PollInfo AsyncIoControllerPriv::takeSubmitPollInfo(Comman
     pinfo.state_queue_obj = cmd.submit_state_queue_obj;
     pinfo.notify_states = std::move(cmd.submit_notify_states);
     pinfo.timeout_us = cmd.submit_timeout_us;
-    pinfo.owner = cmd.owner;
-    pinfo.inherited_owner = cmd.inherited_owner;
+    // moved from a command that is dropped, so that nothing is allocated (qore#9678)
+    pinfo.owner = dropped ? std::move(cmd.owner) : cmd.owner;
+    pinfo.inherited_owner = dropped ? std::move(cmd.inherited_owner) : cmd.inherited_owner;
     pinfo.has_qore_abort = cmd.submit_has_qore_abort;
     pinfo.has_qore_on_complete = cmd.submit_has_qore_on_complete;
     pinfo.socket_async_io = cmd.submit_socket_async_io;
-    pinfo.submit_route_sock_hash = cmd.submit_route_sock_hash;
+    pinfo.submit_route_sock_hash = std::move(cmd.submit_route_sock_hash);
     pinfo.submit_route_thread_idx = cmd.submit_route_thread_idx;
     pinfo.controller = this;
     pinfo.sandbox_ctx = std::move(cmd.submit_sandbox_ctx);
@@ -13848,7 +13988,6 @@ AsyncIoControllerPriv::PollInfo AsyncIoControllerPriv::takeSubmitPollInfo(Comman
     cmd.submit_socket_async_io = false;
     cmd.submit_route_sock_hash.clear();
     cmd.submit_route_thread_idx = -1;
-    return pinfo;
 }
 
 void AsyncIoControllerPriv::dispatchStreamNotifications(SocketPollOperationBase* spop_base, QoreObject* spop_obj,
@@ -13993,16 +14132,20 @@ bool AsyncIoControllerPriv::handBackDeferredCancel(PollInfo& pinfo, bool socket_
 
 bool AsyncIoControllerPriv::anyThreadInExitDrain() const {
     for (const auto& tp : io_threads) {
-        if (tp->tid && tp->commands_closed && !tp->exit_cancel_done
-#ifdef DEBUG
-                // a test holds the thread here while it checks that the fan-outs skip it
-                && !tp->dbg_held
-#endif
-                ) {
+        if (inExitDrain(*tp)) {
             return true;
         }
     }
     return false;
+}
+
+bool AsyncIoControllerPriv::inExitDrain(const IoThreadContext& t) {
+    return t.tid && t.commands_closed && !t.exit_cancel_done
+#ifdef DEBUG
+        // a test holds the thread here while it checks that the fan-outs skip it
+        && !t.dbg_held
+#endif
+        ;
 }
 
 void AsyncIoControllerPriv::cancelHandedBack(PollInfo& pinfo, bool inline_on_complete, ExceptionSink* xsink) {
