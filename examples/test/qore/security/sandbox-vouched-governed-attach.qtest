@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class VouchedGovernedAttachTest
+
+#! The vouch of trusted code (qore#8992) and the mark of a governed attach (qore#9569) are states of their own
+/** Trusted code that shares an object of its own class vouches for its members, and code that a sandbox governs that
+    attaches code to a Program by name marks the Program so that no registration accepts it: neither state may be
+    taken for the other.  When both were bits of the same value in the object's write gate, a vouched object was
+    refused by every registration as one that governed code had attached code to.
+*/
+
+#! the Program that the host lends its tenant
+our Program lent_program;
+
+#! the host lends its caller its Program
+Program sub host_program() {
+    return lent_program;
+}
+
+#! an object of the host that its own class shares with a vouch for its members
+class Vouched6948wg {
+    public {
+        int x = 1;
+    }
+
+    constructor() {
+        # shared by the class's own code, which vouches for the members that it declares (qore#8992)
+        SandboxManager::shareObject(self);
+    }
+}
+
+#! an object of the host that its own class shares without a vouch
+class Unvouched6948wg {
+    public {
+        int x = 1;
+    }
+
+    constructor() {
+        SandboxManager::shareObject(self, False);
+    }
+}
+
+class VouchedGovernedAttachTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+
+        const TenantSource = "
+string sub import_fn() {
+    try {
+        host_program().importFunction('tenant_fn');
+        return 'done';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+string sub tenant_fn() { return 'TENANT-FN-RAN'; }
+";
+    }
+
+    constructor() : Test("VouchedGovernedAttachTest", "1.0") {
+        addTestCase("a host registration accepts an object that trusted code shared with a vouch", \vouchedTest());
+        addTestCase("a vouched object is not a Program that governed code attached code to", \bothInValueTest());
+        addTestCase("a governed attach is refused also beside a vouched object", \attachBesideVouchedTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! the vouch is no governed attach: the registration accepts and marks the object, as one shared without a vouch
+    vouchedTest() {
+        Vouched6948wg v();
+        assertTrue(SandboxManager::isSharedObject(v));
+        assertEq(NOTHING, registerEx("vouched", v), "the vouched object is accepted");
+        assertEq(v, get_app_registry(key("vouched")));
+        assertTrue(SandboxManager::isRegisteredObject(v));
+        # the same for an object shared without a vouch (the control)
+        Unvouched6948wg u();
+        assertEq(NOTHING, registerEx("unvouched", u), "the object shared without a vouch is accepted");
+        assertTrue(SandboxManager::isRegisteredObject(u));
+        # and for the vouched object as a part of a value
+        assertEq(NOTHING, registerEx("vouched-list", (1, {"v": new Vouched6948wg()})),
+            "a value with a vouched object is accepted");
+    }
+
+    #! a host Program that no tenant attached code to, with a vouched object in the same value, is accepted
+    bothInValueTest() {
+        Program hp = hostProgram();
+        assertEq(NOTHING, registerEx("vouched-program", (new Vouched6948wg(), hp)),
+            "a vouched object and a host Program are accepted");
+        assertTrue(SandboxManager::isRegisteredObject(hp));
+    }
+
+    #! the mark of a governed attach still refuses the Program, named as such, after a vouched object of the value
+    attachBesideVouchedTest() {
+        Program t = tenant();
+        Program hp = hostProgram();
+        assertEq("done", t.callFunction("import_fn"));
+        *hash<ExceptionInfo> ex = registerEx("attached", (new Vouched6948wg(), hp));
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "refused");
+        assertRegex("class 'Program'.*code that a sandbox governs attached code to", ex.desc ?? "",
+            "the Program is named, not the vouched object");
+        assertFalse(SandboxManager::isRegisteredObject(hp));
+        # the vouched object alone is still accepted
+        assertEq(NOTHING, registerEx("attached-vouched", new Vouched6948wg()));
+    }
+
+    #! a sandboxed tenant (trusted: it may use the objects that its host lends it)
+    private Program tenant() {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_program");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! a host Program, lent to the tenant
+    private Program hostProgram() {
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;", "host-program");
+        hp.run();
+        lent_program = hp;
+        return hp;
+    }
+
+    private string key(string name) {
+        return sprintf("q6948wg-%s-%d", name, getpid());
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test and returns the exception, if any
+    private *hash<ExceptionInfo> registerEx(string name, auto v) {
+        string k = key(name);
+        reg_keys{k} = True;
+        try {
+            set_app_registry(k, v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

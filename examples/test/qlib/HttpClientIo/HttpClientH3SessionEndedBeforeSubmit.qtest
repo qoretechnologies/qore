@@ -191,6 +191,9 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
         int port;
         HttpServer server = startServer(\port);
         on_exit server.stop();
+        # the hooks are process-wide: they stop the server through a call reference bound to it, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code stop_server = \server.stopImmediate();
 
         Counter io_reached(1);
         Counter io_release(1);
@@ -212,7 +215,7 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
                 }
                 held = True;
                 call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, conn.getPollOperation());
-                background server.stopImmediate();
+                background stop_server();
                 io_reached.waitForZero(30s);
                 ready_at_submit = conn.isReady();
             });
@@ -255,6 +258,9 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
         int port;
         HttpServer server = startServer(\port);
         on_exit server.stop();
+        # the hooks are process-wide: they stop the server through a call reference bound to it, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code stop_server = \server.stopImmediate();
 
         Counter io_reached(1);
         Counter io_release(1);
@@ -276,7 +282,7 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
                 }
                 held = True;
                 call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, op);
-                background server.stopImmediate();
+                background stop_server();
                 io_reached.waitForZero(30s);
                 open_at_submit = !op.isClosed();
                 # the I/O thread ends its read pass (it records the session's error and marks the connection closed)
@@ -315,6 +321,9 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
         int port;
         HttpServer server = startServer(\port);
         on_exit server.stop();
+        # the hooks are process-wide: they stop the server through a call reference bound to it, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code stop_server = \server.stopImmediate();
 
         on_exit call_function("dbg_http_hold_clear");
         bool held;
@@ -327,7 +336,7 @@ class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
                 held = True;
                 Counter closed_reached(1);
                 call_function("dbg_http_hold_at", "connection-closed", closed_reached, new Counter(0));
-                background server.stopImmediate();
+                background stop_server();
                 closed_reached.waitForZero(30s);
                 closed_at_submit = conn.isClosed();
             });

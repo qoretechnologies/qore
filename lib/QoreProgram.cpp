@@ -3743,8 +3743,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         // Discard the exec-class instance now that all threads have terminated.
         // This must happen before clearLocalVars()/clearNamespaceData() because the
         // instance's destructor may run user code that references globals or namespace data.
-        exec_class_inst.discard(xsink);
-        exec_class_inst = QoreValue();
+        replaceExecClassValue(exec_class_inst, QoreValue(), xsink);
 
         // the old values of emptied process-information variables (processInfoRestrictionChanged())
         releaseParkedProcessInfo(xsink);
@@ -3830,8 +3829,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         }
 
         // clear any exec-class return value
-        exec_class_rv.discard(xsink);
-        exec_class_rv = QoreValue();
+        replaceExecClassValue(exec_class_rv, QoreValue(), xsink);
 
         // clear the sandbox managers if set; the references to the managers of the creator's sandbox are kept for
         // qore_program_get_creator_sandbox() until the data that modules keep in the Program is released (del()), so
@@ -5443,6 +5441,17 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // ptid, which refuses new ones (qore#5874)
     assert(!compile_holds);
 
+    // the private-data visitor (qore_program_check_values()) refuses the Program from now on; the visitors that are
+    // reading its data are waited for before any of it is released: they wait for no lock that is held while Qore
+    // code runs, and release nothing while they are counted (qore#6948)
+    {
+        AutoLocker al(tlock);
+        values_closed = true;
+        while (values_visitors) {
+            values_cond.wait(&tlock);
+        }
+    }
+
     // drain the background JIT compiles that reference this Program before any of its data is deleted: the compile
     // thread holds raw pointers to the QoreIRFunction objects owned by this Program (and the LocalVars and AST they
     // reference), and the lowering reads its data, such as its constants and global variables (issue #8319).
@@ -5503,11 +5512,17 @@ void qore_program_private::del(ExceptionSink* xsink) {
 
     base_object = false;
 
-    // delete defines
-    for (auto& i : dmap) {
-        i.second.discard(xsink);
+    // delete defines; taken out under the stripe lock, which the defines change under, and released after it
+    {
+        dmap_t old_dmap;
+        {
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            std::swap(old_dmap, dmap);
+        }
+        for (auto& i : old_dmap) {
+            i.second.discard(xsink);
+        }
     }
-    dmap.clear();
 
     assert(RootNS);
     // the objects of the Program's own classes that its constants hold are deleted first, while its data is intact;
@@ -7967,9 +7982,7 @@ QoreValue QoreProgram::run(ExceptionSink* xsink) {
         priv->exec_class_name.c_str(), (int)priv->exec_class_name.empty());
     if (!priv->exec_class_name.empty()) {
         runClass(priv->exec_class_name.c_str(), xsink);
-        QoreValue rv = priv->exec_class_rv;
-        priv->exec_class_rv = QoreValue();
-        return rv;
+        return priv->takeExecClassValue(priv->exec_class_rv);
     }
     return runTopLevel(xsink);
 }
@@ -8282,12 +8295,16 @@ void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
         // those members are destroyed while the background threads are still running, leading to
         // deadlocks or use-after-free.  The instance is discarded in
         // waitForTerminationAndClear() after all threads have terminated.
-        priv->exec_class_inst.discard(xsink);
+        priv->replaceExecClassValue(priv->exec_class_inst, QoreValue(), xsink);
         // the Program's own instance of its exec class, also in a lent Program call (qore#8690)
-        priv->exec_class_inst = qore_class_exec_own_constructor(*qc, nullptr, xsink);
+        priv->replaceExecClassValue(priv->exec_class_inst, qore_class_exec_own_constructor(*qc, nullptr, xsink),
+            xsink);
         // the debugger's exit event of the exec class gets the value that Program::run() returns (the return value
-        // that the class set), which it can replace (#3401)
-        priv->dbgRunExit(priv->exec_class_rv, xsink);
+        // that the class set), which it can replace (#3401); it gets a copy, as the value is changed only under tlock
+        // (qore#6948)
+        QoreValue rv = priv->getExecClassValue(priv->exec_class_rv);
+        priv->dbgRunExit(rv, xsink);
+        priv->replaceExecClassValue(priv->exec_class_rv, rv, xsink);
     }
 }
 
@@ -10534,33 +10551,32 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     }
     QoreProgram* pgm = getProgram();
     assert(pgm);
-    // code that a trusted (governed) sandbox governs registers only a hook that runs without it: a hook that records
-    // the provenance of a sandbox or runs the code of a sandboxed Program, or a hook of a sandboxed Program (which runs
-    // in that Program, governed by its sandbox), would run with the sandbox's interrupts and limits at the end of the
-    // process (as qore_check_process_wide_registration_of() decides, with the exception documented for this API);
-    // fails closed
+    // any caller (ungoverned or trusted-governed) registers only a hook that runs without a sandbox: a hook that
+    // records the provenance of a sandbox or runs the code of a sandboxed Program, or a hook registered by a sandboxed
+    // Program, would run with the sandbox's code, interrupts, or limits at the end of the process (qore#7745,
+    // qore#6948); fails closed
     QoreValue hook_value(const_cast<ResolvedCallReferenceNode*>(code));
-    if (qore_caller_is_sandboxed()) {
-        std::string desc;
-        int rc = qore_program_is_sandboxed(pgm) ? 1 : qore_process_wide_registration_of_decision(&hook_value, 1, desc);
-        // a stop of the check (a cancellation or an interrupt of the thread, or a limit of the sandbox of the calling
-        // code) and a bound of the check are reported as such, not as a hook that the rule refuses (qore#6947)
-        if (rc == 8) {
-            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered: the check of the hook was "
-                "stopped: %s; it was not registered", desc.c_str());
-            return -1;
-        }
-        if (rc == 13) {
-            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered with %s; it was not "
-                "registered", desc.c_str());
-            return -1;
-        }
-        if (rc) {
-            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox "
-                "governs, unless library code registers it and it records no sandbox provenance and runs no code of a "
-                "sandboxed Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
-            return -1;
-        }
+    std::string desc;
+    int rc = qore_caller_is_sandboxed() && qore_program_is_sandboxed(pgm)
+        ? 1
+        : qore_process_wide_registration_of_decision(&hook_value, 1, desc);
+    // a stop of the check (a cancellation or an interrupt of the thread, or a limit of the sandbox of the calling code)
+    // and a bound of the check are reported as such, for every caller, not as a hook that the rule refuses (qore#6947)
+    if (rc == 8) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered: the check of the hook was "
+            "stopped: %s; it was not registered", desc.c_str());
+        return -1;
+    }
+    if (rc == 13) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered with %s; it was not registered",
+            desc.c_str());
+        return -1;
+    }
+    if (rc) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered if it records sandbox provenance "
+            "or runs code of a sandboxed Program (see SandboxManager::callDetached()), or by a sandboxed Program: "
+            "the exit hooks are process-wide");
+        return -1;
     }
     // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
     // walks the thread's stack (qore#7039); released after it if the hook is not registered
@@ -10834,4 +10850,98 @@ void QoreForeignCodeProgramHold::release() {
     ExceptionSink local_xsink;
     qore_program_private::decThreadCount(*p, tid, &local_xsink);
     local_xsink.handleExceptions();
+}
+
+int qore_program_private::getValuesForCheck(QoreListNode& rv) {
+    // Lock order: tlock and the stripe lock (threadContainerLock()) are leaves, each taken alone; the runtime read
+    // lock of the root namespace and the read locks of the variables are taken by getGlobalVars() and
+    // getStaticVarValuesForCheck() with neither held
+    {
+        AutoLocker al(tlock);
+        if (thr_init) {
+            rv.push(thr_init->refSelf(), nullptr);
+        }
+        QoreThreadEntryHandlers* h = thread_entry_handlers.load(std::memory_order_relaxed);
+        if (h) {
+            if (h->on_enter) {
+                rv.push(h->on_enter->refSelf(), nullptr);
+            }
+            if (h->on_exit) {
+                rv.push(h->on_exit->refSelf(), nullptr);
+            }
+        }
+        if (exec_class_rv.hasNode()) {
+            rv.push(exec_class_rv.refSelf(), nullptr);
+        }
+        if (exec_class_inst.hasNode()) {
+            rv.push(exec_class_inst.refSelf(), nullptr);
+        }
+    }
+    {
+        // the defines change under the stripe lock (setDefine(), unDefine()), also at parse time (parseDefine()),
+        // and so do the saved objects (saveObject())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        for (const auto& i : dmap) {
+            if (i.second.hasNode()) {
+                rv.push(i.second.refSelf(), nullptr);
+            }
+        }
+        for (const auto& i : saved_objects) {
+            i.first->ref();
+            rv.push(i.first, nullptr);
+        }
+    }
+    // del() deletes the namespace only after the visitors counted in values_visitors have left
+    if (RootNS) {
+        QoreHashNode* gv = getGlobalVars();
+        if (gv) {
+            rv.push(gv, nullptr);
+        }
+        // the static variables of the classes of the Program (qore#6948)
+        if (qore_root_ns_private::getStaticVarValuesForCheck(*RootNS, rv)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+QoreListNode* qore_program_check_values(AbstractPrivateData* pd) {
+    QoreProgram* pgm = static_cast<QoreProgram*>(pd);
+    if (qore_program_is_sandboxed(pgm)) {
+        return nullptr;
+    }
+    qore_program_private* priv = qore_program_private::get(*pgm);
+    // the data of the Program is read only while del() has not started releasing it: del() waits for the visitors
+    // counted here (the caller of an Expression holds only a dependency reference to its Program; qore#6948)
+    {
+        AutoLocker al(priv->tlock);
+        if (priv->values_closed) {
+            return nullptr;
+        }
+        ++priv->values_visitors;
+    }
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // the list is released (if it is not returned) after the visitor has left: the release can run a destructor
+    // that deletes the Program
+    ReferenceHolder<QoreListNode> rv(&xs);
+    {
+        // leaves the count before the list is released (declared after it)
+        auto leave = [priv]() {
+            AutoLocker al(priv->tlock);
+            if (!--priv->values_visitors && priv->values_closed) {
+                priv->values_cond.broadcast();
+            }
+        };
+        ON_BLOCK_EXIT(leave);
+        try {
+            rv = new QoreListNode(autoTypeInfo);
+            if (priv->getValuesForCheck(**rv)) {
+                return nullptr;
+            }
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
+    return rv.release();
 }

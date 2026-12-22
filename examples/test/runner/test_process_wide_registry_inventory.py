@@ -6,8 +6,8 @@ the process, and so by every tenant of a host that runs tenants in sandboxed Pro
 cannot change one: each place that changes one calls a process-wide registration check (the C++ functions
 qore_check_process_wide_registration(), qore_check_process_wide_registration_of() and
 qore_process_wide_registration_of_allowed(), the Qore methods SandboxManager::checkProcessWideRegistration(),
-SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed() and
-SandboxManager::isProcessWideRegistrationAllowedFor(); and the publication, which makes the same check of the caller and
+SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed(),
+SandboxManager::isProcessWideRegistrationAllowedFor() and SandboxManager::markProcessWideRegistrationOf(); and the publication, which makes the same check of the caller and
 the value before it marks the value: qore_freeze_published_objects() and qore_freeze_published_objects_intern() in C++,
 SandboxManager::freezePublishedObjects() and SandboxManager::checkPublication() in Qore), another check that refuses sandboxed, restricted or untrusted
 callers or callers restricted from process control (CPP_CHECKS and QORE_CHECKS below: in C++ for example
@@ -191,7 +191,8 @@ CPP_CHECKS = CPP_REGISTRATION_CHECKS + (
 #! place of the registration check; calls are matched by name, so DataProvider's wrappers of the same names count too)
 QORE_REGISTRATION_CHECKS = ("checkProcessWideRegistration", "checkProcessWideRegistrationOf",
                             "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor",
-                            "freezePublishedObjects", "checkPublication")
+                            "freezePublishedObjects", "checkPublication",
+                            "markProcessWideRegistrationOf")
 
 #! the checks in Qore sources (SandboxManager's static methods): the registration checks and the checks that refuse
 #! sandboxed, restricted or untrusted callers or callers restricted from process control

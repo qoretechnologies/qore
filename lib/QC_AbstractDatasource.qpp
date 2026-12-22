@@ -66,6 +66,9 @@ static QoreObject* qore_abstract_datasource_vselect_columnar(QoreObject* self, c
         qore_columnar_result_from_value(*result, nullptr, "AbstractDatasource::vselect()", xsink), xsink);
 }
 
+// AbstractDatasource itself carries no Qore values (its private data is the abstract interface); concrete C++
+// subclasses (Datasource, DatasourcePool) provide their own values_visitor for options, event queues, warning
+// callbacks, and mutation observers, while Qore subclasses have their members traversed by the object walker.
 //! This class defines an abstract interface for database access, inherited by both the Datasource and DatasourcePool classes
 /**
  */

@@ -147,6 +147,8 @@ class CountingIterator inherits AbstractIterator {
 
 #! the manager of the current case
 our *SandboxManager current_sm;
+#! the hashes that the weak references of the cases designate, kept so that they are not freed (qore#6948)
+our list<auto> weak_kept;
 #! a value that a tenant hands to the host
 our auto kept;
 #! a value that the host hands to a tenant
@@ -620,17 +622,28 @@ code sub make_builder() {
                 code c = auto sub () { return r; };
                 return {"c": c, "m": new Model()};
             }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            # a weak reference to a hash that the value does not also hold through a strong reference: the hash cannot
+            # be marked (qore#6948)
             "a weak reference to a hash": (auto sub () {
                 hash<auto> weak_target = {"m": new Model()};
+                weak_kept += weak_target;
                 hash<auto> h = {"m": new Model(), "n": 1};
-                h.w := weak_target;
+                h.w := weak_kept[weak_kept.size() - 1];
+                return h;
+            }, "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"),
+            "a weak reference to a hash of the value": (auto sub () {
+                # created in place: a hash that a weak reference designates is stored as a copy of its own in another
+                # holder (qore#7342)
+                hash<auto> h = {"m": new Model(), "n": 1, "s": {"m": new Model()}};
+                h.w := h.s;
                 return h;
             }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            # the contents of a queue are checked and marked for host code too (qore#6948)
             "a Queue that holds an object of a restricted Program": (auto sub () {
                 Queue q();
                 q.push(restricted_model);
                 return {"q": q, "m": new Model()};
-            }, "OK", "SANDBOX-REGISTRATION-ERROR"),
+            }, "SANDBOX-REGISTRATION-ERROR", "SANDBOX-REGISTRATION-ERROR"),
             "a hashdecl and a list of objects": (auto sub () {
                 hash<PreflightHolder> h = <PreflightHolder>{"m": new Model(), "l": (new Model(), new Holder())};
                 return (h, (new Model(), new ModelChild()));

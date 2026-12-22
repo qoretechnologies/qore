@@ -67,6 +67,11 @@ TBox sub make(string key) {
     return kept{key} = new TBox();
 }
 
+#! creates an object of a class of the host that the tenant keeps
+HostBox sub make_host(string key) {
+    return kept{key} = new HostBox();
+}
+
 #! the tenant attaches an object of its own to the object that it kept
 string sub attach_own(string key) {
     return run(sub () { kept{key}.v = new TBox(); });
@@ -187,6 +192,7 @@ string sub merge_registered(string key, hash<auto> h) {
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         p.setSandboxManager(sm);
+        p.importClass("HostBox");
         p.parse("%modern\n" + TenantSource, "tenant");
         return p;
     }
@@ -257,8 +263,26 @@ string sub merge_registered(string key, hash<auto> h) {
         assertThrows("WRITE-GATE-ERROR", sub () { probe.reject = rejected; });
         assertFalse(SandboxManager::isRegisteredObject(rejected));
         assertEq("changed", p.callFunction("attach_own", "rejected"));
-        # the tenant's object that the gate stores: it is registered, and its attaches are checked
-        object stored = p.callFunction("make", "stored");
+        # an object of the tenant's own class that the gate would store: no registration accepts it, so the host's
+        # store is refused, also of a container that holds it, and the object is not marked (the object that holds it,
+        # which the walk read first, stays marked: fails closed)
+        object own = p.callFunction("make", "own-class");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "it is an object of class 'TBox', which sandboxed code declared",
+            sub () { probe.dyn = own; });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "it holds an object of class 'TBox', which sandboxed code declared",
+            sub () { probe.dyn = (1, own); });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "it holds an object of class 'TBox', which sandboxed code declared",
+            sub () { probe.dyn = {"a": {"b": own}}; });
+        HostBox outer();
+        outer.v = own;
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "it holds an object of class 'TBox', which sandboxed code declared",
+            sub () { probe.dyn = outer; });
+        assertFalse(SandboxManager::isRegisteredObject(own));
+        assertTrue(SandboxManager::isRegisteredObject(outer));
+        assertEq("changed", p.callFunction("attach_own", "own-class"));
+        # the tenant's object of a class of the host that the gate stores: it is registered, and its attaches are
+        # checked
+        object stored = p.callFunction("make_host", "stored");
         probe.dyn = stored;
         assertTrue(SandboxManager::isRegisteredObject(stored));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", "stored"));

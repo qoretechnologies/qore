@@ -348,6 +348,11 @@ string sub write_member(object h) {
     });
 }
 
+# returns a closure of the tenant
+code sub channel_code() {
+    return sub () {};
+}
+
 # checks a value as a published value of the tenant (qore#8992)
 string sub check_value(auto v) {
     return run(sub () {
@@ -615,7 +620,7 @@ string sub check_published(bool shared) {
         }
     }
 
-    #! the contents of a Queue and the object that a callback of the host is bound to are not part of the value
+    #! the contents of a Queue and the object that a callback of the host is bound to need not be frozen
     checkBoundaryTest() {
         {
             # a Queue is an object: it must be frozen; its contents are channel data
@@ -628,6 +633,21 @@ string sub check_published(bool shared) {
                 SandboxManager::freezePublishedObjects(new Holder(), (), True);
             }));
             SandboxManager::freezePublishedObjects(q, (), True);
+            # an object that the value also holds itself is part of the value, wherever the check finds it first
+            Holder h();
+            q.push(h);
+            foreach auto v in (({"q": q, "h": h}, {"h": h, "q": q}, (q, (h,)))) {
+                assertRegex("object of class 'Holder'.*not frozen",
+                    errDesc(sub () { SandboxManager::checkPublishedObjects(v); }));
+                assertRegex("object of class 'Holder'.*not frozen",
+                    errDesc(sub () { SandboxManager::freezePublishedObjects(v, (), True); }));
+            }
+            # the contents are checked for their origin: the code of a sandboxed Program is refused (qore#6948)
+            Program p = tenant(manager("trusted"));
+            Queue tq();
+            tq.push(p.callFunction("channel_code"));
+            SandboxManager::shareObject(tq);
+            assertRegex("sandbox", errDesc(sub () { SandboxManager::checkPublishedObjects({"q": tq}); }));
         }
         {
             # the host's callback: its bound object is the host's own state
@@ -981,7 +1001,8 @@ string sub check_published(bool shared) {
     /** The vouch makes the check of code that no sandbox governs skip the members that the class declares: code that a
         sandbox governs, which the host's check does not trust, records none, also when it calls host class code that
         shares an object that the host created; the host's check then reads the member, and refuses the object that is
-        not frozen.  An object of the tenant's own class is refused for its sandbox origin already
+        not frozen, also in an object of the host's class that a trusted tenant created, which is judged by what it
+        holds (qore#6948)
     */
     governedVouchTest() {
         Program p = tenant(manager("trusted"));
@@ -989,14 +1010,13 @@ string sub check_published(bool shared) {
             Holder open();
             object o = p.callFunction("make_vouched", open, detached);
             assertTrue(SandboxManager::isSharedObject(o));
-            # the tenant's own Vouched class: created directly, the object records the provenance of the tenant;
-            # created detached, it is of a class that sandboxed code declared; either refuses it on its own, so the
-            # vouch is checked with host class code below
-            assertRegex(detached
-                    ? "class 'Vouched' that runs the code of a sandboxed Program"
-                    : "class 'Vouched' that records the provenance",
+            # the host's Vouched class, which the tenant created: judged by what it holds (qore#6948); the tenant
+            # recorded no vouch, so the member is read and refused until it is frozen
+            assertRegex("object of class 'Holder'.*not frozen",
                 errDesc(sub () { SandboxManager::checkPublishedObjects({"e": o}); }),
                 sprintf("detached: %y", detached));
+            SandboxManager::shareObject(open);
+            SandboxManager::checkPublishedObjects({"e": o});
         }
         # host class code that the governed tenant calls shares an object that the host created: no provenance, and no
         # vouch, so the host's check reads its member and refuses it until the member is frozen

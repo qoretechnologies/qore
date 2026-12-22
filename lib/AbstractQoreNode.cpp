@@ -1429,6 +1429,10 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
                         && qore_list_private::isWeakRegistered(*static_cast<const QoreListNode*>(orig))) [[unlikely]] {
                     qore_list_private::markWeakRegistered(*static_cast<const QoreListNode*>(copy));
                 }
+                // the copy takes the place of the original in its holder (qore#6948)
+                if (qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(orig))) {
+                    qore_list_private::markRegistryReached(*static_cast<const QoreListNode*>(copy));
+                }
             }
             break;
         case NT_HASH:
@@ -1439,6 +1443,9 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
                 if (registered_path
                         && qore_hash_private::isWeakRegistered(*static_cast<const QoreHashNode*>(orig))) [[unlikely]] {
                     qore_hash_private::markWeakRegistered(*static_cast<const QoreHashNode*>(copy));
+                }
+                if (qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(orig))) {
+                    qore_hash_private::markRegistryReached(*static_cast<const QoreHashNode*>(copy));
                 }
             }
             break;
@@ -1453,6 +1460,17 @@ bool qore_weak_target_is_pinned(const AbstractQoreNode* n) {
             return qore_list_private::isPinned(*static_cast<const QoreListNode*>(n));
         case NT_HASH:
             return qore_hash_private::isPinned(*static_cast<const QoreHashNode*>(n));
+        default:
+            return false;
+    }
+}
+
+bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            return qore_list_private::isWeakRegistered(*static_cast<const QoreListNode*>(n));
+        case NT_HASH:
+            return qore_hash_private::isWeakRegistered(*static_cast<const QoreHashNode*>(n));
         default:
             return false;
     }
@@ -1779,6 +1797,30 @@ void qore_weak_target_mark_registered(const QoreValue& v) {
             break;
         default:
             break;
+    }
+}
+
+void qore_container_mark_registered(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            qore_list_private::markRegistryReached(*static_cast<const QoreListNode*>(n));
+            break;
+        case NT_HASH:
+            qore_hash_private::markRegistryReached(*static_cast<const QoreHashNode*>(n));
+            break;
+        default:
+            break;
+    }
+}
+
+bool qore_container_is_registered(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            return qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(n));
+        case NT_HASH:
+            return qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(n));
+        default:
+            return false;
     }
 }
 

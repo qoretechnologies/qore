@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class SandboxHostRegistrationCausesTest
+
+#! an object of a host class with a public member
+class CauseHolder6948 {
+    public {
+        auto v;
+    }
+}
+
+#! the host creates a holder
+CauseHolder6948 sub cause_holder() {
+    return new CauseHolder6948();
+}
+
+#! The rules of qore#6948 (every caller, code that no sandbox governs too, is refused a value that a sandbox can still
+#! reach) together with those of qore#6947 (a stop and a bound of the check are reported as such, and the catalog checks
+#! a value as its publication does before it runs any code of it)
+/** The tenant is a Program that a trusted sandbox governs; the host is this Program, which no sandbox governs. */
+class SandboxHostRegistrationCausesTest inherits QUnit::Test {
+    private {
+        #! the tenant
+        Program pgm;
+
+        const TenantCode = "
+string sub whoami() { return 'tenant'; }
+code sub tenant_code() { return string sub () { return whoami(); }; }
+
+our CauseHolder6948 kept;
+
+# a holder that the tenant creates in callDetached() and keeps
+CauseHolder6948 sub make_detached() {
+    return kept = SandboxManager::callDetached(sub () { return cause_holder(); });
+}
+
+# the tenant gives the holder that it kept code of its own
+string sub write_kept() {
+    try {
+        kept.v = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        const Refused = "^an exit hook cannot be registered if it records sandbox provenance or runs code of a "
+            "sandboxed Program";
+    }
+
+    constructor() : QUnit::Test("SandboxHostRegistrationCausesTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.importClass("CauseHolder6948");
+        pgm.importFunction("cause_holder");
+        pgm.parse(TenantCode, "tenant-causes-6948");
+
+        addTestCase("an exit hook of the host that a sandbox can reach is refused", \exitHookTenantTest());
+        addTestCase("a stop and a bound of the check of the host's exit hook", \exitHookStopTest());
+        addTestCase("an action of the host that holds a tenant-made object is accepted and marked", \actionTest());
+        addTestCase("an action of the host that holds a tenant's code is refused before it runs",
+            \actionTenantCodeTest());
+        set_return_value(main());
+    }
+
+    #! the check of an exit hook marks nothing, so an object that the tenant made and keeps is refused, as the tenant's
+    #! own code is
+    exitHookTenantTest() {
+        CauseHolder6948 h = pgm.callFunction("make_detached");
+        assertThrows("EXIT-HOOK-ERROR", Refused, sub () { register_exit_hook(auto sub () { return h.v; }); });
+        code c = pgm.callFunction("tenant_code");
+        assertThrows("EXIT-HOOK-ERROR", Refused, sub () { register_exit_hook(c); });
+        # the host's own object is accepted
+        CauseHolder6948 own();
+        int id = register_exit_hook(auto sub () { return own.v; });
+        assertGt(0, id);
+        assertTrue(deregister_exit_hook(id));
+    }
+
+    #! a stop and a bound are reported as such to code that no sandbox governs too
+    exitHookStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        # more values than one checkpoint interval of the check
+        list<int> big = map $1, xrange(6000);
+        code hook = int sub () { return big.size(); };
+        call_function("dbg_registered_change_check_stop");
+        assertThrows("EXIT-HOOK-ERROR", "^an exit hook cannot be registered: the check of the hook was stopped: .*; it "
+            "was not registered$", sub () { register_exit_hook(hook); });
+        {
+            call_function("dbg_registration_step_limit", 4000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            assertThrows("EXIT-HOOK-ERROR", "^an exit hook cannot be registered with a value that holds too many "
+                "values to be checked .*; it was not registered$", sub () { register_exit_hook(hook); });
+        }
+        int id = register_exit_hook(hook);
+        assertGt(0, id);
+        assertTrue(deregister_exit_hook(id));
+    }
+
+    #! Registers a dynamic app for a test
+    private static string registerTempApp(string prefix) {
+        string name = sprintf("%s_%d_%d", prefix, getpid(), clock_getnanos());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        return name;
+    }
+
+    #! Returns an action whose output type callback holds \a h and counts its calls in \a calls
+    private static hash<DataProviderActionInfo> action(string app, CauseHolder6948 h, Counter calls) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "action": "act",
+            "path": "/act",
+            "display_name": "act",
+            "short_desc": "act",
+            "desc": "act",
+            "action_code": DPAT_API,
+            "get_output_type": AbstractDataProviderType sub () {
+                calls.inc();
+                return new HashDataType(h.v ?? "none");
+            },
+        };
+    }
+
+    #! The names of the actions of an app
+    private static list<string> registered(string app) {
+        return map $1.action, (DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! the catalog publishes the action, which marks what it holds: a tenant-made object that holds nothing of the
+    #! sandbox is accepted, by registerAction() and by registerActions(), and the tenant cannot give it code afterwards
+    actionTest() {
+        foreach bool as_list in ((False, True)) {
+            string app = registerTempApp("CauseAct");
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            CauseHolder6948 h = pgm.callFunction("make_detached");
+            hash<DataProviderActionInfo> act = action(app, h, new Counter());
+            if (as_list) {
+                DataProviderActionCatalog::registerActions((act,));
+            } else {
+                DataProviderActionCatalog::registerAction(act);
+            }
+            assertEq(("act",), registered(app));
+            assertTrue(SandboxManager::isRegisteredObject(h), "the tenant-made object is marked");
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_kept"));
+            assertNothing(h.v);
+        }
+    }
+
+    #! an object that already holds the tenant's code is refused before a callback of the action runs, and nothing is
+    #! registered
+    actionTenantCodeTest() {
+        foreach bool as_list in ((False, True)) {
+            string app = registerTempApp("CauseRef");
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            CauseHolder6948 h = pgm.callFunction("make_detached");
+            assertEq("written", pgm.callFunction("write_kept"));
+            Counter calls();
+            hash<DataProviderActionInfo> act = action(app, h, calls);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+                if (as_list) {
+                    DataProviderActionCatalog::registerActions((act,));
+                } else {
+                    DataProviderActionCatalog::registerAction(act);
+                }
+            });
+            assertEq((), registered(app));
+            assertEq(0, calls.getCount(), "no callback ran");
+        }
+    }
+}

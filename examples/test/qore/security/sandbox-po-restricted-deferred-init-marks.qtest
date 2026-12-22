@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class SandboxPoRestrictedDeferredInitMarksTest
+
+#! an object of a host class with a public member
+class HostHolder6948di {
+    public {
+        auto v;
+    }
+}
+
+#! the object that the host lends the restricted code
+our *HostHolder6948di lent;
+
+#! returns the object that the host lends the restricted code
+*HostHolder6948di sub host_lent() {
+    return lent;
+}
+
+#! The deferred initialization of code that only parse options restrict is checked and marked (qore#6948, qore#8245)
+/** Such code registers as any code that no sandbox governs: its pending app, action and pending scheme
+    initializations are kept and run later as trusted code, so the objects that they capture are marked as registered,
+    as those of the host's are (a lazy action registration takes the same check, checkDeferredInitOf()).  A Program
+    with no restrictions is the control.
+*/
+class SandboxPoRestrictedDeferredInitMarksTest inherits QUnit::Test {
+    private {
+        const Code = "
+%requires DataProvider
+%requires ConnectionProvider
+
+string sub pending_app(string app) {
+    auto h = host_lent();
+    DataProviderActionCatalog::registerPendingApp(app, sub () { h.v = 1; });
+    return app;
+}
+
+string sub pending_action(string app) {
+    auto h = host_lent();
+    DataProviderActionCatalog::registerPendingAppAction(app, \"a\", sub () { h.v = 1; });
+    return app;
+}
+
+string sub pending_scheme(string scheme) {
+    auto h = host_lent();
+    ConnectionSchemeCache::registerPendingScheme(scheme, sub () { h.v = 1; });
+    return scheme;
+}
+";
+        const Kinds = ("pending_app", "pending_action", "pending_scheme");
+    }
+
+    constructor() : Test("SandboxPoRestrictedDeferredInitMarksTest", "1.0") {
+        addTestCase("parse-option restrictions", \restrictedTest());
+        addTestCase("no restrictions (control)", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    private Program program(int po) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | po);
+        p.importFunction("host_lent");
+        p.parse(Code, "po-restricted-deferred-init");
+        return p;
+    }
+
+    private check(int po, string label) {
+        Program p = program(po);
+        foreach string kind in (Kinds) {
+            lent = new HostHolder6948di();
+            string name = sprintf("q6948di-%s-%s-%d", label, kind, getpid());
+            # the registration succeeds, and the object that the kept initialization captured is marked
+            assertEq(name, p.callFunction(kind, name), kind);
+            assertTrue(SandboxManager::isRegisteredObject(lent), label + " " + kind);
+        }
+    }
+
+    restrictedTest() {
+        check(PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_DATABASE, "po");
+        check(PO_NO_UNCONTROLLED_APIS, "nouapi");
+    }
+
+    unrestrictedTest() {
+        check(0, "none");
+    }
+}

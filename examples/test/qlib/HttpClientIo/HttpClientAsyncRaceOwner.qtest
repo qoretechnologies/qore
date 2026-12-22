@@ -1297,9 +1297,12 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         int tid = gettid();
         *int in_flight_draining;
+        # the step hook is process-wide: it reads the manager through a call reference bound to it, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code get_in_flight = \mgr.getInFlight();
         setStepHook(sub (string hook_key, string point) {
             if (hook_key == "" && point == "draining" && gettid() == tid) {
-                in_flight_draining = mgr.getInFlight();
+                in_flight_draining = get_in_flight();
             }
         });
         on_exit setStepHook();
@@ -1356,13 +1359,16 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         *int call_tid;
         *int in_flight_own_draining;
         Queue other_draining();
+        # the step hook is process-wide: it reads the manager through a call reference bound to it, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code get_in_flight = \mgr.getInFlight();
         setStepHook(sub (string hook_key, string point) {
             if (hook_key == "" && point == "draining") {
                 AutoLock al(hm);
                 if (gettid() == call_tid) {
-                    in_flight_own_draining = mgr.getInFlight();
+                    in_flight_own_draining = get_in_flight();
                 } else {
-                    other_draining.push(mgr.getInFlight());
+                    other_draining.push(get_in_flight());
                 }
             }
         });

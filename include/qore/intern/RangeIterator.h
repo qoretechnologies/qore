@@ -149,6 +149,21 @@ public:
         return val.isNothing() ? bigIntTypeInfo : val.getTypeInfo();
     }
 
+    //! returns the Qore value held by the iterator (if any) for the sandbox trusted-value check
+    DLLLOCAL QoreListNode* getValuesForCheck() const {
+        ExceptionSink xs;
+        ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+        try {
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+            if (!val.isNothing()) {
+                rv->push(val.refSelf(), nullptr);
+            }
+            return rv.release();
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
+
     // Native fast-path: bypasses Qore method dispatch when driven through
     // map/select/foldl/foreach.  See QORE_NATIVE_FAST_PATH_DEFAULT in
     // QoreIteratorBase.h for the macro expansion.
@@ -161,5 +176,9 @@ private:
             : static_cast<uint64_t>(m_start) - offset);
     }
 };
+
+DLLLOCAL inline QoreListNode* qore_range_iterator_check_values(AbstractPrivateData* pd) {
+    return static_cast<RangeIterator*>(pd)->getValuesForCheck();
+}
 
 #endif // _QORE_RANGEITERATOR_H

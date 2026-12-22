@@ -1,0 +1,170 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegisteredCellCapabilityTest
+
+#! The host code of a system-policy capability changes what a process-wide registration reaches when code under an
+#! isolation domain calls it: the capability runs with the host's authority, so the caller's domain does not govern the
+#! change; the caller's own code, also code that it calls back from inside the capability, does not, and the values
+#! are still checked (qore#6948)
+
+#! a class of the tenant's objects
+const TenantSource = "
+class TenantThing {
+    public {
+        string name = 'tenant';
+    }
+}
+
+# calls the given code with the given argument: the result, or the error
+string sub call(code c, auto arg) {
+    try {
+        c(arg);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls the given capability with code of this Program that calls the host's writer
+string sub call_back(code cap, code writer) {
+    return call(cap, sub () { writer('nested'); });
+}
+
+# calls the given code with an object of this Program
+string sub call_with_object(code c) {
+    return call(c, new TenantThing());
+}
+";
+
+class RegisteredCellCapabilityTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+    }
+
+    constructor() : Test("RegisteredCellCapabilityTest", "1.0") {
+        addTestCase("the host code of a capability changes a registered variable for code under a domain",
+            \capabilityTest());
+        addTestCase("without the capability, code under a domain does not change it", \noCapabilityTest());
+        addTestCase("code under a domain that the capability calls back does not change it", \nestedTest());
+        addTestCase("the values that the capability stores for code under a domain are checked", \valueTest());
+        addTestCase("a registered object: the same rule", \objectTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! a trusted tenant under an isolation domain
+    private Program tenant(string domain) {
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, domain);
+        return p;
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test
+    private register(string name, auto v) {
+        string k = sprintf("q6948-cell-cap-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+    }
+
+    #! a host writer that a registration reaches, and the variable that it changes, which the registration marks
+    private code writer(reference<code> seen, string name) {
+        list<auto> calls = ();
+        code w = sub (auto v) {
+            push calls, v;
+        };
+        code get = list<auto> sub () {
+            return calls;
+        };
+        register(name, w);
+        seen = get;
+        return w;
+    }
+
+    capabilityTest() {
+        code get;
+        code w = writer(\get, "cap");
+        code cap = SandboxManager::createSystemPolicyCall(w);
+        Program t = tenant("q6948-cell-cap-1");
+        assertEq("ok", t.callFunction("call", cap, "x"), "the capability's change");
+        assertEq(("x",), get(), "the change was made");
+    }
+
+    noCapabilityTest() {
+        code get;
+        code w = writer(\get, "nocap");
+        Program t = tenant("q6948-cell-cap-2");
+        assertEq("SANDBOX-REGISTRATION-ERROR", t.callFunction("call", w, "x"), "the change without the capability");
+        assertEq((), get(), "no change was made");
+    }
+
+    nestedTest() {
+        code get;
+        code w = writer(\get, "nested");
+        # the host's capability calls the code that it is given
+        code cap = SandboxManager::createSystemPolicyCall(sub (code c) {
+            c();
+        });
+        Program t = tenant("q6948-cell-cap-3");
+        assertEq("SANDBOX-REGISTRATION-ERROR", t.callFunction("call_back", cap, w),
+            "the change of the tenant's code that the capability calls");
+        assertEq((), get(), "no change was made");
+        # the capability's own change stays allowed
+        code wcap = SandboxManager::createSystemPolicyCall(w);
+        assertEq("ok", t.callFunction("call", wcap, "host"), "the capability's own change");
+        assertEq(("host",), get(), "the capability's own change was made");
+    }
+
+    valueTest() {
+        code get;
+        code w = writer(\get, "value");
+        code cap = SandboxManager::createSystemPolicyCall(w);
+        Program t = tenant("q6948-cell-cap-4");
+        assertEq("SANDBOX-REGISTRATION-ERROR", t.callFunction("call_with_object", cap),
+            "an object of the tenant that the capability stores");
+        assertEq((), get(), "no change was made");
+    }
+
+    objectTest() {
+        object o = new Mutable();
+        register("object", o);
+        code set = sub (auto v) {
+            o.v = v;
+        };
+        code cap = SandboxManager::createSystemPolicyCall(set);
+        Program t = tenant("q6948-cell-cap-5");
+        assertEq("SANDBOX-REGISTRATION-ERROR", t.callFunction("call", set, "direct"), "without the capability");
+        assertNothing(o.v, "no change without the capability");
+        assertEq("ok", t.callFunction("call", cap, "cap"), "the capability's change");
+        assertEq("cap", o.v, "the capability's change was made");
+        assertEq("SANDBOX-REGISTRATION-ERROR", t.callFunction("call_with_object", cap),
+            "an object of the tenant that the capability stores");
+        assertEq("cap", o.v, "the object was not stored");
+    }
+}
+
+#! an object of the host with a member that host code changes
+class Mutable {
+    public {
+        auto v;
+    }
+}

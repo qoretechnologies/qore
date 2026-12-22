@@ -889,6 +889,13 @@
     types and YAML tags refuse changes by code restricted by its sandbox, even with the \c PROCESS_CONTROL domain
     (see @ref sandbox_module_state and @ref sandbox_process_wide_registries for trusted governed callers;
     <a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>).
+
+    @par Code Restricted From External Information Registers No Code in Process-Wide Registries
+    The process-wide registries treat code under @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" as code that a
+    sandbox governs, also without a @ref Qore::SandboxManager "SandboxManager": its closures and objects are refused
+    (see @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue
+    6948</a>).
+
     @par Code That Is Not Trusted Loads Native Code Only From the Module Path
     A binary module (also a module compiled with \c qcc) from outside the process-wide module path is not loaded for
     sandboxed or restricted code that may not use uncontrolled APIs; a compiled module whose source is next to it is
@@ -2658,9 +2665,9 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept; other code assigns
-    elements of their members' lists and hashes in place unless the marking waits for another thread, so that weak
-    references to them see the change and readers in other threads synchronize as for any object (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>).
+    changes them only with plain data or registered objects, also through a reference that it kept, other code assigns
+    elements of their lists and hashes in place, and no registration accepts a %Program that governed code imported or
+    loaded code into (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>, <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>, <a href="https://github.com/qoretechnologies/qore/issues/9569">issue 9569</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
@@ -3578,7 +3585,9 @@
         cannot be split unambiguously (as a query with a \c ";") is masked whole, also in an ordinary URL (see
         @ref connectionprovider_safe_urls;
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
-      - see @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+      - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
+        @ref connectionprovider_3_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
@@ -3663,12 +3672,17 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+      - the catalog accepts a value that trusted sandboxed code created from code that no sandbox governs if it holds
+        nothing that a sandbox governs, and marks it as registered (see @ref dataprovider_v3_31;
+        <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - the process-wide registries of the module check and mark as registered also the values that code that no
+        sandbox governs registers (see @ref dataprovider_v3_31; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - security fix: @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
-      - see @ref dataprovider_v3_29, @ref dataprovider_v3_28, @ref dataprovider_v3_27, @ref dataprovider_v3_26,
-        @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
+      - see @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
+        @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
         @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18,
         @ref dataprovider_v3_17, @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
 
@@ -3922,8 +3936,10 @@
         identity of the object, so that a listener made with the ID of another cannot end or hold its stop or take
         over a connection (see @ref http1_11; <a href="https://github.com/qoretechnologies/qore/issues/9539">issue
         9539</a>)
-      - see @ref http1_13, @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7
-        for all changes
+      - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
+        (see @ref http1_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and
+        @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3950,10 +3966,12 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
       - the masking functions are implemented by those of the @ref loggerintro "Logger" module, with the same results
         (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - the classes of the sockets of a request that the dispatch capability of a host registers are a checked
+        process-wide registration (see @ref httputil1_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
         the server's own dispatch is authenticating a request with its original credentials
-      - see @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref httputil1_10,
-        @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
+      - see @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
+        httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -4148,7 +4166,10 @@
       - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
         code that a sandbox governs (see @ref providerindexutil_v1_4;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref providerindexutil_v1_5, @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
+      - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks
+        and marks the logger as registered (see @ref providerindexutil_v1_8; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref providerindexutil_v1_8, @ref providerindexutil_v1_7, @ref providerindexutil_v1_6, @ref providerindexutil_v1_5,
+        @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - the \c oauth2_token_args connection option is declared sensitive and masked in the information of a
@@ -4356,7 +4377,9 @@
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+      - the process-wide table cache and the configuration registrations check and mark their values as registered
+        (see @ref sqlutilv3_22_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
 

@@ -233,6 +233,17 @@ public:
     //! releases the class data held by the Program whose namespace is deleted; see qore_class_private::deleteClassData()
     DLLLOCAL void deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink);
 
+    //! appends the values of the static variables of the classes that are not builtin classes to \a rv, referenced,
+    //! for the value-aware registration checks of a Program (qore#6948)
+    /** Each value is read under the read lock of its variable.
+
+        @return 0 for OK, -1 if a variable keeps its value in the storage of a module, which cannot be read here (the
+        Program is then refused: fails closed)
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL int getStaticVarValuesForCheck(QoreListNode& rv) const;
+
     //! marks the list as owned by a Program that is releasing the values of the static variables of its classes
     /** Called for all of the Program's class lists before any value is released, so that a Program created from it
         while the values are released (by a destructor) does not share them; see qore_class_private::var_refs

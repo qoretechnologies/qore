@@ -6,7 +6,9 @@
 An object that holds the private data of a builtin class is accepted in a process-wide registration of code that a
 trusted (governed) sandbox governs only if the class declares that its private data holds no Qore objects, closures or
 call references (scalar values only; the qpp class flag "noQoreValues") or registers a visitor of the values that it
-holds (the qpp class property "values_visitor"); the private data of any other class is refused, as the checks cannot
+holds (the qpp class property "values_visitor") and declares that its objects are registrable (the qpp class flag
+"registrable"; a visitor alone makes the private data readable only for the checks of code that no sandbox governs,
+qore#6948); the private data of any other class is refused, as the checks cannot
 walk it (see
 design/module-sandboxing-audit-guide.md).  This check lists the qpp classes with private data ("arg=") that declare
 neither, so that the audit stays visible; it does not fail for them.  It fails only if the declarations cannot be read
@@ -43,10 +45,15 @@ def classify(props):
     flags = re.search(r"(^|;)\s*flags\s*=\s*([^;\]]*)", props)
     value_free = bool(flags and "noQoreValues" in [x.strip() for x in flags.group(2).split(",")])
     visitor = re.search(r"(^|;)\s*values_visitor\s*=", props) is not None
+    registrable = bool(flags and "registrable" in [x.strip() for x in flags.group(2).split(",")])
     if not has_arg:
-        return "rule without private data" if (value_free or visitor) else None
+        return "rule without private data" if (value_free or visitor or registrable) else None
+    if registrable and not visitor:
+        return "registrable without visitor"
     if visitor:
-        return "visitor"
+        # a visitor makes the private data readable for the checks of code that no sandbox governs; only the flag
+        # "registrable" lets governed code register the objects of the class (qore#6948)
+        return "visitor" if registrable else "check-only visitor"
     if value_free:
         return "value-free"
     return "refused"
@@ -63,10 +70,12 @@ class PrivateDataRulesTest(unittest.TestCase):
                 report.setdefault(kind, []).append("%s (%s)" % (name, f))
         # a rule must belong to a class with private data
         self.assertNotIn("rule without private data", report, report.get("rule without private data"))
+        self.assertNotIn("registrable without visitor", report, report.get("registrable without visitor"))
         # the classes whose rules are known
         names = {kind: {x.split(" ")[0] for x in v} for kind, v in report.items()}
         self.assertIn("Queue", names.get("visitor", set()))
         self.assertIn("Mutex", names.get("value-free", set()))
+        self.assertIn("ThreadPool", names.get("check-only visitor", set()))
         refused = report.get("refused", [])
         print("\nbuiltin classes with private data whose objects the value-aware registration checks refuse "
               "(no noQoreValues flag and no values_visitor): %d" % len(refused), file=sys.stderr)
