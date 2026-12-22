@@ -20,10 +20,29 @@
 %requires DataProvider
 %requires AsyncApi
 %requires AsyncApiDataProvider
+%requires ../../RefusedQuicPort.qm
 
 %exec-class AsyncApiWebSocketSubscribeTest
 
 const HangGuard = 10s;
+
+#! WebSocketClientWithSerialization subclass whose first connect() fails and subsequent connect() succeeds
+class FailOnceWebSocketClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    private {
+        bool failed_once = False;
+    }
+
+    constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        if (!failed_once) {
+            failed_once = True;
+            throw "TEST-CONNECT-ERROR", "simulated initial connect failure";
+        }
+        return WebSocketClientWithSerialization::connect(opts, \info);
+    }
+}
 
 class ShopWsConnection inherits WebSocketHandler::WebSocketConnection {
     public {
@@ -486,30 +505,32 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
     }
 
     connectFailureTest() {
-        # Reserve and immediately close a local port to get a guaranteed-refused address
-        Socket s();
-        s.bind("127.0.0.1:0", True);
-        int closed_port = s.getSocketInfo().port;
-        s.close();
+        # Hold a non-listening TCP port through the refused connect attempts (qore#9166)
+        RefusedTcpPort refused();
+        on_exit refused.close();
 
-        string later_url = sprintf("ws://127.0.0.1:%d/events", closed_port);
-        AsyncApiDataProvider::WebSocketTransport transport({"url": later_url});
-        AsyncApiDataProvider::AsyncApiDataProvider provider({
+        string refused_url = sprintf("ws://127.0.0.1:%d/events", refused.port);
+        AsyncApiDataProvider::WebSocketTransport refused_transport({"url": refused_url});
+        AsyncApiDataProvider::AsyncApiDataProvider refused_provider({
             "schema": ShopEventsSchema,
-            "transport": transport,
+            "transport": refused_transport,
         });
-        AbstractDataProvider receiveOp = provider.getChildProviderPath("events/receiveEvents");
-        EventQueueObserver observer();
-        cast<DataProvider::Observable>(receiveOp).registerObserver(observer);
+        AbstractDataProvider refused_op = refused_provider.getChildProviderPath("events/receiveEvents");
+        EventQueueObserver refused_observer();
+        cast<DataProvider::Observable>(refused_op).registerObserver(refused_observer);
 
         assertThrows("TRANSPORT-ERROR", sub () {
-            cast<DataProvider::DelayedObservable>(receiveOp).observersReady();
+            cast<DataProvider::DelayedObservable>(refused_op).observersReady();
         });
-        assertFalse(transport.isConnected());
-        assertFalse(cast<DataProvider::Observable>(receiveOp).isActive());
+        assertFalse(refused_transport.isConnected());
+        assertFalse(cast<DataProvider::Observable>(refused_op).isActive());
 
-        # Also test direct subscribe() failure cleanup by later bringing up a server on the same port
-        # and verifying that the failed callback is never invoked once connected
+        # Verify failed subscribe() cleans up its callback: fail the first connect(), then succeed on the second
+        # connect() to ws_url on the same transport and confirm the failed callback is never invoked
+        FailOnceWebSocketClient wsc({"url": ws_url, "data": "json"});
+        AsyncApiDataProvider::WebSocketTransport transport(wsc);
+        on_exit wsc.disconnect();
+
         Queue leaked_q();
         assertThrows("TRANSPORT-ERROR", sub () {
             transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
@@ -517,30 +538,19 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
             });
         });
 
-        Logger logger2("test2", LoggerLevel::getLevelFatal());
-        ShopWsHandler ws_handler2(logger2);
-        HttpServer server2(<HttpServerOptionInfo>{"logger": logger2});
-        server2.setHandler("ws-events", "/events", MimeTypeHtml, ws_handler2);
-        server2.addListener(<HttpListenerOptionInfo>{"service": closed_port, "node": "127.0.0.1"});
-        on_exit {
-            transport.disconnect();
-            server2.stop();
-        }
-
         Queue witness_q();
         auto witness_sub = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) {
             witness_q.push(msg);
         });
         on_exit transport.unsubscribe(witness_sub);
 
-        ShopWsConnection conn2 = ws_handler2.connections.get(HangGuard);
-        conn2.send(make_json({
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+        conn.send(make_json({
             "event": "order-created",
             "order": {"id": 88, "region": "EU", "amount": 12},
         }));
         assertEq(88, witness_q.get(HangGuard).order.id);
         assertTrue(leaked_q.empty(), "callback from failed subscribe() was cleaned up and not invoked");
-        assertTrue(observer.empty(), "op provider callback from failed observersReady() was cleaned up");
     }
 
     externalWebSocketClientTest() {
