@@ -252,8 +252,9 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
     }
 
     #! the host's code that a sandboxed reader calls resolves a deferred output type on the catalog worker: on its own
-    #! thread what the callback creates would record the reader's sandbox; for a reader that only parse options restrict
-    #! it runs on the reader's thread, as parse options alone restrict nothing
+    #! thread what the callback creates would record the reader's sandbox; for host code that
+    #! a reader restricted only with parse options calls, it runs on the reader's thread; a reader whose own code is
+    #! restricted uses the worker (qore#8804)
     #! (DataProviderActionCatalog::mayResolveOutputTypes(), Qore::SandboxManager::recordsCreationProvenance();
     #! qore#8804, qore#8245)
     routedReaderTest() {
@@ -275,7 +276,7 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         }
 
         # a Program that parse options restrict and that reads the catalog itself: on the catalog worker, as what
-        # trusted code registered must not run with the restrictions of the code that reads it
+        # trusted code registered must not run with the restrictions of the code that reads it (qore#8804)
         foreach int po in ((PO_NO_TERMINAL_IO, PO_NO_UNCONTROLLED_APIS)) {
             string app = registerFixture(("direct",));
             Program p(PO_NEW_STYLE | po);
