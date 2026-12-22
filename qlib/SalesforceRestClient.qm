@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.18
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 
@@ -1849,8 +1849,10 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
                     "response-uri": resp.info."response-uri",
                 });
                 string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
-                hash<RestResponseClientInfo> info = validator.parseResponse(method, path, resp."code", body,
-                    resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
+                hash<RestResponseClientInfo> info = rc.runInValidatorView(hash<RestResponseClientInfo> sub () {
+                    return validator.parseResponse(method, path, resp."code", body,
+                        resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
+                });
                 cast<SalesforceRestClient>(rc).processApis(info.body);
                 doStartPing();
                 return;

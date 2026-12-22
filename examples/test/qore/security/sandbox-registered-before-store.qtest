@@ -26,6 +26,14 @@ class HostBox {
     }
 }
 
+#! an object of the host with two values
+class HostPair {
+    public {
+        auto a;
+        auto b;
+    }
+}
+
 #! an object of the host with two values and a number
 class HostHolder {
     public {
@@ -65,6 +73,34 @@ list<auto> sub host_box_list(int n) {
         l += b;
     }
     return l;
+}
+
+#! the limits that the description of a value that exceeds a limit of the registration and publication checks, or of
+#! the walk that marks a registered value, names, as a regular expression (qore#8245, qore#6947): 256 levels of
+#! nesting, \a nodes graph nodes and \a values values; the remedy, if any, and the closing parenthesis follow
+string sub limits(int nodes = 1000000, int values = 16000000) {
+    return sprintf("\\(the check follows at most 256 levels of nesting below the value itself, visits at most %d "
+        "graph nodes \\(lists, hashes, objects, closures and call references\\) and at most %d values in all", nodes,
+        values);
+}
+
+#! the limits of the checks of a change of a registered object, as a regular expression (qore#8245)
+const ChangeLimits = "\\(the check follows at most 256 levels of nesting below the value itself and visits at most "
+    "1000000 values in all";
+#! the remedy of a value that the whole process shares, as a regular expression, with the closing parenthesis
+const SharedRemedy = "; keep large or deeply nested data out of a value that the whole process shares, and create it "
+    "in the code that uses it, for example when a registered factory creates its object\\)";
+#! the remedy of the value of a lazy build, as a regular expression, with the closing parenthesis
+const LazyRemedy = "; split the value into smaller values that are built separately, for example the entries of a "
+    "LazySharedMap\\)";
+
+#! a list nested \a n levels deep: each level a list with one element, an integer at the bottom
+list<auto> sub nested_list(int n) {
+    list<auto> rv = (1,);
+    for (int i = 1; i < n; ++i) {
+        rv = (rv,);
+    }
+    return rv;
 }
 
 #! a lazy value of the host with a list of objects, each of which holds another object
@@ -311,6 +347,17 @@ string sub call(code c) {
     return run(c);
 }
 
+#! the tenant creates a lazy value whose builder returns a list of \a n integers and reads it; returns the error and
+#! its description if refused, or the size of the value
+string sub lazy_build_desc(int n) {
+    try {
+        LazySharedValue lv(list<int> sub () { return map $1, xrange(n); });
+        return sprintf('built %d', lv.get().size());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub call_desc(code c) {
     try {
         c();
@@ -318,6 +365,25 @@ string sub call_desc(code c) {
     } catch (hash<ExceptionInfo> ex) {
         return ex.err + ': ' + ex.desc;
     }
+}
+
+#! the tenant runs \a c, then reaches a cancellation point; returns the result of each, separated by ' | '
+string sub call_then_cancellation_point(code c) {
+    string rv;
+    try {
+        c();
+        rv = 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err + ': ' + ex.desc;
+    }
+    try {
+        Counter cnt(1);
+        cnt.waitForZero(1);
+        rv += ' | no cancellation';
+    } catch (hash<ExceptionInfo> ex) {
+        rv += ' | ' + ex.err;
+    }
+    return rv;
 }
 
 #! the tenant attaches the object that it kept to an object that the host registered
@@ -513,6 +579,15 @@ int sub decision_of(code c) {
             \checkedReadTest());
         addModeCases("the read on demand for governed code is bounded as a governed registration is",
             \checkedReadBoundTest());
+        addModeCases("every walk has an absolute bound of the values that it visits", \stepBoundTest());
+        addTestCase("the walks of host code have the absolute bound of the values too", \hostStepBoundTest());
+        addTestCase("each hop of a chain of references is a step of the walk", \referenceChainStepBoundTest());
+        addTestCase("each bound refuses a value with a description of its own", \boundMessagesTest());
+        addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
+        addModeCases("a cancellation of the thread refuses a governed registration at the checkpoint of its check",
+            \registrationCancelTest());
+        addTestCase("the registration of an exit hook reports a stop or a bound of the check of the hook",
+            \exitHookStopTest());
         addModeCases("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
         addModeCases("the read on demand for governed code counts each value once", \checkedReadCountTest());
@@ -1925,33 +2000,442 @@ int sub decision_of(code c) {
             testSkip("the debug hooks are only available in debug builds");
         }
         Program p = tenant();
-        # the contents of the queues of a pending object count toward one bound for the whole read, the bound of the
-        # values of a registration: two queues of 600,000 values each are too many
+        # the contents of the queues of a pending object count toward one bound of the graph nodes for the whole read,
+        # the bound of a governed registration, which is lowered here: two queues of 600 lists each are too many.
+        # This bound counts graph nodes (lists, hashes, objects, closures), not scalars, so that large real graphs
+        # fit; queues of scalars alone, as this case had used, no longer reach it.  Scalars count toward the absolute
+        # bound of the values that every walk visits, which stepBoundTest() checks
         list<HostQueue> ql = ();
         for (int i = 0; i < 2; ++i) {
-            # a list of its own for each queue
-            list<int> l = map $1 + i * 1000000, xrange(600000);
             HostQueue q();
-            q.push(l);
+            map q.push(($1 + i * 1000,)), xrange(600);
             push ql, q;
         }
-        # the refusal names the limits of the check
-        checkedRefusal(p, "checked-bound", ql, "holds too many values to be checked \\(the check follows at most 256 "
-            "levels of nesting below the value itself and visits at most 1000000 values in all\\), which a "
-            "registration");
-        # and a governed registration of the same value is refused too
-        assertRegex("SANDBOX-REGISTRATION-ERROR",
-            p.callFunction("call", sub () { set_app_registry(key("checked-bound-reg"), ql); }));
-        # one queue of 600,000 values passes
-        HostQueue q();
-        q.push(map $1, xrange(600000));
         HostHolder hobj();
-        hobj.v = q;
-        p.callFunction("keep", "checked-bound-one", hobj);
-        makePending(hobj, "checked-bound-one");
-        Queue rq = registeredQueue("checked-bound-one-queue");
+        hobj.v = ql;
+        p.callFunction("keep", "checked-bound", hobj);
+        makePending(hobj, "checked-bound");
+        # the tenant's change of plain data of the pending object does not read it (qore#8153); its push of the
+        # object to a registered queue reads it with the checked walk
+        Queue rq = registeredQueue("checked-bound-queue");
+        {
+            call_function("dbg_publication_node_limit", 1000);
+            on_exit call_function("dbg_publication_node_limit", 0);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds too many graph nodes "
+                "to be marked as registered " + limits(1000) + "\\): a process-wide registration accepted the object",
+                p.callFunction("push_desc", rq, hobj));
+            assertEq(0, rq.size());
+            assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
+            # and a governed registration of the same value is refused too
+            string rk = key("checked-bound-reg");
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value that holds too many graph nodes to be checked "
+                + limits(1000) + SharedRemedy + "; nothing was registered$",
+                p.callFunction("call_desc", sub () { set_app_registry(rk, ql); }));
+            assertEq(NOTHING, get_app_registry(rk));
+            # one queue of 600 lists passes
+            HostQueue q();
+            map q.push(($1,)), xrange(600);
+            HostHolder hone();
+            hone.v = q;
+            p.callFunction("keep", "checked-bound-one", hone);
+            makePending(hone, "checked-bound-one");
+            Queue rq_one = registeredQueue("checked-bound-one-queue");
+            assertEq("changed", p.callFunction("push_desc", rq_one, hone));
+            assertEq(1, rq_one.size());
+            assertFalse(call_function("dbg_registered_pending", hone), "read on demand");
+        }
+        # with the default bounds, the same read passes: the values of both queues are within the bound of the values
+        # of a walk, and their nodes within the bound of the nodes
         assertEq("changed", p.callFunction("push_desc", rq, hobj));
+        assertEq(1, rq.size());
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+    }
+
+    #! every walk that checks a value for a registration, the read on demand of a pending object and the check of the
+    #! value of a lazy build included, has an absolute bound of the values that it visits, scalars included, whatever
+    #! the limits of the calling code are; the bound is lowered here
+    stepBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        list<HostQueue> ql = ();
+        for (int i = 0; i < 2; ++i) {
+            HostQueue q();
+            q.push(map $1 + i * 1000000, xrange(60000));
+            push ql, q;
+        }
+        HostHolder hobj();
+        hobj.v = ql;
+        p.callFunction("keep", "step-bound", hobj);
+        makePending(hobj, "step-bound");
+        # a pending object that holds a list of scalars, which the read on demand walks itself (not as the contents
+        # of a queue)
+        HostHolder hlist();
+        hlist.v = map $1, xrange(120000);
+        p.callFunction("keep", "step-bound-list", hlist);
+        makePending(hlist, "step-bound-list");
+        string rk = key("step-bound-reg");
+        # (the key is the same in each mode's case)
+        set_app_registry(rk, NOTHING);
+        list<int> big = map $1, xrange(120000);
+        # the tenant's push of the pending object to a registered queue reads it on demand (qore#8153)
+        Queue rq = registeredQueue("step-bound-queue");
+        Queue rq_list = registeredQueue("step-bound-list-queue");
+        {
+            call_function("dbg_registration_step_limit", 100000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            # the read on demand: the contents of both queues together are too many values
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds too many values to be "
+                "marked as registered " + limits(1000000, 100000) + "\\): a process-wide registration accepted the "
+                "object",
+                p.callFunction("push_desc", rq, hobj));
+            assertEq(0, rq.size());
+            assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
+            # the read on demand of an object that holds a list of scalars
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds too many values to be "
+                "marked as registered .*: a process-wide registration accepted the object", p.callFunction("push_desc", rq_list, hlist));
+            assertEq(0, rq_list.size());
+            assertTrue(call_function("dbg_registered_pending", hlist), "the list holder is still pending");
+            # a governed registration of a value of scalars only
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value that holds too many values to be checked "
+                + limits(1000000, 100000) + SharedRemedy + "; nothing was registered$",
+                p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
+            assertEq(NOTHING, get_app_registry(rk));
+            # the check of the value of a lazy build of the tenant
+            assertRegex("^SHARED-INIT-ERROR: the builder of .* returned a value that holds too many values to be checked "
+                + limits(1000000, 100000) + LazyRemedy + "; it is not published$",
+                p.callFunction("lazy_build_desc", 120000));
+            # values within the bound pass
+            assertEq("built 50000", p.callFunction("lazy_build_desc", 50000));
+            list<int> small = map $1, xrange(50000);
+            assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(rk, small); }));
+            assertEq(50000, get_app_registry(rk).size());
+        }
+        # with the default bound, all of them pass
+        assertEq("changed", p.callFunction("push_desc", rq, hobj));
+        assertEq(1, rq.size());
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertEq("changed", p.callFunction("push_desc", rq_list, hlist));
+        assertEq(1, rq_list.size());
+        assertFalse(call_function("dbg_registered_pending", hlist), "the list holder is read on demand");
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
+        assertEq(120000, get_app_registry(rk).size());
+        assertEq("built 120000", p.callFunction("lazy_build_desc", 120000));
+    }
+
+    #! the walks that mark a value of code that no sandbox governs as registered (its registration, a store in a
+    #! registered object, the hand-out of a value of a registered object) have the absolute bound of the values that
+    #! every walk visits too, whatever the limits of the calling code are; the bound is lowered here
+    hostStepBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        string rk = key("host-step-bound");
+        # (the key is the same in each run of the case)
+        set_app_registry(rk, NOTHING);
+        list<int> big = map $1, xrange(120000);
+        list<int> small = map $1, xrange(50000);
+        HostHolder h();
+        set_app_registry(key("host-step-bound-holder"), h);
+        # a registered lazy value, built before the bound is lowered; each read hands its value out
+        LazySharedValue lv(list<int> sub () { return map $1, xrange(120000); });
+        set_app_registry(key("host-step-bound-lazy"), lv);
+        assertEq(120000, lv.get().size());
+        {
+            call_function("dbg_registration_step_limit", 100000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            # the registration of the host
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be marked as "
+                "registered " + limits(1000000, 100000) + "\\); nothing was registered$", sub () { set_app_registry(rk, big); });
+            assertEq(NOTHING, get_app_registry(rk));
+            # a store of the host in a registered object
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* an object of class 'HostHolder' with a value that "
+                "holds too many values to be marked as registered .*: the change was not made, as a process-wide "
+                "registration accepted the object$", sub () { h.v = big; });
+            assertEq(NOTHING, h.v);
+            # the hand-out of the value of a registered object
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^an object of class 'LazySharedValue' that a process-wide "
+                "registration accepted cannot hand out a value that holds too many values to be marked as registered "
+                + limits(1000000, 100000) + "\\)$", sub () { lv.get(); });
+            # a publication of the host: the check before the marks refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be checked "
+                + limits(1000000, 100000) + SharedRemedy + "; nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(big, ()); });
+            # a publication of the host whose value grows between that check and the marks: the walk that marks it
+            # refuses it at its bound, and nothing is marked as shared
+            HostHolder ph();
+            call_function("dbg_registration_mark_hook", sub () { ph.v = big; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be marked as "
+                "registered " + limits(1000000, 100000) + "\\); nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(ph, ("HostHolder",)); });
+            assertFalse(SandboxManager::isSharedObject(ph));
+            # values within the bound pass
+            set_app_registry(rk, small);
+            assertEq(50000, get_app_registry(rk).size());
+            h.v = small;
+            assertEq(50000, h.v.size());
+        }
+        # with the default bound, all of them pass
+        set_app_registry(rk, big);
+        assertEq(120000, get_app_registry(rk).size());
+        h.v = big;
+        assertEq(120000, h.v.size());
+        assertEq(120000, lv.get().size());
+    }
+
+    #! the walks of host code follow a reference to the storage that it designates, through a chain of references
+    #! (qore#9043); each hop of a chain is a step of the walk, so the absolute bound of the values counts it: a value of
+    #! 1000 references to the variable at the end of a chain of 200 references holds about 1000 values but takes
+    #! 200,000 hops; the bound is lowered here
+    referenceChainStepBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        string rk = key("reference-chain-step-bound");
+        # (the key is the same in each run of the case)
+        set_app_registry(rk, NOTHING);
+        auto pw = 1;
+        list<auto> pl = SandboxRegisteredBeforeStoreTest::referenceChain(\pw, 200, 1000);
+        auto rw = 1;
+        list<auto> rl = SandboxRegisteredBeforeStoreTest::referenceChain(\rw, 200, 1000);
+        {
+            call_function("dbg_registration_step_limit", 100000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            # a publication of the host: the check before the marks refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be checked "
+                + limits(1000000, 100000) + SharedRemedy + "; nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(pl, ()); });
+            # the registration of the host: the walk that marks the value refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds too many values to be marked as "
+                "registered " + limits(1000000, 100000) + "\\); nothing was registered$",
+                sub () { set_app_registry(rk, rl); });
+            assertEq(NOTHING, get_app_registry(rk));
+            # a shorter chain passes: 1000 references through 50 hops each
+            auto sw = 1;
+            list<auto> sl = SandboxRegisteredBeforeStoreTest::referenceChain(\sw, 50, 1000);
+            SandboxManager::freezePublishedObjects(sl, ());
+        }
+        # with the default bound, both pass
+        SandboxManager::freezePublishedObjects(pl, ());
+        set_app_registry(rk, rl);
+        assertEq(1000, get_app_registry(rk).size());
+        set_app_registry(rk, NOTHING);
+    }
+
+    #! returns \a refs references to the reference parameter at the end of a chain of \a n references to \a r
+    static list<auto> referenceChain(reference<auto> r, int n, int refs) {
+        if (n > 0) {
+            return SandboxRegisteredBeforeStoreTest::referenceChain(\r, n - 1, refs);
+        }
+        list<auto> l = ();
+        for (int i = 0; i < refs; ++i) {
+            push l, \r;
+        }
+        return l;
+    }
+
+    #! each limit of the checks refuses a value with a description that names the limit that it exceeds, the limits of
+    #! the check and a remedy (qore#8245, qore#6947): the depth, the graph nodes (checkedReadBoundTest()) and the
+    #! values (stepBoundTest(), hostStepBoundTest())
+    boundMessagesTest() {
+        Program p = tenant();
+        list<auto> deep = nested_list(300);
+        # the depth bound of the check of a governed registration
+        string rk = key("bound-messages");
+        set_app_registry(rk, NOTHING);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value that is nested too deeply to be checked "
+            + limits() + SharedRemedy + "; nothing was registered$",
+            p.callFunction("call_desc", sub () { set_app_registry(rk, deep); }));
+        assertEq(NOTHING, get_app_registry(rk));
+        # the depth bound and the value bound of the check of the new value of a governed change of a registered object
+        HostHolder h();
+        set_app_registry(key("bound-messages-holder"), h);
+        p.callFunction("keep", "bound-messages", h);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value that is nested too deeply to be checked " + ChangeLimits + SharedRemedy + ": ",
+            p.callFunction("set_desc", "bound-messages", "v", deep));
+        # the list and 1,000,000 integers: one value more than the bound
+        list<int> big = map $1, xrange(1000000);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value that holds too many values to be checked " + ChangeLimits + SharedRemedy + ": ",
+            p.callFunction("set_desc", "bound-messages", "v", big));
+        assertEq(NOTHING, h.v);
+        # the bounds of the comparison of the old value of a member with its new value: the host stores the value,
+        # which the walk of the host marks (it has no depth bound), and the tenant replaces it
+        h.v = deep;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a new value, as the member's current value is nested too deeply to be compared with its "
+            "new value " + ChangeLimits + "; code that no sandbox governs can change the member\\): ",
+            p.callFunction("set_desc", "bound-messages", "v", 1));
+        assertEq(deep, h.v);
+        h.v = big;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a new value, as the member's current value holds too many values to be compared with "
+            "its new value " + ChangeLimits + "; code that no sandbox governs can change the member\\): ",
+            p.callFunction("set_desc", "bound-messages", "v", 1));
+        assertEq(1000000, h.v.size());
+        # the members of a merge share the bound of the collection of their new values: the objects of the old values
+        # that it reached before the bound are compared, and one that it did not reach refuses the change with the
+        # bound, not as an object that the change drops
+        HostPair pair();
+        set_app_registry(key("bound-messages-pair"), pair);
+        HostBox box_a();
+        HostBox box_b();
+        pair.a = box_a;
+        pair.b = box_b;
+        list<int> l600 = map $1, xrange(600000);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostPair' with the new values of the members, which hold too many values to be compared with their "
+            "current values " + ChangeLimits + "; change fewer members at a time, or keep large or deeply nested data "
+            "out of a value that the whole process shares\\): ",
+            p.callFunction("call_desc", sub () { pair += {"a": (box_a, l600), "b": (l600, box_b)}; }));
+        assertEq(box_a, pair.a);
+        assertEq(box_b, pair.b);
+        # the same merge with each object before the list that follows it passes
+        assertEq("changed", p.callFunction("call_desc", sub () { pair += {"a": (box_a, l600), "b": (box_b, l600)}; }));
+        assertEq(box_b, pair.b[0]);
+        # values within the bounds pass
+        h.v = nested_list(200);
+        assertEq("changed", p.callFunction("set_desc", "bound-messages", "v", nested_list(200)));
+        assertEq(nested_list(200), h.v);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            # the read on demand of a pending object needs the debug hooks
+            return;
+        }
+        # the depth bound of the check of the contents of a queue in the read on demand of a pending object
+        HostQueue q();
+        q.push(deep);
+        checkedRefusal(p, "bound-messages-queue", q, "what it holds was refused as a value that is nested too "
+            "deeply to be marked as registered " + limits() + "\\): a process-wide registration accepted the object");
+    }
+
+    #! a real cancellation of the thread, requested while the check of a governed registration runs, refuses the
+    #! registration at the next checkpoint of the check, before anything is marked or stored; the request is not
+    #! cleared there and not raised there, but stays pending until the next cancellation point of the tenant
+    registrationCancelTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("registration-cancel");
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(k, h);
+        # more values than one checkpoint interval of the walk
+        list<auto> l = host_box_list(6000);
+        int tid = gettid();
+        int hook_calls = 0;
+        # the check runs the hook with the first object whose members it has read: the hook has another thread
+        # cancel this one, and waits until it has
+        call_function("dbg_registration_check_hook", sub (object o) {
+            if (++hook_calls == 1) {
+                Counter done(1);
+                code canceller = sub () {
+                    on_exit done.dec();
+                    cancel_thread(tid, "registration-cancel-test");
+                };
+                background canceller();
+                try {
+                    done.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the wait is a cancellation point, which can raise the request once it is made: it stays set
+                    assertEq("THREAD-CANCELLED", ex.err);
+                }
+            }
+        });
+        string rv;
+        {
+            on_exit call_function("dbg_registration_check_hook");
+            rv = p.callFunction("call_then_cancellation_point", sub () { set_app_registry(k, l); });
+        }
+        # a cancellation request that is still pending on return is cleared, so that it does not end the case
+        if (thread_cancelled()) {
+            clear_thread_cancel();
+        }
+        assertGt(0, hook_calls, "the hook ran");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .*: the check of the value was stopped: .*; nothing was "
+            "registered [|] THREAD-CANCELLED$", rv);
+        # nothing was registered or marked
+        assertEq(h, get_app_registry(k), "the registry keeps its value");
+        assertEq(6000, unmarked(l), "nothing was marked");
+        # the registry is still usable: the same registration passes
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(k, l); }));
+        assertEq(l, get_app_registry(k));
+        assertEq(0, unmarked(l));
+    }
+
+    #! the registration of an exit hook by governed code reports a stop of the check of the hook as a stop, and a bound
+    #! of the check as that bound, not as a hook that the rule of the exit hooks refuses
+    exitHookStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # a hook of the host that holds more values than one checkpoint interval of the check
+        list<int> big = map $1, xrange(6000);
+        code hook = int sub () { return big.size(); };
+        call_function("dbg_registered_change_check_stop");
+        assertRegex("^EXIT-HOOK-ERROR: an exit hook cannot be registered: the check of the hook was stopped: .*; it "
+            "was not registered$", p.callFunction("call_desc", sub () { register_exit_hook(hook); }));
+        {
+            call_function("dbg_registration_step_limit", 4000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            assertRegex("^EXIT-HOOK-ERROR: an exit hook cannot be registered with a value that holds too many values to be "
+                "checked " + limits(1000000, 4000) + SharedRemedy + "; it was not registered$",
+                p.callFunction("call_desc", sub () { register_exit_hook(hook); }));
+        }
+        # the same hook is registered with no stop and within the bound
+        int id;
+        assertEq("changed", p.callFunction("call_desc", sub () { id = register_exit_hook(hook); }));
+        assertGt(0, id);
+        deregister_exit_hook(id);
+    }
+
+    #! the check of a governed registration has a cancellation point, where a cancellation or an interrupt of the
+    #! thread, or a limit of the caller's sandbox, stops it; a debug hook stops it there, as a limit would: the
+    #! registration is refused before anything is marked or stored, and the registry stays usable
+    registrationStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("registration-stop");
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(k, h);
+        # more values than one checkpoint interval of the walk
+        list<auto> l = host_box_list(6000);
+        call_function("dbg_registered_change_check_stop");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*stopped.*nothing was registered",
+            p.callFunction("call_desc", sub () { set_app_registry(k, l); }));
+        # nothing was registered or marked
+        assertEq(h, get_app_registry(k), "the registry keeps its value");
+        assertEq(6000, unmarked(l), "nothing was marked");
+        # the registry is still usable: the same registration passes
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(k, l); }));
+        assertEq(l, get_app_registry(k));
+        assertEq(0, unmarked(l));
+        # a stop in the check that follows the marks: the registration is refused and nothing is stored; the objects
+        # stay pending (fails closed, as for any refusal of that check), and the next registration completes them
+        list<auto> l2 = host_box_list(6000);
+        call_function("dbg_registration_mark_hook", sub () { call_function("dbg_registered_change_check_stop"); });
+        on_exit call_function("dbg_registration_mark_hook");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*stopped.*nothing was registered",
+            p.callFunction("call_desc", sub () { set_app_registry(k, l2); }));
+        call_function("dbg_registration_mark_hook");
+        assertEq(l, get_app_registry(k), "the registry keeps its value");
+        assertTrue(call_function("dbg_registered_pending", l2[0]), "pending");
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(k, l2); }));
+        assertEq(l2, get_app_registry(k));
+        assertFalse(call_function("dbg_registered_pending", l2[0]), "done");
+        assertEq(0, unmarked(l2));
+        # the check of the value of a lazy build of the tenant stops the same way; the value is not published, and a
+        # later build passes
+        call_function("dbg_registered_change_check_stop");
+        assertRegex("^SHARED-INIT-ERROR: the check of the value .* was stopped",
+            p.callFunction("lazy_build_desc", 10000));
+        assertEq("built 10000", p.callFunction("lazy_build_desc", 10000));
     }
 
     pendingTenantObjectTest() {

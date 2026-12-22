@@ -129,6 +129,15 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         RestSchemaTableDataProvider::check(action_set, table);
     }
 
+    #! Copies the object without its cached record type and with a new mutex
+    /** A copy of a shared provider is an ordinary unshared object (qore#7667); resetting the guarded cache
+        ensures the copy rebuilds its own cache rather than keeping shared state.
+    */
+    copy() {
+        remove record_type;
+        record_type_lock = new Mutex();
+    }
+
     #! Validates a table declaration against the action set it is built on
     /** Called from the constructor, and from an application's test suite through
         @ref RestSchemaActions::RestSchemaTablesDataProvider "RestSchemaTablesDataProvider", so that a table
@@ -487,12 +496,31 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             *hash<string, AbstractDataField> rt = checkRecordType(addExtraColumns(deriveRecordType()));
             # a provider instance can be shared between tenants: a type that a sandboxed caller derives is private to
             # that caller and is not kept in the instance for the others (qore#7104)
-            if (!DataProvider::mayRegisterShared()) {
+            if (!prepareCachedRecordType(rt)) {
                 return rt;
             }
             record_type = rt;
         }
         return record_type;
+    }
+
+    #! Freezes and, when the provider or its action set is published, publishes record fields before caching them
+    private bool prepareCachedRecordType(*hash<string, AbstractDataField> rt) {
+        if (!DataProvider::mayRegisterShared()) {
+            return False;
+        }
+        bool published = (SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self))
+            || (action_set && SandboxManager::isRegisteredObject(action_set) && SandboxManager::isSharedObject(action_set));
+        if (published && SandboxManager::isSandboxed()) {
+            return False;
+        }
+        if (rt) {
+            map $1.freeze(), rt.iterator();
+            if (published) {
+                DataProvider::freezePublishedObjects(rt);
+            }
+        }
+        return True;
     }
 
     #! Returns the record fields accepted by the create action

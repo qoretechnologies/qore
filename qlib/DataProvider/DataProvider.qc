@@ -24,6 +24,17 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Thread-local deferred publication batch collector used by DataProviderActionCatalog::resolveOutputTypes()
+thread_local *list<hash<auto>> _dp_pub_batch;
+thread_local *int _dp_pub_batch_id;
+thread_local *int _dp_pub_batch_seq;
+thread_local *list<code> _dp_pub_batch_cleanups;
+#! Thread-local count of the schema locks that the thread holds; see PublishedSchemaObject::runWithSchemaLock()
+thread_local *int _dp_schema_locks;
+#! Thread-local registration scope; see DataProvider::runRegistrationScope()
+thread_local *bool _dp_reg_scope;
+#! Thread-local owners of the action definitions built in the registration scope: app -> action -> owner
+thread_local *hash<string, hash<string, PublishedSchemaObject>> _dp_reg_owners;
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -107,9 +118,89 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     auto argument;
 }
 
+#! Base class for schema objects that a process-wide data provider catalog may publish
+/** REST schema modules use this base to identify the schema model to the DataProvider module. Publication examines
+    native member storage, so this class requires no callbacks and DataProvider does not load a schema module.
+    Private instances and per-Program caches are not published by construction.
+*/
+public class PublishedSchemaObject inherits Qore::Serializable {
+    #! Runs a publication of values that reach this object with the writers of the object excluded
+    /** The catalog publishes the values that a callback deferred with
+        @ref DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()" for this object as their owner
+        with this method: \a publish walks the values (which read the members of every object they reach with a lock
+        that it does not wait for, and refuse with \c SANDBOX-REGISTRATION-BUSY if another thread changes them then),
+        stores them and commits them.  A subclass whose members other threads change after the object was published
+        (such as a REST schema, whose type builds write its caches) runs \a publish with the lock that those writers
+        take held, so that they wait for the publication instead of failing it.  This class runs \a publish as it is.
+
+        The lock is taken without the catalog lock held, and \a publish takes the catalog lock: a writer holding the
+        lock may take the catalog lock, and code holding the catalog lock never takes the lock (see
+        @ref dataprovider_deferred_output_type_publication).
+
+        @param publish the publication to run; called with no arguments
+
+        @return the value that \a publish returns
+
+        @since DataProvider 3.30
+    */
+    auto runPublication(code publish) {
+        return publish();
+    }
+
+    #! Runs code with the calling thread recorded as holding a lock that excludes the writers of a schema object
+    /** A subclass calls it with such a lock held (such as the type build lock of a REST schema, see
+        runPublication()), and runs in \a code what it does with the lock.  A catalog resolution of output types in
+        a thread that holds such a lock does not collect a publication batch (see
+        @ref DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()"): the batch would take the
+        lock of another schema object with this one held, and two threads that take two such locks in opposite
+        orders would wait for each other.  The record is the calling thread's own and ends when \a code returns or
+        raises an exception, so no code can end a record that another call made (see
+        @ref DataProvider::holdsSchemaLock() "DataProvider::holdsSchemaLock()").
+
+        @param code the code to run; called with no arguments
+
+        @return the value that \a code returns
+
+        @since DataProvider 3.30
+    */
+    private static auto runWithSchemaLock(code code) {
+        PublishedSchemaObject::enterSchemaLock();
+        on_exit PublishedSchemaObject::leaveSchemaLock();
+        return code();
+    }
+
+    #! Records that the calling thread holds a lock that excludes the writers of a schema object; see runWithSchemaLock()
+    /** For a subclass whose code runs with the lock in its own frame: the calling frame ends the record with
+        leaveSchemaLock() on every path out of it (\c on_exit).  A tenant's type build of a schema module runs so,
+        as a frame of this module between the schema modules' frames would end the walk that classifies what the
+        build creates for the tenant (see
+        @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()";
+        qore#6947, qore#8966).  As for runWithSchemaLock(), code that a sandbox governs cannot call it
+
+        @since DataProvider 3.30
+    */
+    private static enterSchemaLock() {
+        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
+    }
+
+    #! Ends a record of enterSchemaLock() of the calling thread
+    /** @since DataProvider 3.30 */
+    private static leaveSchemaLock() {
+        if (_dp_schema_locks > 1) {
+            --_dp_schema_locks;
+        } else {
+            remove _dp_schema_locks;
+        }
+    }
+}
+
 #! Data provider class
 public class DataProvider {
     public {
+        #! Base classes whose instances are shared when published in a process-wide data provider registry
+        const list<string> PublishedObjectClasses = ("DataProvider::AbstractDataProviderType",
+            "DataProvider::AbstractDataField", "DataProvider::PublishedSchemaObject");
+
         #! Map of known data provider factory names to modules
         const hash<string, string> FactoryMap = {
             # provided by the amqp module
@@ -1202,6 +1293,218 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         DataProviderSandboxState::checkSharedRegistrationOf(registry, what, name, value, removal);
     }
 
+    #! Protects the data types and fields a process-wide catalog entry publishes
+    /** Call after @ref checkPublication() and destination validation, before storing the entry.
+        The native check examines member storage without dispatching to the supplied classes. Every publication walk
+        (including trusted builds and builder pre-checks) counts unique graph nodes (lists, hashes, objects, and
+        closures/call references) against the 1,000,000-node limit (scalars do not count toward the node limit).
+        Action sets sharing a schema or type graph should publish their actions once as a single list via
+        @ref DataProviderActionCatalog::registerActions() rather than one action at a time. A refusal leaves the
+        previous catalog entry in place. \c SANDBOX-REGISTRATION-BUSY is retryable.
+
+        @param value the value to publish
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
+
+        @since DataProvider 3.30
+    */
+    static freezePublishedObjects(auto value) {
+        try {
+            SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
+            }
+            rethrow;
+        }
+    }
+
+    #! Checks a publication candidate before a registry validates its destination or calls its accessors
+    /** The check preserves existing marks. The final publication checks the graph again.
+
+        @param value the publication candidate to check
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the check
+
+        @since DataProvider 3.30
+    */
+    static checkPublication(auto value) {
+        try {
+            SandboxManager::checkPublication(value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
+            }
+            rethrow;
+        }
+    }
+
+    #! Adds a value and the commit that stores it to the publication batch of the output-type callback that runs
+    /** When the catalog resolves deferred output types (see
+        @ref dataprovider_deferred_output_type_publication), host code calls each callback with a publication batch of
+        its own: a shared object that the callback builds a value for (such as a \c RestSchemaActionOperation of the
+        RestSchemaActions module that builds its response type) passes the value and the commit that stores it here
+        instead of publishing it at once.  The catalog then publishes the value with the output types of the
+        callback's application in one publication walk, and runs the commit after that publication succeeded and
+        outside the catalog lock.
+
+        The commit is not run if the publication of the batch is refused or stopped, nor if the callback's action was
+        resolved, removed or replaced while the callback ran (its values are then left out of the batch): the caller
+        must keep its state so that it builds and publishes the value again when it is next asked for it.
+
+        The batch of a callback holds the values of one owner at most: a value whose owner differs from that of a
+        value already in the batch is not added (the method returns @ref False, and the caller publishes it itself,
+        with its own owner's lock held).  The catalog takes one owner lock at a time to publish a batch, and a walk run
+        with one owner's lock held would read the values of the other owner, which that owner's writers (the type
+        builds of another REST schema) can change meanwhile (qore#6947).
+
+        When \a owner is given, the value is published with the other values of the batch that name the same owner,
+        in one publication walk of their own run with
+        @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()" of the
+        owner, which also stores the output types of the application if it is the last walk of its batch, and the
+        commits run under it; see @ref dataprovider_deferred_output_type_publication.
+
+        @param value the value to publish with the batch
+        @param commit the code that stores \a value; called with no arguments after the batch was published, with the
+        lock of \a owner held, if given: it must not use the action catalog, whose changes and released values would
+        then be delivered and released with that lock held
+        @param owner the shared object whose state \a commit changes and whose writers the walk of \a value is to
+        exclude (such as the schema that built the value); @ref nothing for none
+
+        @return @ref True if the callback that runs in the current thread has a publication batch, and the value was
+        added to it: the caller must neither publish nor store \a value itself; @ref False otherwise (no catalog
+        resolution with a batch runs a callback in the thread, a resolution without a batch of its own runs one
+        nested in it, the caller is sandboxed, or the batch holds a value of another owner): the caller publishes
+        \a value itself
+
+        @since DataProvider 3.30
+    */
+    static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
+        if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
+            # one owner per batch, whose walk runs with that owner's lock alone (an owner is tested with exists, as the
+            # boolean value of an object is read with its member lock, which a writer of the owner can hold)
+            if (exists owner) {
+                foreach hash<auto> d in (_dp_pub_batch) {
+                    if (exists d.owner && d.owner != owner) {
+                        return False;
+                    }
+                }
+            }
+            push _dp_pub_batch, {
+                "value": value,
+                "commit": commit,
+                "owner": owner,
+            };
+            return True;
+        }
+        return False;
+    }
+
+    #! Returns the thread-local identifier of the active output-type publication batch, or 0 if none is active
+    /** Scoped to the current thread's output-type callback loop; used by schema modules to reuse deferred
+        builds across actions of the same batch without exposing unregistered types in shared schema caches
+        (qore#6947, qore#8245).
+
+        @param owner optional shared schema object; if given and the active batch already holds a deferred entry
+        owned by a different object, returns 0
+
+        @since DataProvider 3.30
+    */
+    static int getPublicationBatchId(*PublishedSchemaObject owner) {
+        if (!exists _dp_pub_batch || SandboxManager::isSandboxed()) {
+            return 0;
+        }
+        if (exists owner) {
+            foreach hash<auto> d in (_dp_pub_batch) {
+                if (exists d.owner && d.owner != owner) {
+                    return 0;
+                }
+            }
+        }
+        return _dp_pub_batch_id ?? 0;
+    }
+
+    #! Registers a thread-local cleanup callback to run when the active publication batch ends or resets
+    /** Called by schema modules that maintain thread-local batch staging state so staged objects are
+        deterministically released on every exit, app switch, or callback failure (qore#6947, qore#8245).
+
+        Ignored if the calling thread has no active batch.  An exception that the callback raises is logged as an error
+        of the module and does not reach the reader of the output types; the other callbacks run in any case.
+
+        @param cleanup the callback
+
+        @since DataProvider 3.30
+    */
+    static registerPublicationBatchCleanup(code cleanup) {
+        if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
+            push _dp_pub_batch_cleanups, cleanup;
+        }
+    }
+
+    #! Returns @ref True if the calling thread holds a lock recorded by PublishedSchemaObject::runWithSchemaLock()
+    /** A schema module records its lock only through that method or PublishedSchemaObject::enterSchemaLock() and
+        PublishedSchemaObject::leaveSchemaLock(), which are private and whose record ends with the call or the frame
+        that made it; code that a sandbox governs cannot call them (a class that sandboxed code declares cannot use the
+        private methods of a class that trusted code declared), so it can neither add nor end a record of a thread
+
+        @since DataProvider 3.30
+    */
+    static bool holdsSchemaLock() {
+        return _dp_schema_locks > 0;
+    }
+
+    #! Runs code in a registration scope of the calling thread, in which action definitions can name their owner
+    /** In the scope, @ref noteRegistrationOwner() records the shared object that the action definitions built for
+        an application and action reach (the schema of a \c RestSchemaActionSet of the RestSchemaActions module), and
+        the next @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()" or
+        @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" call of the thread publishes
+        the actions with that owner's lock held (see @ref dataprovider_registration_owner).  The record is the
+        scope's own: it starts empty, a registration takes and clears it on every exit, and it is discarded when the
+        scope ends, also by an exception, so that a definition built and never registered leaves nothing that a
+        later registration could apply.  A scope run in a scope has a record of its own; the outer record is
+        restored when it ends.
+
+        The catalog runs every deferred initialization (see
+        @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()") in a
+        scope.
+
+        @param code the code to run; called with no arguments
+
+        @return the value that \a code returns
+
+        @since DataProvider 3.30
+    */
+    static auto runRegistrationScope(code code) {
+        *bool prev_scope = _dp_reg_scope;
+        *hash<string, hash<string, PublishedSchemaObject>> prev_owners = remove _dp_reg_owners;
+        on_exit {
+            _dp_reg_scope = prev_scope;
+            _dp_reg_owners = prev_owners;
+        }
+        _dp_reg_scope = True;
+        return code();
+    }
+
+    #! Records the owner of an action definition built in the registration scope of the calling thread
+    /** Records nothing outside a scope (see @ref runRegistrationScope()) or when the caller is sandboxed.  The
+        catalog uses the owner only for the action of the same application and name, and only when every action of
+        a list that has an owner names the same one; see @ref dataprovider_registration_owner.
+
+        @param app the application of the action definition
+        @param action the name of the action
+        @param owner the shared object that the definition reaches and whose writers its publication is to exclude
+
+        @since DataProvider 3.30
+    */
+    static noteRegistrationOwner(string app, string action, PublishedSchemaObject owner) {
+        if (!_dp_reg_scope || SandboxManager::isSandboxed()) {
+            return;
+        }
+        _dp_reg_owners{app}{action} = owner;
+    }
+
     #! Returns True if the calling code may register the given value in a process-wide registry or cache
     /** The value-aware form of mayRegisterShared() (see checkSharedRegistrationOf())
 
@@ -1376,6 +1679,12 @@ class MyProvider {
         # the type (see DataProviderTypeEntry::freezeShared())
         try {
             DataProviderSandboxState::checkPublicationOf("data provider type", path, type);
+            # the type is walked as its publication walks it before the type cache runs any of its code, also for
+            # code that a trusted sandbox governs, whose registration runs detached (qore#6947)
+            if (!DataProviderSandboxState::inTrustedDeferredInit()
+                    && !DataProviderSandboxState::inCheckedRegistration()) {
+                DataProviderSandboxState::checkPublishable("data provider type", path, type);
+            }
         } catch (hash<ExceptionInfo> ex) {
             SandboxPublication::explainRefusal(type, "type", ex);
             rethrow;

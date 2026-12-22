@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.10
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.30
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -108,6 +108,9 @@ module OpenApi3 {
     \c RestClientIo::getValidator(), and then call
     @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()"
     on the validator object.
+
+    If the client has the \c swagger_base_path option, the option overrides the base path of the schema in the
+    requests of the client, and calling this method has no effect on them.
 
     @par Client Example
     @code{.py}
@@ -378,6 +381,17 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_6 OpenApi3 v1.6
+    - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
+      and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the discriminator mappings of a schema are resolved when its document is built; a schema object of a
+      deserialized document uses the resolved mappings that the data carries only if the data is trusted, as are the
+      external references of the document, and one without its document uses those of its own data, which read no
+      file; in both cases, unless they lead back to it (see
+      @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
+
     @section openapi3_1_5 OpenApi3 v1.5
     - external reference resolution checks file-access permission before environment-variable substitution and
       base-path resolution, so a \c PERMISSION-DENIED refusal reports only the unsubstituted reference and never
@@ -420,6 +434,15 @@ or a date, and a \c date-time string property of an object alternative a date
 
 #! main namespace for all public %OpenApi3 declarations
 public namespace OpenApi3 {
+#! Returns @ref True if a cache that the validation of a request fills on a miss may be written in the object
+/** A shared or published (registered) schema object is read by other threads and by publication walks, which take its
+    member lock only if it is free; such an object fills its validation caches when it is created or deserialized, and
+    a miss later is computed without caching (qore#6947; as RestSchemaValidator's may_cache_on_validation())
+*/
+bool sub may_cache_on_validation(object obj) {
+    return !SandboxManager::isSharedObject(obj) && !SandboxManager::isRegisteredObject(obj);
+}
+
 #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
 /** A schema or schema object that trusted code created is shared by every Program of the process, so it can only be
     changed by sandboxed code, or code that acts for it, in an update scope (qore#6843; see
@@ -649,6 +672,9 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             "exclusiveMaxValue", "exclusiveMinValue",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
             "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+
+        # the copy compiles its pattern into its own cache (qore#6947)
+        checkPattern();
     }
 
     #! Private constructor
@@ -915,6 +941,8 @@ public class ParameterGroup inherits Qore::Serializable {
         not declare is reported as unknown rather than folded into one of them.
     */
     addParameter(string key, ParameterObject p) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "add a parameter");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "add a parameter");
         if (p.inLoc == "query" && !p.content && p.schema && p.schema.type == "object") {
@@ -1203,6 +1231,14 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! maps name -> SHA256 hash of the config -> schema objects for recursive references
         hash<string, hash<string, SchemaObject>> so_map;
 
+        #! @ref True once the document is built (or deserialized): its schema objects are complete, and the
+        #! discriminator mappings are resolved (qore#6947)
+        bool load_complete = False;
+
+        #! the schema objects with a discriminator mapping that the build of the document has not yet resolved
+        #! (qore#6947); empty once the document is built
+        transient list<SchemaObject> unresolved_mappings = ();
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -1265,6 +1301,25 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     public constructor(LoggerInterface logger, string schema_source, hash<auto> oh, *hash<auto> opts)
             : ObjectBase(oh), AbstractRestSchemaValidator(logger)  {
         constructorIntern(schema_source, oh, opts);
+    }
+
+    #! Runs a publication of values that reach this schema with its type build lock held
+    /** This class inherits @ref DataProvider::PublishedSchemaObject "PublishedSchemaObject" also through
+        ObjectBase, whose @ref DataProvider::PublishedSchemaObject::runPublication() "runPublication()" takes no lock
+        and would be found first; this method runs
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runPublication(), which holds the type build lock of
+        the schema while \a publish runs (qore#6947)
+
+        @param publish the publication
+
+        @return the value that \a publish returns
+
+        @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
+
+        @since OpenApi3 1.6
+    */
+    auto runPublication(code publish) {
+        return AbstractRestSchemaValidator::runPublication(publish);
     }
 
     #! common constructor implementation
@@ -1504,11 +1559,44 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
             if (directional_properties) { break; }
         }
 
+        # the discriminator mappings are resolved now, while only this thread can read the document, so that the
+        # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
+        resolveDiscriminatorMappings();
+        load_complete = True;
+
         # the types of a parsed document refer to its schema objects but never to the document itself, so its schema
         # objects can hold the types they cache through references that the garbage collector does not follow, and
         # the document releases them when it is destroyed; see
         # RestSchemaValidator::AbstractRestSchemaValidator::holdTypeCacheOpaquely()
         enableOpaqueTypeCaches();
+    }
+
+    #! Resolves the discriminator mappings of every schema object of the document that has one (qore#6947)
+    /** A mapping that cannot be resolved is left to the validation that needs it, which raises the error, as before;
+        resolving a mapping can create schema objects (an external reference), which register their own mappings
+        (addUnresolvedMapping()) and are resolved in turn
+    */
+    private:internal resolveDiscriminatorMappings() {
+        on_exit unresolved_mappings = ();
+        for (int i = 0; i < unresolved_mappings.size(); ++i) {
+            unresolved_mappings[i].resolveDiscriminatorMappings();
+        }
+    }
+
+    #! Registers a schema object of the document that declares a discriminator mapping, while the document is built
+    /** The build of the document resolves its mappings when every schema object is parsed (qore#6947); a schema object
+        created later, in a type build, resolves its mappings when a validation needs them, so the call does nothing
+        then
+    */
+    addUnresolvedMapping(SchemaObject so) {
+        if (!load_complete) {
+            push unresolved_mappings, so;
+        }
+    }
+
+    #! Returns @ref True if the document is built (or deserialized), so that its schema objects are complete (qore#6947)
+    bool isLoadComplete() {
+        return load_complete;
     }
 
     *int getParseFlags() {
@@ -1631,6 +1719,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
+        # a published document is immutable, except in its type builds, which cache the schema objects that they
+        # create (qore#6947)
+        if (load_complete && !isTypeBuildActive()) {
+            RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
+        }
         so_map{name}{hash_str} := so;
     }
 
@@ -1762,7 +1855,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @throws MISSING-TARGET-URL no target URL provided for the schema
     */
     private string getTargetUrlImpl() {
-        return sprintf("%s://%s%s", scheme, host, basePath);
+        return sprintf("%s://%s%s", scheme, host, getEffectiveBasePath(basePath) ?? "");
     }
 
     #! processes a client-side REST request and returns a hash that can be used to make the outgoing client-side HTTP request
@@ -1961,9 +2054,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             path = "/" + path;
         }
         # issue #4087: remove the base path if it matches the prefix of the path
-        if (basePath) {
-            if (!path.comparePartial(basePath)) {
-                splice path, 0, basePath.length();
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (bp) {
+            if (!path.comparePartial(bp)) {
+                splice path, 0, bp.length();
             }
         }
     }
@@ -2333,7 +2428,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
-        return typemap{id}{required ? "Y" : "N"};
+        string k = required ? "Y" : "N";
+        return typemap{id}{k} ?? (isTypeBuildActive() ? getStagedBatchValue("typemap", id + ":" + k) : NOTHING);
     }
 
     #! Caches a type, recording the write in the type build in progress
@@ -2342,6 +2438,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             bool had_outer = exists typemap && typemap.hasKey(id);
             recordTypeBuildUndo({
                 "restore": getTypeUndoRestore(),
+                "apply": getTypeApply(),
+                "val": t,
+                "stage_kind": "typemap",
+                "stage_key": id + ":" + key,
                 "id": id,
                 "key": key,
                 "prev": typemap{id}{key},
@@ -2358,6 +2458,24 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     #! Returns the code that restores a record of setCachedType(); it binds no variable of a caller
     private:internal code getTypeUndoRestore() {
         return sub (hash<auto> record) { undoCachedType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of setCachedType(); it binds no variable of a caller
+    private:internal code getTypeApply() {
+        return sub (hash<auto> record) { applyCachedType(record); };
+    }
+
+    #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyCachedType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !exists record.val
+                || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (!typemap{record.id}{record.key}) {
+                typemap{record.id}{record.key} = record.val;
+            }
+        });
     }
 
     #! Restores an entry of the type cache in the failure path of the type build that made the record (qore#6843)
@@ -2467,6 +2585,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        # the schema objects of a serialized document were complete, with their resolved mappings (qore#6947)
+        load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
         # them are restored only from trusted data of this document; other data reads no files (qore#6980,
         # qore#9182)
@@ -2476,6 +2596,22 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
+    }
+
+    #! Returns @ref True if the external references of the document are trusted
+    /** They are trusted if trusted code built the document, or deserialized data of it that trusted code of this
+        process serialized (see
+        @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences"); the discriminator
+        mappings that the serialized data of its schema objects carries are used by the schema objects of the
+        document only then (qore#9182); a schema object deserialized without its document uses those that its data
+        carries, which are objects of that data and read no file; a carried mapping that leads back to the schema
+        object is refused in both cases, as the seal of the data does not cover the content of its schema objects
+        (qore#6947)
+
+        @since OpenApi3 1.6
+    */
+    bool externalReferencesTrusted() {
+        return ext_refs ? ext_refs.isTrusted() : False;
     }
 
     #! Copies the document without its type cache, which a copy builds for itself
@@ -2637,8 +2773,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         rv.response_content = op.getResponseContentTypes();
 
         # add the basePath to the request
-        if (exists basePath) {
-            rv.uri_path = h.method = basePath + (h.method =~ /^\// ? "" : "/") + h.method;
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (exists bp) {
+            rv.uri_path = h.method = bp + (h.method =~ /^\// ? "" : "/") + h.method;
         }
 
         # rebuild URI query after processing
@@ -3101,7 +3239,7 @@ public class PathComponent inherits Qore::Serializable {
         hash<string, PathComponent> templates;
 
         #! the compiled patterns of \a templates (qore#6603); not serialized: a deserialized component compiles them
-        #! on first use
+        #! when it is deserialized (qore#6947)
         transient *hash<string, Regex> template_res;
     }
 
@@ -3150,14 +3288,15 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
-    /** Its compiled patterns are not restored (see getTemplateRegex())
+    /** Its compiled patterns are not serialized: they are compiled again here, before other code can read the
+        component (see getTemplateRegex(); qore#6947)
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
-        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
-        if (SandboxManager::createsSharedObjects()) {
-            SandboxManager::shareObject(self);
+        if (templates) {
+            template_res = map {$1: new Regex($1)}, keys templates;
         }
+        AbstractObjectBase::markShared(self);
     }
 
     #! Splits a URI path into its segments
@@ -3195,8 +3334,11 @@ public class PathComponent inherits Qore::Serializable {
             next = wildcard ?? (wildcard = new PathComponent(full_path, l, offset + 1, oh));
         } else if (index(key, "{") >= 0) {
             string pattern = PathComponent::getTemplatePattern(key);
-            # the pattern is compiled here, not in each request (qore#6603)
-            getTemplateRegex(pattern);
+            # the pattern is compiled here, while the document is built, not in each request (qore#6603, qore#6947)
+            if (!template_res{pattern}) {
+                Regex re(pattern);
+                update_shared_cache(self, sub () { template_res{pattern} = re; });
+            }
             next = templates{pattern} ?? (templates{pattern} = new PathComponent(full_path, l, offset + 1, oh));
         } else {
             next = paths{key} ?? (paths{key} = new PathComponent(full_path, l, offset + 1, oh));
@@ -3206,9 +3348,9 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! Returns the compiled pattern of a partial template of this component
-    /** A deserialized component has no compiled patterns (the cache is transient), so the code of a request can be
-        the first to store one: the write is made with update_shared_cache(), as the component may be shared or
-        registered (qore#8934)
+    /** The patterns are compiled when the component is built (add()) or deserialized; a miss in the code of a request
+        compiles the pattern without caching it for a shared or registered component (see
+        may_cache_on_validation(); qore#6947), and caches it in a private one
     */
     private Regex getTemplateRegex(string pattern) {
         *Regex re = template_res{pattern};
@@ -3216,7 +3358,9 @@ public class PathComponent inherits Qore::Serializable {
             return re;
         }
         re = new Regex(pattern);
-        update_shared_cache(self, sub () { template_res{pattern} = re; });
+        if (may_cache_on_validation(self)) {
+            template_res{pattern} = re;
+        }
         return re;
     }
 
@@ -3581,9 +3725,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
-    /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
-        as the operation may be shared or registered (qore#8934)
+    /** The pattern is compiled when the operation is created or deserialized (compilePathTemplate()), before other
+        code can read it; a miss in the code of a request compiles it without caching it for a shared or registered
+        operation (see may_cache_on_validation(); qore#6947)
     */
     private Regex getPathTemplateRegex() {
         *Regex re = path_template_re;
@@ -3591,8 +3735,25 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             return re;
         }
         re = new Regex(PathComponent::getTemplatePattern(path, True));
-        update_shared_cache(self, sub () { path_template_re = re; });
+        if (may_cache_on_validation(self)) {
+            path_template_re = re;
+        }
         return re;
+    }
+
+    #! Compiles the pattern of the path template into the cache, if the path has a parameter (qore#6603, qore#6947)
+    private compilePathTemplate() {
+        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
+        if (path =~ /\{[^}]+\}/) {
+            Regex re(PathComponent::getTemplatePattern(path, True));
+            update_shared_cache(self, sub () { path_template_re = re; });
+        }
+    }
+
+    #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        compilePathTemplate();
     }
 
     #! Constructor.
@@ -3608,11 +3769,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     public constructor(string path, string method, hash<auto> oh, OpenApi3Schema openapi3) : ObjectBase(oh) {
         self.path = path;
         self.method = method.upr();
-        # the path template is checked and its pattern compiled here, not in each request (qore#6603)
-        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
-        if (path =~ /\{[^}]+\}/) {
-            getPathTemplateRegex();
-        }
+        # the path template is checked and its pattern compiled here, so that a template that is not valid is an error
+        # of the schema, not of each request (qore#6603, qore#6947)
+        compilePathTemplate();
         string obj_type = "Operation";
         *list<auto> tagsObj;
         if (optional_field(obj_type, oh, "tags", NT_LIST, \tagsObj)) {
@@ -6344,6 +6503,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! Resolved discriminator branches, retained when the weak document reference is serialized away
         hash<string, SchemaObject> mappedSchemas = {};
 
+        #! @ref True if the branches in mappedSchemas were restored from serialized data: with its document, they are
+        #! used only if the data of the document is trusted; in both cases, they are used unless they lead back to
+        #! this object (see getDiscriminatorSchema(); qore#9182, qore#6947)
+        transient bool mappings_restored = False;
+
         #! The data type of the schema as a union alternative, if it differs from its data type
         *AbstractDataProviderType alternativeDataType;
 
@@ -6436,6 +6600,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        mappings_restored = boolean(mappedSchemas);
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;
         }
@@ -6671,6 +6836,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                 }
                 discriminatorMapping = oh.discriminator.mapping;
+                # the build of the document resolves the mapping (qore#6947)
+                openapi3.addUnresolvedMapping(self);
             }
             # NOTE: OpenAPI 3.x says the discriminator property SHOULD be in the "required" list, not MUST, so no
             # exception is thrown here if it's missing; the Swagger 2.0 string form below requires it (MUST)
@@ -7093,6 +7260,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return getDataType(True, rest);
         }
         if (!alternativeDataType) {
+            if (schema && schema.isTypeBuildActive()) {
+                if (*AbstractDataProviderType staged = schema.getStagedBatchValue("alt",
+                        get_object_unique_hash(self))) {
+                    return staged;
+                }
+            }
             checkCacheWrite();
             AbstractDataProviderType t = getLiveDocument().getType("/", type, format, items, !nullable, True)
                 .copyWithConstraints(getConstraintInfo());
@@ -7102,6 +7275,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 schema.recordTypeBuildCache(t);
                 schema.recordTypeBuildUndo({
                     "restore": getAlternativeUndoRestore(),
+                    "apply": getAlternativeApply(),
+                    "val": t,
+                    "stage_kind": "alt",
+                    "stage_key": get_object_unique_hash(self),
                     "prev": alternativeDataType,
                 });
             }
@@ -7120,6 +7297,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Returns the code that restores a record of getAlternativeDataType(); it binds no variable of a caller
     private:internal code getAlternativeUndoRestore() {
         return sub (hash<auto> record) { undoAlternativeDataType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getAlternativeDataType(); it binds no variable of a caller
+    private:internal code getAlternativeApply() {
+        return sub (hash<auto> record) { applyAlternativeDataType(record); };
+    }
+
+    #! Commits the alternative type after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyAlternativeDataType(hash<auto> record) {
+        *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
+        if (!schema || !schema.isCommittingTypeBuild(record.build)
+                || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        bool opaque = holdCacheEntryOpaquely(schema);
+        update_shared_cache(self, sub () {
+            if (!alternativeDataType) {
+                if (opaque) {
+                    alternativeDataType @= record.val;
+                } else {
+                    alternativeDataType = record.val;
+                }
+            }
+        });
     }
 
     #! Restores the alternative type in the failure path of the type build that made the record (qore#6843)
@@ -7344,11 +7545,46 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         to it; validation follows mapping edges with the same value, so such a cycle never terminates
     */
     private SchemaObject getDiscriminatorSchema(string key) {
-        if (mappedSchemas{key}) {
-            return mappedSchemas{key};
+        if (*SchemaObject carried = mappedSchemas{key}) {
+            # a branch that this object resolved itself from its document, which refused a cycle then
+            # (resolveDiscriminatorSchema())
+            if (!mappings_restored) {
+                return carried;
+            }
+            # a restored branch is used if trusted data of its document carries it, as the external references of
+            # the document are trusted (qore#9182), or without its document (data of the object alone, data that
+            # names no document, or a document destroyed since), when the branches that its data carries are all
+            # that it has: objects of that data, which read no file.  A restored branch whose carried mappings lead
+            # back to this object is refused in both cases, as one resolved from its document is, since validation
+            # follows mapping edges with the same value: the seal of trusted data covers its document's references,
+            # not the content of its schema objects (qore#6947)
+            if (!exists openapi3 || openapi3.externalReferencesTrusted()) {
+                hash<string, bool> seen = {};
+                if (carried === self || carried.carriesMappingTo(self, \seen)) {
+                    throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to %y, whose own discriminator "
+                        "mappings lead back to %y", name, discriminator, carried.name, name);
+                }
+                return carried;
+            }
+            # a document whose data is not trusted resolves the mapping again, which reads no file
         }
+        OpenApi3Schema doc = getLiveDocument();
+        # the mappings are resolved when the document is built (resolveDiscriminatorMappings()); a miss later, in
+        # the validation of a value, is resolved without caching it in a shared or published schema object, which
+        # publication walks and other threads read, and the schema objects that resolving it creates (an external
+        # reference) are cached in the document in a type build of it, whose lock those walks take (qore#6947)
+        if (doc.isLoadComplete() && !doc.isTypeBuildActive() && !may_cache_on_validation(self)) {
+            return doc.runTypeBuild(SchemaObject sub () { return resolveDiscriminatorSchema(doc, key); });
+        }
+        SchemaObject branch = resolveDiscriminatorSchema(doc, key);
+        mappedSchemas{key} = branch;
+        return branch;
+    }
+
+    #! Resolves one discriminator mapping, as getDiscriminatorSchema() caches it
+    private SchemaObject resolveDiscriminatorSchema(OpenApi3Schema doc, string key) {
         string reference = SchemaObject::getDiscriminatorReference(discriminatorMapping{key});
-        SchemaObject branch = getLiveDocument().resolveSchemaObject(key, reference, {});
+        SchemaObject branch = doc.resolveSchemaObject(key, reference, {});
         if (branch === self) {
             throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to itself", name, discriminator);
         }
@@ -7357,8 +7593,53 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to %y, whose own discriminator "
                 "mappings lead back to %y", name, discriminator, branch.name, name);
         }
-        mappedSchemas{key} = branch;
         return branch;
+    }
+
+    #! Resolves every discriminator mapping of this schema object while its document is built (qore#6947)
+    /** A mapping that cannot be resolved is left to the validation that needs it, which raises the error
+    */
+    resolveDiscriminatorMappings() {
+        if (!discriminatorMapping) {
+            return;
+        }
+        foreach string key in (keys discriminatorMapping) {
+            try {
+                getDiscriminatorSchema(key);
+            } catch (hash<ExceptionInfo> ex) {
+                # the validation that needs the mapping raises the error, as when it was resolved lazily
+            }
+        }
+    }
+
+    #! Returns @ref True if a mapping edge that this object carries leads to the given schema object
+    /** Follows the branches that the object carries for the values of its discriminator mapping, as validation
+        follows them, without a document (see getDiscriminatorSchema())
+
+        @param target the schema object to look for
+        @param seen the schema objects already followed, by unique hash, which bounds the walk in cyclic data
+
+        @return @ref True if \a target is reachable through the carried branches
+    */
+    private bool carriesMappingTo(SchemaObject target, reference<hash<string, bool>> seen) {
+        if (!discriminatorMapping || oneOf || anyOf) {
+            return False;
+        }
+        foreach string key in (keys discriminatorMapping) {
+            *SchemaObject branch = mappedSchemas{key};
+            if (!branch) {
+                continue;
+            }
+            string id = get_object_unique_hash(branch);
+            if (seen{id}) {
+                continue;
+            }
+            seen{id} = True;
+            if (branch === target || branch.carriesMappingTo(target, \seen)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns @ref True if this schema's discriminator mappings can reach the given schema
@@ -8167,6 +8448,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since OpenApi3 1.0
     */
     setEnumDisplayNames(hash<string, string> display_names) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self,
+            "set the display names of the values");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "set the display names of the values");
         if (!enumValues) {

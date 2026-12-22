@@ -337,33 +337,46 @@ code sub own_passthrough_value_builder() {
         return rv;
     }
 
-    #! a value that the host's own builder returns, which is nested too deeply or holds too many values to be checked,
-    #! is refused for its size: the refusal names the limits of the check and a remedy for a lazy value, and blames no
-    #! sandboxed or restricted code, as none touched it (qore#8245)
-    hostLimitTest() {
-        const string Limits = " to be checked (the check follows at most 256 levels of nesting below the value itself "
-            "and visits at most 1000000 values in all; split the value into smaller values that are built "
-            "separately, for example the entries of a LazySharedMap)";
-        hash<string, code> builders = {
-            "is nested too deeply": list<auto> sub () { return nest(257); },
-            "holds too many values": list<auto> sub () { return map $1, xrange(1000000); },
-        };
-        foreach hash<auto> i in (builders.pairIterator()) {
-            LazySharedValue v(i.value, True);
-            assertTrue(v.isProcessShared(), i.key);
-            hash<ExceptionInfo> ex;
-            try {
-                v.get();
-                fail(i.key + ": not refused");
-            } catch (hash<ExceptionInfo> e) {
-                ex = e;
-            }
-            assertEq("SHARED-INIT-ERROR", ex.err, i.key);
-            assertEq("the builder of a lazy shared value returned a value that " + i.key + Limits
-                + "; it is not published", ex.desc, i.key);
-            # a value that failed is not published: the next call builds it again and fails again
-            assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, i.key + ": again");
+    #! the limits that the refusal of the value of a lazy build names, with its remedy (qore#8245, qore#6947)
+    static string limits(int values = 16000000) {
+        return sprintf(" to be checked (the check follows at most 256 levels of nesting below the value itself, "
+            "visits at most 1000000 graph nodes (lists, hashes, objects, closures and call references) and at most %d "
+            "values in all; split the value into smaller values that are built separately, for example the entries "
+            "of a LazySharedMap)", values);
+    }
+
+    #! a list of \a n lists of one element each: \a n + 1 graph nodes
+    static list<auto> nodes(int n) {
+        return map ($1,), xrange(n);
+    }
+
+    #! the refusal of the value that \a builder returns for the limit \a what
+    private checkRefused(string what, code builder, string limits) {
+        LazySharedValue v(builder, True);
+        assertTrue(v.isProcessShared(), what);
+        hash<ExceptionInfo> ex;
+        try {
+            v.get();
+            fail(what + ": not refused");
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
         }
+        assertEq("SHARED-INIT-ERROR", ex.err, what);
+        assertEq("the builder of a lazy shared value returned a value that " + what + limits + "; it is not published",
+            ex.desc, what);
+        # a value that failed is not published: the next call builds it again and fails again
+        assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, what + ": again");
+    }
+
+    #! a value that the host's own builder returns, which is nested too deeply or holds too many graph nodes or values
+    #! to be checked, is refused for its size: the refusal names the limits of the check and a remedy for a lazy value,
+    #! and blames no sandboxed or restricted code, as none touched it (qore#8245); the limits are those of the walks of
+    #! the registration and publication checks: 256 levels of nesting, 1000000 graph nodes and 16000000 values in all
+    #! (qore#6947)
+    hostLimitTest() {
+        checkRefused("is nested too deeply", list<auto> sub () { return nest(257); }, limits());
+        # 1000000 lists in a list: 1000001 graph nodes
+        checkRefused("holds too many graph nodes", list<auto> sub () { return nodes(1000000); }, limits());
         # a map: each entry is checked as the value of a lazy value is
         LazySharedMap m(auto sub (string key) { return key == "deep" ? nest(257) : nest(256); }, 0, True);
         assertTrue(m.isProcessShared(), "map");
@@ -373,13 +386,28 @@ code sub own_passthrough_value_builder() {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("SHARED-INIT-ERROR", ex.err, "map");
             assertEq("the builder of the lazy shared value of key 'deep' returned a value that is nested too deeply"
-                + Limits + "; it is not published", ex.desc, "map");
+                + limits() + "; it is not published", ex.desc, "map");
         }
-        # the boundaries: 256 levels of nesting below the value, and 1000000 values in all, the value itself included
+        # the boundaries: 256 levels of nesting below the value, and 1000000 graph nodes, the value itself included
         LazySharedValue d256(list<auto> sub () { return nest(256); }, True);
         assertEq(nest(256), d256.get(), "256 levels");
         assertEq(nest(256), m.get("d256"), "map: 256 levels");
+        LazySharedValue n999999(list<auto> sub () { return nodes(999999); }, True);
+        assertEq(999999, n999999.get().size(), "1000000 graph nodes");
+        # 1000000 values of which one graph node pass: the values are bounded at 16000000
         LazySharedValue v999999(list<auto> sub () { return map $1, xrange(999999); }, True);
         assertEq(999999, v999999.get().size(), "1000000 values");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            # the bound of the values is lowered for the test of its boundary in a debug build only
+            return;
+        }
+        # the bound of the values is applied at the checkpoint of the walk, every 4096 values: with the bound at
+        # 98303 (24 * 4096 - 1), the checkpoint at 98304 values is the first value past the bound, so a value of
+        # 98304 values (the list and 98303 integers) is refused, and one of 98303 values passes
+        call_function("dbg_registration_step_limit", 98303);
+        on_exit call_function("dbg_registration_step_limit", 0);
+        checkRefused("holds too many values", list<auto> sub () { return map $1, xrange(98303); }, limits(98303));
+        LazySharedValue v98303(list<auto> sub () { return map $1, xrange(98302); }, True);
+        assertEq(98302, v98303.get().size(), "98303 values");
     }
 }

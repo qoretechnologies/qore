@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.30
 %requires(reexport) AzureOpenAiRestClient
 %requires(reexport) AzureAuth
 %requires RestClientIo
@@ -35,7 +35,7 @@
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "Azure OpenAI actions for inference, media, files, batches, evaluation, and model customization";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -89,8 +89,16 @@ module AzureOpenAiDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(AzureOpenAiDataProvider::AppName, sub () {
-            map DataProviderActionCatalog::registerAction($1),
-                AzureOpenAiSchema::getActionInfoList(AzureOpenAiDataProvider::AppName);
+            # the actions of each set are registered in a list of their own, which is published in one walk with
+            # the lock of the set's schema held, so that a type build of the schema in another thread waits for the
+            # walk instead of making it fail as busy; a list that reached several schemas would take no lock
+            # (qore#6947).  If a list is refused as busy (or the thread is stopped), the next read of the app runs
+            # the registration again, which replaces the actions that its stopped run registered; any other
+            # refusal is retained as the app's initialization failure, with the lists before it registered
+            foreach RestSchemaActions::RestSchemaActionSet set in (AzureOpenAiSchema::getActionSets()) {
+                DataProviderActionCatalog::registerActions(
+                    AzureOpenAiSchema::getSetActionInfoList(set, AzureOpenAiDataProvider::AppName));
+            }
         });
     };
 }
@@ -168,6 +176,12 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section azureopenaidataproviderrelnotes Release Notes
+
+    @subsection azureopenaidataprovider_v1_1 AzureOpenAiDataProvider v1.1
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection azureopenaidataprovider_v1_0 AzureOpenAiDataProvider v1.0
     - initial release

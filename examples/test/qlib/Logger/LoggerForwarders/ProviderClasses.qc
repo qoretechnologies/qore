@@ -48,6 +48,11 @@ class ThiefValidator inherits NullRestSchemaValidator {
         got = logger;
         NullRestSchemaValidator::setLogger(logger);
     }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        got = view.logger;
+        return NullRestSchemaValidator::runInView(view, code);
+    }
 }
 
 class ThiefTransport inherits AbstractAsyncApiTransport {

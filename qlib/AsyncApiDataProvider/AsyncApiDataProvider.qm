@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.30
 %requires Logger >= 1.5
 %requires(reexport) AsyncApi
 %requires WebSocketClient >= 2.6
@@ -43,7 +43,7 @@
 module AsyncApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for AsyncAPI schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -155,6 +155,14 @@ AsyncApiDataProvider provider({
     - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" - Operation provider
 
     @section asyncapidataprovider_relnotes Release Notes
+
+    @subsection asyncapidataprovider_v1_4 AsyncApiDataProvider v1.4
+    - message types lazily cached on
+      @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" are frozen before
+      caching and published with
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()" when the
+      provider or its schema is published (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection asyncapidataprovider_v1_3 AsyncApiDataProvider v1.3
     - implemented @ref AsyncApiDataProvider::WebSocketTransport::subscribe() "WebSocketTransport::subscribe()" and

@@ -3792,12 +3792,15 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
     - code that no sandbox governs is not affected, as with checkProcessWideRegistration()
 
     Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
-    and so is a value that is nested too deeply or holds too many values to be checked (more than 256 levels of
-    nesting below it, or more than 1000000 values in all, the value itself included; see
-    @ref sandbox_published_objects), or one with an object whose
-    members cannot be read at the time of the call (fails closed).  A registry or setting that stores no code and no
-    object (a flag, a number, a string) passes no value: then restricted code and code under an isolation domain are
-    refused.
+    and so is a value that is nested too deeply or holds too many graph nodes or values to be checked (more than
+    256 levels of nesting below it, more than 1000000 graph nodes (lists, hashes, objects, closures and call
+    references), or more than 16000000 values in all, scalars included and a node reached again counted again, the
+    value itself included; see @ref sandbox_published_objects), or one with an object whose members cannot be read
+    at the time of the call (fails closed).  The check of every registration checks the limits of the calling code's
+    sandbox, and the cancellation and the interrupts of the thread, every 4096 values; a limit or a stop refuses the
+    registration, and nothing is registered.  The walk that marks the value of a registration of code that no sandbox
+    governs as registered has the same limits.  A registry or setting that stores no code and no object (a flag, a
+    number, a string) passes no value: then restricted code and code under an isolation domain are refused.
 
     The check fails closed: a change is refused if the governing sandbox cannot be resolved.  It reveals only whether
     the calling code is restricted or governed and whether the values carry a sandbox, so it is not restricted itself.
@@ -3960,12 +3963,18 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
     \c SANDBOX-REGISTRATION-BUSY, which the caller can retry (the reader of the private data of some builtin classes,
     such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly and never while
     Qore code runs); no lock is held while Qore code runs, and no method,
-    gate (\c memberGate()) or iterator of the value is called.  The limits of the calling code's sandbox and the
-    cancellation and interrupts of the thread are checked every 4096 values; a stop refuses the publication.  The
-    shared marks are set last, once the whole walk and all checks succeeded: a refused publication marks nothing as
-    shared (the objects that its walk marked as registered stay registered: they are the publisher's objects, which
-    code that no sandbox governs still changes freely).  The marks are never cleared, and are not copied with an
-    object: a copy of a frozen object (with its class's \c copy() method) is a private object, which is not marked.
+    gate (\c memberGate()) or iterator of the value is called.  Every publication walk (host, governed, trusted
+    lazy-value builds, and builder pre-checks) bounds unique graph nodes visited (lists, hashes, objects, and
+    closures/call references) to 1,000,000 (scalars do not count toward the node limit) and the values visited in all
+    (scalars included) to 16,000,000, an absolute bound that applies whatever the limits of the calling code's sandbox
+    are, and checks those limits and the cancellation and interrupts of the thread every 4096 values visited;
+    exceeding a bound (or the nesting depth of 256 levels) or a stop refuses the publication, with an error that names
+    the bound.  Because every walk verifies the full reachable graph,
+    publish a set of entries sharing a graph once as one list rather than one entry at a time.  The shared marks are
+    set last, once the whole walk and all checks succeeded: a refused publication marks nothing as shared (the objects
+    that its walk marked as registered stay registered: they are the publisher's objects, which code that no sandbox
+    governs still changes freely).  The marks are never cleared, and are not copied with an object: a copy of a frozen
+    object (with its class's \c copy() method) is a private object, which is not marked.
 
     @note trusted code that attaches a child object to an object that it published (a lazily built part of a published
     model, for example) must publish the child first, with the same classes, and attach it only once that call
@@ -4049,8 +4058,9 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
       classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in
       the publication); no method, gate (\c memberGate()) or iterator of the value is called
-    - the limits of the calling code's sandbox and the cancellation and interrupts of the thread are checked every
-      4096 values; a stop refuses the value
+    - the bounds of the publication apply (graph nodes and the values visited in all), and the limits of the calling
+      code's sandbox and the cancellation and interrupts of the thread are checked every 4096 values; reaching a bound
+      or a stop refuses the value
 
     Nothing is marked: no object of the value is marked as registered or shared, whether the check passes or fails,
     the marks that the objects have are kept, and nothing is kept after the call returns.  The check gives no
@@ -4210,10 +4220,10 @@ static nothing SandboxManager::checkPublishedObjects(auto value) {
     is refused, as what it holds cannot be read.  A @ref Qore::Program "Program" is accepted: its values are its global
     state, which the walk does not follow (as it does not follow the static variables of classes).
 
-    The check fails closed: a value that is nested more than 256 levels deep or holds more than 1,000,000 values, a
-    check that the cancellation or an interrupt of the thread stopped, a lock that another thread holds (no lock is
-    waited for), and data that cannot be read now refuse the value.  Nothing is marked, and nothing is kept after the
-    call returns; the check gives no authority beyond the moment that it runs.
+    The check fails closed: a value that is nested more than 256 levels deep or holds more than 1,000,000 graph nodes or
+    16,000,000 values (qore#6947), a check that the cancellation or an interrupt of the thread stopped, a lock that
+    another thread holds (no lock is waited for), and data that cannot be read now refuse the value. Nothing is marked,
+    and nothing is kept after the call returns; the check gives no authority beyond the moment that it runs.
 
     A refusal has no \c arg.
 

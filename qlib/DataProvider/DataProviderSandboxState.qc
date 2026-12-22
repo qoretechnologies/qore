@@ -52,7 +52,11 @@ class DataProviderSandboxState {
         static int generation = 0;
 
         #! The classes whose objects the publication of a type freezes (see publish(); qore#8245)
-        const TypeClasses = ("DataProvider::AbstractDataProviderType", "DataProvider::AbstractDataField");
+        /** With the schema objects that a type holds (DataProvider::PublishedSchemaObject, such as the schema object of a
+            REST schema type), which are published with it (see DataProvider::PublishedObjectClasses; qore#6947)
+        */
+        const TypeClasses = ("DataProvider::AbstractDataProviderType", "DataProvider::AbstractDataField",
+            "DataProvider::PublishedSchemaObject");
 
         #! The classes whose objects the publication of a factory freezes (see publish(); qore#8245)
         const FactoryClasses = ("DataProvider::AbstractDataProviderFactory",) + TypeClasses;
@@ -121,14 +125,7 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
     static checkRegistrationOf(string what, string name, auto value, *bool removal) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)
-                && !DataProviderSandboxState::inTrustedDeferredInit()
-                && !DataProviderSandboxState::inCheckedRegistration()) {
-            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
-                "that records the provenance of a sandbox or runs the code of a sandboxed Program",
-                removal ? "remove" : "register", what, name);
-        }
+        DataProviderSandboxState::checkRegistrationAdmission(what, name, value, removal);
         # the value that is registered is marked as registered by the value-aware check, which passes here as the
         # check above did (for code that no sandbox governs, it only marks the value): a later change of it by code
         # that a sandbox governs is then checked as the registration was (qore#7882)
@@ -139,6 +136,23 @@ class DataProviderSandboxState {
                 && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
             SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
                 "catalog", what, name), value);
+        }
+    }
+
+    #! Checks the caller and the actual value before a registration runs detached
+    /** Callers that publish through freezePublishedObjects() leave marking to the publication walk. */
+    static checkRegistrationAdmission(string what, string name, auto value, *bool removal, bool publication = False) {
+        if (DataProviderSandboxState::inTrustedDeferredInit() || DataProviderSandboxState::inCheckedRegistration()) {
+            return;
+        }
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
+                "that records the provenance of a sandbox or runs the code of a sandboxed Program",
+                removal ? "remove" : "register", what, name);
+        }
+        if (publication) {
+            DataProviderSandboxState::checkPublishable(what, name, value);
         }
     }
 
@@ -216,6 +230,31 @@ class DataProviderSandboxState {
     static publish(string what, string name, auto value, list<string> classes, bool strict = False) {
         try {
             SandboxManager::freezePublishedObjects(value, classes, strict);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "
+                    "data provider catalog: %s: %s", what, name, ex.err, ex.desc);
+            }
+            rethrow;
+        }
+    }
+
+    #! Checks a factory, type or value that a registry will publish, before the registry runs any of its code (qore#6947)
+    /** Walks \a value as publish() does, without marking anything, so that a value that the caller may not publish
+        is refused before the registry calls a method of it; the refusal is given as publish() gives it, so that a
+        registration gives the same error whether the check or the publication refuses the value
+
+        @param what the kind of registration, for the error
+        @param name the name registered
+        @param value the value to check
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the publication of \a value would be refused, also because another
+        thread holds a lock that the walk needs (\c SANDBOX-REGISTRATION-BUSY in the message); the message gives its
+        cause
+    */
+    static checkPublishable(string what, string name, auto value) {
+        try {
+            SandboxManager::checkPublication(value);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
                 throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "

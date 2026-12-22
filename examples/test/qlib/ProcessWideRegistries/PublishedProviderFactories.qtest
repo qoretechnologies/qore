@@ -516,7 +516,7 @@ printf(\"%s\\n\", make_json(r));
         addTestCase("a factory that governed code created detached is published", \governedTest());
         addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
         addTestCase("a key that is taken is refused before the factory is published", \duplicateTest());
-        addTestCase("restricted code cannot register the factories of a module outside of library code",
+        addTestCase("sandboxed code cannot register the factories of a module outside of library code",
             \outOfLibraryTest());
         addTestCase("a reader of every kind that loads a provider module first gets its published factories",
             \lazyLoadTest());
@@ -663,7 +663,6 @@ public class F inherits %s {
         on_exit remove_tree(dir);
         int n = 0;
         foreach string kind in (Kinds) {
-            # code with a restricting parse option, and sandboxed code
             foreach string loader in ("parse option", "sandbox") {
                 string mod = sprintf("Q8245eOut%d", ++n);
                 string key = new_key(kind);

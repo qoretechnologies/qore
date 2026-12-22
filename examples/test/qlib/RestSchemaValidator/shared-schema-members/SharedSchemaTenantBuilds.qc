@@ -1,47 +1,52 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
-%requires ../../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../../ExecModeHarness.qm
-
-%exec-class SharedSchemaTenantBuildsTest
+# The cases of the SharedSchemaTenantBuilds-<n>.qtest tests: each runs one part of them, so that each takes a short
+# time, and together they run every case (see addPartCase())
 
 #! Regression test for qore#6843: a tenant builds the types of shared REST schemas, which they cache for it
 /** A tenant (a sandboxed Program) builds the types of shared Swagger, OpenAPI 3 and Stripe schemas, which the schemas
     cache in update scopes, and validates requests and responses with them, as trusted code does.
 
     SharedSchemaTenantBuilds.q checks these builds; its output must be the one in SharedSchemaTenantBuilds.expected in
-    every execution mode, and in programs compiled with qcc -O0 and -O3.
+    every execution mode, and in programs compiled with qcc -O0 and -O3.  Each case runs the fixture in a child process
+    (in its execution mode, or compiled with qcc), which takes about a minute in a debug build: each part runs one
+    case
 */
-class SharedSchemaTenantBuildsTest inherits QUnit::Test {
+class SharedSchemaTenantBuildsBase inherits QUnit::Test {
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
         string qore_bin = TestInterpreter::qore_interpreter();
         string fixture = get_script_dir() + "/SharedSchemaTenantBuilds.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/SharedSchemaTenantBuilds.expected");
     }
 
-    constructor() : QUnit::Test("shared schema tenant builds", "1.0", \ARGV) {
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            string execution_mode = mode;
-            addTestCase("execution mode " + mode, sub () {
-                # the checks run in child Programs and in the library modules, whose code (the catalog worker that
-                # builds the lazy values) chooses its own execution, so the native compilation is not checked
-                assertEq(expected, ExecModeHarness::run(command(execution_mode), ExecModeHarness::NativeCheck::None));
-            });
-        }
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        # the checks run in child Programs and in the library modules, whose code (the catalog worker that builds the
+        # lazy values) chooses its own execution, so the native compilation is not checked
+        addPartCase(1, "execution mode ast", \checkMode(), "ast");
+        addPartCase(2, "execution mode ir", \checkMode(), "ir");
+        addPartCase(3, "execution mode jit", \checkMode(), "jit");
+        addPartCase(4, "execution mode tiered", \checkMode(), "tiered");
         # no IR tier case: the library modules' own code (the catalog worker) is compiled to native code there too
-        addTestCase("qcc -O0", sub () { checkQcc(0); });
-        addTestCase("qcc -O3", sub () { checkQcc(3); });
+        addPartCase(5, "qcc -O0", \checkQcc(), 0);
+        addPartCase(6, "qcc -O3", \checkQcc(), 3);
 
         set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs: each case is in one part, and each part is a test
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! runs the fixture in a child process in the given execution mode and compares its output
+    private checkMode(string mode) {
+        assertEq(expected, ExecModeHarness::run(command(mode), ExecModeHarness::NativeCheck::None));
     }
 
     private string command(string mode) {

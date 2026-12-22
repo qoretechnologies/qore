@@ -63,6 +63,25 @@ can read every member (see the storage rule in [module-sandboxing-audit-guide.md
 References that sandboxed or restricted code creates are never trusted, so trusted code that serializes them adds no
 seal.
 
+An OpenAPI 3 schema object resolves the discriminator mappings of its document when the document is built and
+serializes the mapped schema objects with its own data (qore#6947). Those carried mappings are data as well:
+
+- A deserialized schema object that has its document uses them only if the data of its document is trusted
+  (`OpenApi3Schema::externalReferencesTrusted()`); otherwise it resolves the mapping again from its document, which
+  reads no file.
+- A schema object without its document uses the mappings that its data carries: data of the object alone, data that
+  names no document for it (also data of a document whose schema object had its document reference removed, which
+  untrusted data can do), or an object whose document was destroyed since. Those branches are objects of the same
+  data, which its source could equally have put in the place of the branch that the document names, and they read no
+  file.
+- In both cases, a carried branch whose own carried mappings lead back to the object is refused with
+  `INVALID-REFERENCE`, as one resolved from a document is, since validation follows mapping edges with the same
+  value. The seal of trusted data covers the format, the document hash, the references and the directory, not the
+  content of the schema objects, so trusted data is checked as well.
+- A schema object cannot tell whether the data that it was deserialized from held its document, so the data of a
+  document whose schema objects name no document is not refused: refusing it would take a walk of every schema
+  object of the document at each deserialization, and it would refuse nothing that such data cannot do otherwise.
+
 ## Limits
 
 - The key belongs to the process: data persisted and deserialized in another process reads no files of its external
@@ -83,4 +102,6 @@ data that sandboxed code changed, data that restricted code deserializes or copi
 process read no files, which the test proves with a directory in place of the named file; references that sandboxed
 or restricted code creates are never sealed; sandboxed and restricted code can neither read nor change the key, call the
 seal computation or the comparison, or change the state of references by reflection, by a subclass, by direct access
-or through a debugger, and serialized data never holds the key.
+or through a debugger, and serialized data never holds the key. The carried discriminator mappings of changed data are not used
+(same test), and `examples/test/qore/security/file-apis-restricted-loaders.qtest` checks that a mapping that the
+document names and the data does not hold is resolved from its file only by trusted code or a lent schema of the host.

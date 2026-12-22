@@ -1,0 +1,353 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaValidator
+%requires AsyncApi
+%requires OpenApi3
+%requires Swagger
+%requires json
+%exec-class ValidationCacheWritesTest
+
+#! An AsyncApi schema base that shows its compiled pattern and validates strings
+class TestAsyncSchema inherits AsyncApi::SchemaBase {
+    constructor(string pattern) : AsyncApi::SchemaBase("Schema", {"type": "string", "pattern": pattern}) {
+    }
+
+    constructor(TestAsyncSchema other) : AsyncApi::SchemaBase(other) {
+    }
+
+    #! the source of the compiled pattern in the cache, if any
+    *string cachedPattern() {
+        return pattern_cache.src;
+    }
+
+    #! validates a string with the pattern of the schema
+    validate(string v) {
+        checkStringIntern("/c", "op", "v", v);
+    }
+}
+
+#! An OpenAPI 3 operation that shows its compiled path template
+class TestOpenApi3Op inherits OpenApi3::OperationObject {
+    constructor(string path, hash<auto> oh, OpenApi3Schema doc) : OpenApi3::OperationObject(path, "get", oh, doc) {
+    }
+
+    bool hasCachedRegex() {
+        return exists path_template_re;
+    }
+
+    clearCachedRegex() {
+        remove path_template_re;
+    }
+
+    bool regexMatches(string path) {
+        return getPathTemplateRegex().match(path);
+    }
+}
+
+#! A Swagger operation that shows its compiled path template
+class TestSwaggerOp inherits Swagger::OperationObject {
+    constructor(string path, hash<auto> oh, SwaggerSchema doc) : Swagger::OperationObject(path, "get", oh, doc) {
+    }
+
+    bool hasCachedRegex() {
+        return exists path_template_re;
+    }
+
+    clearCachedRegex() {
+        remove path_template_re;
+    }
+
+    bool regexMatches(string path) {
+        return getPathTemplateRegex().match(path);
+    }
+}
+
+#! An OpenAPI 3 path component that shows the compiled patterns of its partial templates
+class TestPathComponent inherits OpenApi3::PathComponent {
+    constructor(hash<auto> oh, OpenApi3Schema doc) : OpenApi3::PathComponent(oh, "", doc) {
+    }
+
+    list<string> cachedTemplates() {
+        return (keys template_res) ?? ();
+    }
+
+    clearCachedTemplates() {
+        remove template_res;
+    }
+
+    bool templateMatches(string pattern, string segment) {
+        return getTemplateRegex(pattern).match(segment);
+    }
+}
+
+#! The validation of a shared or published schema writes no cache in it (qore#6947): the compiled patterns are filled
+#! when an object is created, copied or deserialized, and a miss later is computed without caching
+#! Reads and clears the discriminator mappings that an OpenApi3 schema object has resolved
+class TestSchemaObjectMappings inherits OpenApi3::SchemaObject {
+    private constructor() : OpenApi3::SchemaObject("x", {}, new OpenApi3Schema("", {}), NOTHING, NOTHING, NOTHING,
+            NOTHING, {}) {
+    }
+
+    #! the resolved mappings of the given schema object
+    static hash<string, OpenApi3::SchemaObject> get(OpenApi3::SchemaObject so) {
+        return so.mappedSchemas;
+    }
+
+    #! drops the resolved mappings of the given schema object
+    static clear(OpenApi3::SchemaObject so) {
+        so.mappedSchemas = {};
+    }
+}
+
+public class ValidationCacheWritesTest inherits QUnit::Test {
+    constructor() : Test("ValidationCacheWritesTest", "1.0") {
+        addTestCase("schema pattern: compiled when created, copied and deserialized", \patternFillTest());
+        addTestCase("schema pattern: a miss is cached only in a private object", \patternMissTest());
+        addTestCase("OpenAPI 3 and Swagger path templates: compiled when created and deserialized; a miss of a "
+            + "shared object is not cached", \pathTemplateTest());
+        addTestCase("OpenAPI 3 partial path templates: compiled when built and deserialized; a miss of a shared "
+            + "object is not cached", \partialTemplateTest());
+        addTestCase("OpenAPI 3 discriminator mappings: resolved when the document is built; a miss of a shared "
+            + "schema object is not cached", \discriminatorTest());
+        addTestCase("OpenAPI 3 discriminator mappings: the schema objects that resolving a mapping creates in the build "
+            + "have their own mappings resolved", \nestedDiscriminatorTest());
+        addTestCase("OpenAPI 3 discriminator mappings: a mapped schema object that cannot be built fails the validation "
+            "that needs it, not the build of the document", \failedMappingTest());
+        set_return_value(main());
+    }
+
+    patternFillTest() {
+        TestAsyncSchema s("^a+$");
+        assertEq("^a+$", s.cachedPattern(), "an AsyncApi schema compiles its pattern when it is created");
+        TestAsyncSchema c(s);
+        assertEq("^a+$", c.cachedPattern(), "a copy compiles its pattern");
+        TestAsyncSchema d = Serializable::deserialize(Serializable::serialize(s));
+        assertEq("^a+$", d.cachedPattern(), "a deserialized schema compiles its pattern");
+        d.validate("aa");
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () { d.validate("b"); });
+        # a pattern that is not valid is an error of the schema, as for OpenAPI 3 and Swagger
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { TestAsyncSchema bad("("); });
+    }
+
+    patternMissTest() {
+        {
+            # a private object caches the pattern that it compiles on a miss
+            TestAsyncSchema s("^a+$");
+            assertFalse(SandboxManager::isSharedObject(s));
+            s.pattern = "^b+$";
+            s.validate("bb");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^b+$", s.cachedPattern(), "private: the miss is cached");
+        }
+        {
+            # a shared object does not
+            TestAsyncSchema s("^a+$");
+            SandboxManager::shareObject(s);
+            s.pattern = "^c+$";
+            s.validate("cc");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^a+$", s.cachedPattern(), "shared: the miss is not cached");
+        }
+        {
+            # nor does a published (registered) one
+            TestAsyncSchema s("^a+$");
+            SandboxManager::freezePublishedObjects(s, ());
+            assertTrue(SandboxManager::isRegisteredObject(s));
+            assertFalse(SandboxManager::isSharedObject(s));
+            s.pattern = "^d+$";
+            s.validate("dd");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^a+$", s.cachedPattern(), "registered: the miss is not cached");
+        }
+    }
+
+    pathTemplateTest() {
+        hash<auto> param = {"name": "id", "in": "path", "required": True, "type": "string"};
+        OpenApi3Schema oa3 = ValidationCacheWritesTest::openApi3();
+        TestOpenApi3Op op("/x/{id}", {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}, oa3);
+        assertTrue(SandboxManager::isSharedObject(op));
+        assertTrue(op.hasCachedRegex(), "OpenAPI 3: compiled when created");
+        TestOpenApi3Op dop = Serializable::deserialize(Serializable::serialize(op));
+        assertTrue(dop.hasCachedRegex(), "OpenAPI 3: compiled when deserialized");
+        op.clearCachedRegex();
+        assertTrue(op.regexMatches("/x/1"));
+        assertFalse(op.hasCachedRegex(), "OpenAPI 3: a miss of a shared operation is not cached");
+
+        SwaggerSchema sw = SwaggerLoader::fromString(make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+        }), True);
+        TestSwaggerOp sop("/x/{id}", {"parameters": (param,), "responses": {"200": {"description": "ok"}}}, sw);
+        assertTrue(SandboxManager::isSharedObject(sop));
+        assertTrue(sop.hasCachedRegex(), "Swagger: compiled when created");
+        TestSwaggerOp dsop = Serializable::deserialize(Serializable::serialize(sop));
+        assertTrue(dsop.hasCachedRegex(), "Swagger: compiled when deserialized");
+        sop.clearCachedRegex();
+        assertTrue(sop.regexMatches("/x/1"));
+        assertFalse(sop.hasCachedRegex(), "Swagger: a miss of a shared operation is not cached");
+    }
+
+    partialTemplateTest() {
+        OpenApi3Schema oa3 = ValidationCacheWritesTest::openApi3();
+        TestPathComponent pc({"/a/x{id}y": {"get": {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}}}, oa3);
+        assertTrue(SandboxManager::isSharedObject(pc));
+        list<string> pats = pc.cachedTemplates();
+        # the template is a child of the component of "a"; the root component has no template of its own
+        assertEq((), pats, "the root has no partial template");
+        TestPathComponent dpc = Serializable::deserialize(Serializable::serialize(pc));
+        assertEq((), dpc.cachedTemplates());
+        # a root component whose own segment is a partial template
+        TestPathComponent tpc({"/x{id}y": {"get": {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}}}, oa3);
+        list<string> tp = tpc.cachedTemplates();
+        assertEq(1, tp.size(), "compiled when built");
+        TestPathComponent dtpc = Serializable::deserialize(Serializable::serialize(tpc));
+        assertEq(tp, dtpc.cachedTemplates(), "compiled when deserialized");
+        tpc.clearCachedTemplates();
+        assertTrue(tpc.templateMatches(tp[0], "x1y"));
+        assertEq((), tpc.cachedTemplates(), "a miss of a shared component is not cached");
+    }
+
+    discriminatorTest() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "required": ("kind",),
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {
+                        "cat": "#/components/schemas/Cat",
+                        "dog": "Dog",
+                    }},
+                },
+                "Cat": {"type": "object", "properties": {"kind": {"type": "string"}, "purrs": {"type": "boolean"}}},
+                "Dog": {"type": "object", "properties": {"kind": {"type": "string"}, "barks": {"type": "boolean"}}},
+                # a mapping that cannot be resolved does not fail the load: the validation that needs it does
+                "Bad": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"self": "#/components/schemas/Bad"}},
+                },
+            }},
+        }), True);
+        assertTrue(doc.isLoadComplete());
+        OpenApi3::SchemaObject pet = doc.components.schemas.Pet;
+        assertTrue(SandboxManager::isSharedObject(pet));
+        assertEq(("cat", "dog"), sort(keys TestSchemaObjectMappings::get(pet)), "resolved when the document is built");
+        assertEq("Cat", TestSchemaObjectMappings::get(pet).cat.name);
+        assertEq("Dog", TestSchemaObjectMappings::get(pet).dog.name);
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        pet.check(False, True, "/p", "POST", "body", \v);
+        assertThrows("INVALID-REFERENCE", "maps discriminator", sub () {
+            hash<auto> b = {"kind": "self"};
+            doc.components.schemas.Bad.check(False, True, "/p", "POST", "body", \b);
+        });
+
+        # a miss of a shared schema object (its mappings dropped here) is resolved without caching
+        TestSchemaObjectMappings::clear(pet);
+        v = {"kind": "dog", "barks": True};
+        pet.check(False, True, "/p", "POST", "body", \v);
+        assertEq({}, TestSchemaObjectMappings::get(pet), "a miss of a shared schema object is not cached");
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            hash<auto> w = {"kind": "fish"};
+            pet.check(False, True, "/p", "POST", "body", \w);
+        });
+
+        # a deserialized document keeps the resolved mappings
+        OpenApi3Schema ddoc = Serializable::deserialize(Serializable::serialize(doc));
+        assertTrue(ddoc.isLoadComplete());
+    }
+
+    nestedDiscriminatorTest() {
+        # Fish and Shark are in an external document, which the build of the document parses only when it resolves the
+        # mappings: resolving Pet's mapping creates Fish, and resolving Fish's own mapping creates Shark
+        string ext = make_json({
+            "Fish": {
+                "type": "object",
+                "required": ("kind",),
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"shark": "ext.json#/Shark"}},
+            },
+            "Shark": {"type": "object", "properties": {"kind": {"type": "string"}, "bites": {"type": "boolean"}}},
+        });
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "required": ("kind",),
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"fish": "ext.json#/Fish"}},
+                },
+            }},
+        }), True, {"try_import": string sub (string name) { assertEq("ext.json", name); return ext; }});
+        assertTrue(doc.isLoadComplete());
+        OpenApi3::SchemaObject pet = doc.components.schemas.Pet;
+        assertEq(("fish",), keys TestSchemaObjectMappings::get(pet));
+        OpenApi3::SchemaObject fish = TestSchemaObjectMappings::get(pet).fish;
+        assertEq(("shark",), keys TestSchemaObjectMappings::get(fish), "resolved in the build that created it");
+        assertEq(("bites", "kind"), sort(keys TestSchemaObjectMappings::get(fish).shark.properties));
+        # a validation of the shared document finds the mapping and caches nothing
+        hash<auto> v = {"kind": "shark", "bites": True};
+        fish.check(False, True, "/p", "POST", "body", \v);
+        assertEq(("shark",), keys TestSchemaObjectMappings::get(fish));
+    }
+
+    failedMappingTest() {
+        # Fish, in an external document, has a mapping of its own (resolving Pet's mapping registers it for the
+        # resolution of the build) and an invalid readOnly, so its constructor fails after it registered
+        string ext = make_json({
+            "Fish": {
+                "type": "object",
+                "readOnly": "not a boolean",
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"shark": "ext.json#/Shark"}},
+            },
+            "Shark": {"type": "object", "properties": {"kind": {"type": "string"}}},
+        });
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "required": ("kind",),
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"fish": "ext.json#/Fish"}},
+                },
+            }},
+        }), True, {"try_import": string sub (string name) { return ext; }});
+        # the document is built
+        assertTrue(doc.isLoadComplete());
+        OpenApi3::SchemaObject pet = doc.components.schemas.Pet;
+        assertEq(NOTHING, TestSchemaObjectMappings::get(pet).fish, "the mapping is not resolved");
+        # the validation that needs the mapping fails with the error of the schema object
+        hash<auto> v = {"kind": "fish"};
+        assertThrows("INVALID-FIELD-TYPE", \pet.check(), (False, True, "/p", "POST", "body", \v));
+        # and again: the failure is not cached
+        assertThrows("INVALID-FIELD-TYPE", \pet.check(), (False, True, "/p", "POST", "body", \v));
+    }
+
+    #! Returns a minimal OpenAPI 3 document
+    private static OpenApi3Schema openApi3() {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+        }), True);
+    }
+}

@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.30
 %requires(reexport) LlamaParseRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -35,7 +35,7 @@
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,6 +86,7 @@ module LlamaParseDataProvider {
             # every action generated from the vendored LlamaIndex Cloud API description; see
             # LlamaParseManifest for what is exported and why
             RestSchemaActionSet actions = LlamaParseSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(LlamaParseDataProvider::AppName)) {
                 if (inlist(action.action, ("parse-file", "extract-from-document", "classify-document",
                         "split-document", "create-batch"))) {
@@ -93,8 +94,9 @@ module LlamaParseDataProvider {
                 } else if (actions.getOperationEx(action.action).getMethod().upr() == "GET") {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": LlamaParseDataProvider::AppName,
@@ -248,6 +250,12 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     (lazy-loaded via the @c "llama-parse" chunker strategy).
 
     @section LlamaParseDataProviderRelnotes Release Notes
+
+    @subsection LlamaParseDataProviderv1_2 LlamaParseDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.30 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection LlamaParseDataProviderv1_1 LlamaParseDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by
