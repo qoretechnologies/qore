@@ -41,7 +41,7 @@
 %requires Swagger
 
 module MewsRestClient {
-    version = "1.1.0";
+    version = "1.1.1";
     desc = "User module for calling Mews REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -88,6 +88,11 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section Mewsrestclientrelnotes Release Notes
+
+    @subsection Mewsrestclientv1_1_1 MewsRestClient v1.1.1
+    - fixed @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" of a \c MewsRestClientIo client,
+      which raised an exception for the missing \c client_token and \c access_token options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection Mewsrestclientv1_1_0 MewsRestClient v1.1.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -489,6 +494,22 @@ public class MewsRestClientIo inherits RestClientIo::RestClientIo, MewsRestClien
             : RestClientIo(MewsRestClientIo::stripMewsOptions(MewsRestClientBase::getOptions(opts)),
                   shared_mgr),
               MewsRestClientBase(opts) {
+    }
+
+    #! Creates the copy of this client for copyWithUrl(), with the options of this class
+    /** The options \c client_token, \c access_token and \c client of this class are not among the options that the
+        parent class keeps
+
+        @param opts the options of the copy
+
+        @return the copy
+    */
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return RestClientIo::copySelf(opts + {
+            "client_token": client_token,
+            "access_token": access_token,
+            "client": client,
+        });
     }
 
     #! Injects the Mews auth tokens into every outgoing request body
