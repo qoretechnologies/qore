@@ -362,6 +362,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       can return no value, so that the request is sent without the header; see
       @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the error of a signed non-blocking token request, also in a ping, no longer shows the signature or a secret of
+      the request when the token endpoint returns it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -4755,6 +4758,66 @@ public final class SealedOAuth2PollOperation inherits Qore::AbstractPollOperatio
     }
 }
 
+#! The non-blocking I/O operation of a signed OAuth2 token request (qore#9686)
+/** Its output does not show the signature or another secret of the request, which the token endpoint can return, for
+    example in the content type or in the body of an error: the callers show them in their errors.  The body of a
+    successful response, which has the tokens, is not changed.
+
+    @since %RestClient 2.19
+*/
+public final class SignedOAuth2PollOperation inherits Qore::AbstractPollOperation<auto> {
+    private:internal {
+        AbstractPollOperation poller;
+        code<auto(auto)> redact;
+    }
+
+    #! Creates the object from a poll operation and the code that redacts the secrets of its request in a value
+    constructor(AbstractPollOperation poller, code<auto(auto)> redact) {
+        self.poller = poller;
+        self.redact = redact;
+    }
+
+    #! Returns the goal
+    string getGoal() {
+        return poller.getGoal();
+    }
+
+    #! Returns the current state
+    string getState() {
+        return poller.getState();
+    }
+
+    #! Returns @ref True when the goal has been reached
+    bool goalReached() {
+        return poller.goalReached();
+    }
+
+    #! Returns a socket poll hash if polling should continue or @ref nothing if complete
+    *hash<SocketPollInfo> continuePoll() {
+        return poller.continuePoll();
+    }
+
+    #! Aborts the operation
+    nothing abort() {
+        poller.abort();
+    }
+
+    #! Returns the output of the operation, with the secrets of the request redacted
+    auto getOutput() {
+        auto h = poller.getOutput();
+        if (h.typeCode() != NT_HASH) {
+            return h;
+        }
+        if ((h."code" / 100) != 2) {
+            return redact(h);
+        }
+        if (h.info.typeCode() == NT_HASH) {
+            h.info = redact(h.info - "response-body") + h.info{"response-body",};
+        }
+        return h;
+    }
+}
+
 #! this class provides the REST client API
 public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, ConnectionProvider::UpdateOptionsInterface,
         ConnectionProvider::OptionHelper, AbstractRestClient {
@@ -8607,6 +8670,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "Content-Type": MimeTypeFormUrlEncoded,
         };
         *hash<auto> as;
+        *string signature;
         if (!oauth2_alt_token_url) {
             if (oauth2_token_use_basic_auth && oauth2_client_id.val() && oauth2_client_secret.val()) {
                 auth_hdr.Authorization = "Basic " + sprintf("%s:%s", oauth2_client_id, oauth2_client_secret).toBase64();
@@ -8640,7 +8704,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         # include signed request header if necessary
         if (as.alt_token_signer) {
-            *string signature = as.alt_token_signer({
+            signature = as.alt_token_signer({
                 "method": "POST",
                 "url": RestClient::getTokenRequestUrl(getURL(), token_url),
                 "path": path,
@@ -8651,9 +8715,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 auth_hdr{as.alt_token_signer_header} = signature;
             }
         }
-        return token_client
+        AbstractPollOperation op = token_client
             ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
             : startPollSendRecv("POST", path, request_body, auth_hdr);
+        if (!exists signature) {
+            return op;
+        }
+        # the token endpoint can return the signature or another secret of the request (qore#9686)
+        hash<string, bool> sensitive = {} + sensitive_headers + {as.alt_token_signer_header.lwr(): True};
+        *hash<string, bool> value_headers = redacted_value_headers;
+        list<auto> form_secrets = RestDiagnostics::getSecretFieldValues(login);
+        return new SignedOAuth2PollOperation(op, auto sub (auto value) {
+            return RestDiagnostics::redact(value, auth_hdr, sensitive, value_headers, form_secrets);
+        });
     }
 
     #! Returns the URL that a token request is sent to, without user information, for its signer

@@ -256,8 +256,9 @@ resp = rc.restGet("/api/data");
       request is sent without the header; see
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
-    - the error of a refused token request no longer shows the signature of the client's token signer when the token
-      endpoint returns it (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the error of a refused token request, or of a token response with an unknown content type, also in a ping, no
+      longer shows the signature of the client's token signer when the token endpoint returns it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
     - a client no longer sets the base path of its options in its schema validator, which can be shared or published
@@ -7159,19 +7160,12 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # credentials and the secrets of the form: the client secret, refresh token, password, authorization
                 # code or client assertion) and response URL credentials from the error body and headers (qore#8885,
                 # qore#9536)
-                *hash<string, bool> sens = getSensitiveHeaderSet();
-                # the signature of the request too, which the token endpoint can echo (qore#9686)
-                if (signed_header) {
-                    sens{signed_header.lwr()} = True;
-                }
-                *hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
-                list<auto> form_secrets = RestClient::RestDiagnostics::getSecretFieldValues(login);
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
-                    {"status_code": raw.status_code,
-                        "body": RestClient::RestDiagnostics::redact(resp_body, hdr, sens, val_hdrs, form_secrets),
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs,
-                            form_secrets)};
+                    {"status_code": raw.status_code} + redactTokenResponse({
+                        "body": resp_body,
+                        "headers": raw.headers,
+                    }, hdr, signed_header, login);
             }
 
             # Parse response body
@@ -7194,7 +7188,26 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             }
             throw "OAUTH2-ERROR", sprintf("Cannot parse OAuth2 token response with content-type %y",
-                raw.headers."content-type");
+                redactTokenResponse(raw.headers."content-type", hdr, signed_header, login));
+        }
+
+        #! Returns a value of the response to a token request without the secrets of the request, for an error
+        /** @param value the value, which the token endpoint gave
+            @param hdr the headers of the request
+            @param signed_header the name of the header with the signature of the request, if it was signed; the token
+            endpoint can return the signature (qore#9686)
+            @param login the form of the request
+
+            @return the value with the credentials of the request redacted
+        */
+        private:internal auto redactTokenResponse(auto value, *hash<auto> hdr, *string signed_header,
+                *hash<auto> login) {
+            *hash<string, bool> sens = getSensitiveHeaderSet();
+            if (signed_header) {
+                sens{signed_header.lwr()} = True;
+            }
+            return RestClient::RestDiagnostics::redact(value, hdr, sens, getRedactedValueHeaderSet(),
+                RestClient::RestDiagnostics::getSecretFieldValues(login));
         }
 
         #! Builds login parameters for an OAuth2 token request
@@ -10346,11 +10359,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             oauth2_req.headers, oauth2_req.body, oauth2_notifier);
         oauth2_future = result.future;
         oauth2_operation = result.operation;
-        delete oauth2_req;
     }
 
     #! Parses the OAuth2 token refresh response and stores the new token
     private processOAuth2RefreshResult() {
+        # the request, for the redaction of its secrets in an error
+        *hash<auto> req = remove oauth2_req;
         hash<auto> resp;
         try {
             resp = oauth2_future.get();
@@ -10372,6 +10386,11 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # finished dispatching onComplete and released its ref.
         remove oauth2_operation;
         delete oauth2_notifier;
+        # the token endpoint can return the signature or a secret of the request in the content type, which an error
+        # shows; the client of the request declares the header of the signature sensitive (qore#9686)
+        auto shown_type = RestClient::RestDiagnostics::redact(
+            oauth2_rcio.getSafeDiagnostic(resp.headers."content-type", req.headers), NOTHING, NOTHING, NOTHING,
+            RestClient::RestDiagnostics::getSecretFieldValues(mime_parse_form_urlencoded_string(req.body ?? "")));
         delete oauth2_rcio;
 
         int status_code = resp.status_code.toInt();
@@ -10392,7 +10411,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 default:
                     throw "REST-PING-ERROR",
                         sprintf("cannot parse OAuth2 token response with Content-Type: %y",
-                            content_type);
+                            shown_type);
             }
             rcio.updateOAuth2Token(parsed_body);
         } else {

@@ -50,8 +50,16 @@ class TokenHandler inherits AbstractHttpRequestHandler {
                 "hdr": {"Content-Type": "application/json", "X-Echo": hdr."x-sig"},
             };
         }
+        # an answer that is no token response, with the signature in its content type
+        if (hdr.path == "token/type") {
+            return <HttpHandlerResponseInfo>{
+                "code": 200,
+                "body": "bad",
+                "hdr": {"Content-Type": "text/" + hdr."x-sig"},
+            };
+        }
         return <HttpHandlerResponseInfo>{
-            "code": refused ? 401 : 200,
+            "code": refused || hdr.path == "refused" ? 401 : 200,
             "body": token ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}' : '{"a":1}',
             "hdr": {"Content-Type": "application/json"},
         };
@@ -108,6 +116,14 @@ class TokenSignerUrlTest inherits QUnit::Test {
         addTestCase("doSignedRequest() retried without a signature", \signedRetryTest());
         addTestCase("RestClient, a signature that the server returns", \echoTest(), False);
         addTestCase("RestClientIo, a signature that the server returns", \echoTest(), True);
+        addTestCase("RestClient, a signature in the content type", \echoTest(), (False, "/token/type"));
+        addTestCase("RestClientIo, a signature in the content type", \echoTest(), (True, "/token/type"));
+        foreach string alt in (("/token/type", "/token/echo")) {
+            string what = "a signature that the server returns at " + alt;
+            addTestCase("RestClient ping, " + what, \pollEchoTest(), ("ping", alt));
+            addTestCase("RestClientIo ping, " + what, \pollEchoTest(), ("ping-io", alt));
+            addTestCase("RestClient polling, " + what, \pollEchoTest(), ("request", alt));
+        }
         addTestCase("URL of a token request", \urlTest());
         set_return_value(main());
     }
@@ -272,8 +288,8 @@ class TokenSignerUrlTest inherits QUnit::Test {
     }
 
     #! the error of a refused token request does not show the signature that the server returns
-    echoTest(bool io) {
-        object client = getClient(io, "/token/echo");
+    echoTest(bool io, string alt = "/token/echo") {
+        object client = getClient(io, alt);
         # the value has no part that is redacted for another reason, such as the client secret
         client.setAltTokenSigner(string sub (hash<auto> req) { return "SIGNED-1"; }, Header);
         handler.take();
@@ -284,10 +300,55 @@ class TokenSignerUrlTest inherits QUnit::Test {
             err = ex;
         }
         # the server got the signature, and its answer is in the error
+        checkEcho(err, alt == "/token/echo" ? "bad" : "text/");
+    }
+
+    private checkEcho(*hash<ExceptionInfo> err, string answer) {
         assertEq(("SIGNED-1",), (map $1.signature, handler.take()));
-        string text = sprintf("%y", err);
-        assertRegex("bad", text);
+        string text = sprintf("%s: %s: %y", err.err, err.desc, err);
+        assertTrue(text.find(answer) >= 0, text);
         assertNRegex("SIGNED-1", text);
+    }
+
+    #! the same for a non-blocking token request after a refused ping or request
+    pollEchoTest(string how, string alt) {
+        code signer = string sub (hash<auto> req) { return "SIGNED-1"; };
+        hash<auto> opts = Creds + {
+            "oauth2_alt_token_url": alt,
+            "token": "t0",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_refresh_token": "r0",
+            "oauth2_auto_refresh": True,
+            "ping_method": "GET",
+            "ping_path": "/refused",
+        };
+        string url = "http://127.0.0.1:" + port;
+        RestConnection conn({"name": "signed", "url": url, "opts": opts});
+        conn.setAltTokenSigner(signer, Header);
+        handler.take();
+        *hash<ExceptionInfo> err;
+        try {
+            AbstractPollOperation op;
+            switch (how) {
+                case "ping":
+                    op = new RestPingPollOperation(conn, cast<RestClient>(conn.get(False)), opts);
+                    break;
+                case "ping-io":
+                    op = new RestClientIoPingPollOperation(conn, opts);
+                    break;
+                default:
+                    op = cast<RestClient>(conn.get(False)).startPollRequestTarget("GET",
+                        <RestRequestTarget>{"path": "/refused"});
+                    break;
+            }
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        # these errors show the content type, or else only the status of the response
+        checkEcho(err, alt == "/token/type" ? "text/" : "400");
     }
 
     urlTest() {
