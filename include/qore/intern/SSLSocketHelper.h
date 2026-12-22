@@ -208,9 +208,21 @@ public:
         return doNonBlockingIo(xsink, mname, buf, size, WRITE, real_io, &awaiting_drain);
     }
 
-    DLLLOCAL bool mustRetryWrite() const { return retry_events && retry_action == WRITE; }
+    DLLLOCAL bool mustRetryWrite() const {
+        return retry_events.load(std::memory_order_relaxed)
+            && retry_action.load(std::memory_order_relaxed) == WRITE;
+    }
 
-    DLLLOCAL bool mustRetryRead() const { return retry_events && retry_action == READ; }
+    DLLLOCAL bool mustRetryRead() const {
+        return retry_events.load(std::memory_order_relaxed) && retry_action.load(std::memory_order_relaxed) == READ;
+    }
+
+    //! Appends the state of the connection's output and of an unfinished TLS operation to \a str (qore#7826)
+    /** For the error of a request that timed out: the ciphertext that waits for the transport, and the TLS operation
+        that must be retried before another one, with what it waits for.  Can be called from any thread that holds a
+        reference to the connection; the values are read one by one while the I/O thread can change them.
+    */
+    DLLLOCAL void describeIoState(QoreString& str) const;
 
     //! Sets up a client TLS connection
     /** @param to_target false for a connection to an HTTPS proxy, to which a certificate pinned on the socket does
@@ -409,8 +421,13 @@ private:
     };
     static constexpr size_t MAX_STAGED_CIPHERTEXT = 64 * 1024;
     StagedOutput* staged = nullptr;
-    int retry_events = 0;
-    SslAction retry_action = READ;
+    //! the ciphertext in the staging BIO after the last attempt to send it, for describeIoState()
+    std::atomic<size_t> staged_bytes{0};
+    //! the readiness that the TLS operation to retry waits for, or 0 without one, and the operation
+    /** Used by the thread that drives the connection only; atomic for describeIoState(), without any ordering
+    */
+    std::atomic<int> retry_events{0};
+    std::atomic<SslAction> retry_action{READ};
     DLLLOCAL SSLSocketHelper* wireTls();
     DLLLOCAL bool startStaging(ExceptionSink* xsink);
     DLLLOCAL int drainStaged(ExceptionSink* xsink);

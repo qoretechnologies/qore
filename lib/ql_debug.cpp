@@ -30949,7 +30949,6 @@ class DLLLOCAL TlsDuplexPollTest {
             obj = new QoreObject(QC_SOCKET, getProgram(), s);
             sock = s;
             priv = qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket);
-            s->setNoDelay(1);
         }
 
         SSLSocketHelper* tls() const {
@@ -31045,32 +31044,39 @@ class DLLLOCAL TlsDuplexPollTest {
         return rc > 0;
     }
 
+    //! Connects two Qore sockets without TLS on 127.0.0.1; false if that fails
+    static bool connectPlain(End& client, End& server) {
+        ExceptionSink* xsink = client.xsink;
+        QoreSocketObject* l = new QoreSocketObject;
+        ReferenceHolder<QoreObject> listener(new QoreObject(QC_SOCKET, getProgram(), l), xsink);
+        if (l->bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, xsink) || *xsink || l->listen(1)) {
+            return false;
+        }
+        client.adopt(new QoreSocketObject);
+        if (client.sock->connectINET("127.0.0.1", l->getPort(), 5000, xsink) || *xsink) {
+            return false;
+        }
+        QoreSocketObject* accepted = l->accept(5000, xsink);
+        if (!accepted) {
+            return false;
+        }
+        server.adopt(accepted);
+        client.sock->setNoDelay(1);
+        server.sock->setNoDelay(1);
+        return true;
+    }
+
     //! Connects two Qore sockets with TLS on 127.0.0.1; false if that fails or if another TLS version is negotiated
     /** Every record of the handshake has been read by its receiver, including the session tickets of the server
         @param version the TLS version to negotiate, or 0 for the newest one that both ends allow
     */
     static bool connect(End& client, End& server, int version = 0) {
         ExceptionSink* xsink = client.xsink;
-        int port;
-        {
-            QoreSocketObject* l = new QoreSocketObject;
-            ReferenceHolder<QoreObject> listener(new QoreObject(QC_SOCKET, getProgram(), l), xsink);
-            if (l->bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, xsink) || *xsink || l->listen(1)) {
-                return false;
-            }
-            port = l->getPort();
-            client.adopt(new QoreSocketObject);
-            // the certificate is not verified: the tests are not about peer verification (qore#8721)
-            client.sock->setSslVerifyMode(SSL_VERIFY_NONE);
-            if (client.sock->connectINET("127.0.0.1", port, 5000, xsink) || *xsink) {
-                return false;
-            }
-            QoreSocketObject* accepted = l->accept(5000, xsink);
-            if (!accepted) {
-                return false;
-            }
-            server.adopt(accepted);
+        if (!connectPlain(client, server)) {
+            return false;
         }
+        // the certificate is not verified: the tests are not about peer verification (qore#8721)
+        client.sock->setSslVerifyMode(SSL_VERIFY_NONE);
         EVP_PKEY* key = ut_tls_make_key();
         X509* cert = key ? ut_tls_make_cert(key) : nullptr;
         if (!cert) {
@@ -31078,7 +31084,6 @@ class DLLLOCAL TlsDuplexPollTest {
             return false;
         }
         server.sock->setCertificateAndPrivateKey(new QoreSSLCertificate(cert), new QoreSSLPrivateKey(key));
-        client.sock->setNoDelay(1);
         {
             std::unique_ptr<AbstractPollState> connecting(client.sock->startSslConnect(xsink));
             std::unique_ptr<AbstractPollState> accepting(*xsink ? nullptr : server.sock->startSslAccept(xsink));
@@ -31188,6 +31193,114 @@ class DLLLOCAL TlsDuplexPollTest {
         check(!first.write() && first.io == 1 && second.readAll(1), "the write that waited for the read is made");
         check(first.gate.in == second.gate.out && second.gate.in == first.gate.out && !xsink,
             "every byte arrives exactly once");
+        xsink.clear();
+    }
+
+    //! The transport state in the error of a request that timed out (qore#7826)
+    static void runDescribeTransport(UnitTestCounters& c) {
+        auto describe = [](const End& end) {
+            QoreString str;
+            end.priv->describeTransport(str);
+            return std::string(str.c_str(), str.size());
+        };
+        auto has = [](const std::string& str, const std::string& text) {
+            return str.find(text) != std::string::npos;
+        };
+        // the number after the text, or -1 without the text
+        auto number = [](const std::string& str, const char* text) -> long long {
+            size_t pos = str.find(text);
+            return pos == std::string::npos ? -1 : strtoll(str.c_str() + pos + strlen(text), nullptr, 10);
+        };
+        ExceptionSink xsink;
+        {
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            if (!connect(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: the TLS connection is made");
+                xsink.clear();
+                return;
+            }
+            std::string idle = describe(client);
+            UT_ASSERT(c, has(idle, "; TLS: staged output: 0 bytes, operation to retry: none; socket: "),
+                "transport state: an idle TLS connection");
+            if (!crossRecords(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: both ends read a part of a record and stage the rest of theirs");
+                xsink.clear();
+                return;
+            }
+            // the size of the staged output is that of the last attempt to send it
+            client.write();
+            for (const End* end : {&client, &server}) {
+                std::string state = describe(*end);
+                UT_ASSERT(c, number(state, "; TLS: staged output: ") > 0
+                    && has(state, " bytes, operation to retry: SSL_read (waits for input); socket: "),
+                    "transport state: staged output and a read to retry");
+            }
+            UT_ASSERT_EQ(c, static_cast<long long>(BIO_ctrl_pending(client.wire()->staged->network)),
+                number(describe(client), "; TLS: staged output: "), "transport state: the size of the staged output");
+            client.gate.write_wait = 0;
+            client.write();
+            UT_ASSERT_EQ(c, 0, number(describe(client), "; TLS: staged output: "),
+                "transport state: nothing is staged after the output was sent");
+            client.gate.write_wait = SOCK_POLLOUT;
+            client.gate.read_wait = SOCK_POLLOUT;
+            server.gate.write_wait = 0;
+            server.write();
+            UT_ASSERT(c, client.read() == SOCK_POLLOUT
+                && has(describe(client), "operation to retry: SSL_read (waits for output)"),
+                "transport state: a read that waits for output");
+            client.gate.read_wait = 0;
+            UT_ASSERT(c, client.readAll(1) && has(describe(client), "operation to retry: none"),
+                "transport state: no operation to retry after the read");
+            client.write();
+            client.gate.write_wait = 0;
+            client.wire()->dbg_fail_next_drain = true;
+            client.write();
+#if QORE_TLS_READ_AFTER_WRITE_FAILURE
+            UT_ASSERT(c, xsink && has(describe(client), "operation to retry: none, a write failed; socket: "),
+                "transport state: a failed write");
+#else
+            // the socket is closed after the failed write
+            UT_ASSERT(c, xsink && describe(client) == "; socket: closed", "transport state: a failed write");
+#endif
+            xsink.clear();
+        }
+        {
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            if (!connectPlain(client, server) || xsink) {
+                UT_ASSERT(c, false, "transport state: the connection without TLS is made");
+                xsink.clear();
+                return;
+            }
+            std::string state = describe(client);
+            UT_ASSERT(c, !has(state, "TLS") && number(state, "; socket: receive buffer: ") > 0
+                && number(state, " send buffer: ") > 0 && !number(state, " not read: ")
+                && !number(state, " not acknowledged: "), "transport state: an idle connection without TLS");
+#ifdef __linux__
+            UT_ASSERT(c, number(state, ", send segment size: ") > 0 && !number(state, ", window probes: ")
+                && number(state, ", data last sent ") >= 0 && number(state, ", last received ") >= 0,
+                "transport state: the state of TCP on Linux");
+#endif
+            // the server does not read: the client fills both buffers
+            std::string data(256 * 1024, 'x');
+            {
+                qore_socket_private::IoUseHelper use(*client.priv);
+                OptionalNonBlockingHelper nonblock(*client.priv, true, &xsink);
+                while (::send(client.priv->sock, data.data(), data.size(), 0) > 0) {
+                }
+            }
+            state = describe(client);
+            UT_ASSERT(c, number(state, " not acknowledged: ") > 0, "transport state: output that the peer did not take");
+#ifdef HAVE_TCP_INFO_TCPI_SND_WND
+            UT_ASSERT(c, number(state, ", not sent: ") > 0 && number(state, ", window of the peer: ") >= 0,
+                "transport state: output that the peer's window does not allow");
+#endif
+            UT_ASSERT(c, number(describe(server), " not read: ") > 0, "transport state: input that was not read");
+            server.sock->close();
+            UT_ASSERT(c, describe(server) == "; socket: closed", "transport state: a closed socket");
+        }
+        UT_ASSERT(c, !xsink, "transport state: no exception");
         xsink.clear();
     }
 
@@ -31370,6 +31483,16 @@ class DLLLOCAL TlsDuplexPollTest {
 
         check(client.write() == SOCK_POLLOUT && !client.io && client.staged(),
             "layered TLS: a write with staged ciphertext waits for output");
+        {
+            // the output is staged by the outer connection, and the read is one of the inner connection (qore#7826)
+            QoreString str;
+            client.priv->describeTransport(str);
+            long long size = 0;
+            check(sscanf(str.c_str(), "; TLS: staged output: %lld bytes, operation to retry: SSL_read", &size) == 1
+                && size == static_cast<long long>(BIO_ctrl_pending(client.wire()->staged->network))
+                && strstr(str.c_str(), "SSL_read (waits for input); socket: "),
+                "layered TLS: the state of both connections is described");
+        }
         client.gate.write_wait = 0;
         if (!check(!client.write() && client.io == 1 && !client.draining && !client.staged()
                 && client.tls()->mustRetryRead(),
@@ -31493,9 +31616,18 @@ class DLLLOCAL TlsDuplexPollTest {
         ok = ok && client.sendPartialRecord() && server.sendPartialRecord() && drive([&]() {
             return client.tls()->mustRetryRead() && server.tls()->mustRetryRead() && all_read();
         });
-        std::string state = ch2->describeStream(stream_id);
+        std::string state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
         // the state that the error of the failed request reported (qore#7826)
         ok = ok && state.find(", remote 0; connection window: ") != std::string::npos;
+        {
+            size_t pos = state.find("; send buffer: ");
+            size_t buffered = 0, in_tls = 0;
+            check(pos != std::string::npos && sscanf(state.c_str() + pos,
+                    "; send buffer: %zu bytes, %zu bytes of them given to TLS", &buffered, &in_tls) == 2
+                && in_tls && buffered >= in_tls && buffered < 64 * 1024
+                && state.find("operation to retry: SSL_read (waits for input); socket: ") != std::string::npos,
+                "the error of the request would describe the output that is not sent");
+        }
         if (!check(ok && !xsink, "the client has used the window, and both ends hold a part of a record")) {
             printf("  client: %s\n  server: %s\n", state.c_str(), sh2->describeStream(stream_id).c_str());
             xsink.clear();
@@ -31530,7 +31662,23 @@ class DLLLOCAL TlsDuplexPollTest {
         check(received.getType() == NT_BINARY && received.get<const BinaryNode>()->size() == body.size()
             && !memcmp(received.get<const BinaryNode>()->getPtr(), body.data(), body.size()),
             "the server has the whole body");
+        if (order != Order::Together) {
+            return;
+        }
+
+        // the socket of an HTTP/2 connection stays open after a failed write, whatever the OpenSSL version (qore#7826)
+        client.gate.write_wait = SOCK_POLLOUT;
+        stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        pass(*cop);
+        ok = stream_id > 0 && !xsink && client.staged();
+        client.gate.write_wait = 0;
+        client.wire()->dbg_fail_next_drain = true;
+        pass(*cop);
+        ok = ok && xsink;
         xsink.clear();
+        state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
+        check(ok && state.find("operation to retry: none, a write failed; socket: ") != std::string::npos,
+            "the error of a request would tell that a write failed");
     }
 
 public:
@@ -31636,6 +31784,7 @@ public:
             }
         }
         runLayered(c);
+        runDescribeTransport(c);
     }
 };
 #endif

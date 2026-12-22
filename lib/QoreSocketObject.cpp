@@ -6843,7 +6843,20 @@ void qore_socket_object_private::releaseHttp2Stream(int32_t stream_id) {
 
 std::string qore_socket_object_private::describeHttp2Stream(int32_t stream_id) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
-    return h2 ? h2->describeStream(stream_id) : std::string();
+    if (!h2) {
+        return std::string();
+    }
+    std::string rv = h2->describeStream(stream_id);
+    qore_socket_private* sp;
+    {
+        my_socket_priv* priv = my_socket_priv::getPriv(*so);
+        AutoLocker al(priv->m);
+        sp = qore_socket_private::get(*priv->socket);
+    }
+    QoreString str;
+    sp->describeTransport(str);
+    rv.append(str.c_str(), str.size());
+    return rv;
 }
 
 void qore_socket_object_private::setHttp2StreamBodyConsumer(int32_t stream_id) {

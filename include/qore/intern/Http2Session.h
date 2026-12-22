@@ -1025,8 +1025,8 @@ public:
 
     //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
     /** Built only when it is called (no state is kept for it): the stream's state in nghttp2 and whether each side
-        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, and the
-        flow-control windows of the stream and of the connection.
+        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, the
+        flow-control windows of the stream and of the connection, and the output that the socket has not taken.
 
         @param stream_id the HTTP/2 stream ID
 

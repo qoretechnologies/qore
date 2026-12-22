@@ -2738,11 +2738,13 @@ std::string Http2Session::describeStream(int32_t stream_id) const {
         str.concat("; no stream record");
     }
     str.sprintf("; stream window: local %d, remote %d; connection window: local %d, remote %d; session wants to "
-        "read: %s, write: %s; GOAWAY exchanged: %s",
+        "read: %s, write: %s; send buffer: %zu bytes, %zu bytes of them given to TLS and not yet sent; GOAWAY "
+        "exchanged: %s",
         nghttp2_session_get_stream_effective_local_window_size(s, stream_id),
         nghttp2_session_get_stream_remote_window_size(s, stream_id),
         nghttp2_session_get_effective_local_window_size(s), nghttp2_session_get_remote_window_size(s),
         nghttp2_session_want_read(s) ? "yes" : "no", nghttp2_session_want_write(s) ? "yes" : "no",
+        send_buffer.size() - send_offset, tls_awaiting_drain,
         goaway_exchanged.load(std::memory_order_relaxed) ? "yes" : "no");
     return str.c_str();
 }
