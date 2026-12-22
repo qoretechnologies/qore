@@ -11049,7 +11049,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         - tags (optional hash): tags for the connection; no default value
         - alt_token_signer (optional code): the code that signs the token requests to the \c oauth2_alt_token_url, as
           with @ref setAltTokenSigner(); the creator of the connection gives it before any other code can use the
-          connection, so host code that sandboxed code calls can give it as well (since %RestClient 2.19)
+          connection, so host code that sandboxed code calls can give it as well; the code cannot see the proxy or the
+          TLS options of the connection, so whoever lets another user choose these restricts them too (since
+          %RestClient 2.19)
         - alt_token_signer_header (string; required with \c alt_token_signer and only given with it): the header of
           the signature (since %RestClient 2.19)
 
@@ -11742,6 +11744,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @note Host code that sandboxed code calls gives the signer of a connection that it creates to the constructor
         in the \c alt_token_signer and \c alt_token_signer_header attributes
+
+        @note The code gets the arguments described in @ref RestClient::setAltTokenSigner(). The path of its \c url is
+        the one configured, which can be sent with other percent-encoding, and the code cannot see the proxy or the TLS
+        options of the connection: where another user chooses these, a check of the \c url does not tell who can read
+        the signature. Restrict these options too in this case.
 
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
