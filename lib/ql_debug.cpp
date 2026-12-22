@@ -53873,20 +53873,25 @@ static QoreValue f_dbg_dgc_test_recheck_orphans_oom(const QoreListNode* params, 
     return rv.release();
 }
 
-//! Exercises RSetHelper::releaseHeld() with non-null xsink under DGC allocation failure (qore#9652)
+//! Exercises RSetHelper::releaseHeld() with non-null or null xsink under DGC allocation failure (qore#9652, qore#9728)
 static QoreValue f_dbg_dgc_test_release_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
     QoreValue node_val = get_param_value(params, 1);
     int64 fail_n = get_param_value(params, 2).getAsBigInt();
+    bool use_null_xsink = get_param_value(params, 3).getAsBool();
     if (!obj || !node_val.hasNode()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "expected object and node");
         return QoreValue();
     }
     bool bad_alloc_escaped = false;
+    int64 retry_after_oom = 0;
+    int64 retry_after_drain = 0;
     qore_dbg_dgc_test_release_held(qore_object_private::get(*obj), node_val.getInternalNode(), fail_n,
-        bad_alloc_escaped, xsink);
+        use_null_xsink, bad_alloc_escaped, retry_after_oom, retry_after_drain, xsink);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
     return rv.release();
 }
 
@@ -65166,8 +65171,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "orphan", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "fail_n");
     qns.addBuiltinVariant("dbg_dgc_test_release_held", f_dbg_dgc_test_release_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", autoTypeInfo, QORE_PARAM_NO_ARG, "node",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
+        hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", autoTypeInfo, QORE_PARAM_NO_ARG, "node",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n", boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "use_null_xsink");
     qns.addBuiltinVariant("dbg_hold_constant_store", f_dbg_hold_constant_store,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,

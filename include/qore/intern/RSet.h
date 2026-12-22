@@ -1433,10 +1433,17 @@ DLLLOCAL void qore_dbg_dgc_drain_order_result(bool& drain_ran, bool& deleted_bef
 //! Debug hook: exercises RSetHelper::recheckOrphans() with xsink == nullptr under DGC allocation failure (qore#9652)
 DLLLOCAL void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
         int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink);
-//! Debug hook: exercises RSetHelper::releaseHeld() with non-null xsink under DGC allocation failure (qore#9652)
+//! Debug hook: exercises RSetHelper::releaseHeld() with non-null or null xsink under DGC allocation failure (qore#9652, qore#9728)
 DLLLOCAL void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
-        bool& bad_alloc_escaped, ExceptionSink* xsink);
+        bool use_null_xsink, bool& bad_alloc_escaped, int64& retry_after_oom, int64& retry_after_drain,
+        ExceptionSink* xsink);
 #endif
+
+//! Pre-allocated batch used by RSetHelper::releaseHeld() to defer held_nodes onto the retry list on OOM (qore#9728)
+struct DgcDeferredNodeBatch {
+    DgcDeferredNodeBatch* next = nullptr;
+    std::vector<AbstractQoreNode*> nodes;
+};
 
 //! Finds the strongly connected components of the graph reachable from an object and assigns its recursive sets
 /** The scan is a depth-first search with an explicit stack. Each object and closure-bound variable reached is locked
@@ -1460,7 +1467,8 @@ class RSetHelper {
     friend void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
             int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink);
     friend void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
-            bool& bad_alloc_escaped, ExceptionSink* xsink);
+            bool use_null_xsink, bool& bad_alloc_escaped, int64& retry_after_oom, int64& retry_after_drain,
+            ExceptionSink* xsink);
     struct DbgEmptyTag {};
     DLLLOCAL explicit RSetHelper(DbgEmptyTag, ExceptionSink* xsink) : xsink(xsink), write_removed(nullptr) {}
 #endif
@@ -1680,6 +1688,8 @@ private:
     std::unordered_set<const void*> held;
     std::vector<AbstractQoreNode*> held_nodes;
     std::vector<RObject*> held_objects;
+    //! Pre-allocated batch for null-xsink scans so releaseHeld() can defer held_nodes without allocating on OOM (qore#9728)
+    std::unique_ptr<DgcDeferredNodeBatch> held_nodes_batch;
 
     // list of RSet objects to be invalidated when the transaction is committed
     rs_set_t tr_invalidate;
