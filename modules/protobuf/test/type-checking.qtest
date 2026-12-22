@@ -6,11 +6,16 @@
 # protobuf type without loss (qore#9658).
 #
 # Rules tested here:
-# - Integer and enum fields accept int, and finite integral float/number within the field's exact integer range
-#   (including uint64 values up to 2^64-1 via number); non-numeric and numeric strings, bool, fractional or
-#   non-finite float/number, out-of-range values, binary, hash, list, date, object, nothing and null are refused.
-# - Double and float fields accept float, int and number (finite values overflowing float/double range are refused;
-#   NaN and +/-Inf are preserved); strings, bool, binary, hash, list, date, object, nothing and null are refused.
+# - Integer fields accept int, finite integral float/number, and exact in-range decimal strings (same rule as
+#   integer map keys, matching proto3 JSON 64-bit integer strings); non-numeric strings ("free", "12x", "",
+#   surrounding spaces, "1.5"), bool, fractional or non-finite float/number, out-of-range values, binary, hash,
+#   list, date, object, nothing and null are refused.
+# - Enum fields accept int and finite integral float/number in int32 range; all strings (including numeric strings
+#   and enum names) are refused.
+# - Double and float fields accept float, int, number, complete finite decimal numeric strings, and the proto3 JSON
+#   special names "NaN", "Infinity", and "-Infinity" (finite values overflowing float/double range are refused;
+#   double/float may round large integers they cannot represent exactly); non-numeric strings, whitespace, hex
+#   floats, other inf/nan spellings, bool, binary, hash, list, date, object, nothing and null are refused.
 # - Bool fields accept only bool (no bool <-> int or string coercion).
 # - String fields accept only string (converted to UTF-8; ENCODING-CONVERSION-ERROR preserved on invalid encoding).
 # - Bytes fields accept only binary.
@@ -18,11 +23,15 @@
 # - Repeated fields accept list with each element validated by the same rules (repeated message elements must be hash).
 # - Map fields accept hash with each value validated by the same rules and each non-string key parsed strictly from
 #   the hash key string (exact decimal in range for integer keys; exact "true" or "false" for bool keys).
+# - decode() and fromJson() return int for uint64/fixed64 values <= 2^63-1 and arbitrary-precision number for
+#   values in [2^63, 2^64-1] across singular, repeated (packed/unpacked), map values, oneof, nested, wrapper, and
+#   extension fields so encode(decode(bytes)) and toJson(decode(bytes)) round-trip cleanly.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+%requires json
 %requires protobuf
 
 enum QIntEnum : int {
@@ -47,6 +56,39 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
             "message Inner {\n"
             "  int64 cents = 1;\n"
             "  string label = 2;\n"
+            "  uint64 u64 = 3;\n"
+            "  fixed64 f64 = 4;\n"
+            "}\n"
+            "message UInt64Value {\n"
+            "  uint64 value = 1;\n"
+            "}\n"
+            "message LimitScalars {\n"
+            "  int32 f_int32 = 1;\n"
+            "  sint32 f_sint32 = 2;\n"
+            "  sfixed32 f_sfixed32 = 3;\n"
+            "  int64 f_int64 = 4;\n"
+            "  sint64 f_sint64 = 5;\n"
+            "  sfixed64 f_sfixed64 = 6;\n"
+            "  uint32 f_uint32 = 7;\n"
+            "  fixed32 f_fixed32 = 8;\n"
+            "  uint64 f_uint64 = 9;\n"
+            "  fixed64 f_fixed64 = 10;\n"
+            "  double f_double = 11;\n"
+            "  float f_float = 12;\n"
+            "  bool f_bool = 13;\n"
+            "  string f_string = 14;\n"
+            "  Inner f_msg = 17;\n"
+            "  UInt64Value f_wrapper_u64 = 18;\n"
+            "}\n"
+            "message OneofU64 {\n"
+            "  oneof u_choice {\n"
+            "    uint64 o_uint64 = 1;\n"
+            "  }\n"
+            "}\n"
+            "message OneofF64 {\n"
+            "  oneof f_choice {\n"
+            "    fixed64 o_fixed64 = 1;\n"
+            "  }\n"
             "}\n"
             "message AllScalars {\n"
             "  int32 f_int32 = 1;\n"
@@ -69,7 +111,10 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
             "  oneof choice {\n"
             "    int32 o_int = 18;\n"
             "    string o_str = 19;\n"
+            "    uint64 o_uint64 = 20;\n"
+            "    fixed64 o_fixed64 = 21;\n"
             "  }\n"
+            "  UInt64Value f_wrapper_u64 = 22;\n"
             "}\n"
             "message AllRepeated {\n"
             "  repeated int32 r_int32 = 1;\n"
@@ -83,6 +128,12 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
             "  repeated bytes r_bytes = 9;\n"
             "  repeated Color r_enum = 10;\n"
             "  repeated Inner r_msg = 11;\n"
+            "  repeated sint32 r_sint32 = 12;\n"
+            "  repeated sfixed32 r_sfixed32 = 13;\n"
+            "  repeated sint64 r_sint64 = 14;\n"
+            "  repeated sfixed64 r_sfixed64 = 15;\n"
+            "  repeated fixed32 r_fixed32 = 16;\n"
+            "  repeated fixed64 r_fixed64 = 17;\n"
             "}\n"
             "message AllMaps {\n"
             "  map<string, int32> m_str_int32 = 1;\n"
@@ -105,17 +156,27 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
             "  map<sfixed64, string> m_sfixed64_key = 18;\n"
             "  map<fixed32, string> m_fixed32_key = 19;\n"
             "  map<fixed64, string> m_fixed64_key = 20;\n"
+            "  map<string, sint32> m_str_sint32 = 21;\n"
+            "  map<string, sfixed32> m_str_sfixed32 = 22;\n"
+            "  map<string, sint64> m_str_sint64 = 23;\n"
+            "  map<string, sfixed64> m_str_sfixed64 = 24;\n"
+            "  map<string, fixed32> m_str_fixed32 = 25;\n"
+            "  map<string, fixed64> m_str_fixed64 = 26;\n"
             "}\n";
 
         const ProtoExt = "syntax = \"proto2\";\n"
             "package ext;\n"
             "message Base {\n"
             "  optional string name = 1;\n"
+            "  repeated uint64 unpacked_u64 = 2 [packed = false];\n"
+            "  repeated fixed64 packed_f64 = 3 [packed = true];\n"
             "  extensions 100 to 199;\n"
             "}\n"
             "extend Base {\n"
             "  optional int32 ext_i32 = 100;\n"
             "  repeated string ext_strs = 101;\n"
+            "  optional uint64 ext_u64 = 102;\n"
+            "  repeated fixed64 ext_f64s = 103;\n"
             "}\n";
     }
 
@@ -138,6 +199,9 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         addTestCase("nested message, oneof, camelCase and extensions", \nestedAndExtensionsTest());
         addTestCase("toJson applies identical type checks", \toJsonTypeChecksTest());
         addTestCase("encoding error preserved for string fields", \encodingErrorPreservedTest());
+        addTestCase("uint64/fixed64 >= 2^63 decode and byte-identical round trips", \uint64DecodeAndRoundTripTest());
+        addTestCase("exact numeric strings accepted and malformed strings refused", \numericStringsTest());
+        addTestCase("all scalar limits wire and parse_json(toJson) round trips", \allScalarLimitsRoundTripTest());
 
         set_return_value(main());
     }
@@ -171,7 +235,10 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
             "syntax = \"proto3\"; message P { string item = 1; int64 cents = 2; bool ok = 3; }", "p.proto");
         list<hash<auto>> bad_cents = (
             {"v": "free",     "t": "string"},
-            {"v": "12",       "t": "string"},
+            {"v": "12x",      "t": "string"},
+            {"v": " 12",      "t": "string"},
+            {"v": "1.5",      "t": "string"},
+            {"v": "",         "t": "string"},
             {"v": 1.5,        "t": "float"},
             {"v": True,       "t": "bool"},
             {"v": {"a": 1},   "t": "hash"},
@@ -180,6 +247,8 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         foreach hash<auto> c in (bad_cents) {
             assertTypeError(s, "P", {"cents": c.v}, "P", "cents", c.t, sprintf("repro cents=%y", c.v));
         }
+        # Exact decimal string for int64 is accepted (matching proto3 JSON 64-bit integer strings)
+        assertEq(12, s.decode("P", s.encode("P", {"cents": "12"})).cents);
         assertTypeError(s, "P", {"item": 1}, "P", "item", "integer", "repro item=1");
         assertThrows("PROTOBUF-FIELD-ERROR", \s.encode(), ("P", {"nope": 1}));
     }
@@ -275,7 +344,10 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         # Common wrong-type matrix for every integer + enum field
         list<hash<auto>> common_bad = (
             {"v": "free",     "t": "string"},
-            {"v": "12",       "t": "string"},
+            {"v": "12x",      "t": "string"},
+            {"v": " 12",      "t": "string"},
+            {"v": "12 ",      "t": "string"},
+            {"v": "1.5",      "t": "string"},
             {"v": "",         "t": "string"},
             {"v": 1.5,        "t": "float"},
             {"v": -0.25,      "t": "float"},
@@ -309,6 +381,9 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
                     "test.AllScalars", fname, c.t, sprintf("%s=%y", fname, c.v));
             }
         }
+        # Enum fields keep refusing even numeric strings (and enum names)
+        assertTypeError(schema, "test.AllScalars", {"f_enum": "1"}, "test.AllScalars", "f_enum", "string", "f_enum numeric string");
+        assertTypeError(schema, "test.AllScalars", {"f_enum": "COLOR_RED"}, "test.AllScalars", "f_enum", "string", "f_enum name string");
 
         # Signed 32-bit range boundaries (int32, sint32, sfixed32, enum)
         foreach string fname in (("f_int32", "f_sint32", "f_sfixed32", "f_enum")) {
@@ -351,10 +426,20 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
 
     invalidFloatDoubleTest() {
         list<hash<auto>> bad_fp = (
-            {"v": "free",     "t": "string"},
-            {"v": "3.14",     "t": "string"},
-            {"v": "",         "t": "string"},
-            {"v": True,       "t": "bool"},
+            {"v": "free",      "t": "string"},
+            {"v": "12x",       "t": "string"},
+            {"v": " 3.14",     "t": "string"},
+            {"v": "3.14 ",     "t": "string"},
+            {"v": " NaN",      "t": "string"},
+            {"v": "Infinity ", "t": "string"},
+            {"v": "inf",       "t": "string"},
+            {"v": "nan",       "t": "string"},
+            {"v": "+Infinity", "t": "string"},
+            {"v": "0x1p2",     "t": "string"},
+            {"v": ".",         "t": "string"},
+            {"v": "1e",        "t": "string"},
+            {"v": "",          "t": "string"},
+            {"v": True,        "t": "bool"},
             {"v": False,      "t": "bool"},
             {"v": <01>,       "t": "binary"},
             {"v": {"a": 1},   "t": "hash"},
@@ -474,7 +559,7 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertTypeError(schema, "test.AllRepeated", {"r_int64": (1, 1.5)}, "test.AllRepeated", "r_int64", "float", "r_int64 fractional");
         assertTypeError(schema, "test.AllRepeated", {"r_uint32": (1, -1)}, "test.AllRepeated", "r_uint32", "integer", "r_uint32 negative");
         assertTypeError(schema, "test.AllRepeated", {"r_uint64": (1, True)}, "test.AllRepeated", "r_uint64", "bool", "r_uint64 bool");
-        assertTypeError(schema, "test.AllRepeated", {"r_double": (1.0, "2.0")}, "test.AllRepeated", "r_double", "string", "r_double string");
+        assertTypeError(schema, "test.AllRepeated", {"r_double": (1.0, "free")}, "test.AllRepeated", "r_double", "string", "r_double bad string");
         assertTypeError(schema, "test.AllRepeated", {"r_float": (1.0, 1e39)}, "test.AllRepeated", "r_float", "float", "r_float overflow");
         assertTypeError(schema, "test.AllRepeated", {"r_bool": (True, 1)}, "test.AllRepeated", "r_bool", "integer", "r_bool int");
         assertTypeError(schema, "test.AllRepeated", {"r_string": ("a", 1)}, "test.AllRepeated", "r_string", "integer", "r_string int");
@@ -520,11 +605,11 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertEq(5, d.m_str_msg.a.cents);
 
         # Invalid map values across every map value type (names enclosing message test.AllMaps and map field!)
-        assertTypeError(schema, "test.AllMaps", {"m_str_int32": {"k": "12"}}, "test.AllMaps", "m_str_int32", "string", "map int32 val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_int32": {"k": "free"}}, "test.AllMaps", "m_str_int32", "string", "map int32 val bad string");
         assertTypeError(schema, "test.AllMaps", {"m_str_int64": {"k": 1.5}}, "test.AllMaps", "m_str_int64", "float", "map int64 val fractional");
         assertTypeError(schema, "test.AllMaps", {"m_str_uint32": {"k": -1}}, "test.AllMaps", "m_str_uint32", "integer", "map uint32 val negative");
         assertTypeError(schema, "test.AllMaps", {"m_str_uint64": {"k": True}}, "test.AllMaps", "m_str_uint64", "bool", "map uint64 val bool");
-        assertTypeError(schema, "test.AllMaps", {"m_str_double": {"k": "1.5"}}, "test.AllMaps", "m_str_double", "string", "map double val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_double": {"k": "free"}}, "test.AllMaps", "m_str_double", "string", "map double val bad string");
         assertTypeError(schema, "test.AllMaps", {"m_str_float": {"k": 1e39}}, "test.AllMaps", "m_str_float", "float", "map float val overflow");
         assertTypeError(schema, "test.AllMaps", {"m_str_bool": {"k": 1}}, "test.AllMaps", "m_str_bool", "integer", "map bool val int");
         assertTypeError(schema, "test.AllMaps", {"m_str_string": {"k": 1}}, "test.AllMaps", "m_str_string", "integer", "map string val int");
@@ -560,7 +645,7 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertTypeError(schema, "test.AllScalars", {"f_msg": {"label": 99}}, "test.Inner", "label", "integer", "nested Inner.label");
 
         # Oneof fields and camelCase key resolution
-        assertTypeError(schema, "test.AllScalars", {"o_int": "12"}, "test.AllScalars", "o_int", "string", "oneof o_int");
+        assertTypeError(schema, "test.AllScalars", {"o_int": "free"}, "test.AllScalars", "o_int", "string", "oneof o_int");
         assertTypeError(schema, "test.AllScalars", {"o_str": 12}, "test.AllScalars", "o_str", "integer", "oneof o_str");
         assertTypeError(schema, "test.AllScalars", {"fInt64": "bad"}, "test.AllScalars", "f_int64", "string", "camelCase fInt64");
 
@@ -594,5 +679,313 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllScalars", {"f_string": bad}));
         assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllRepeated", {"r_string": ("ok", bad)}));
         assertThrows("ENCODING-CONVERSION-ERROR", \schema.encode(), ("test.AllMaps", {"m_str_string": {"k": bad}}));
+    }
+
+    uint64DecodeAndRoundTripTest() {
+        # 1. Fixed wire bytes (independent of encode()):
+        #    LimitScalars: f_uint64 (field 9, varint, tag 0x48) = 2^64-1 (ff*9 01)
+        #                  f_fixed64 (field 10, 64-bit, tag 0x51) = 2^63 (00*7 80)
+        binary raw_singular = <48ffffffffffffffffff01510000000000000080>;
+        hash<auto> dec_s = schema.decode("test.LimitScalars", raw_singular);
+        assertEq(NT_NUMBER, dec_s.f_uint64.typeCode(), "singular uint64 2^64-1 decodes as number");
+        assertEq(18446744073709551615n, dec_s.f_uint64);
+        assertEq(NT_NUMBER, dec_s.f_fixed64.typeCode(), "singular fixed64 2^63 decodes as number");
+        assertEq(9223372036854775808n, dec_s.f_fixed64);
+        assertEq(raw_singular, schema.encode("test.LimitScalars", dec_s), "singular encode(decode(raw)) byte-identical");
+        string j_s = schema.toJson("test.LimitScalars", dec_s);
+        assertRegex("\"fUint64\":\"18446744073709551615\"", j_s);
+        assertRegex("\"fFixed64\":\"9223372036854775808\"", j_s);
+        assertEq(raw_singular, schema.encode("test.LimitScalars", parse_json(j_s)), "singular encode(parse_json(toJson))");
+
+        # Boundary: 2^63 - 1 stays int, 2^63 becomes number (and 0 stays int)
+        binary b_edge = schema.encode("test.LimitScalars", {
+            "f_uint64": 9223372036854775807,
+            "f_fixed64": 9223372036854775808n,
+        });
+        hash<auto> d_edge = schema.decode("test.LimitScalars", b_edge);
+        assertEq(NT_INT, d_edge.f_uint64.typeCode(), "uint64 2^63-1 decodes as int");
+        assertEq(9223372036854775807, d_edge.f_uint64);
+        assertEq(NT_NUMBER, d_edge.f_fixed64.typeCode(), "fixed64 2^63 decodes as number");
+        assertEq(9223372036854775808n, d_edge.f_fixed64);
+        assertEq(b_edge, schema.encode("test.LimitScalars", d_edge));
+
+        # fromJson() also decodes <= 2^63-1 as int and >= 2^63 as number
+        hash<auto> fj = schema.fromJson("test.LimitScalars",
+            "{\"fUint64\":\"9223372036854775807\",\"fFixed64\":\"18446744073709551615\"}");
+        assertEq(NT_INT, fj.f_uint64.typeCode());
+        assertEq(9223372036854775807, fj.f_uint64);
+        assertEq(NT_NUMBER, fj.f_fixed64.typeCode());
+        assertEq(18446744073709551615n, fj.f_fixed64);
+
+        # 2. Repeated (proto3 packed) uint64 & fixed64
+        list<auto> u64_vals = (0, 9007199254740993, 9223372036854775807, 9223372036854775808n, 18446744073709551615n);
+        binary b_rep = schema.encode("test.AllRepeated", {"r_uint64": u64_vals, "r_fixed64": u64_vals});
+        hash<auto> d_rep = schema.decode("test.AllRepeated", b_rep);
+        assertEq(NT_INT, d_rep.r_uint64[0].typeCode());
+        assertEq(NT_INT, d_rep.r_uint64[2].typeCode());
+        assertEq(NT_NUMBER, d_rep.r_uint64[3].typeCode());
+        assertEq(NT_NUMBER, d_rep.r_uint64[4].typeCode());
+        assertEq(u64_vals, d_rep.r_uint64);
+        assertEq(u64_vals, d_rep.r_fixed64);
+        assertEq(b_rep, schema.encode("test.AllRepeated", d_rep), "repeated packed encode(decode) byte-identical");
+        assertEq(b_rep, schema.encode("test.AllRepeated", parse_json(schema.toJson("test.AllRepeated", d_rep))),
+            "repeated packed encode(parse_json(toJson)) byte-identical");
+
+        # 3. Proto2 unpacked repeated uint64, packed repeated fixed64, and uint64/fixed64 extensions
+        binary b_ext = ext_schema.encode("ext.Base", {
+            "name": "ext",
+            "unpacked_u64": u64_vals,
+            "packed_f64": u64_vals,
+            "[ext.ext_u64]": 18446744073709551615n,
+            "[ext.ext_f64s]": (9223372036854775807, 9223372036854775808n, 18446744073709551615n),
+        });
+        hash<auto> d_ext = ext_schema.decode("ext.Base", b_ext);
+        assertEq(NT_INT, d_ext.unpacked_u64[2].typeCode());
+        assertEq(NT_NUMBER, d_ext.unpacked_u64[3].typeCode());
+        assertEq(NT_NUMBER, d_ext.packed_f64[4].typeCode());
+        assertEq(NT_NUMBER, d_ext."[ext.ext_u64]".typeCode());
+        assertEq(18446744073709551615n, d_ext."[ext.ext_u64]");
+        assertEq(NT_INT, d_ext."[ext.ext_f64s]"[0].typeCode());
+        assertEq(NT_NUMBER, d_ext."[ext.ext_f64s]"[1].typeCode());
+        assertEq(b_ext, ext_schema.encode("ext.Base", d_ext), "proto2 unpacked/packed/ext encode(decode) byte-identical");
+
+        # 4. Map keys and map values (uint64 and fixed64)
+        hash<auto> map_in = {
+            "m_str_uint64": {"zero": 0, "max_i64": 9223372036854775807, "two63": 9223372036854775808n, "max_u64": 18446744073709551615n},
+            "m_str_fixed64": {"zero": 0, "max_i64": 9223372036854775807, "two63": 9223372036854775808n, "max_u64": 18446744073709551615n},
+            "m_uint64_key": {"0": "z", "9223372036854775807": "i", "9223372036854775808": "t", "18446744073709551615": "m"},
+            "m_fixed64_key": {"0": "z", "9223372036854775808": "t", "18446744073709551615": "m"},
+        };
+        binary b_map = schema.encode("test.AllMaps", map_in);
+        hash<auto> d_map = schema.decode("test.AllMaps", b_map);
+        assertEq(NT_INT, d_map.m_str_uint64.max_i64.typeCode());
+        assertEq(NT_NUMBER, d_map.m_str_uint64.two63.typeCode());
+        assertEq(NT_NUMBER, d_map.m_str_uint64.max_u64.typeCode());
+        assertEq(NT_NUMBER, d_map.m_str_fixed64.max_u64.typeCode());
+        assertEq("m", d_map.m_uint64_key."18446744073709551615");
+        assertEq("t", d_map.m_fixed64_key."9223372036854775808");
+        assertEq(d_map, schema.decode("test.AllMaps", schema.encode("test.AllMaps", d_map)));
+        assertEq(d_map, schema.decode("test.AllMaps", schema.encode("test.AllMaps", parse_json(schema.toJson("test.AllMaps", d_map)))));
+        # Single-entry map has deterministic wire bytes
+        binary raw_map1 = schema.encode("test.AllMaps", {"m_str_uint64": {"k": 18446744073709551615n}});
+        assertEq(raw_map1, schema.encode("test.AllMaps", schema.decode("test.AllMaps", raw_map1)),
+            "single map entry uint64 encode(decode) byte-identical");
+        assertEq(raw_map1, schema.encode("test.AllMaps", parse_json(schema.toJson("test.AllMaps", schema.decode("test.AllMaps", raw_map1)))),
+            "single map entry uint64 encode(parse_json(toJson)) byte-identical");
+
+        # 5. Oneof, nested message, and wrapper type (UInt64Value)
+        binary b_oneof1 = schema.encode("test.OneofU64", {"o_uint64": 18446744073709551615n});
+        hash<auto> d_oneof1 = schema.decode("test.OneofU64", b_oneof1);
+        assertEq(NT_NUMBER, d_oneof1.o_uint64.typeCode());
+        assertEq(18446744073709551615n, d_oneof1.o_uint64);
+        assertEq(b_oneof1, schema.encode("test.OneofU64", d_oneof1), "oneof uint64 byte-identical");
+
+        binary b_oneof2 = schema.encode("test.OneofF64", {"o_fixed64": 9223372036854775808n});
+        hash<auto> d_oneof2 = schema.decode("test.OneofF64", b_oneof2);
+        assertEq(NT_NUMBER, d_oneof2.o_fixed64.typeCode());
+        assertEq(9223372036854775808n, d_oneof2.o_fixed64);
+        assertEq(b_oneof2, schema.encode("test.OneofF64", d_oneof2), "oneof fixed64 byte-identical");
+
+        binary b_nested = schema.encode("test.LimitScalars", {
+            "f_msg": {"cents": 1, "u64": 18446744073709551615n, "f64": 9223372036854775808n},
+            "f_wrapper_u64": {"value": 18446744073709551615n},
+        });
+        hash<auto> d_nested = schema.decode("test.LimitScalars", b_nested);
+        assertEq(NT_NUMBER, d_nested.f_msg.u64.typeCode());
+        assertEq(18446744073709551615n, d_nested.f_msg.u64);
+        assertEq(NT_NUMBER, d_nested.f_msg.f64.typeCode());
+        assertEq(9223372036854775808n, d_nested.f_msg.f64);
+        assertEq(NT_NUMBER, d_nested.f_wrapper_u64.value.typeCode());
+        assertEq(18446744073709551615n, d_nested.f_wrapper_u64.value);
+        assertEq(b_nested, schema.encode("test.LimitScalars", d_nested), "nested + wrapper byte-identical");
+        assertEq(b_nested, schema.encode("test.LimitScalars", parse_json(schema.toJson("test.LimitScalars", d_nested))),
+            "nested + wrapper encode(parse_json(toJson)) byte-identical");
+
+        # Real google.protobuf.UInt64Value well-known wrapper (binary decode/encode + fromJson/toJson)
+        ProtobufSchema w_schema = ProtobufSchema::fromContent(
+            "syntax = \"proto3\";\n"
+            "package google.protobuf;\n"
+            "message UInt64Value { uint64 value = 1; }\n"
+            "message Holder { UInt64Value w = 1; }\n", "wk.proto");
+        binary b_wk = w_schema.encode("google.protobuf.Holder", {"w": {"value": 18446744073709551615n}});
+        hash<auto> d_wk = w_schema.decode("google.protobuf.Holder", b_wk);
+        assertEq(NT_NUMBER, d_wk.w.value.typeCode());
+        assertEq(18446744073709551615n, d_wk.w.value);
+        assertEq(b_wk, w_schema.encode("google.protobuf.Holder", d_wk), "WKT UInt64Value encode(decode) byte-identical");
+        assertEq(b_wk, w_schema.encode("google.protobuf.Holder", w_schema.fromJson("google.protobuf.Holder",
+            w_schema.toJson("google.protobuf.Holder", d_wk))), "WKT UInt64Value fromJson(toJson) byte-identical");
+    }
+
+    numericStringsTest() {
+        # Accepted numeric strings for every integer and float/double scalar type
+        hash<auto> str_in = {
+            "f_int32": "-2147483648",
+            "f_sint32": "+2147483647",
+            "f_sfixed32": "-42",
+            "f_int64": "-9223372036854775808",
+            "f_sint64": "9007199254740993",
+            "f_sfixed64": "9223372036854775807",
+            "f_uint32": "4294967295",
+            "f_fixed32": "+0",
+            "f_uint64": "18446744073709551615",
+            "f_fixed64": "9223372036854775808",
+            "f_double": "-3.5e2",
+            "f_float": "+2.5",
+        };
+        hash<auto> d = schema.decode("test.AllScalars", schema.encode("test.AllScalars", str_in));
+        assertEq(-2147483648, d.f_int32);
+        assertEq(2147483647, d.f_sint32);
+        assertEq(-42, d.f_sfixed32);
+        assertEq(-9223372036854775807 - 1, d.f_int64);
+        assertEq(9007199254740993, d.f_sint64);
+        assertEq(9223372036854775807, d.f_sfixed64);
+        assertEq(4294967295, d.f_uint32);
+        assertEq(0, d.f_fixed32);
+        assertEq(18446744073709551615n, d.f_uint64);
+        assertEq(9223372036854775808n, d.f_fixed64);
+        assertEq(-350.0, d.f_double);
+        assertEq(2.5, d.f_float);
+
+        # Proto3 JSON special float/double names and decimal forms (.5, 5., 1e-400 underflow)
+        hash<auto> fp_spec = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": "Infinity",
+            "f_float": "-Infinity",
+        }));
+        assertEq(@inf@, fp_spec.f_double);
+        assertEq(-@inf@, fp_spec.f_float);
+        hash<auto> fp_nan = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": "NaN",
+            "f_float": "NaN",
+        }));
+        assertTrue(fp_nan.f_double.nanp());
+        assertTrue(fp_nan.f_float.nanp());
+        hash<auto> fp_forms = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": "1e-400",
+            "f_float": ".5",
+        }));
+        assertEq(0.0, fp_forms.f_double);
+        assertEq(0.5, fp_forms.f_float);
+
+        # Numeric strings in repeated and map value positions
+        hash<auto> d_rep = schema.decode("test.AllRepeated", schema.encode("test.AllRepeated", {
+            "r_int32": ("-1", "0", "42"),
+            "r_int64": ("-9223372036854775808", "9223372036854775807"),
+            "r_uint32": ("0", "4294967295"),
+            "r_uint64": ("0", "9223372036854775808", "18446744073709551615"),
+            "r_double": ("1.5", "Infinity", "-Infinity", "NaN"),
+            "r_float": ("2.5", "Infinity", "-Infinity", "NaN"),
+        }));
+        assertEq((-1, 0, 42), d_rep.r_int32);
+        assertEq((0, 9223372036854775808n, 18446744073709551615n), d_rep.r_uint64);
+        assertEq(@inf@, d_rep.r_double[1]);
+        assertTrue(d_rep.r_float[3].nanp());
+
+        hash<auto> d_map = schema.decode("test.AllMaps", schema.encode("test.AllMaps", {
+            "m_str_int32": {"k": "-5"},
+            "m_str_int64": {"k": "9007199254740993"},
+            "m_str_uint32": {"k": "4294967295"},
+            "m_str_uint64": {"k": "18446744073709551615"},
+            "m_str_double": {"k": "-Infinity"},
+            "m_str_float": {"k": "Infinity"},
+        }));
+        assertEq(-5, d_map.m_str_int32.k);
+        assertEq(9007199254740993, d_map.m_str_int64.k);
+        assertEq(18446744073709551615n, d_map.m_str_uint64.k);
+        assertEq(-@inf@, d_map.m_str_double.k);
+        assertEq(@inf@, d_map.m_str_float.k);
+
+        # Refused strings: out-of-range, embedded NUL, negative unsigned, float/double overflow strings
+        assertTypeError(schema, "test.AllScalars", {"f_int32": "2147483648"}, "test.AllScalars", "f_int32", "string", "int32 str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_int32": "-2147483649"}, "test.AllScalars", "f_int32", "string", "int32 str underflow");
+        assertTypeError(schema, "test.AllScalars", {"f_int64": "9223372036854775808"}, "test.AllScalars", "f_int64", "string", "int64 str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_int64": "-9223372036854775809"}, "test.AllScalars", "f_int64", "string", "int64 str underflow");
+        assertTypeError(schema, "test.AllScalars", {"f_uint32": "-1"}, "test.AllScalars", "f_uint32", "string", "uint32 str neg");
+        assertTypeError(schema, "test.AllScalars", {"f_uint32": "4294967296"}, "test.AllScalars", "f_uint32", "string", "uint32 str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_uint64": "-1"}, "test.AllScalars", "f_uint64", "string", "uint64 str neg");
+        assertTypeError(schema, "test.AllScalars", {"f_uint64": "18446744073709551616"}, "test.AllScalars", "f_uint64", "string", "uint64 str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_int64": "42\0x"}, "test.AllScalars", "f_int64", "string", "int64 embedded NUL");
+        assertTypeError(schema, "test.AllScalars", {"f_uint64": "42\0x"}, "test.AllScalars", "f_uint64", "string", "uint64 embedded NUL");
+        assertTypeError(schema, "test.AllScalars", {"f_double": "1.5\0x"}, "test.AllScalars", "f_double", "string", "double embedded NUL");
+        assertTypeError(schema, "test.AllScalars", {"f_double": "1e309"}, "test.AllScalars", "f_double", "string", "double str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_double": "-1e309"}, "test.AllScalars", "f_double", "string", "double str -overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_double": "1e999999999999"}, "test.AllScalars", "f_double", "string", "double str huge exp");
+        assertTypeError(schema, "test.AllScalars", {"f_float": "1e39"}, "test.AllScalars", "f_float", "string", "float str overflow");
+        assertTypeError(schema, "test.AllScalars", {"f_float": "-1e39"}, "test.AllScalars", "f_float", "string", "float str -overflow");
+
+        # Double rounds large integers it cannot represent exactly (2^53 + 1 -> 2^53)
+        hash<auto> d_round = schema.decode("test.AllScalars", schema.encode("test.AllScalars", {
+            "f_double": 9007199254740993,
+        }));
+        assertEq(9007199254740992.0, d_round.f_double);
+    }
+
+    allScalarLimitsRoundTripTest() {
+        # Byte-identical encode(decode(bytes)) AND encode(parse_json(toJson(x))) for every scalar type
+        # across its valid limits from {0, -1, 2^53+1, 2^63-1, 2^63, 2^64-1} (plus 32-bit/special limits)
+        # in singular, repeated, and map-value positions.
+        hash<string, list<auto>> limits_by_type = {
+            "int32":    (0, -1, -2147483648, 2147483647),
+            "sint32":   (0, -1, -2147483648, 2147483647),
+            "sfixed32": (0, -1, -2147483648, 2147483647),
+            "int64":    (0, -1, 9007199254740993, 9223372036854775807, -9223372036854775807 - 1),
+            "sint64":   (0, -1, 9007199254740993, 9223372036854775807, -9223372036854775807 - 1),
+            "sfixed64": (0, -1, 9007199254740993, 9223372036854775807, -9223372036854775807 - 1),
+            "uint32":   (0, 4294967295),
+            "fixed32":  (0, 4294967295),
+            "uint64":   (0, 9007199254740993, 9223372036854775807, 9223372036854775808n, 18446744073709551615n),
+            "fixed64":  (0, 9007199254740993, 9223372036854775807, 9223372036854775808n, 18446744073709551615n),
+            "double":   (0.0, -1.0, 9007199254740992.0, @inf@, -@inf@, @nan@),
+            "float":    (0.0, -1.0, 1.5, @inf@, -@inf@, @nan@),
+            "bool":     (False, True),
+            "string":   ("", "hello"),
+        };
+
+        foreach string tname in (keys limits_by_type) {
+            string sf = "f_" + tname;
+            string rf = "r_" + tname;
+            string mf = "m_str_" + tname;
+            list<auto> vals = limits_by_type{tname};
+
+            # Singular: every limit value individually
+            foreach auto v in (vals) {
+                hash<auto> payload = {sf: v};
+                binary wire = schema.encode("test.LimitScalars", payload);
+                hash<auto> dec = schema.decode("test.LimitScalars", wire);
+                assertEq(wire, schema.encode("test.LimitScalars", dec),
+                    sprintf("singular %s=%y encode(decode(wire)) byte-identical", tname, v));
+                string j = schema.toJson("test.LimitScalars", payload);
+                assertEq(wire, schema.encode("test.LimitScalars", parse_json(j)),
+                    sprintf("singular %s=%y encode(parse_json(toJson)) byte-identical", tname, v));
+            }
+
+            # Repeated: all limits together
+            hash<auto> rep_payload = {rf: vals};
+            binary rep_wire = schema.encode("test.AllRepeated", rep_payload);
+            hash<auto> rep_dec = schema.decode("test.AllRepeated", rep_wire);
+            assertEq(rep_wire, schema.encode("test.AllRepeated", rep_dec),
+                sprintf("repeated %s encode(decode(wire)) byte-identical", tname));
+            string rep_json = schema.toJson("test.AllRepeated", rep_payload);
+            assertEq(rep_wire, schema.encode("test.AllRepeated", parse_json(rep_json)),
+                sprintf("repeated %s encode(parse_json(toJson)) byte-identical", tname));
+
+            # Map values: single entry per limit (deterministic wire order)
+            foreach auto v in (vals) {
+                hash<auto> map_payload = {mf: {"k": v}};
+                binary map_wire = schema.encode("test.AllMaps", map_payload);
+                hash<auto> map_dec = schema.decode("test.AllMaps", map_wire);
+                assertEq(map_wire, schema.encode("test.AllMaps", map_dec),
+                    sprintf("map %s=%y encode(decode(wire)) byte-identical", tname, v));
+                string map_json = schema.toJson("test.AllMaps", map_payload);
+                assertEq(map_wire, schema.encode("test.AllMaps", parse_json(map_json)),
+                    sprintf("map %s=%y encode(parse_json(toJson)) byte-identical", tname, v));
+            }
+        }
+
+        # bytes and enum wire round trips (toJson emits base64 / enum names, so fromJson round-trips JSON)
+        ProtobufSchema be_schema = ProtobufSchema::fromContent(
+            "syntax = \"proto3\"; enum E { E0 = 0; E2 = 2; } message BE { bytes b = 1; E e = 2; }", "be.proto");
+        binary bw = be_schema.encode("BE", {"b": <00ffdeadbeef>, "e": 2});
+        assertEq(bw, be_schema.encode("BE", be_schema.decode("BE", bw)));
+        assertEq(bw, be_schema.encode("BE", be_schema.fromJson("BE", be_schema.toJson("BE", {"b": <00ffdeadbeef>, "e": 2}))));
     }
 }

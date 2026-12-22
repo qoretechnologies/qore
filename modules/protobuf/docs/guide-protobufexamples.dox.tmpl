@@ -237,6 +237,19 @@ string json = schema.toJson("Event", {
 
 # JSON -> Qore hash (via protobuf)
 hash<auto> event = schema.fromJson("Event", json);
+
+# Parsed JSON also encodes directly: 64-bit integer strings and "NaN"/"Infinity"/"-Infinity"
+# are accepted when exact and in range
+%requires json
+binary wire = schema.encode("Event", parse_json(json));
+
+# Unsigned 64-bit values above 2^63 - 1 decode as arbitrary-precision number and round-trip
+# losslessly through encode() and toJson()
+ProtobufSchema u64_schema("syntax = \"proto3\"; message Counter { uint64 total = 1; }");
+binary raw = u64_schema.encode("Counter", {"total": 18446744073709551615n});
+hash<auto> decoded = u64_schema.decode("Counter", raw);
+# decoded.total == 18446744073709551615n (type: number)
+# u64_schema.encode("Counter", decoded) == raw
     @endcode
 
     @section protobufexintrospect Schema Introspection

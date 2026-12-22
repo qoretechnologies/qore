@@ -114,8 +114,198 @@ static QoreValue unwrapValue(QoreValue raw_val, ValueHolder& holder, ExceptionSi
     return v;
 }
 
+static bool parseStrictSignedDecimal(const char* str, size_t len, int64_t min_val, int64_t max_val,
+        int64_t& out, bool* out_of_range = nullptr) {
+    if (out_of_range) {
+        *out_of_range = false;
+    }
+    if (!len) {
+        return false;
+    }
+    const char* start = str;
+    const char* end = str + len;
+    if (*start == '+') {
+        ++start;
+        if (start == end || *start < '0' || *start > '9') {
+            return false;
+        }
+    }
+    int64_t val = 0;
+    auto res = std::from_chars(start, end, val);
+    if (res.ec == std::errc::result_out_of_range && res.ptr == end) {
+        if (out_of_range) {
+            *out_of_range = true;
+        }
+        return false;
+    }
+    if (res.ec != std::errc() || res.ptr != end) {
+        return false;
+    }
+    if (val < min_val || val > max_val) {
+        if (out_of_range) {
+            *out_of_range = true;
+        }
+        return false;
+    }
+    out = val;
+    return true;
+}
+
+static bool parseStrictUnsignedDecimal(const char* str, size_t len, uint64_t max_val, uint64_t& out,
+        bool* out_of_range = nullptr) {
+    if (out_of_range) {
+        *out_of_range = false;
+    }
+    if (!len) {
+        return false;
+    }
+    const char* start = str;
+    const char* end = str + len;
+    if (*start == '-') {
+        const char* p = start + 1;
+        if (p < end) {
+            bool all_digits = true;
+            for (; p < end; ++p) {
+                if (*p < '0' || *p > '9') {
+                    all_digits = false;
+                    break;
+                }
+            }
+            if (all_digits && out_of_range) {
+                *out_of_range = true;
+            }
+        }
+        return false;
+    }
+    if (*start == '+') {
+        ++start;
+        if (start == end || *start < '0' || *start > '9') {
+            return false;
+        }
+    }
+    uint64_t val = 0;
+    auto res = std::from_chars(start, end, val);
+    if (res.ec == std::errc::result_out_of_range && res.ptr == end) {
+        if (out_of_range) {
+            *out_of_range = true;
+        }
+        return false;
+    }
+    if (res.ec != std::errc() || res.ptr != end) {
+        return false;
+    }
+    if (val > max_val) {
+        if (out_of_range) {
+            *out_of_range = true;
+        }
+        return false;
+    }
+    out = val;
+    return true;
+}
+
+static bool parseStrictFloatString(const char* str, size_t len, double& out, bool& out_of_range) {
+    out_of_range = false;
+    if (!len) {
+        return false;
+    }
+    // Exact proto3 JSON special float/double names
+    if (len == 3 && std::memcmp(str, "NaN", 3) == 0) {
+        out = std::numeric_limits<double>::quiet_NaN();
+        return true;
+    }
+    if (len == 8 && std::memcmp(str, "Infinity", 8) == 0) {
+        out = std::numeric_limits<double>::infinity();
+        return true;
+    }
+    if (len == 9 && std::memcmp(str, "-Infinity", 9) == 0) {
+        out = -std::numeric_limits<double>::infinity();
+        return true;
+    }
+
+    // Validate complete ASCII decimal floating-point syntax: [+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?
+    // (rejects whitespace, embedded NUL, hex floats, non-proto3 inf/nan names, and trailing junk)
+    const char* p = str;
+    const char* end = str + len;
+    if (*p == '+' || *p == '-') {
+        ++p;
+    }
+    bool saw_digit = false;
+    while (p < end && *p >= '0' && *p <= '9') {
+        saw_digit = true;
+        ++p;
+    }
+    if (p < end && *p == '.') {
+        ++p;
+        while (p < end && *p >= '0' && *p <= '9') {
+            saw_digit = true;
+            ++p;
+        }
+    }
+    if (!saw_digit) {
+        return false;
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        ++p;
+        if (p < end && (*p == '+' || *p == '-')) {
+            ++p;
+        }
+        bool saw_exp_digit = false;
+        while (p < end && *p >= '0' && *p <= '9') {
+            saw_exp_digit = true;
+            ++p;
+        }
+        if (!saw_exp_digit) {
+            return false;
+        }
+    }
+    if (p != end) {
+        return false;
+    }
+
+    const char* parse_start = (*str == '+') ? (str + 1) : str;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    double val = 0.0;
+    auto res = std::from_chars(parse_start, end, val);
+    if (res.ec == std::errc() && res.ptr == end) {
+        out = val;
+        return true;
+    }
+    if (res.ec == std::errc::result_out_of_range && res.ptr == end) {
+        // Distinguish finite overflow (out of range -> error) from underflow to +/-0.0
+        SimpleRefHolder<QoreNumberNode> num(new QoreNumberNode(parse_start));
+        double d = num->getAsFloat();
+        if (!num->ordinary() || !std::isfinite(d)) {
+            out_of_range = true;
+            return false;
+        }
+        out = d;
+        return true;
+    }
+    return false;
+#else
+    SimpleRefHolder<QoreNumberNode> num(new QoreNumberNode(parse_start));
+    double d = num->getAsFloat();
+    if (!num->ordinary() || !std::isfinite(d)) {
+        out_of_range = true;
+        return false;
+    }
+    out = d;
+    return true;
+#endif
+}
+
+static QoreValue uint64ToQore(uint64_t val) {
+    if (val > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        // Return an arbitrary-precision number for values in [2^63, 2^64 - 1] so they are not wrapped
+        // to negative ints and round-trip losslessly through encode() and toJson() (qore#9658).
+        return new QoreNumberNode(std::to_string(val).c_str());
+    }
+    return static_cast<int64>(val);
+}
+
 static bool convertToSignedInt(QoreValue raw_val, int64_t min_val, int64_t max_val, int64_t& out,
-        const FieldContext& ctx, ExceptionSink* xsink) {
+        const FieldContext& ctx, ExceptionSink* xsink, bool allow_string = true) {
     ValueHolder holder(xsink);
     QoreValue v = unwrapValue(raw_val, holder, xsink);
     if (*xsink) {
@@ -188,6 +378,32 @@ static bool convertToSignedInt(QoreValue raw_val, int64_t min_val, int64_t max_v
                 return false;
             }
             out = static_cast<int64_t>(iv);
+            return true;
+        }
+        case NT_STRING: {
+            if (!allow_string) {
+                xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                    "cannot convert value of type '%s' for %s",
+                    raw_val.getFullTypeName(), ctx.describe().c_str());
+                return false;
+            }
+            QoreStringValueHelper s(v, QCS_UTF8, xsink);
+            if (*xsink) {
+                return false;
+            }
+            bool out_of_range = false;
+            if (!parseStrictSignedDecimal(s->c_str(), s->size(), min_val, max_val, out, &out_of_range)) {
+                if (out_of_range) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                } else {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "cannot convert value of type '%s' for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                }
+                return false;
+            }
             return true;
         }
         default:
@@ -305,6 +521,26 @@ static bool convertToUnsignedInt(QoreValue raw_val, uint64_t max_val, uint64_t& 
             out = static_cast<uint64_t>(lo) + (UINT64_C(1) << 63);
             return true;
         }
+        case NT_STRING: {
+            QoreStringValueHelper s(v, QCS_UTF8, xsink);
+            if (*xsink) {
+                return false;
+            }
+            bool out_of_range = false;
+            if (!parseStrictUnsignedDecimal(s->c_str(), s->size(), max_val, out, &out_of_range)) {
+                if (out_of_range) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                } else {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "cannot convert value of type '%s' for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                }
+                return false;
+            }
+            return true;
+        }
         default:
             xsink->raiseException("PROTOBUF-TYPE-ERROR",
                 "cannot convert value of type '%s' for %s",
@@ -337,6 +573,26 @@ static bool convertToDouble(QoreValue raw_val, double& out, const FieldContext& 
                 return false;
             }
             out = d;
+            return true;
+        }
+        case NT_STRING: {
+            QoreStringValueHelper s(v, QCS_UTF8, xsink);
+            if (*xsink) {
+                return false;
+            }
+            bool out_of_range = false;
+            if (!parseStrictFloatString(s->c_str(), s->size(), out, out_of_range)) {
+                if (out_of_range) {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "value of type '%s' is out of range for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                } else {
+                    xsink->raiseException("PROTOBUF-TYPE-ERROR",
+                        "cannot convert value of type '%s' for %s",
+                        raw_val.getFullTypeName(), ctx.describe().c_str());
+                }
+                return false;
+            }
             return true;
         }
         default:
@@ -417,56 +673,6 @@ static bool convertToBytes(QoreValue raw_val, std::string& out, const FieldConte
     }
     const BinaryNode* bin = v.get<const BinaryNode>();
     out.assign(static_cast<const char*>(bin->getPtr()), bin->size());
-    return true;
-}
-
-static bool parseStrictSignedKey(const char* key, int64_t min_val, int64_t max_val, int64_t& out) {
-    size_t len = std::strlen(key);
-    if (!len) {
-        return false;
-    }
-    const char* start = key;
-    const char* end = key + len;
-    if (*start == '+') {
-        ++start;
-        if (start == end || *start < '0' || *start > '9') {
-            return false;
-        }
-    }
-    int64_t val = 0;
-    auto res = std::from_chars(start, end, val);
-    if (res.ec != std::errc() || res.ptr != end) {
-        return false;
-    }
-    if (val < min_val || val > max_val) {
-        return false;
-    }
-    out = val;
-    return true;
-}
-
-static bool parseStrictUnsignedKey(const char* key, uint64_t max_val, uint64_t& out) {
-    size_t len = std::strlen(key);
-    if (!len) {
-        return false;
-    }
-    const char* start = key;
-    const char* end = key + len;
-    if (*start == '+') {
-        ++start;
-        if (start == end || *start < '0' || *start > '9') {
-            return false;
-        }
-    }
-    uint64_t val = 0;
-    auto res = std::from_chars(start, end, val);
-    if (res.ec != std::errc() || res.ptr != end) {
-        return false;
-    }
-    if (val > max_val) {
-        return false;
-    }
-    out = val;
     return true;
 }
 }
@@ -667,7 +873,7 @@ QoreValue ProtobufHelper::fieldToQore(const Message& msg, const FieldDescriptor*
         case FieldDescriptor::CPPTYPE_UINT32:
             return (int64)ref->GetUInt32(msg, field);
         case FieldDescriptor::CPPTYPE_UINT64:
-            return (int64)ref->GetUInt64(msg, field);
+            return uint64ToQore(ref->GetUInt64(msg, field));
         case FieldDescriptor::CPPTYPE_DOUBLE:
             return ref->GetDouble(msg, field);
         case FieldDescriptor::CPPTYPE_FLOAT:
@@ -729,7 +935,7 @@ QoreValue ProtobufHelper::repeatedElementToQore(const Message& msg,
         case FieldDescriptor::CPPTYPE_UINT32:
             return (int64)ref->GetRepeatedUInt32(msg, field, index);
         case FieldDescriptor::CPPTYPE_UINT64:
-            return (int64)ref->GetRepeatedUInt64(msg, field, index);
+            return uint64ToQore(ref->GetRepeatedUInt64(msg, field, index));
         case FieldDescriptor::CPPTYPE_DOUBLE:
             return ref->GetRepeatedDouble(msg, field, index);
         case FieldDescriptor::CPPTYPE_FLOAT:
@@ -852,7 +1058,7 @@ bool ProtobufHelper::setFieldFromQore(Message* msg, const FieldDescriptor* field
         case FieldDescriptor::CPPTYPE_ENUM: {
             int64_t iv;
             if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
-                    std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                    std::numeric_limits<int32_t>::max(), iv, ctx, xsink, false)) {
                 return false;
             }
             ref->SetEnumValue(msg, field, static_cast<int>(iv));
@@ -969,7 +1175,7 @@ bool ProtobufHelper::setRepeatedFieldFromList(Message* msg, const FieldDescripto
             case FieldDescriptor::CPPTYPE_ENUM: {
                 int64_t iv;
                 if (!convertToSignedInt(val, std::numeric_limits<int32_t>::min(),
-                        std::numeric_limits<int32_t>::max(), iv, ctx, xsink)) {
+                        std::numeric_limits<int32_t>::max(), iv, ctx, xsink, false)) {
                     return false;
                 }
                 ref->AddEnumValue(msg, field, static_cast<int>(iv));
@@ -1127,7 +1333,7 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
                 break;
             }
             case FieldDescriptor::CPPTYPE_INT32:
-                if (!parseStrictSignedKey(key, std::numeric_limits<int32_t>::min(),
+                if (!parseStrictSignedDecimal(key, std::strlen(key), std::numeric_limits<int32_t>::min(),
                         std::numeric_limits<int32_t>::max(), key_i64)) {
                     xsink->raiseException("PROTOBUF-TYPE-ERROR",
                         "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
@@ -1137,7 +1343,7 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
                 }
                 break;
             case FieldDescriptor::CPPTYPE_INT64:
-                if (!parseStrictSignedKey(key, std::numeric_limits<int64_t>::min(),
+                if (!parseStrictSignedDecimal(key, std::strlen(key), std::numeric_limits<int64_t>::min(),
                         std::numeric_limits<int64_t>::max(), key_i64)) {
                     xsink->raiseException("PROTOBUF-TYPE-ERROR",
                         "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
@@ -1147,7 +1353,8 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
                 }
                 break;
             case FieldDescriptor::CPPTYPE_UINT32:
-                if (!parseStrictUnsignedKey(key, std::numeric_limits<uint32_t>::max(), key_u64)) {
+                if (!parseStrictUnsignedDecimal(key, std::strlen(key), std::numeric_limits<uint32_t>::max(),
+                        key_u64)) {
                     xsink->raiseException("PROTOBUF-TYPE-ERROR",
                         "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
                         std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
@@ -1156,7 +1363,8 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
                 }
                 break;
             case FieldDescriptor::CPPTYPE_UINT64:
-                if (!parseStrictUnsignedKey(key, std::numeric_limits<uint64_t>::max(), key_u64)) {
+                if (!parseStrictUnsignedDecimal(key, std::strlen(key), std::numeric_limits<uint64_t>::max(),
+                        key_u64)) {
                     xsink->raiseException("PROTOBUF-TYPE-ERROR",
                         "invalid %s map key (type 'string') for map field '%s' in message type '%s'",
                         std::string(key_field->type_name()).c_str(), std::string(field->name()).c_str(),
