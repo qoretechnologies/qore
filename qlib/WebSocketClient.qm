@@ -436,6 +436,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - clearing the AsyncAPI validator of a client only releases the schema, which was destroyed also for its other users
       <a href="https://github.com/qoretechnologies/qore/issues/9686">(issue 9686)</a>
+    - the \c updateConnectionObjects() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      sandboxed code whose sandbox did not create the provider (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @section wsc_v2_11 v2.11
     - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
@@ -9120,8 +9123,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         @param connobj the new connection object itself
 
         This is useful for event-driven providers that require a connection object to generate events
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
         if (!(connobj instanceof WebSocketClientWithSerialization)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());

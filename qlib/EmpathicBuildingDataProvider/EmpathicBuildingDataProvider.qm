@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -190,6 +190,11 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_7 EmpathicBuildingDataProvider v1.7
+    - the \c updateConnectionObjects() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      sandboxed code whose sandbox did not create the provider (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @subsection empathicbuildingdataprovider_v1_6 EmpathicBuildingDataProvider v1.6
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a

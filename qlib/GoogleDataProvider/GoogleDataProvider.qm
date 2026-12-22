@@ -35,7 +35,7 @@
 %requires json
 
 module GoogleDataProvider {
-    version = "2.3";
+    version = "2.4";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -80,6 +80,12 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_4 GoogleDataProvider v2.4
+    - the \c setRestClient() and \c updateConnectionObjects() methods of a data provider raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @subsection googledataprovider_v2_3 GoogleDataProvider v2.3
     - the schema and request type caches of \c GoogleDataProviderBase are filled as library code (see

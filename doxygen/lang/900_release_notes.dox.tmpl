@@ -3735,6 +3735,9 @@
       - see @ref elasticsearchdataprovider_v1_3 for all changes
 
     - @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider" module
+      - the \c updateConnectionObjects() method of a data provider raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - see @ref empathicbuildingdataprovider_v1_5, @ref empathicbuildingdataprovider_v1_4,
         @ref empathicbuildingdataprovider_v1_3 and @ref empathicbuildingdataprovider_v1_2 for all changes
 
@@ -3861,6 +3864,9 @@
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
+      - the \c setRestClient() and \c updateConnectionObjects() methods of a data provider raise
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - Discovery documents are fetched with the TLS peer verified
       - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
@@ -4425,6 +4431,9 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - the \c updateConnectionObjects() method of a data provider raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - the \c cookie connection option is declared sensitive and masked in the information of a connection
         (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
