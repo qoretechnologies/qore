@@ -8453,7 +8453,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const type_vec_t* explicit_type_args, const arg_value_vec_t* args_with_value,
-        const QoreTypeInfo** deferred_rt, bool drop_pass) const {
+        const QoreTypeInfo** deferred_rt, bool drop_pass,
+        const AbstractQoreFunctionVariant** deferred_candidate) const {
+    if (deferred_candidate) {
+        *deferred_candidate = nullptr;
+    }
     if (type_param_inst) {
         type_param_inst->clear();
     }
@@ -8876,6 +8880,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         // the call has the type of a value of any of the variants that could be resolved (issue #5686)
         if (deferred_rt) {
             *deferred_rt = union_rt;
+        }
+        if (deferred_candidate && !drop_pass) {
+            *deferred_candidate = variant;
         }
         variant = nullptr;
         runtime_match = true;

@@ -40,7 +40,8 @@ printf("generic: %y\n", generic_keys(values));
 string sub parse_type(string decls, string expr) {
     Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
     try {
-        p.parse(sprintf("%s\nbool sub tb(bool b) { return b; }\nsub f(hash<string, bool> h, hash<string, int> hi) "
+        p.parse(sprintf("%s\nbool sub tb(bool b) { return b; }\nsub f(hash<string, bool> h, hash<string, int> hi, "
+            "string s, bool c, int i, *string opt, hash<string, string> hs) "
             "{ tb(%s); }\n", decls, expr), "probe");
     } catch (hash<ExceptionInfo> ex) {
         *list<auto> m = (ex.desc =~ x/call supplies ([^ ]+)/);
@@ -48,6 +49,8 @@ string sub parse_type(string decls, string expr) {
     }
     return "untyped";
 }
+# Binding must not narrow the existing return type when the variants return different types (qore#9765).
+const Text = "class T { static string text(string s) { return s; } static nothing text(nothing n) {} }";
 const Probes = (
     ("", "sort(keys h)"),
     ("", "sort_descending(keys h)"),
@@ -63,6 +66,16 @@ const Probes = (
     ("class S { static int s(int i) { return i; } static nothing s(nothing n) {} }", "S::s(hi.a + 1)"),
     ("int sub nm(int i) { return i; }\nnothing sub nm(nothing i) {}", "nm(i: hi.a + 1)"),
     ("int sub va(int i, ...) { return i; }\nnothing sub va(nothing i) {}", "va(hi.a + 1)"),
+    (Text, "T::text(\"x\" + s)"),
+    (Text, "T::text(s + \"x\")"),
+    (Text, "T::text(\"x\" + i)"),
+    (Text, "T::text(\"a\" + s + \"b\")"),
+    (Text, "T::text(s + s)"),
+    (Text, "T::text(s[0..0])"),
+    (Text, "T::text(c ? \"x\" + s : s)"),
+    (Text, "T::text(opt[0..0])"),
+    (Text, "T::text(hs.key[0..0])"),
+    (Text, "T::text(c ? \"x\" + s : hs.key)"),
     # the same type, and types that do not have a common type
     ("int sub eq(int i) { return i; }\nint sub eq(nothing n) { return 0; }", "eq(hi.a + 1)"),
     ("", "pow(h.a ? 1 : 2.0, 2)"),

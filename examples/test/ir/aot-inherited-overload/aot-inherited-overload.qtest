@@ -22,6 +22,9 @@ class InheritedOverloadTest inherits QUnit::Test {
             "closures base own base/base base/own\n"
             "default own\n"
             "static body body body body\ninstance method/method/body method\n"
+            "expressions body/method/method/body body/method/method/body\n"
+            "values list/list/list/nothing/string list/list/string/string/string\n"
+            "removed string/string/string/int/string/nothing/\n"
             "references body method value\nparents string visible multi concrete 0\n"
             "constructors string string function string\n";
         string qore_bin = TestInterpreter::qore_interpreter();
@@ -33,7 +36,8 @@ class InheritedOverloadTest inherits QUnit::Test {
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase("source " + mode, \source(), mode);
         }
-        foreach int opt in (0, 3) {
+        addTestCase("string arguments bind during parsing", \binding());
+        foreach int opt in (0, 1, 3) {
             addTestCase("compiled program and module -O" + opt, \compiled(), (opt,));
         }
         set_return_value(main());
@@ -42,6 +46,13 @@ class InheritedOverloadTest inherits QUnit::Test {
     source(string mode) {
         assertEq(Expected, ExecModeHarness::run(sprintf("%s '%s' -b --enable-debug --exec-mode=%s '%s/program.q'",
             libs, qore_bin, mode, get_script_dir()), ExecModeHarness::NativeCheck::None));
+    }
+
+    binding() {
+        string dump = ExecModeHarness::run(sprintf("%s '%s' -b --exec-mode=ir --ir-dump '%s/binding.q'",
+            libs, qore_bin, get_script_dir()), ExecModeHarness::NativeCheck::None);
+        assertEq(5, (dump =~ x/(call\.static\.direct @Child::reply)/g).size(), dump);
+        assertTrue(dump =~ /body body body body body/);
     }
 
     compiled(int opt) {
