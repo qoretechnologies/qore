@@ -355,6 +355,23 @@ public sub reg_scheme(string scheme) {
 }
 ";
 
+#! the code of a Program that looks up a scheme with a loader of its own, which builds it; it registers nothing else, so
+#! that it also parses in a Program that is restricted from process control
+const SchemeLoaderSource = "
+%requires ConnectionProvider
+
+public string sub load_scheme(string scheme) {
+    try {
+        ConnectionSchemeCache::getSchemeImpl(scheme, False, *hash<ConnectionSchemeInfo> sub (string s) {
+            return <ConnectionSchemeInfo>{'cls': Class::forName('HttpConnection')};
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+    return 'OK';
+}
+";
+
 #! the source of a module whose initialization makes a deferred registration of the given kind (\c "app",
 #! \c "action" or \c "lazy") with a data provider factory, or registers a lazy value whose builder registers one
 #! (\c "value"); the name of the module and of the app are given
@@ -562,6 +579,10 @@ class RestrictedPendingRegistrationsTest inherits QUnit::Test {
         addTestCase("a static initializer of code with parse options only stays deferred",
             \staticInitTest());
         addTestCase("a deferred registration of code with parse options only runs as trusted code", \notTrustedTest());
+        addTestCase("a callback of code with parse options only is trusted in a pending scheme's initialization",
+            \trustedSchemeCallbackTest());
+        addTestCase("a static initializer that code registers for a sandboxed caller runs at once",
+            \staticInitForSandboxedTest());
         addTestCase("a pending connection scheme of code with parse options only stays deferred",
             \pendingSchemeTest());
         addTestCase("code of a sandboxed or restricted Program that a trusted initialization calls is checked as "
@@ -855,6 +876,60 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         assertFalse(p.callFunction("init_ran"), "unrestricted: not run at once");
         DataProvider::checkStaticInit();
         assertTrue(p.callFunction("init_ran"), "unrestricted: run by checkStaticInit()");
+    }
+
+    staticInitForSandboxedTest() {
+        # the host's code acts for the sandboxed Program that calls it: the static initializer that it registers is
+        # the caller's, so it runs at once and is not kept to run later as trusted code (qore#8245)
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse("public sub call(code c) { c(); }", "sandboxed");
+        bool ran;
+        code register = sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                ran = True;
+            });
+        };
+        s.callFunction("call", register);
+        assertTrue(ran, "run at once for the sandboxed caller");
+
+        # negative: the same registration by the host itself is deferred
+        ran = False;
+        register();
+        assertFalse(ran, "host: not run at once");
+        DataProvider::checkStaticInit();
+        assertTrue(ran, "host: run by checkStaticInit()");
+    }
+
+    trustedSchemeCallbackTest() {
+        # the initialization that the host registered is trusted, and so is code that only parse options restrict
+        # when it calls it: a scheme that such a callback's loader builds is registered, which outside of the
+        # initialization code restricted from process control cannot do (qore#8245: only a sandbox needs protection)
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.parse(SchemeLoaderSource, "scheme-loader");
+        string scheme = newName("scheme");
+        string loaded = newName("scheme");
+        string direct = newName("scheme");
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(scheme);
+            ConnectionSchemeCache::deregisterScheme(loaded);
+            ConnectionSchemeCache::deregisterScheme(direct);
+        }
+        string result;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            result = p.callFunction("load_scheme", loaded);
+            ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+                'cls': Class::forName('HttpConnection'),
+            });
+        });
+        assertTrue(exists ConnectionSchemeCache::getScheme(scheme), "initialized on lookup");
+        assertEq("OK", result, "the callback's lookup");
+        assertTrue(exists ConnectionSchemeCache::getScheme(loaded), "the callback's scheme is registered");
+
+        # negative: the same lookup outside of an initialization registers nothing
+        assertEq("OK", p.callFunction("load_scheme", direct));
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(direct), "not registered outside of an initialization");
     }
 
     notTrustedTest() {

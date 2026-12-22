@@ -1404,8 +1404,8 @@ AbstractDataProviderType output_type = action.output_type;
     in that code's own Program with its restrictions, run when a reader needs them, also on the catalog worker for a
     reader that may not publish what it builds; what they build records those restrictions, wherever they run, as
     the action that the code registered does, and never the reader's (qore#8853).  A reader that may not publish what
-    it builds is handled as a sandboxed reader: also a reader whose creations record restrictions of any functional
-    domain, with or without a sandbox, including code that is not restricted itself but that a restricted Program
+    it builds is handled as a sandboxed reader: also a reader whose creations record the restrictions of a sandboxed
+    Program, of any functional domain, including code that is not restricted itself but that a sandboxed Program
     calls, such as a closure of the host's code (Qore::SandboxManager::recordsCreationProvenance(), see
     DataProviderSandboxState::mayPublishShared()): the worker runs the trusted registrations, output types and dynamic
     options (see checkAppActionOptions()) that it needs, and delivers the changes that it makes to the listeners
@@ -8335,8 +8335,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** The catalog is shared by every caller of the process, so it gets no value built by code that a sandbox
         governs (isGoverned()), that may not change a process-wide registry (the rule of the other process-wide
         registries, which also fails closed: a thread whose sandbox cannot be determined publishes nothing), or whose
-        creations record restrictions of any functional domain, with or without a sandbox, also as code that a
-        restricted Program calls (Qore::SandboxManager::recordsCreationProvenance(),
+        creations record the restrictions of a sandboxed Program, of any functional domain, also as code that a
+        sandboxed Program calls (Qore::SandboxManager::recordsCreationProvenance(),
         DataProviderSandboxState::mayPublishShared()) (qore#8803, qore#8804).  Such a
         thread also runs no callback or deferred registration that trusted code registered, and calls no catalog
         change listener: the catalog worker does

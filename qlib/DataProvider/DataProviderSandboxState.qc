@@ -248,10 +248,10 @@ class DataProviderSandboxState {
         caller.  It may not if:
         - a sandbox governs it, also through a policy barrier (Qore::SandboxManager::isSandboxed())
         - it may not change a process-wide registry (mayRegisterShared())
-        - what it creates now records its provenance (Qore::SandboxManager::recordsCreationProvenance()): any
-          restriction of the creating code, of every functional domain, with or without a sandbox, including those of a
-          restricted %Program that calls code that is not restricted itself (a closure of the host's code that it is
-          given, for example), or the restrictions for the creation of Programs that the thread carries; what it builds
+        - what it creates now records its provenance (Qore::SandboxManager::recordsCreationProvenance()): the code is
+          sandboxed or acts for sandboxed code (a closure of the host's code that a sandboxed %Program is given, for
+          example), and records any restriction of the creating code, of every functional domain, or the restrictions
+          for the creation of Programs that the thread carries; code that only parse options restrict records none; what it builds
           could not be registered for every caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
           (qore#8804)
         - the process-wide registration of a value is refused to it
