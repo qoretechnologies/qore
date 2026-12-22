@@ -31,7 +31,7 @@
 %modern
 
 module Mime {
-    version = "1.10";
+    version = "1.11";
     desc = "Mime module providing MIME-related definitions";
     author = "David Nichols";
     url = "http://qore.org";
@@ -108,6 +108,11 @@ printf("%y: header word b: %y\n", mime_decode_header(mime_encode_header_word_b(s
 */
 /** @page mimereleasenotes Release Notes
 
+
+    @section mime_1_11 v1.11
+    - @ref Mime::mime_parse_form_urlencoded_string() "mime_parse_form_urlencoded_string()" preserves empty values
+      of a repeated field as @ref nothing even when the first two values are nonempty
+      (<a href="https://github.com/qoretechnologies/qore/issues/9681">issue 9681</a>)
 
     @section mime_1_10 v1.10
     - every method of @ref Mime::MultiPartFormDataMessage "MultiPartFormDataMessage" that adds a part raises
@@ -2059,7 +2064,7 @@ hash<MimeHeaderValueInfo> h = mime_parse_header_value("attachment; filename=\"a 
     #! returns a hash corresponding to the string in MIME multipart form URL encoded format (for use with \c "Content-Type: application/x-www-form-urlencoded" data)
     /** @param str the string to parse
 
-        @return the hash corresponding to the string, where values are always of type *string unlessa key is repeated,
+        @return the hash corresponding to the string, where values are always of type *string unless a key is repeated,
         in which case the key's value will be a list of all elements provided
 
         @throw URLENCODED-PARSE-ERROR cannot parse the given string, or a parameter name is or decodes to a string
@@ -2087,7 +2092,9 @@ hash<MimeHeaderValueInfo> h = mime_parse_header_value("attachment; filename=\"a 
             if (!exists rv{key}) {
                 rv{key} = value;
             } else if (rv{key}.typeCode() != NT_LIST) {
-                rv{key} = (rv{key}, value);
+                # Even if the first two values are strings, a later value can be empty.
+                list<*string> values = (rv{key}, value);
+                rv{key} = values;
             } else {
                 rv{key} += value;
             }

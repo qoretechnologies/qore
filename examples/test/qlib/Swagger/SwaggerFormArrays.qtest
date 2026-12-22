@@ -47,6 +47,7 @@ class SwaggerFormArrays inherits QUnit::Test {
         foreach string mime in (Form, MimeTypeMultipartFormData) {
             addTestCase("scalar only " + mime, \noArrays(), (mime, False));
             addTestCase("optional omitted " + mime, \noArrays(), (mime, True));
+            addTestCase("unsupported items omitted " + mime, \omittedItems(), (mime,));
             addTestCase("nested " + mime, \nested(), (mime,));
             addTestCase("empty items " + mime, \emptyItems(), (mime,));
             addTestCase("separator collisions " + mime, \collisions(), (mime,));
@@ -210,10 +211,32 @@ class SwaggerFormArrays inherits QUnit::Test {
         assertEq(input.ids, doc.parseRequest("POST", "/items", client.sent, \hdr).body.ids);
     }
 
+    private omittedItems(string mime) {
+        foreach hash<auto> item in ({"type": "file"}, {"type": "object"},
+                {"type": "array", "items": {"type": "object"}}) {
+            hash<auto!> data = parse_json(schema(item, "multi", mime));
+            data.paths."/items".post.parameters[0].required = False;
+            data.paths."/items".post.parameters += {"name": "note", "in": "formData", "type": "string"};
+            object doc = Swagger::SwaggerLoader::fromString(make_json(data));
+            hash<auto> req = doc.processRequest("POST", "/items", {"note": "x"});
+            hash<auto> hdr = {"content-type": req.content};
+            assertEq({"note": "x"}, doc.parseRequest("POST", "/items", req.body, \hdr).body);
+            data.paths."/items".post.parameters[0].required = True;
+            doc = Swagger::SwaggerLoader::fromString(make_json(data));
+            assertThrows("SCHEMA-VALIDATION-ERROR", "ids.*has empty value", \doc.processRequest(),
+                ("POST", "/items", {"note": "x"}));
+            data.paths."/items".post.parameters[0].required = False;
+            data.paths."/items".post.parameters[0].default = item.type == "array" ? ((),) : ();
+            doc = Swagger::SwaggerLoader::fromString(make_json(data));
+            assertThrows("SCHEMA-VALIDATION-ERROR", "ids.*(file|object)", \doc.processRequest(),
+                ("POST", "/items", {"note": "x"}));
+        }
+    }
+
     private emptyItems(string mime) {
-        foreach string fmt in ("csv", "multi") {
+        foreach string fmt in ("csv", "ssv", "tsv", "pipes", "multi") {
             object doc = Swagger::SwaggerLoader::fromString(schema({"type": "string"}, fmt, mime));
-            foreach list<string> ids in (("a", ""), ("", ""), ("", "b", ""), ("",)) {
+            foreach list<string> ids in (("a", "b", ""), ("a", ""), ("", ""), ("", "b", ""), ("",)) {
                 hash<auto> req = doc.processRequest("POST", "/items", {"ids": ids});
                 hash<auto> hdr = {"content-type": req.content};
                 assertEq(ids.size() == 1 ? () : ids, doc.parseRequest("POST", "/items", req.body, \hdr).body.ids);

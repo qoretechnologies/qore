@@ -36,7 +36,7 @@
 %define NoXml
 %endtry
 
-%requires(reexport) Mime >= 1.9
+%requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.6
@@ -153,8 +153,8 @@ RestHandler handler(NOTHING, swagger);
       A single empty field represents an empty array, so it cannot also represent one empty string.
       Servers preserve empty items in longer lists and split after URL decoding, so <tt>%2C</tt> separates CSV
       items. Clients reject an item containing its separator. Use \c multi to send one field or part per item.
-      Nested arrays use the format of each level. Operations with file or object array items raise an error
-      on use, allowing other operations in the schema to load.
+      Nested arrays use the format of each level. An array of files or objects raises an error when the
+      field is supplied or has a default. An optional field of this kind can be omitted if it has no default.
 
     @section swagger_2_12 Swagger v2.12
     - @ref Swagger::SwaggerSchema::getType() "Array types" now apply the same types, formats and constraints
@@ -3709,7 +3709,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                     && param.items.type == "array") {
                 param = param.items;
             }
-            if (param.type == "array" && inlist(param.items.type, ("file", "object"))) {
+            if (param.type == "array" && inlist(param.items.type, ("file", "object"))
+                    && (exists fields{field.key} || exists field.value.getDefaultValue())) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Form field %y cannot contain %s items",
                     field.key, param.items.type);
             }

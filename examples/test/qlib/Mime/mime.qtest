@@ -349,6 +349,8 @@ aωb\r
             "foo=bar&baz=1" : { "foo" : "bar", "baz" : "1", },
             "foo=bar&baz=" : { "foo" : "bar", "baz" : NOTHING, },
             "0=1&1=0" : { "0" : "1", "1" : "0", },
+            "a=x&a=y&a=": {"a": ("x", "y", NOTHING)},
+            "a=x&a=y&a=&a=z&a=": {"a": ("x", "y", NOTHING, "z", NOTHING)},
             "foo=bar&baz=1&foo=barber": {"foo": ("bar", "barber"), "baz": "1"},
         };
 
