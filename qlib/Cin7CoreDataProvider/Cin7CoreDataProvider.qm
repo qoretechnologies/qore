@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) Cin7CoreRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -87,7 +87,8 @@ module Cin7CoreDataProvider {
         # ========== CUSTOMER ACTIONS ==========
 
         # Search Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/customers",
             "action": "search-customers",
@@ -101,10 +102,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CustomerList", new Cin7CoreCustomerDataType(), True);
             },
-        });
+        };
 
         # Create Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/create-customer",
             "action": "create-customer",
@@ -117,10 +118,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreCreateCustomerRequestDataType::Fields),
             "output_type": Cin7CoreCreateCustomerDataProvider::ResponseType,
-        });
+        };
 
         # Get Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-customer",
             "action": "get-customer",
@@ -134,10 +135,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetCustomerRequestDataType::Fields),
             "output_type": Cin7CoreGetCustomerDataProvider::ResponseType,
-        });
+        };
 
         # Update Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/update-customer",
             "action": "update-customer",
@@ -150,12 +151,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreUpdateCustomerRequestDataType::Fields),
             "output_type": Cin7CoreUpdateCustomerDataProvider::ResponseType,
-        });
+        };
 
         # ========== SUPPLIER ACTIONS ==========
 
         # Search Suppliers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/suppliers",
             "action": "search-suppliers",
@@ -168,10 +169,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("SupplierList", new Cin7CoreSupplierDataType(), True);
             },
-        });
+        };
 
         # Create Supplier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/create-supplier",
             "action": "create-supplier",
@@ -184,10 +185,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreCreateSupplierRequestDataType::Fields),
             "output_type": Cin7CoreCreateSupplierDataProvider::ResponseType,
-        });
+        };
 
         # Get Supplier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-supplier",
             "action": "get-supplier",
@@ -201,10 +202,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetSupplierRequestDataType::Fields),
             "output_type": Cin7CoreGetSupplierDataProvider::ResponseType,
-        });
+        };
 
         # Update Supplier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/update-supplier",
             "action": "update-supplier",
@@ -217,12 +218,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreUpdateSupplierRequestDataType::Fields),
             "output_type": Cin7CoreUpdateSupplierDataProvider::ResponseType,
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # Search Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/products",
             "action": "search-products",
@@ -236,10 +237,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ProductList", new Cin7CoreProductDataType(), True);
             },
-        });
+        };
 
         # Get Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-product",
             "action": "get-product",
@@ -253,10 +254,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetProductRequestDataType::Fields),
             "output_type": Cin7CoreGetProductDataProvider::ResponseType,
-        });
+        };
 
         # Find Product Availability
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/find-product-availability",
             "action": "find-product-availability",
@@ -269,12 +270,12 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ProductAvailabilityList", new Cin7CoreProductAvailabilityDataType(), True);
             },
-        });
+        };
 
         # ========== SALES ACTIONS ==========
 
         # Search Sales
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/sales",
             "action": "search-sales",
@@ -287,10 +288,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("SaleList", new Cin7CoreSaleDataType(), True);
             },
-        });
+        };
 
         # Create Sale
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/create-sale",
             "action": "create-sale",
@@ -303,10 +304,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreCreateSaleRequestDataType::Fields),
             "output_type": Cin7CoreCreateSaleDataProvider::ResponseType,
-        });
+        };
 
         # Get Sale
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-sale",
             "action": "get-sale",
@@ -320,10 +321,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetSaleRequestDataType::Fields),
             "output_type": Cin7CoreGetSaleDataProvider::ResponseType,
-        });
+        };
 
         # Update Sale
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/update-sale",
             "action": "update-sale",
@@ -336,10 +337,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreUpdateSaleRequestDataType::Fields),
             "output_type": Cin7CoreUpdateSaleDataProvider::ResponseType,
-        });
+        };
 
         # Delete Sale
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/delete-sale",
             "action": "delete-sale",
@@ -352,12 +353,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreDeleteSaleRequestDataType::Fields),
             "output_type": Cin7CoreDeleteSaleDataProvider::ResponseType,
-        });
+        };
 
         # ========== SALE PAYMENT ACTIONS ==========
 
         # Search Sale Payments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/sale-payments",
             "action": "search-sale-payments",
@@ -370,10 +371,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("PaymentList", new Cin7CoreSalePaymentDataType(), True);
             },
-        });
+        };
 
         # Add Sale Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/add-sale-payment",
             "action": "add-sale-payment",
@@ -386,10 +387,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreAddSalePaymentRequestDataType::Fields),
             "output_type": Cin7CoreAddSalePaymentDataProvider::ResponseType,
-        });
+        };
 
         # Update Sale Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/update-sale-payment",
             "action": "update-sale-payment",
@@ -402,10 +403,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreUpdateSalePaymentRequestDataType::Fields),
             "output_type": Cin7CoreUpdateSalePaymentDataProvider::ResponseType,
-        });
+        };
 
         # Delete Sale Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/delete-sale-payment",
             "action": "delete-sale-payment",
@@ -418,12 +419,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreDeleteSalePaymentRequestDataType::Fields),
             "output_type": Cin7CoreDeleteSalePaymentDataProvider::ResponseType,
-        });
+        };
 
         # ========== SALE ATTACHMENT ACTIONS ==========
 
         # Add Sale Attachment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/add-sale-attachment",
             "action": "add-sale-attachment",
@@ -436,10 +437,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreAddSaleAttachmentRequestDataType::Fields),
             "output_type": Cin7CoreAddSaleAttachmentDataProvider::ResponseType,
-        });
+        };
 
         # Delete Sale Attachment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/delete-sale-attachment",
             "action": "delete-sale-attachment",
@@ -452,12 +453,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreDeleteSaleAttachmentRequestDataType::Fields),
             "output_type": Cin7CoreDeleteSaleAttachmentDataProvider::ResponseType,
-        });
+        };
 
         # ========== SALE FULFILLMENT ACTIONS ==========
 
         # Add Sale Pack
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/add-sale-pack",
             "action": "add-sale-pack",
@@ -470,10 +471,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreAddSalePackRequestDataType::Fields),
             "output_type": Cin7CoreAddSalePackDataProvider::ResponseType,
-        });
+        };
 
         # Get Sale Pack
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-sale-pack",
             "action": "get-sale-pack",
@@ -487,10 +488,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetSalePackRequestDataType::Fields),
             "output_type": Cin7CoreGetSalePackDataProvider::ResponseType,
-        });
+        };
 
         # Add Sale Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/add-sale-shipment",
             "action": "add-sale-shipment",
@@ -503,10 +504,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreAddSaleShipmentRequestDataType::Fields),
             "output_type": Cin7CoreAddSaleShipmentDataProvider::ResponseType,
-        });
+        };
 
         # Find Sale Fulfilment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/find-sale-fulfilment",
             "action": "find-sale-fulfilment",
@@ -519,12 +520,12 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("FulfilmentList", new Cin7CoreFulfilmentDataType(), True);
             },
-        });
+        };
 
         # ========== SALE LOOKUP ACTIONS ==========
 
         # Find Sale Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/find-sale-invoice",
             "action": "find-sale-invoice",
@@ -537,10 +538,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("InvoiceList", new Cin7CoreInvoiceDataType(), True);
             },
-        });
+        };
 
         # Find Sale Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/find-sale-credit-note",
             "action": "find-sale-credit-note",
@@ -553,12 +554,12 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CreditNoteList", new Cin7CoreCreditNoteDataType(), True);
             },
-        });
+        };
 
         # ========== STOCK ADJUSTMENT ACTIONS ==========
 
         # Search Stock Adjustments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/stock-adjustments",
             "action": "search-stock-adjustments",
@@ -571,10 +572,10 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("StockAdjustmentList", new Cin7CoreStockAdjustmentDataType(), True);
             },
-        });
+        };
 
         # Create Stock Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/create-stock-adjustment",
             "action": "create-stock-adjustment",
@@ -587,10 +588,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreCreateStockAdjustmentRequestDataType::Fields),
             "output_type": Cin7CoreCreateStockAdjustmentDataProvider::ResponseType,
-        });
+        };
 
         # Get Stock Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/get-stock-adjustment",
             "action": "get-stock-adjustment",
@@ -604,10 +605,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreGetStockAdjustmentRequestDataType::Fields),
             "output_type": Cin7CoreGetStockAdjustmentDataProvider::ResponseType,
-        });
+        };
 
         # Update Stock Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/update-stock-adjustment",
             "action": "update-stock-adjustment",
@@ -620,10 +621,10 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreUpdateStockAdjustmentRequestDataType::Fields),
             "output_type": Cin7CoreUpdateStockAdjustmentDataProvider::ResponseType,
-        });
+        };
 
         # Delete Stock Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/delete-stock-adjustment",
             "action": "delete-stock-adjustment",
@@ -636,12 +637,12 @@ module Cin7CoreDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 Cin7CoreDeleteStockAdjustmentRequestDataType::Fields),
             "output_type": Cin7CoreDeleteStockAdjustmentDataProvider::ResponseType,
-        });
+        };
 
         # ========== ASSEMBLY ACTIONS ==========
 
         # Find Assembly
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/find-assembly",
             "action": "find-assembly",
@@ -654,12 +655,12 @@ module Cin7CoreDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("AssemblyList", new Cin7CoreAssemblyDataType(), True);
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING EVENTS) ==========
 
         # New Payment Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_PAYMENT,
             "action": EVENT_NEW_PAYMENT,
@@ -671,10 +672,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_NEW_PAYMENT,
             "data_provider_info": Cin7CoreNewPaymentWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSalePaymentDataType(); },
-        });
+        };
 
         # New Sale Credit Note Authorized Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED,
             "action": EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED,
@@ -686,10 +687,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_NEW_SALE_CREDIT_NOTE_AUTHORIZED,
             "data_provider_info": Cin7CoreNewSaleCreditNoteWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreCreditNoteDataType(); },
-        });
+        };
 
         # New Sale Invoice Authorized Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_SALE_INVOICE_AUTHORIZED,
             "action": EVENT_NEW_SALE_INVOICE_AUTHORIZED,
@@ -701,10 +702,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_NEW_SALE_INVOICE_AUTHORIZED,
             "data_provider_info": Cin7CoreNewSaleInvoiceWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreInvoiceDataType(); },
-        });
+        };
 
         # Sale Tracking Changed Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_SALE_TRACKING_CHANGED,
             "action": EVENT_SALE_TRACKING_CHANGED,
@@ -716,10 +717,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_SALE_TRACKING_CHANGED,
             "data_provider_info": Cin7CoreSaleTrackingWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreFulfilmentDataType(); },
-        });
+        };
 
         # Sale Voided Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_SALE_VOIDED,
             "action": EVENT_SALE_VOIDED,
@@ -731,10 +732,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_SALE_VOIDED,
             "data_provider_info": Cin7CoreSaleVoidedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSaleDataType(); },
-        });
+        };
 
         # Stock Level Update Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_STOCK_LEVEL_UPDATE,
             "action": EVENT_STOCK_LEVEL_UPDATE,
@@ -746,10 +747,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_STOCK_LEVEL_UPDATE,
             "data_provider_info": Cin7CoreStockLevelUpdateWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreProductAvailabilityDataType(); },
-        });
+        };
 
         # Customer Updated Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_UPDATED,
             "action": EVENT_CUSTOMER_UPDATED,
@@ -761,10 +762,10 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_CUSTOMER_UPDATED,
             "data_provider_info": Cin7CoreCustomerUpdatedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreCustomerDataType(); },
-        });
+        };
 
         # Supplier Updated Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": Cin7CoreDataProvider::AppName,
             "path": "/events/" + EVENT_SUPPLIER_UPDATED,
             "action": EVENT_SUPPLIER_UPDATED,
@@ -776,7 +777,8 @@ module Cin7CoreDataProvider {
             "action_val": EVENT_SUPPLIER_UPDATED,
             "data_provider_info": Cin7CoreSupplierUpdatedWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new Cin7CoreSupplierDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

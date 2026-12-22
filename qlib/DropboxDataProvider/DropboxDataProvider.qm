@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires DropboxRestClient
 %requires FileLocationHandler
 %requires RestClientIo
@@ -103,7 +103,8 @@ module DropboxDataProvider {
 
         # --- File actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/list-folder",
             "action": "list-folder",
@@ -120,9 +121,9 @@ module DropboxDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxListFolderRequestDataType::Fields
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/search",
             "action": "search",
@@ -143,9 +144,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxSearchRequestDataType::Fields - "query"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-metadata",
             "action": "get-metadata",
@@ -164,9 +165,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/download-file",
             "action": "download-file",
@@ -184,9 +185,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -211,9 +212,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxUploadFileRequestDataType::Fields - "file"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/create-text-file",
             "action": "create-text-file",
@@ -232,9 +233,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxCreateTextFileRequestDataType::Fields - ("path", "content")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-file-link",
             "action": "get-file-link",
@@ -255,11 +256,11 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # --- Organization actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/create-folder",
             "action": "create-folder",
@@ -277,9 +278,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxCreateFolderRequestDataType::Fields - "path"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/delete-file",
             "action": "delete-file",
@@ -298,9 +299,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/copy-file",
             "action": "copy-file",
@@ -318,9 +319,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxCopyRequestDataType::Fields - ("from_path", "to_path")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/move-file",
             "action": "move-file",
@@ -340,11 +341,11 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxMoveRequestDataType::Fields - ("from_path", "to_path")
             ),
-        });
+        };
 
         # --- Revision actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/list-file-revisions",
             "action": "list-file-revisions",
@@ -364,9 +365,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxListRevisionsRequestDataType::Fields - "path"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/restore-file-revision",
             "action": "restore-file-revision",
@@ -383,11 +384,11 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # --- Sharing actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/create-shared-link",
             "action": "create-shared-link",
@@ -409,9 +410,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxCreateSharedLinkRequestDataType::Fields - "path"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/list-shared-links",
             "action": "list-shared-links",
@@ -428,9 +429,9 @@ module DropboxDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxListSharedLinksRequestDataType::Fields
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/revoke-shared-link",
             "action": "revoke-shared-link",
@@ -447,13 +448,13 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # --- Account actions ---
 
         # NOTE: neither of these actions takes any options: the endpoints they call accept no arguments, and
         # both describe the account the connection itself authenticates as
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-account-info",
             "action": "get-account-info",
@@ -468,9 +469,9 @@ module DropboxDataProvider {
             "mutates_state": False,
             "groups": ("Account",),
             "output_type": DropboxAccountInfoDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-space-usage",
             "action": "get-space-usage",
@@ -483,11 +484,11 @@ module DropboxDataProvider {
             "mutates_state": False,
             "groups": ("Account",),
             "output_type": DropboxSpaceUsageDataType,
-        });
+        };
 
         # --- Bulk and server-side operations ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/save-url",
             "action": "save-url",
@@ -508,9 +509,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/check-job-status",
             "action": "check-job-status",
@@ -530,9 +531,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/delete-batch",
             "action": "delete-batch",
@@ -551,9 +552,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/move-batch",
             "action": "move-batch",
@@ -574,9 +575,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxRelocationBatchRequestDataType::Fields - "entries"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/copy-batch",
             "action": "copy-batch",
@@ -597,9 +598,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxRelocationBatchRequestDataType::Fields - "entries"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/permanently-delete",
             "action": "permanently-delete",
@@ -619,9 +620,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-thumbnail",
             "action": "get-thumbnail",
@@ -644,9 +645,9 @@ module DropboxDataProvider {
                     "preselected": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/get-preview",
             "action": "get-preview",
@@ -665,9 +666,9 @@ module DropboxDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/add-file-member",
             "action": "add-file-member",
@@ -693,9 +694,9 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxAddFileMemberRequestDataType::Fields - ("file", "emails", "access_level")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/list-file-members",
             "action": "list-file-members",
@@ -716,13 +717,13 @@ module DropboxDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxListFileMembersRequestDataType::Fields - "file"
             ),
-        });
+        };
 
         # NOTE: these share their providers with the "list-folder" and "search" API actions.  Each API action
         # answers one page and hands back a cursor, which is what a single call wants; these read the same
         # source as records and walk every page.  Every option exists in the provider's SearchOptions, which is
         # what DPAT_FIND requires
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/list-folder",
             "action": "find-files",
@@ -739,9 +740,9 @@ module DropboxDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxListFolderDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/search",
             "action": "find-by-search",
@@ -759,13 +760,13 @@ module DropboxDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 DropboxSearchDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # --- Event actions ---
 
         # NOTE: all three read Dropbox's delta feed rather than re-listing the folder, so the cost of a poll
         # follows what has changed rather than how much the folder holds
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FILE,
             "action": EVENT_NEW_FILE,
@@ -785,9 +786,9 @@ module DropboxDataProvider {
                     - (keys DropboxDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FOLDER,
             "action": EVENT_NEW_FOLDER,
@@ -805,9 +806,9 @@ module DropboxDataProvider {
                     - (keys DropboxDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DropboxDataProvider::AppName,
             "path": "/events/" + EVENT_FILE_MODIFIED,
             "action": EVENT_FILE_MODIFIED,
@@ -826,7 +827,8 @@ module DropboxDataProvider {
                     - (keys DropboxDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

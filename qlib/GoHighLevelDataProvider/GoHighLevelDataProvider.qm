@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GoHighLevelRestClient
 %requires Logger >= 1.5
 %try-module uuid
@@ -79,7 +79,8 @@ module GoHighLevelDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Search Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts",
             "action": "search-contacts",
@@ -110,10 +111,10 @@ module GoHighLevelDataProvider {
                     "desc": "Maximum number of results to return",
                 },
             },
-        });
+        };
 
         # Get a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -132,10 +133,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # Create a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -264,10 +265,10 @@ module GoHighLevelDataProvider {
                         "(custom field ID) and `field_value`",
                 },
             },
-        });
+        };
 
         # Update a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -397,10 +398,10 @@ module GoHighLevelDataProvider {
                         "(custom field ID) and `field_value`",
                 },
             },
-        });
+        };
 
         # Delete a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -420,10 +421,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # Add Contact to Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/add-to-campaign",
             "action": "add-contact-to-campaign",
@@ -452,10 +453,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "campaigns",
                 },
             },
-        });
+        };
 
         # Remove Contact from Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/remove-from-campaign",
             "action": "remove-contact-from-campaign",
@@ -484,10 +485,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "campaigns",
                 },
             },
-        });
+        };
 
         # Add Note to Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/contacts/add-note",
             "action": "add-note",
@@ -522,12 +523,12 @@ module GoHighLevelDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # ========== OPPORTUNITY ACTIONS ==========
 
         # Search Opportunities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/opportunities",
             "action": "search-opportunities",
@@ -598,10 +599,10 @@ module GoHighLevelDataProvider {
                     "desc": "Maximum number of results to return",
                 },
             },
-        });
+        };
 
         # Get an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/opportunities",
             "action": "get-opportunity",
@@ -620,10 +621,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # Create an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/opportunities/create",
             "action": "create-opportunity",
@@ -694,10 +695,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Update an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/opportunities/update",
             "action": "update-opportunity",
@@ -754,10 +755,10 @@ module GoHighLevelDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Delete an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/opportunities/delete",
             "action": "delete-opportunity",
@@ -777,12 +778,12 @@ module GoHighLevelDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
         # List Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/tasks",
             "action": "list-tasks",
@@ -814,10 +815,10 @@ module GoHighLevelDataProvider {
                     "desc": "Maximum number of results to return",
                 },
             },
-        });
+        };
 
         # Get a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -845,10 +846,10 @@ module GoHighLevelDataProvider {
                     "desc": "The ID of the task to retrieve",
                 },
             },
-        });
+        };
 
         # Create a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/tasks/create",
             "action": "create-task",
@@ -903,10 +904,10 @@ module GoHighLevelDataProvider {
                     "desc": "Whether the task is completed (`True` or `False`)",
                 },
             },
-        });
+        };
 
         # Update a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/tasks/update",
             "action": "update-task",
@@ -966,10 +967,10 @@ module GoHighLevelDataProvider {
                     "desc": "Whether the task is completed (`True` or `False`)",
                 },
             },
-        });
+        };
 
         # Delete a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/tasks/delete",
             "action": "delete-task",
@@ -998,12 +999,12 @@ module GoHighLevelDataProvider {
                     "desc": "The ID of the task to delete",
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # New Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CONTACT,
             "action": EVENT_NEW_CONTACT,
@@ -1023,10 +1024,10 @@ module GoHighLevelDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_APPOINTMENT,
             "action": EVENT_NEW_APPOINTMENT,
@@ -1046,10 +1047,10 @@ module GoHighLevelDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GoHighLevelDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_MESSAGE,
             "action": EVENT_NEW_MESSAGE,
@@ -1069,7 +1070,8 @@ module GoHighLevelDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

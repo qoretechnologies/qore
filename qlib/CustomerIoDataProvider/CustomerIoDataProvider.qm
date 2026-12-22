@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) CustomerIoRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -84,7 +84,8 @@ module CustomerIoDataProvider {
         # ========== PEOPLE ACTIONS ==========
 
         # List People
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/people",
             "action": "list-people",
@@ -120,10 +121,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Get Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-person",
             "action": "get-person",
@@ -136,10 +137,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetPersonDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetPersonDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetPersonRequestDataType::Fields),
-        });
+        };
 
         # Create/Update Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/create-update-customer",
             "action": "create-update-customer",
@@ -152,10 +153,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoCreateUpdateCustomerDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoCreateUpdateCustomerRequestDataType::Fields),
-        });
+        };
 
         # Delete Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-customer",
             "action": "delete-customer",
@@ -167,10 +168,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteCustomerDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteCustomerRequestDataType::Fields),
-        });
+        };
 
         # Suppress Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/suppress-customer",
             "action": "suppress-customer",
@@ -182,10 +183,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoSuppressCustomerDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoSuppressCustomerRequestDataType::Fields),
-        });
+        };
 
         # Unsuppress Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/unsuppress-customer",
             "action": "unsuppress-customer",
@@ -197,10 +198,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoUnsuppressCustomerDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoUnsuppressCustomerRequestDataType::Fields),
-        });
+        };
 
         # Merge Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/merge-customers",
             "action": "merge-customers",
@@ -213,12 +214,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoMergeCustomersDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoMergeCustomersRequestDataType::Fields),
-        });
+        };
 
         # ========== SEGMENTS ACTIONS ==========
 
         # List Segments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/segments",
             "action": "list-segments",
@@ -246,10 +247,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Segment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-segment",
             "action": "get-segment",
@@ -262,10 +263,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetSegmentDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetSegmentDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetSegmentRequestDataType::Fields),
-        });
+        };
 
         # Get Segment People
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-segment-people",
             "action": "get-segment-people",
@@ -278,12 +279,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetSegmentPeopleDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetSegmentPeopleRequestDataType::Fields),
-        });
+        };
 
         # ========== CAMPAIGNS ACTIONS ==========
 
         # List Campaigns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/campaigns",
             "action": "list-campaigns",
@@ -311,10 +312,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-campaign",
             "action": "get-campaign",
@@ -327,10 +328,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetCampaignDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetCampaignDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetCampaignRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Metrics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-campaign-metrics",
             "action": "get-campaign-metrics",
@@ -343,10 +344,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetCampaignMetricsDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetCampaignMetricsRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-campaign-actions",
             "action": "get-campaign-actions",
@@ -359,12 +360,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetCampaignActionsDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetCampaignActionsRequestDataType::Fields),
-        });
+        };
 
         # ========== BROADCASTS ACTIONS ==========
 
         # List Broadcasts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/broadcasts",
             "action": "list-broadcasts",
@@ -392,10 +393,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-broadcast",
             "action": "get-broadcast",
@@ -408,10 +409,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetBroadcastDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetBroadcastDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetBroadcastRequestDataType::Fields),
-        });
+        };
 
         # Trigger Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/trigger-broadcast",
             "action": "trigger-broadcast",
@@ -423,12 +424,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoTriggerBroadcastDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoTriggerBroadcastRequestDataType::Fields),
-        });
+        };
 
         # ========== TRANSACTIONAL ACTIONS ==========
 
         # Send Transactional Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/send-transactional-email",
             "action": "send-transactional-email",
@@ -441,10 +442,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoSendTransactionalEmailDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoSendTransactionalEmailDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoSendTransactionalEmailRequestDataType::Fields),
-        });
+        };
 
         # Send Transactional Push
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/send-transactional-push",
             "action": "send-transactional-push",
@@ -457,12 +458,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoSendTransactionalPushDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoSendTransactionalPushDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoSendTransactionalPushRequestDataType::Fields),
-        });
+        };
 
         # ========== COLLECTIONS ACTIONS ==========
 
         # List Collections
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/collections",
             "action": "list-collections",
@@ -490,10 +491,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Collection
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-collection",
             "action": "get-collection",
@@ -506,10 +507,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetCollectionDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetCollectionDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetCollectionRequestDataType::Fields),
-        });
+        };
 
         # Create Collection
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/create-collection",
             "action": "create-collection",
@@ -521,10 +522,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoCreateCollectionDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoCreateCollectionDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoCreateCollectionRequestDataType::Fields),
-        });
+        };
 
         # Update Collection
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/update-collection",
             "action": "update-collection",
@@ -536,10 +537,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoUpdateCollectionDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoUpdateCollectionDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoUpdateCollectionRequestDataType::Fields),
-        });
+        };
 
         # Delete Collection
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-collection",
             "action": "delete-collection",
@@ -551,12 +552,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteCollectionDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteCollectionRequestDataType::Fields),
-        });
+        };
 
         # ========== SNIPPETS ACTIONS ==========
 
         # List Snippets
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/snippets",
             "action": "list-snippets",
@@ -569,10 +570,10 @@ module CustomerIoDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("SnippetList", new CustomerIoSnippetDataType(), True);
             },
-        });
+        };
 
         # Get Snippet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-snippet",
             "action": "get-snippet",
@@ -585,10 +586,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetSnippetDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetSnippetDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetSnippetRequestDataType::Fields),
-        });
+        };
 
         # Create Snippet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/create-snippet",
             "action": "create-snippet",
@@ -600,10 +601,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoCreateSnippetDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoCreateSnippetDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoCreateSnippetRequestDataType::Fields),
-        });
+        };
 
         # Update Snippet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/update-snippet",
             "action": "update-snippet",
@@ -615,10 +616,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoUpdateSnippetDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoUpdateSnippetDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoUpdateSnippetRequestDataType::Fields),
-        });
+        };
 
         # Delete Snippet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-snippet",
             "action": "delete-snippet",
@@ -630,12 +631,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteSnippetDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteSnippetRequestDataType::Fields),
-        });
+        };
 
         # ========== EXPORTS ACTIONS ==========
 
         # Create Export
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/create-export",
             "action": "create-export",
@@ -647,10 +648,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoCreateExportDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoCreateExportDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoCreateExportRequestDataType::Fields),
-        });
+        };
 
         # Get Export Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-export-status",
             "action": "get-export-status",
@@ -663,10 +664,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetExportStatusDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetExportStatusDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetExportStatusRequestDataType::Fields),
-        });
+        };
 
         # Download Export
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/download-export",
             "action": "download-export",
@@ -678,12 +679,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDownloadExportDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDownloadExportRequestDataType::Fields),
-        });
+        };
 
         # ========== MESSAGES ACTIONS ==========
 
         # List Deliveries
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/messages",
             "action": "list-deliveries",
@@ -735,10 +736,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-message",
             "action": "get-message",
@@ -751,12 +752,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetMessageDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetMessageDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetMessageRequestDataType::Fields),
-        });
+        };
 
         # ========== ACTIVITIES ACTIONS ==========
 
         # List Activities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/activities",
             "action": "list-activities",
@@ -798,12 +799,12 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== NEWSLETTERS ACTIONS ==========
 
         # List Newsletters
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/newsletters",
             "action": "list-newsletters",
@@ -831,10 +832,10 @@ module CustomerIoDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Newsletter
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/get-newsletter",
             "action": "get-newsletter",
@@ -847,12 +848,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoGetNewsletterDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return CustomerIoGetNewsletterDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoGetNewsletterRequestDataType::Fields),
-        });
+        };
 
         # ========== EVENTS ACTIONS (Track API) ==========
 
         # Track Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/track-event",
             "action": "track-event",
@@ -865,10 +866,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoTrackEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoTrackEventRequestDataType::Fields),
-        });
+        };
 
         # Track Anonymous Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/track-anonymous-event",
             "action": "track-anonymous-event",
@@ -880,10 +881,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoTrackAnonymousEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoTrackAnonymousEventRequestDataType::Fields),
-        });
+        };
 
         # Track Page View
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/track-page-view",
             "action": "track-page-view",
@@ -895,12 +896,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoTrackPageViewDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoTrackPageViewRequestDataType::Fields),
-        });
+        };
 
         # ========== DEVICES ACTIONS (Track API) ==========
 
         # Add Device
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/add-device",
             "action": "add-device",
@@ -912,10 +913,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoAddDeviceDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoAddDeviceRequestDataType::Fields),
-        });
+        };
 
         # Delete Device
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-device",
             "action": "delete-device",
@@ -927,12 +928,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteDeviceDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteDeviceRequestDataType::Fields),
-        });
+        };
 
         # ========== OBJECTS ACTIONS (Track API) ==========
 
         # Create/Update Object
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/create-update-object",
             "action": "create-update-object",
@@ -944,10 +945,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoCreateUpdateObjectDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoCreateUpdateObjectRequestDataType::Fields),
-        });
+        };
 
         # Delete Object
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-object",
             "action": "delete-object",
@@ -959,10 +960,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteObjectDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteObjectRequestDataType::Fields),
-        });
+        };
 
         # Add Relationships
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/add-relationships",
             "action": "add-relationships",
@@ -974,10 +975,10 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoAddRelationshipsDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoAddRelationshipsRequestDataType::Fields),
-        });
+        };
 
         # Delete Relationships
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/delete-relationships",
             "action": "delete-relationships",
@@ -989,12 +990,12 @@ module CustomerIoDataProvider {
             "data_provider_info": CustomerIoDeleteRelationshipsDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(CustomerIoDeleteRelationshipsRequestDataType::Fields),
-        });
+        };
 
         # ========== TRIGGERS (DPAT_EVENT) ==========
 
         # Watch Email Sent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_SENT,
             "action": "watch-" + EVENT_EMAIL_SENT,
@@ -1006,10 +1007,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_SENT,
             "data_provider_info": CustomerIoEmailSentEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Delivered
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_DELIVERED,
             "action": "watch-" + EVENT_EMAIL_DELIVERED,
@@ -1021,10 +1022,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_DELIVERED,
             "data_provider_info": CustomerIoEmailDeliveredEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Opened
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_OPENED,
             "action": "watch-" + EVENT_EMAIL_OPENED,
@@ -1036,10 +1037,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_OPENED,
             "data_provider_info": CustomerIoEmailOpenedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Clicked
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_CLICKED,
             "action": "watch-" + EVENT_EMAIL_CLICKED,
@@ -1051,10 +1052,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_CLICKED,
             "data_provider_info": CustomerIoEmailClickedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Bounced
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_BOUNCED,
             "action": "watch-" + EVENT_EMAIL_BOUNCED,
@@ -1066,10 +1067,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_BOUNCED,
             "data_provider_info": CustomerIoEmailBouncedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Dropped
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_DROPPED,
             "action": "watch-" + EVENT_EMAIL_DROPPED,
@@ -1081,10 +1082,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_DROPPED,
             "data_provider_info": CustomerIoEmailDroppedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Spammed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_SPAMMED,
             "action": "watch-" + EVENT_EMAIL_SPAMMED,
@@ -1096,10 +1097,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_SPAMMED,
             "data_provider_info": CustomerIoEmailSpammedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Email Unsubscribed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_EMAIL_UNSUBSCRIBED,
             "action": "watch-" + EVENT_EMAIL_UNSUBSCRIBED,
@@ -1111,10 +1112,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_EMAIL_UNSUBSCRIBED,
             "data_provider_info": CustomerIoEmailUnsubscribedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch SMS Sent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SMS_SENT,
             "action": "watch-" + EVENT_SMS_SENT,
@@ -1126,10 +1127,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SMS_SENT,
             "data_provider_info": CustomerIoSmsSentEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch SMS Delivered
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SMS_DELIVERED,
             "action": "watch-" + EVENT_SMS_DELIVERED,
@@ -1141,10 +1142,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SMS_DELIVERED,
             "data_provider_info": CustomerIoSmsDeliveredEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch SMS Failed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SMS_FAILED,
             "action": "watch-" + EVENT_SMS_FAILED,
@@ -1156,10 +1157,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SMS_FAILED,
             "data_provider_info": CustomerIoSmsFailedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch SMS Clicked
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SMS_CLICKED,
             "action": "watch-" + EVENT_SMS_CLICKED,
@@ -1171,10 +1172,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SMS_CLICKED,
             "data_provider_info": CustomerIoSmsClickedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Push Sent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_PUSH_SENT,
             "action": "watch-" + EVENT_PUSH_SENT,
@@ -1186,10 +1187,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_PUSH_SENT,
             "data_provider_info": CustomerIoPushSentEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Push Delivered
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_PUSH_DELIVERED,
             "action": "watch-" + EVENT_PUSH_DELIVERED,
@@ -1201,10 +1202,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_PUSH_DELIVERED,
             "data_provider_info": CustomerIoPushDeliveredEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Push Opened
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_PUSH_OPENED,
             "action": "watch-" + EVENT_PUSH_OPENED,
@@ -1216,10 +1217,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_PUSH_OPENED,
             "data_provider_info": CustomerIoPushOpenedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Push Failed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_PUSH_FAILED,
             "action": "watch-" + EVENT_PUSH_FAILED,
@@ -1231,10 +1232,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_PUSH_FAILED,
             "data_provider_info": CustomerIoPushFailedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Slack Sent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SLACK_SENT,
             "action": "watch-" + EVENT_SLACK_SENT,
@@ -1246,10 +1247,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SLACK_SENT,
             "data_provider_info": CustomerIoSlackSentEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Slack Clicked
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SLACK_CLICKED,
             "action": "watch-" + EVENT_SLACK_CLICKED,
@@ -1261,10 +1262,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SLACK_CLICKED,
             "data_provider_info": CustomerIoSlackClickedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Slack Failed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SLACK_FAILED,
             "action": "watch-" + EVENT_SLACK_FAILED,
@@ -1276,10 +1277,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SLACK_FAILED,
             "data_provider_info": CustomerIoSlackFailedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Subscribed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_SUBSCRIBED,
             "action": "watch-" + EVENT_SUBSCRIBED,
@@ -1291,10 +1292,10 @@ module CustomerIoDataProvider {
             "action_val": EVENT_SUBSCRIBED,
             "data_provider_info": CustomerIoSubscribedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
 
         # Watch Unsubscribed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": CustomerIoDataProvider::AppName,
             "path": "/events/" + EVENT_UNSUBSCRIBED,
             "action": "watch-" + EVENT_UNSUBSCRIBED,
@@ -1306,7 +1307,8 @@ module CustomerIoDataProvider {
             "action_val": EVENT_UNSUBSCRIBED,
             "data_provider_info": CustomerIoUnsubscribedEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new CustomerIoWebhookEventDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     }; # end init
 } # end module
 

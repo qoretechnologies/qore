@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) InsightlyRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -73,7 +73,8 @@ module InsightlyDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -88,10 +89,10 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateContactRequestDataType::Fields),
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -106,10 +107,10 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateContactRequestDataType::Fields),
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -124,10 +125,10 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteContactRequestDataType::Fields),
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -144,10 +145,10 @@ module InsightlyDataProvider {
                     "ref_data": "contacts",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -165,11 +166,11 @@ module InsightlyDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # ========== ORGANISATION ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/organisations/create",
             "action": "create-organisation",
@@ -184,9 +185,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateOrganisationRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/organisations/update",
             "action": "update-organisation",
@@ -201,9 +202,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateOrganisationRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/organisations/delete",
             "action": "delete-organisation",
@@ -218,9 +219,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteOrganisationRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/organisations",
             "action": "list-organisations",
@@ -237,9 +238,9 @@ module InsightlyDataProvider {
                     "ref_data": "organisations",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/organisations",
             "action": "get-organisation",
@@ -257,11 +258,11 @@ module InsightlyDataProvider {
                     "ref_data": "organisations",
                 },
             },
-        });
+        };
 
         # ========== LEAD ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/leads/create",
             "action": "create-lead",
@@ -276,9 +277,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateLeadRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/leads/update",
             "action": "update-lead",
@@ -293,9 +294,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateLeadRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/leads/delete",
             "action": "delete-lead",
@@ -310,9 +311,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteLeadRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/leads",
             "action": "list-leads",
@@ -329,9 +330,9 @@ module InsightlyDataProvider {
                     "ref_data": "leads",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/leads",
             "action": "get-lead",
@@ -349,11 +350,11 @@ module InsightlyDataProvider {
                     "ref_data": "leads",
                 },
             },
-        });
+        };
 
         # ========== OPPORTUNITY ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/opportunities/create",
             "action": "create-opportunity",
@@ -368,9 +369,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateOpportunityRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/opportunities/update",
             "action": "update-opportunity",
@@ -385,9 +386,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateOpportunityRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/opportunities/delete",
             "action": "delete-opportunity",
@@ -402,9 +403,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteOpportunityRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/opportunities",
             "action": "list-opportunities",
@@ -421,9 +422,9 @@ module InsightlyDataProvider {
                     "ref_data": "opportunities",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/opportunities",
             "action": "get-opportunity",
@@ -441,11 +442,11 @@ module InsightlyDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # ========== PROJECT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/projects/create",
             "action": "create-project",
@@ -460,9 +461,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateProjectRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/projects/update",
             "action": "update-project",
@@ -477,9 +478,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateProjectRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/projects/delete",
             "action": "delete-project",
@@ -494,9 +495,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteProjectRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/projects",
             "action": "list-projects",
@@ -513,9 +514,9 @@ module InsightlyDataProvider {
                     "ref_data": "projects",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/projects",
             "action": "get-project",
@@ -533,11 +534,11 @@ module InsightlyDataProvider {
                     "ref_data": "projects",
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/tasks/create",
             "action": "create-task",
@@ -552,9 +553,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateTaskRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/tasks/update",
             "action": "update-task",
@@ -569,9 +570,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateTaskRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/tasks/delete",
             "action": "delete-task",
@@ -586,9 +587,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteTaskRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/tasks",
             "action": "list-tasks",
@@ -605,9 +606,9 @@ module InsightlyDataProvider {
                     "ref_data": "tasks",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -625,13 +626,13 @@ module InsightlyDataProvider {
                     "ref_data": "tasks",
                 },
             },
-        });
+        };
 
         # ========== NOTE ACTIONS ==========
 
         # PARENT_TYPE/PARENT_ID are registered inline so that has_dependents propagates
         # to <ActionOptionInfo> -- getActionOptionFromFields() does not propagate it
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/notes/create",
             "action": "create-note",
@@ -669,9 +670,9 @@ module InsightlyDataProvider {
                 },
             } + DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateNoteRequestDataType::Fields - ("PARENT_TYPE", "PARENT_ID")),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/notes/update",
             "action": "update-note",
@@ -686,9 +687,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateNoteRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/notes/delete",
             "action": "delete-note",
@@ -703,9 +704,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteNoteRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/notes",
             "action": "list-notes",
@@ -722,9 +723,9 @@ module InsightlyDataProvider {
                     "ref_data": "notes",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/notes",
             "action": "get-note",
@@ -742,11 +743,11 @@ module InsightlyDataProvider {
                     "ref_data": "notes",
                 },
             },
-        });
+        };
 
         # ========== CALENDAR EVENT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/calendar-events/create",
             "action": "create-calendar-event",
@@ -761,9 +762,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateCalendarEventRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/calendar-events/update",
             "action": "update-calendar-event",
@@ -778,9 +779,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateCalendarEventRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/calendar-events/delete",
             "action": "delete-calendar-event",
@@ -795,9 +796,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteCalendarEventRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/calendar-events",
             "action": "list-calendar-events",
@@ -814,9 +815,9 @@ module InsightlyDataProvider {
                     "ref_data": "calendar_events",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/calendar-events",
             "action": "get-calendar-event",
@@ -834,11 +835,11 @@ module InsightlyDataProvider {
                     "ref_data": "calendar_events",
                 },
             },
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/products/create",
             "action": "create-product",
@@ -853,9 +854,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyCreateProductRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/products/update",
             "action": "update-product",
@@ -870,9 +871,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyUpdateProductRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/products/delete",
             "action": "delete-product",
@@ -887,9 +888,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteProductRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/products",
             "action": "list-products",
@@ -906,9 +907,9 @@ module InsightlyDataProvider {
                     "ref_data": "products",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/products",
             "action": "get-product",
@@ -926,12 +927,12 @@ module InsightlyDataProvider {
                     "ref_data": "products",
                 },
             },
-        });
+        };
 
         # ========== EMAIL ACTIONS ==========
         # Note: Insightly v3.1 API supports only GET/DELETE on emails — no POST/PUT.
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/emails/delete",
             "action": "delete-email",
@@ -946,9 +947,9 @@ module InsightlyDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 InsightlyDeleteEmailRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/emails",
             "action": "list-emails",
@@ -965,9 +966,9 @@ module InsightlyDataProvider {
                     "ref_data": "emails",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/emails",
             "action": "get-email",
@@ -985,11 +986,11 @@ module InsightlyDataProvider {
                     "ref_data": "emails",
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CONTACT,
             "action": EVENT_NEW_CONTACT,
@@ -999,9 +1000,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new contact is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_ORGANISATION,
             "action": EVENT_NEW_ORGANISATION,
@@ -1011,9 +1012,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new organisation is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ORGANISATION,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_LEAD,
             "action": EVENT_NEW_LEAD,
@@ -1023,9 +1024,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new lead is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_LEAD,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_OPPORTUNITY,
             "action": EVENT_NEW_OPPORTUNITY,
@@ -1035,9 +1036,9 @@ module InsightlyDataProvider {
             "desc": "Fires when a new opportunity is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_OPPORTUNITY,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InsightlyDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_TASK,
             "action": EVENT_NEW_TASK,
@@ -1047,7 +1048,8 @@ module InsightlyDataProvider {
             "desc": "Fires when a new task is created in Insightly",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TASK,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

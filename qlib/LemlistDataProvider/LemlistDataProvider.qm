@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) LemlistRestClient
 %requires json
@@ -82,7 +82,8 @@ module LemlistDataProvider {
         # ========== CAMPAIGN ACTIONS ==========
 
         # List Campaigns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/campaigns",
             "action": "list-campaigns",
@@ -112,10 +113,10 @@ module LemlistDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Campaign (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/campaigns",
             "action": "get-campaign",
@@ -136,10 +137,10 @@ module LemlistDataProvider {
                     "ref_data": "campaigns",
                 },
             },
-        });
+        };
 
         # Create Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/create-campaign",
             "action": "create-campaign",
@@ -151,10 +152,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistCreateCampaignDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistCreateCampaignDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistCreateCampaignRequestDataType::Fields),
-        });
+        };
 
         # Pause Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/pause-campaign",
             "action": "pause-campaign",
@@ -166,10 +167,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistPauseCampaignDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistPauseCampaignDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistPauseCampaignRequestDataType::Fields),
-        });
+        };
 
         # Start Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/start-campaign",
             "action": "start-campaign",
@@ -181,12 +182,12 @@ module LemlistDataProvider {
             "data_provider_info": LemlistStartCampaignDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistStartCampaignDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistStartCampaignRequestDataType::Fields),
-        });
+        };
 
         # ========== LEAD ACTIONS ==========
 
         # List Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/leads",
             "action": "list-leads",
@@ -209,10 +210,10 @@ module LemlistDataProvider {
                     "ref_data": "campaigns",
                 },
             },
-        });
+        };
 
         # Get Lead (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/leads",
             "action": "get-lead",
@@ -240,10 +241,10 @@ module LemlistDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Create Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/create-lead",
             "action": "create-lead",
@@ -256,10 +257,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistCreateLeadDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistCreateLeadDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistCreateLeadRequestDataType::Fields),
-        });
+        };
 
         # Update Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/update-lead",
             "action": "update-lead",
@@ -271,10 +272,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistUpdateLeadDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistUpdateLeadDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistUpdateLeadRequestDataType::Fields),
-        });
+        };
 
         # Delete Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/delete-lead",
             "action": "delete-lead",
@@ -287,12 +288,12 @@ module LemlistDataProvider {
             "data_provider_info": LemlistDeleteLeadDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistDeleteLeadDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistDeleteLeadRequestDataType::Fields),
-        });
+        };
 
         # ========== ACTIVITY ACTIONS ==========
 
         # List Activities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/activities",
             "action": "list-activities",
@@ -344,12 +345,12 @@ module LemlistDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
         # List Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/tasks",
             "action": "list-tasks",
@@ -371,10 +372,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Task (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -395,10 +396,10 @@ module LemlistDataProvider {
                     "ref_data": "tasks",
                 },
             },
-        });
+        };
 
         # Create Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/create-task",
             "action": "create-task",
@@ -410,10 +411,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistCreateTaskDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistCreateTaskDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistCreateTaskRequestDataType::Fields),
-        });
+        };
 
         # Update Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/update-task",
             "action": "update-task",
@@ -425,10 +426,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistUpdateTaskDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistUpdateTaskDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistUpdateTaskRequestDataType::Fields),
-        });
+        };
 
         # Delete Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/delete-task",
             "action": "delete-task",
@@ -440,12 +441,12 @@ module LemlistDataProvider {
             "data_provider_info": LemlistDeleteTaskDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistDeleteTaskDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistDeleteTaskRequestDataType::Fields),
-        });
+        };
 
         # ========== CONTACT ACTIONS ==========
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -468,10 +469,10 @@ module LemlistDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Get Contact (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -491,10 +492,10 @@ module LemlistDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/create-contact",
             "action": "create-contact",
@@ -506,10 +507,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistCreateContactDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistCreateContactDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistCreateContactRequestDataType::Fields),
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/update-contact",
             "action": "update-contact",
@@ -521,10 +522,10 @@ module LemlistDataProvider {
             "data_provider_info": LemlistUpdateContactDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistUpdateContactDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistUpdateContactRequestDataType::Fields),
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/delete-contact",
             "action": "delete-contact",
@@ -536,12 +537,12 @@ module LemlistDataProvider {
             "data_provider_info": LemlistDeleteContactDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return LemlistDeleteContactDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(LemlistDeleteContactRequestDataType::Fields),
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # Email Sent Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/email-sent",
             "action": EVENT_EMAIL_SENT,
@@ -564,10 +565,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Email Opened Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/email-opened",
             "action": EVENT_EMAIL_OPENED,
@@ -589,10 +590,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Email Clicked Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/email-clicked",
             "action": EVENT_EMAIL_CLICKED,
@@ -615,10 +616,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Email Replied Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/email-replied",
             "action": EVENT_EMAIL_REPLIED,
@@ -641,10 +642,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Email Bounced Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/email-bounced",
             "action": EVENT_EMAIL_BOUNCED,
@@ -666,10 +667,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Lead Interested Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/lead-interested",
             "action": EVENT_LEAD_INTERESTED,
@@ -692,10 +693,10 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Lead Not Interested Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LemlistDataProvider::AppName,
             "path": "/events/lead-not-interested",
             "action": EVENT_LEAD_NOT_INTERESTED,
@@ -718,7 +719,8 @@ module LemlistDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

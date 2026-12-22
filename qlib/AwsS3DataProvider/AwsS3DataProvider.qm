@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires AwsRestClient >= 1.5
 %requires FileLocationHandler
 
@@ -101,7 +101,8 @@ module AwsS3DataProvider {
 
         # --- Bucket actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/list-buckets",
             "action": "list-buckets",
@@ -112,9 +113,9 @@ module AwsS3DataProvider {
             "mutates_state": False,
             "groups": ("Buckets",),
             "output_type": AwsS3ListBucketsResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/create-bucket",
             "action": "create-bucket",
@@ -134,11 +135,11 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3CreateBucketRequestDataType::Fields - "bucket"
             ),
-        });
+        };
 
         # --- Object actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/list-objects",
             "action": "list-objects",
@@ -162,9 +163,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3ListObjectsRequestDataType::Fields - "bucket"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/get-object",
             "action": "get-object",
@@ -185,9 +186,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3GetObjectRequestDataType::Fields - ("bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/download-file",
             "action": "download-file",
@@ -207,9 +208,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3DownloadFileRequestDataType::Fields - ("bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -229,9 +230,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3UploadFileRequestDataType::Fields - ("bucket", "file")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/create-text-file",
             "action": "create-text-file",
@@ -250,9 +251,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3CreateTextFileRequestDataType::Fields - ("bucket", "object_key", "content")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/delete-object",
             "action": "delete-object",
@@ -272,9 +273,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3DeleteObjectRequestDataType::Fields - ("bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/copy-object",
             "action": "copy-object",
@@ -294,9 +295,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3CopyObjectRequestDataType::Fields - ("source_bucket", "source_key", "bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/presigned-url",
             "action": "presigned-url",
@@ -329,9 +330,9 @@ module AwsS3DataProvider {
                 AwsS3PresignedUrlRequestDataType::Fields
                     - ("bucket", "object_key", "method", "expiration_seconds")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/delete-objects",
             "action": "delete-objects",
@@ -354,9 +355,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3DeleteObjectsRequestDataType::Fields - ("bucket", "object_keys")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/move-object",
             "action": "move-object",
@@ -380,9 +381,9 @@ module AwsS3DataProvider {
                 AwsS3MoveObjectRequestDataType::Fields
                     - ("source_bucket", "source_key", "bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/get-object-tagging",
             "action": "get-object-tagging",
@@ -403,9 +404,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3GetObjectTaggingRequestDataType::Fields - ("bucket", "object_key")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/put-object-tagging",
             "action": "put-object-tagging",
@@ -426,9 +427,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3PutObjectTaggingRequestDataType::Fields - ("bucket", "object_key", "tags")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/list-object-versions",
             "action": "list-object-versions",
@@ -453,9 +454,9 @@ module AwsS3DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3ListObjectVersionsRequestDataType::Fields - "bucket"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/delete-bucket",
             "action": "delete-bucket",
@@ -474,12 +475,12 @@ module AwsS3DataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # NOTE: the same provider serves both this and the "list-objects" API action.  The API action answers
         # one page and hands back a continuation token, which is what a single call wants; this reads the
         # bucket as a record source and walks the whole listing itself, which is what a pipeline wants
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/list-objects",
             "action": "find-objects",
@@ -497,13 +498,13 @@ module AwsS3DataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 AwsS3ListObjectsDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # --- Event actions ---
 
         # NOTE: Amazon S3 has no push notification a client can subscribe to -- bucket notifications are
         # configured on the bucket itself and deliver to SNS, SQS, or Lambda -- so both of these are polls
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/events/" + EVENT_NEW_BUCKET,
             "action": EVENT_NEW_BUCKET,
@@ -522,9 +523,9 @@ module AwsS3DataProvider {
                     - (keys AwsS3DataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AwsS3DataProvider::AppName,
             "path": "/events/" + EVENT_NEW_OR_UPDATED_FILE,
             "action": EVENT_NEW_OR_UPDATED_FILE,
@@ -555,7 +556,8 @@ module AwsS3DataProvider {
                     - (keys AwsS3DataProviderBase::ConstructorOptions) - "bucket",
                 {"loc": "constructor"},
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

@@ -28,7 +28,7 @@
 %requires Util
 %requires ValueMask
 
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 
 %requires yaml
@@ -63,7 +63,8 @@ module CsvUtil {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "read",
@@ -84,8 +85,8 @@ module CsvUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "read-data",
@@ -106,8 +107,8 @@ module CsvUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "profile",
@@ -134,8 +135,8 @@ module CsvUtil {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 CsvProfileRequestDataType::Fields - ("data",)
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "write",
@@ -156,8 +157,8 @@ module CsvUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "write-data",
@@ -184,7 +185,8 @@ module CsvUtil {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

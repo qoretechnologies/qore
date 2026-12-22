@@ -71,12 +71,16 @@ public class XeroCodecs {
     */
     static register() {
         AutoLock al(register_lock);
-        # registered in the module's initialization; a later call registers only a codec that trusted code removed
-        # since, as the registry is process-wide and refuses sandboxed callers
+        # registered in the module's initialization in one batch (qore#8974); a later call registers only a codec that
+        # trusted code removed since, as the registry is process-wide and refuses sandboxed callers
+        list<hash<RestSchemaWireCodecInfo>> missing = ();
         foreach hash<RestSchemaWireCodecInfo> codec in (Codecs.iterator()) {
             if (!RestSchemaActionCodecs::getCodec(codec.name)) {
-                RestSchemaActionCodecs::registerCodec(codec);
+                push missing, codec;
             }
+        }
+        if (missing) {
+            RestSchemaActionCodecs::registerCodecs(missing);
         }
     }
 }

@@ -34,7 +34,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) DiscordRestClient
 %requires(reexport) DiscordWebSocketClient
 
@@ -74,7 +74,8 @@ module DiscordDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": DiscordDataProvider::AppName,
             "path": "/user-info",
             "action": "user-info",
@@ -85,9 +86,9 @@ module DiscordDataProvider {
             "mutates_state": False,
             "data_dependent_options": True,
             "output_type": DiscordUserDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DiscordDataProvider::AppName,
             "path": "/guilds-by-name/{guild}/get",
             "action": "guild-info",
@@ -106,7 +107,8 @@ module DiscordDataProvider {
             "mutates_state": False,
             "data_dependent_options": True,
             "output_type": DiscordGuildDataType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires OneDriveRestClient
 %requires(reexport) OneDriveDataProvider
 %requires RestClientIo
@@ -105,7 +105,8 @@ module SharePointDataProvider {
         # --- Site Actions ---
 
         # list-sites
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/sites",
             "action": "list-sites",
@@ -129,10 +130,10 @@ module SharePointDataProvider {
                 "preselected": True,
             }),
             "output_type": SharePointSiteDataType,
-        });
+        };
 
         # get-site
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/get-site",
             "action": "get-site",
@@ -147,10 +148,10 @@ module SharePointDataProvider {
                 SharePointGetSiteRequestDataType::Fields
             ),
             "output_type": SharePointGetSiteDataProvider::ResponseType,
-        });
+        };
 
         # list-drives
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/drives",
             "action": "list-drives",
@@ -163,10 +164,10 @@ module SharePointDataProvider {
             "groups": ("Sites", "Files"),
             "options": DataProviderActionCatalog::getActionOptionFromFields(SiteIdField),
             "output_type": SharePointDriveDataType,
-        });
+        };
 
         # get-drive-info
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/get-drive-info",
             "action": "get-drive-info",
@@ -181,12 +182,12 @@ module SharePointDataProvider {
                 SharePointGetDriveInfoRequestDataType::Fields
             ),
             "output_type": SharePointGetDriveInfoDataProvider::ResponseType,
-        });
+        };
 
         # --- File and Folder Actions ---
 
         # search-items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/items",
             "action": "search-items",
@@ -232,10 +233,10 @@ module SharePointDataProvider {
                     },
                 }),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
-        });
+        };
 
         # get-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/get-item",
             "action": "get-item",
@@ -254,10 +255,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointGetItemDataProvider::ResponseType,
-        });
+        };
 
         # create-folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/create-folder",
             "action": "create-folder",
@@ -278,10 +279,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointCreateFolderDataProvider::ResponseType,
-        });
+        };
 
         # upload-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -302,10 +303,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointUploadFileDataProvider::ResponseType,
-        });
+        };
 
         # create-upload-session
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/create-upload-session",
             "action": "create-upload-session",
@@ -326,10 +327,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointCreateUploadSessionDataProvider::ResponseType,
-        });
+        };
 
         # download-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/download-file",
             "action": "download-file",
@@ -347,10 +348,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointDownloadFileDataProvider::ResponseType,
-        });
+        };
 
         # delete-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/delete-item",
             "action": "delete-item",
@@ -366,10 +367,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointDeleteItemDataProvider::ResponseType,
-        });
+        };
 
         # update-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/update-item",
             "action": "update-item",
@@ -390,10 +391,10 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointUpdateItemDataProvider::ResponseType,
-        });
+        };
 
         # copy-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/copy-item",
             "action": "copy-item",
@@ -415,12 +416,12 @@ module SharePointDataProvider {
                 }
             ),
             "output_type": SharePointCopyItemDataProvider::ResponseType,
-        });
+        };
 
         # --- Sharing Actions ---
 
         # create-sharing-link
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/create-sharing-link",
             "action": "create-sharing-link",
@@ -443,12 +444,12 @@ module SharePointDataProvider {
                     - ("site_id", "drive_id", "id", "type", "scope")
             ),
             "output_type": SharePointCreateSharingLinkDataProvider::ResponseType,
-        });
+        };
 
         # --- List Actions ---
 
         # list-lists
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/lists",
             "action": "list-lists",
@@ -477,10 +478,10 @@ module SharePointDataProvider {
                     },
                 }),
             "output_type": SharePointListDataType,
-        });
+        };
 
         # get-list
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/get-list",
             "action": "get-list",
@@ -495,10 +496,10 @@ module SharePointDataProvider {
                 SharePointGetListRequestDataType::Fields
             ),
             "output_type": SharePointGetListDataProvider::ResponseType,
-        });
+        };
 
         # create-list
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/create-list",
             "action": "create-list",
@@ -520,10 +521,10 @@ module SharePointDataProvider {
                 SharePointCreateListRequestDataType::Fields{"columns",}
             ),
             "output_type": SharePointCreateListDataProvider::ResponseType,
-        });
+        };
 
         # delete-list
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/delete-list",
             "action": "delete-list",
@@ -537,10 +538,10 @@ module SharePointDataProvider {
                 SharePointDeleteListRequestDataType::Fields
             ),
             "output_type": SharePointDeleteListDataProvider::ResponseType,
-        });
+        };
 
         # list-columns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/columns",
             "action": "list-columns",
@@ -563,12 +564,12 @@ module SharePointDataProvider {
                     },
                 }),
             "output_type": SharePointColumnDataType,
-        });
+        };
 
         # --- List Item Actions ---
 
         # search-list-items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/list-items",
             "action": "search-list-items",
@@ -606,10 +607,10 @@ module SharePointDataProvider {
                     },
                 }),
             "output_type": SharePointListItemDataType,
-        });
+        };
 
         # get-list-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/get-list-item",
             "action": "get-list-item",
@@ -624,10 +625,10 @@ module SharePointDataProvider {
                 SharePointGetListItemRequestDataType::Fields
             ),
             "output_type": SharePointGetListItemDataProvider::ResponseType,
-        });
+        };
 
         # create-list-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/create-list-item",
             "action": "create-list-item",
@@ -642,10 +643,10 @@ module SharePointDataProvider {
                 SharePointCreateListItemRequestDataType::Fields
             ),
             "output_type": SharePointCreateListItemDataProvider::ResponseType,
-        });
+        };
 
         # update-list-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/update-list-item",
             "action": "update-list-item",
@@ -660,10 +661,10 @@ module SharePointDataProvider {
                 SharePointUpdateListItemRequestDataType::Fields
             ),
             "output_type": SharePointUpdateListItemDataProvider::ResponseType,
-        });
+        };
 
         # delete-list-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/delete-list-item",
             "action": "delete-list-item",
@@ -677,12 +678,12 @@ module SharePointDataProvider {
                 SharePointDeleteListItemRequestDataType::Fields
             ),
             "output_type": SharePointDeleteListItemDataProvider::ResponseType,
-        });
+        };
 
         # --- Event Actions ---
 
         # new-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FILE,
             "action": EVENT_NEW_FILE,
@@ -692,10 +693,10 @@ module SharePointDataProvider {
                 "resume exactly where they left off rather than re-reading the library",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FILE,
-        });
+        };
 
         # file-modified
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/events/" + EVENT_FILE_MODIFIED,
             "action": EVENT_FILE_MODIFIED,
@@ -705,10 +706,10 @@ module SharePointDataProvider {
                 "resume exactly where they left off rather than re-reading the library",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FILE_MODIFIED,
-        });
+        };
 
         # new-folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FOLDER,
             "action": EVENT_NEW_FOLDER,
@@ -717,10 +718,10 @@ module SharePointDataProvider {
             "desc": "Fires when a folder is added to a document library",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FOLDER,
-        });
+        };
 
         # new-row
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SharePointDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_ROW,
             "action": EVENT_NEW_ROW,
@@ -730,7 +731,8 @@ module SharePointDataProvider {
                 "resume exactly where they left off rather than polling the head of the list",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ROW,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

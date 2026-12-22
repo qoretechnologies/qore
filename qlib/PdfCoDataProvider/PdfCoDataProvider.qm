@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) PdfCoRestClient
 %requires json
@@ -81,7 +81,8 @@ module PdfCoDataProvider {
         # ============================================================
 
         # convert-from-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/convert-from-pdf",
             "action": "convert-from-pdf",
@@ -107,10 +108,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Conversion",),
-        });
+        };
 
         # convert-from-pdf-to-images
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/convert-from-pdf-to-images",
             "action": "convert-from-pdf-to-images",
@@ -136,10 +137,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Conversion",),
-        });
+        };
 
         # convert-html-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/convert-html-to-pdf",
             "action": "convert-html-to-pdf",
@@ -162,10 +163,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Conversion",),
-        });
+        };
 
         # convert-images-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/convert-images-to-pdf",
             "action": "convert-images-to-pdf",
@@ -186,10 +187,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Conversion",),
-        });
+        };
 
         # convert-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/convert-to-pdf",
             "action": "convert-to-pdf",
@@ -210,14 +211,14 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Conversion",),
-        });
+        };
 
         # ============================================================
         # Document Operations
         # ============================================================
 
         # merge-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/merge-pdf",
             "action": "merge-pdf",
@@ -239,10 +240,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # split-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/split-pdf",
             "action": "split-pdf",
@@ -267,10 +268,10 @@ module PdfCoDataProvider {
                 return new PdfCoSplitResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # compress-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/compress-pdf",
             "action": "compress-pdf",
@@ -291,10 +292,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # add-text-images
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/add-text-images",
             "action": "add-text-images",
@@ -318,10 +319,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # create-fillable-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/create-fillable-form",
             "action": "create-fillable-form",
@@ -346,10 +347,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # fill-pdf-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/fill-pdf-form",
             "action": "fill-pdf-form",
@@ -375,10 +376,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # get-pdf-info
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/get-pdf-info",
             "action": "get-pdf-info",
@@ -399,14 +400,14 @@ module PdfCoDataProvider {
                 return new PdfCoPdfInfoResponseDataType();
             },
             "groups": ("Document Operations",),
-        });
+        };
 
         # ============================================================
         # Search & Edit Actions
         # ============================================================
 
         # search-text
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/search-text",
             "action": "search-text",
@@ -431,10 +432,10 @@ module PdfCoDataProvider {
                 return new PdfCoSearchTextResponseDataType();
             },
             "groups": ("Search & Edit",),
-        });
+        };
 
         # search-and-delete-text
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/search-and-delete-text",
             "action": "search-and-delete-text",
@@ -458,10 +459,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Search & Edit",),
-        });
+        };
 
         # search-and-replace-text
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/search-and-replace-text",
             "action": "search-and-replace-text",
@@ -487,10 +488,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Search & Edit",),
-        });
+        };
 
         # search-and-replace-with-image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/search-and-replace-with-image",
             "action": "search-and-replace-with-image",
@@ -516,14 +517,14 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Search & Edit",),
-        });
+        };
 
         # ============================================================
         # Extraction & AI Actions
         # ============================================================
 
         # ai-invoice-parser
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/ai-invoice-parser",
             "action": "ai-invoice-parser",
@@ -546,10 +547,10 @@ module PdfCoDataProvider {
                 return new PdfCoInvoiceParserResponseDataType();
             },
             "groups": ("Extraction & AI",),
-        });
+        };
 
         # parse-document
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/parse-document",
             "action": "parse-document",
@@ -573,10 +574,10 @@ module PdfCoDataProvider {
                 return new PdfCoDocumentParserResponseDataType();
             },
             "groups": ("Extraction & AI",),
-        });
+        };
 
         # document-classifier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/document-classifier",
             "action": "document-classifier",
@@ -598,14 +599,14 @@ module PdfCoDataProvider {
                 return new PdfCoDocumentClassifierResponseDataType();
             },
             "groups": ("Extraction & AI",),
-        });
+        };
 
         # ============================================================
         # Barcode Actions
         # ============================================================
 
         # generate-barcode
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/generate-barcode",
             "action": "generate-barcode",
@@ -627,10 +628,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Barcodes",),
-        });
+        };
 
         # read-barcode
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/read-barcode",
             "action": "read-barcode",
@@ -656,14 +657,14 @@ module PdfCoDataProvider {
                 return new PdfCoBarcodeReadResponseDataType();
             },
             "groups": ("Barcodes",),
-        });
+        };
 
         # ============================================================
         # Security Actions
         # ============================================================
 
         # add-password
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/add-password",
             "action": "add-password",
@@ -690,10 +691,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Security",),
-        });
+        };
 
         # remove-password
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/remove-password",
             "action": "remove-password",
@@ -718,14 +719,14 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("Security",),
-        });
+        };
 
         # ============================================================
         # Email Actions
         # ============================================================
 
         # send-email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/send-email",
             "action": "send-email",
@@ -749,14 +750,14 @@ module PdfCoDataProvider {
                 return new PdfCoSendEmailResponseDataType();
             },
             "groups": ("Email",),
-        });
+        };
 
         # ============================================================
         # System Actions
         # ============================================================
 
         # upload-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -777,10 +778,10 @@ module PdfCoDataProvider {
                 return new PdfCoUrlResponseDataType();
             },
             "groups": ("System",),
-        });
+        };
 
         # job-check
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": PdfCoDataProvider::AppName,
             "path": "/job-check",
             "action": "job-check",
@@ -805,7 +806,8 @@ module PdfCoDataProvider {
                 return new PdfCoJobCheckResponseDataType();
             },
             "groups": ("System",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
 
     };
 }

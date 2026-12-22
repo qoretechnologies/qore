@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires FsUtil
 %requires Util
 
@@ -68,7 +68,8 @@ module FileDataProvider {
         # both redundant and unreachable.  The same reasoning applies to the FTP client data provider.
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/copy",
             "action": "copy",
@@ -85,9 +86,9 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileCopyRequestDataType::Fields - ("source", "target")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/create",
             "action": "create",
@@ -104,9 +105,9 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileCreateRequestDataType::Fields - ("path", "data")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/delete",
             "action": "delete",
@@ -121,9 +122,9 @@ module FileDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/get",
             "action": "get",
@@ -141,9 +142,9 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileGetRequestDataType::Fields - ("path", "text")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/list",
             "action": "list",
@@ -159,9 +160,9 @@ module FileDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/mkdir",
             "action": "mkdir",
@@ -178,9 +179,9 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileMkdirRequestDataType::Fields - ("path", "mode")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/move",
             "action": "move",
@@ -197,9 +198,9 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileMoveRequestDataType::Fields - ("source", "target")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FileDataProvider::AppName,
             "path": "/stat",
             "action": "stat",
@@ -217,7 +218,8 @@ module FileDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FileStatRequestDataType::Fields - ("path")
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

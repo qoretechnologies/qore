@@ -45,11 +45,12 @@ public class AwsTextractOperationDataProvider inherits AwsTextractDataProviderCo
 
 #! Idempotent registration for the native operation surface
 public class AwsTextractActions {
-    #! Registers operations not already provided by the compatible document actions
-    /** Metadata is registered through the shared catalog, in one list, so that the types that the actions share are
-        published together, in one walk (qore#6947).
+    #! Returns action metadata for operations not already provided by the compatible document actions
+    /** @return the list of native operation action definitions
+
+        @since %AwsTextractDataProvider 1.3
     */
-    static registerNativeActions() [dom=PROCESS_CONTROL] {
+    static list<hash<DataProviderActionInfo>> getNativeActionInfoList() {
         list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (AwsTextractManifest::Operations.pairIterator()) {
             if (inlist(entry.key, ("analyze-document", "detect-document-text"))) { continue; }
@@ -89,7 +90,15 @@ public class AwsTextractActions {
                 "groups": (op.operation =~ /Adapter|Tag/ ? "Adapters and Resources" : "Document Extraction",),
             };
         }
-        DataProviderActionCatalog::registerActions(batch);
+        return batch;
+    }
+
+    #! Registers operations not already provided by the compatible document actions
+    /** Metadata is registered through the shared catalog, in one list, so that the types that the actions share are
+        published together, in one walk (qore#6947).
+    */
+    static registerNativeActions() [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::registerActions(getNativeActionInfoList());
     }
 }
 }

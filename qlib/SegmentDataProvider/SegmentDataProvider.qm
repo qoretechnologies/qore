@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SegmentRestClient
 
 module SegmentDataProvider {
@@ -75,7 +75,8 @@ module SegmentDataProvider {
         # ==================== SOURCES ====================
 
         # list-sources action (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/sources",
             "action": "list-sources",
@@ -97,10 +98,10 @@ module SegmentDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # get-source action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/get-source",
             "action": "get-source",
@@ -117,10 +118,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentGetSourceDataProvider::ResponseType,
-        });
+        };
 
         # create-source action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/create-source",
             "action": "create-source",
@@ -139,10 +140,10 @@ module SegmentDataProvider {
                     - ("slug", "enabled", "metadataId")
             ),
             "output_type": SegmentCreateSourceDataProvider::ResponseType,
-        });
+        };
 
         # update-source action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/update-source",
             "action": "update-source",
@@ -162,10 +163,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentUpdateSourceDataProvider::ResponseType,
-        });
+        };
 
         # delete-source action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/delete-source",
             "action": "delete-source",
@@ -181,12 +182,12 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentDeleteSourceDataProvider::ResponseType,
-        });
+        };
 
         # ==================== DESTINATIONS ====================
 
         # list-destinations action (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/destinations",
             "action": "list-destinations",
@@ -208,10 +209,10 @@ module SegmentDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # get-destination action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/get-destination",
             "action": "get-destination",
@@ -228,10 +229,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentGetDestinationDataProvider::ResponseType,
-        });
+        };
 
         # create-destination action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/create-destination",
             "action": "create-destination",
@@ -250,10 +251,10 @@ module SegmentDataProvider {
                     - ("sourceId", "metadataId", "settings")
             ),
             "output_type": SegmentCreateDestinationDataProvider::ResponseType,
-        });
+        };
 
         # update-destination action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/update-destination",
             "action": "update-destination",
@@ -273,10 +274,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentUpdateDestinationDataProvider::ResponseType,
-        });
+        };
 
         # delete-destination action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/delete-destination",
             "action": "delete-destination",
@@ -292,12 +293,12 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentDeleteDestinationDataProvider::ResponseType,
-        });
+        };
 
         # ==================== WAREHOUSES ====================
 
         # list-warehouses action (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/warehouses",
             "action": "list-warehouses",
@@ -319,10 +320,10 @@ module SegmentDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # get-warehouse action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/get-warehouse",
             "action": "get-warehouse",
@@ -339,10 +340,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentGetWarehouseDataProvider::ResponseType,
-        });
+        };
 
         # create-warehouse action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/create-warehouse",
             "action": "create-warehouse",
@@ -361,10 +362,10 @@ module SegmentDataProvider {
                     - ("metadataId", "settings")
             ),
             "output_type": SegmentCreateWarehouseDataProvider::ResponseType,
-        });
+        };
 
         # update-warehouse action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/update-warehouse",
             "action": "update-warehouse",
@@ -384,10 +385,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentUpdateWarehouseDataProvider::ResponseType,
-        });
+        };
 
         # delete-warehouse action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/delete-warehouse",
             "action": "delete-warehouse",
@@ -403,12 +404,12 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentDeleteWarehouseDataProvider::ResponseType,
-        });
+        };
 
         # ==================== TRACKING PLANS ====================
 
         # list-tracking-plans action (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/tracking-plans",
             "action": "list-tracking-plans",
@@ -450,10 +451,10 @@ module SegmentDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # get-tracking-plan action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/get-tracking-plan",
             "action": "get-tracking-plan",
@@ -470,10 +471,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentGetTrackingPlanDataProvider::ResponseType,
-        });
+        };
 
         # create-tracking-plan action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/create-tracking-plan",
             "action": "create-tracking-plan",
@@ -491,10 +492,10 @@ module SegmentDataProvider {
                 SegmentCreateTrackingPlanDataProvider::RequestType.getFields() - ("name", "type")
             ),
             "output_type": SegmentCreateTrackingPlanDataProvider::ResponseType,
-        });
+        };
 
         # update-tracking-plan action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/update-tracking-plan",
             "action": "update-tracking-plan",
@@ -514,10 +515,10 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentUpdateTrackingPlanDataProvider::ResponseType,
-        });
+        };
 
         # delete-tracking-plan action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/delete-tracking-plan",
             "action": "delete-tracking-plan",
@@ -533,12 +534,12 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentDeleteTrackingPlanDataProvider::ResponseType,
-        });
+        };
 
         # ==================== LABELS ====================
 
         # list-labels action (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/labels",
             "action": "list-labels",
@@ -560,10 +561,10 @@ module SegmentDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # create-label action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/create-label",
             "action": "create-label",
@@ -581,10 +582,10 @@ module SegmentDataProvider {
                 SegmentCreateLabelDataProvider::RequestType.getFields() - ("key", "value")
             ),
             "output_type": SegmentCreateLabelDataProvider::ResponseType,
-        });
+        };
 
         # delete-label action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SegmentDataProvider::AppName,
             "path": "/delete-label",
             "action": "delete-label",
@@ -600,7 +601,8 @@ module SegmentDataProvider {
                 }
             ),
             "output_type": SegmentDeleteLabelDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

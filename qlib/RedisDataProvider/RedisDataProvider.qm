@@ -32,7 +32,7 @@
 
 %requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.10
-%requires(reexport) DataProvider >= 3.3
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 
 module RedisDataProvider {
@@ -66,7 +66,8 @@ module RedisDataProvider {
         });
 
         # register actions for strings
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/strings/set",
             "action": "set-string",
@@ -75,9 +76,9 @@ module RedisDataProvider {
             "desc": "Set the string value of a key in Redis",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/strings/get",
             "action": "get-string",
@@ -87,10 +88,10 @@ module RedisDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
         # register actions for hashes
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/hashes/set",
             "action": "set-hash",
@@ -99,9 +100,9 @@ module RedisDataProvider {
             "desc": "Set the value of a hash field in Redis",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/hashes/get",
             "action": "get-hash",
@@ -111,10 +112,10 @@ module RedisDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
         # register actions for lists
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/lists/push",
             "action": "push-list",
@@ -123,9 +124,9 @@ module RedisDataProvider {
             "desc": "Push elements to a list in Redis",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/lists/pop",
             "action": "pop-list",
@@ -134,10 +135,10 @@ module RedisDataProvider {
             "desc": "Pop elements from a list in Redis",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
         # register actions for pub/sub
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": RedisDataProvider::AppName,
             "path": "/pubsub/publish",
             "action": "publish-message",
@@ -146,7 +147,8 @@ module RedisDataProvider {
             "desc": "Publish a message to a Redis pub/sub channel",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

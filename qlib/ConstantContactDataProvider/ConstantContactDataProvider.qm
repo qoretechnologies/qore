@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ConstantContactRestClient
 %requires RestClientIo
 %requires Logger >= 1.5
@@ -76,7 +76,8 @@ module ConstantContactDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -190,10 +191,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactContactDataType(); },
-        });
+        };
 
         # Update a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -313,10 +314,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactContactDataType(); },
-        });
+        };
 
         # Delete a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -335,10 +336,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -425,10 +426,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -446,12 +447,12 @@ module ConstantContactDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # ========== CONTACT LIST ACTIONS ==========
 
         # Create a Contact List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contact-lists/create",
             "action": "create-contact-list",
@@ -483,10 +484,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactContactListDataType(); },
-        });
+        };
 
         # Update a Contact List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contact-lists/update",
             "action": "update-contact-list",
@@ -524,10 +525,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactContactListDataType(); },
-        });
+        };
 
         # Delete a Contact List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contact-lists/delete",
             "action": "delete-contact-list",
@@ -546,10 +547,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Contact Lists
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contact-lists",
             "action": "list-contact-lists",
@@ -573,10 +574,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Contact List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/contact-lists",
             "action": "get-contact-list",
@@ -594,12 +595,12 @@ module ConstantContactDataProvider {
                     "ref_data": "contact_lists",
                 },
             },
-        });
+        };
 
         # ========== TAG ACTIONS ==========
 
         # Create a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/tags/create",
             "action": "create-tag",
@@ -636,10 +637,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactTagDataType(); },
-        });
+        };
 
         # Update a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/tags/update",
             "action": "update-tag",
@@ -665,10 +666,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactTagDataType(); },
-        });
+        };
 
         # Delete a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/tags/delete",
             "action": "delete-tag",
@@ -687,10 +688,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -714,10 +715,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/tags",
             "action": "get-tag",
@@ -735,12 +736,12 @@ module ConstantContactDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # ========== CUSTOM FIELD ACTIONS ==========
 
         # Create a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/custom-fields/create",
             "action": "create-custom-field",
@@ -778,10 +779,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
-        });
+        };
 
         # Update a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/custom-fields/update",
             "action": "update-custom-field",
@@ -807,10 +808,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactCustomFieldDataType(); },
-        });
+        };
 
         # Delete a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/custom-fields/delete",
             "action": "delete-custom-field",
@@ -829,10 +830,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Custom Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/custom-fields",
             "action": "list-custom-fields",
@@ -857,10 +858,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/custom-fields",
             "action": "get-custom-field",
@@ -878,12 +879,12 @@ module ConstantContactDataProvider {
                     "ref_data": "custom_fields",
                 },
             },
-        });
+        };
 
         # ========== SEGMENT ACTIONS ==========
 
         # Create a Segment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/segments/create",
             "action": "create-segment",
@@ -909,10 +910,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactSegmentDataType(); },
-        });
+        };
 
         # Update a Segment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/segments/update",
             "action": "update-segment",
@@ -945,10 +946,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactSegmentDataType(); },
-        });
+        };
 
         # Delete a Segment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/segments/delete",
             "action": "delete-segment",
@@ -967,10 +968,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Segments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/segments",
             "action": "list-segments",
@@ -1023,10 +1024,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Segment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/segments",
             "action": "get-segment",
@@ -1044,12 +1045,12 @@ module ConstantContactDataProvider {
                     "ref_data": "segments",
                 },
             },
-        });
+        };
 
         # ========== EMAIL CAMPAIGN ACTIONS ==========
 
         # Create an Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns/create",
             "action": "create-email-campaign",
@@ -1077,10 +1078,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactEmailCampaignDataType(); },
-        });
+        };
 
         # Update an Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns/update",
             "action": "update-email-campaign",
@@ -1106,10 +1107,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactEmailCampaignDataType(); },
-        });
+        };
 
         # Delete an Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns/delete",
             "action": "delete-email-campaign",
@@ -1128,10 +1129,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # Schedule an Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns/schedule",
             "action": "schedule-email-campaign",
@@ -1156,10 +1157,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Email Campaigns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns",
             "action": "list-email-campaigns",
@@ -1222,10 +1223,10 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/email-campaigns",
             "action": "get-email-campaign",
@@ -1243,12 +1244,12 @@ module ConstantContactDataProvider {
                     "ref_data": "email_campaigns",
                 },
             },
-        });
+        };
 
         # ========== BULK ACTIVITY ACTIONS ==========
 
         # Import Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/activities/import",
             "action": "import-contacts",
@@ -1274,10 +1275,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # Export Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/activities/export",
             "action": "export-contacts",
@@ -1309,10 +1310,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # Add List Members
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/activities/add-list-members",
             "action": "add-list-members",
@@ -1340,10 +1341,10 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # Remove List Members
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/activities/remove-list-members",
             "action": "remove-list-members",
@@ -1371,12 +1372,12 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # ========== REPORT ACTIONS ==========
 
         # Get Email Summary
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/reports/get-email-summary",
             "action": "get-email-summary",
@@ -1396,12 +1397,12 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactEmailCampaignSummaryDataType(); },
-        });
+        };
 
         # ========== ACCOUNT ACTIONS ==========
 
         # Get Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/account/get",
             "action": "get-account",
@@ -1413,10 +1414,10 @@ module ConstantContactDataProvider {
             "mutates_state": False,
             "options": {},
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactAccountDataType(); },
-        });
+        };
 
         # Update Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/account/update",
             "action": "update-account",
@@ -1478,12 +1479,12 @@ module ConstantContactDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ConstantContactAccountDataType(); },
-        });
+        };
 
         # ========== TRIGGERS ==========
 
         # New Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/events/new-contact",
             "action": "new-contact",
@@ -1503,10 +1504,10 @@ module ConstantContactDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Email Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/events/new-email-campaign",
             "action": "new-email-campaign",
@@ -1526,10 +1527,10 @@ module ConstantContactDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Contact List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConstantContactDataProvider::AppName,
             "path": "/events/new-contact-list",
             "action": "new-contact-list",
@@ -1549,7 +1550,8 @@ module ConstantContactDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

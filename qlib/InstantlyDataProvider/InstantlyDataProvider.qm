@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) InstantlyRestClient
 %requires json
@@ -84,7 +84,8 @@ module InstantlyDataProvider {
         # ========== ACCOUNT ACTIONS ==========
 
         # List Accounts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/accounts",
             "action": "list-accounts",
@@ -122,10 +123,10 @@ module InstantlyDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-account",
             "action": "create-account",
@@ -137,10 +138,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateAccountDataProvider::ProviderInfo,
             "output_type": InstantlyCreateAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateAccountRequestDataType::Fields),
-        });
+        };
 
         # Get Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-account",
             "action": "get-account",
@@ -153,10 +154,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetAccountDataProvider::ProviderInfo,
             "output_type": InstantlyGetAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetAccountRequestDataType::Fields),
-        });
+        };
 
         # Patch Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-account",
             "action": "patch-account",
@@ -168,10 +169,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchAccountDataProvider::ProviderInfo,
             "output_type": InstantlyPatchAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchAccountRequestDataType::Fields),
-        });
+        };
 
         # Delete Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-account",
             "action": "delete-account",
@@ -183,10 +184,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteAccountDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteAccountRequestDataType::Fields),
-        });
+        };
 
         # Pause Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/pause-account",
             "action": "pause-account",
@@ -198,10 +199,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPauseAccountDataProvider::ProviderInfo,
             "output_type": InstantlyPauseAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPauseAccountRequestDataType::Fields),
-        });
+        };
 
         # Resume Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/resume-account",
             "action": "resume-account",
@@ -213,10 +214,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyResumeAccountDataProvider::ProviderInfo,
             "output_type": InstantlyResumeAccountDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyResumeAccountRequestDataType::Fields),
-        });
+        };
 
         # Mark Account Fixed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/mark-account-fixed",
             "action": "mark-account-fixed",
@@ -228,10 +229,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyMarkAccountFixedDataProvider::ProviderInfo,
             "output_type": InstantlyMarkAccountFixedDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyMarkAccountFixedRequestDataType::Fields),
-        });
+        };
 
         # Test Account Vitals
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/test-account-vitals",
             "action": "test-account-vitals",
@@ -244,10 +245,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyTestAccountVitalsDataProvider::ProviderInfo,
             "output_type": InstantlyTestAccountVitalsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyTestAccountVitalsRequestDataType::Fields),
-        });
+        };
 
         # Get Warmup Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-warmup-analytics",
             "action": "get-warmup-analytics",
@@ -262,10 +263,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetWarmupAnalyticsDataProvider::ProviderInfo,
             "output_type": InstantlyGetWarmupAnalyticsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetWarmupAnalyticsRequestDataType::Fields),
-        });
+        };
 
         # Get Custom Tracking Domain Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-custom-tracking-domain-status",
             "action": "get-custom-tracking-domain-status",
@@ -278,12 +279,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCustomTrackingDomainStatusDataProvider::ProviderInfo,
             "output_type": InstantlyGetCustomTrackingDomainStatusDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCustomTrackingDomainStatusRequestDataType::Fields),
-        });
+        };
 
         # ========== CAMPAIGN ACTIONS ==========
 
         # List Campaigns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/campaigns",
             "action": "list-campaigns",
@@ -327,10 +328,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-campaign",
             "action": "create-campaign",
@@ -342,10 +343,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateCampaignDataProvider::ProviderInfo,
             "output_type": InstantlyCreateCampaignDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateCampaignRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign",
             "action": "get-campaign",
@@ -358,10 +359,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignRequestDataType::Fields),
-        });
+        };
 
         # Patch Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-campaign",
             "action": "patch-campaign",
@@ -373,10 +374,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchCampaignDataProvider::ProviderInfo,
             "output_type": InstantlyPatchCampaignDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchCampaignRequestDataType::Fields),
-        });
+        };
 
         # Delete Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-campaign",
             "action": "delete-campaign",
@@ -388,10 +389,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteCampaignDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteCampaignDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteCampaignRequestDataType::Fields),
-        });
+        };
 
         # Update Campaign Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/update-campaign-status",
             "action": "update-campaign-status",
@@ -403,10 +404,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyUpdateCampaignStatusDataProvider::ProviderInfo,
             "output_type": InstantlyUpdateCampaignStatusDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyUpdateCampaignStatusRequestDataType::Fields),
-        });
+        };
 
         # Share Campaign
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/share-campaign",
             "action": "share-campaign",
@@ -418,10 +419,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyShareCampaignDataProvider::ProviderInfo,
             "output_type": InstantlyShareCampaignDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyShareCampaignRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-analytics",
             "action": "get-campaign-analytics",
@@ -435,10 +436,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignAnalyticsDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignAnalyticsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignAnalyticsRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Analytics Overview
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-analytics-overview",
             "action": "get-campaign-analytics-overview",
@@ -451,10 +452,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignAnalyticsOverviewDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignAnalyticsOverviewDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignAnalyticsOverviewRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Daily Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-daily-analytics",
             "action": "get-campaign-daily-analytics",
@@ -467,10 +468,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignDailyAnalyticsDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignDailyAnalyticsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignDailyAnalyticsRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Step Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-step-analytics",
             "action": "get-campaign-step-analytics",
@@ -483,12 +484,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignStepAnalyticsDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignStepAnalyticsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignStepAnalyticsRequestDataType::Fields),
-        });
+        };
 
         # ========== CAMPAIGN SUBSEQUENCE ACTIONS ==========
 
         # List Campaign Subsequences
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/campaign-subsequences",
             "action": "list-campaign-subsequences",
@@ -524,10 +525,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Campaign Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-campaign-subsequence",
             "action": "create-campaign-subsequence",
@@ -539,10 +540,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyCreateCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-subsequence",
             "action": "get-campaign-subsequence",
@@ -555,10 +556,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Patch Campaign Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-campaign-subsequence",
             "action": "patch-campaign-subsequence",
@@ -570,10 +571,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyPatchCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Delete Campaign Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-campaign-subsequence",
             "action": "delete-campaign-subsequence",
@@ -585,10 +586,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Pause Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/pause-subsequence",
             "action": "pause-subsequence",
@@ -600,10 +601,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPauseCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyPauseCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPauseCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Resume Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/resume-subsequence",
             "action": "resume-subsequence",
@@ -615,10 +616,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyResumeCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyResumeCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyResumeCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Duplicate Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/duplicate-subsequence",
             "action": "duplicate-subsequence",
@@ -630,12 +631,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDuplicateCampaignSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyDuplicateCampaignSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDuplicateCampaignSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # ========== LEAD ACTIONS ==========
 
         # List Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/leads",
             "action": "list-leads",
@@ -696,10 +697,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-lead",
             "action": "create-lead",
@@ -711,10 +712,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateLeadDataProvider::ProviderInfo,
             "output_type": InstantlyCreateLeadDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateLeadRequestDataType::Fields),
-        });
+        };
 
         # Get Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-lead",
             "action": "get-lead",
@@ -727,10 +728,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetLeadDataProvider::ProviderInfo,
             "output_type": InstantlyGetLeadDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetLeadRequestDataType::Fields),
-        });
+        };
 
         # Patch Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-lead",
             "action": "patch-lead",
@@ -742,10 +743,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchLeadDataProvider::ProviderInfo,
             "output_type": InstantlyPatchLeadDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchLeadRequestDataType::Fields),
-        });
+        };
 
         # Delete Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-lead",
             "action": "delete-lead",
@@ -757,10 +758,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteLeadDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteLeadDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteLeadRequestDataType::Fields),
-        });
+        };
 
         # Merge Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/merge-leads",
             "action": "merge-leads",
@@ -772,10 +773,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyMergeLeadsDataProvider::ProviderInfo,
             "output_type": InstantlyMergeLeadsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyMergeLeadsRequestDataType::Fields),
-        });
+        };
 
         # Move Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/move-leads",
             "action": "move-leads",
@@ -787,10 +788,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyMoveLeadsDataProvider::ProviderInfo,
             "output_type": InstantlyMoveLeadsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyMoveLeadsRequestDataType::Fields),
-        });
+        };
 
         # Move Lead to Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/move-lead-to-subsequence",
             "action": "move-lead-to-subsequence",
@@ -802,10 +803,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyMoveLeadToSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyMoveLeadToSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyMoveLeadToSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Remove Lead from Subsequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/remove-lead-from-subsequence",
             "action": "remove-lead-from-subsequence",
@@ -817,10 +818,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyRemoveLeadFromSubsequenceDataProvider::ProviderInfo,
             "output_type": InstantlyRemoveLeadFromSubsequenceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyRemoveLeadFromSubsequenceRequestDataType::Fields),
-        });
+        };
 
         # Update Lead Interest Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/update-lead-interest-status",
             "action": "update-lead-interest-status",
@@ -833,10 +834,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyUpdateLeadInterestStatusDataProvider::ProviderInfo,
             "output_type": InstantlyUpdateLeadInterestStatusDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyUpdateLeadInterestStatusRequestDataType::Fields),
-        });
+        };
 
         # Bulk Assign Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/bulk-assign-leads",
             "action": "bulk-assign-leads",
@@ -848,10 +849,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyBulkAssignLeadsDataProvider::ProviderInfo,
             "output_type": InstantlyBulkAssignLeadsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyBulkAssignLeadsRequestDataType::Fields),
-        });
+        };
 
         # Export Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/export-leads",
             "action": "export-leads",
@@ -863,12 +864,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyExportLeadsDataProvider::ProviderInfo,
             "output_type": InstantlyExportLeadsDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyExportLeadsRequestDataType::Fields),
-        });
+        };
 
         # ========== LEAD LIST ACTIONS ==========
 
         # List Lead Lists
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/lead-lists",
             "action": "list-lead-lists",
@@ -890,10 +891,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Lead List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-lead-list",
             "action": "create-lead-list",
@@ -905,10 +906,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateLeadListDataProvider::ProviderInfo,
             "output_type": InstantlyCreateLeadListDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateLeadListRequestDataType::Fields),
-        });
+        };
 
         # Get Lead List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-lead-list",
             "action": "get-lead-list",
@@ -921,10 +922,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetLeadListDataProvider::ProviderInfo,
             "output_type": InstantlyGetLeadListDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetLeadListRequestDataType::Fields),
-        });
+        };
 
         # Patch Lead List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-lead-list",
             "action": "patch-lead-list",
@@ -936,10 +937,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchLeadListDataProvider::ProviderInfo,
             "output_type": InstantlyPatchLeadListDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchLeadListRequestDataType::Fields),
-        });
+        };
 
         # Delete Lead List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-lead-list",
             "action": "delete-lead-list",
@@ -951,12 +952,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteLeadListDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteLeadListDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteLeadListRequestDataType::Fields),
-        });
+        };
 
         # ========== LEAD LABEL ACTIONS ==========
 
         # List Lead Labels
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/lead-labels",
             "action": "list-lead-labels",
@@ -997,10 +998,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Lead Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-lead-label",
             "action": "create-lead-label",
@@ -1012,10 +1013,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateLeadLabelDataProvider::ProviderInfo,
             "output_type": InstantlyCreateLeadLabelDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateLeadLabelRequestDataType::Fields),
-        });
+        };
 
         # Get Lead Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-lead-label",
             "action": "get-lead-label",
@@ -1028,10 +1029,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetLeadLabelDataProvider::ProviderInfo,
             "output_type": InstantlyGetLeadLabelDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetLeadLabelRequestDataType::Fields),
-        });
+        };
 
         # Patch Lead Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-lead-label",
             "action": "patch-lead-label",
@@ -1043,10 +1044,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchLeadLabelDataProvider::ProviderInfo,
             "output_type": InstantlyPatchLeadLabelDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchLeadLabelRequestDataType::Fields),
-        });
+        };
 
         # Delete Lead Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-lead-label",
             "action": "delete-lead-label",
@@ -1058,12 +1059,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteLeadLabelDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteLeadLabelDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteLeadLabelRequestDataType::Fields),
-        });
+        };
 
         # ========== EMAIL ACTIONS ==========
 
         # List Emails
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/emails",
             "action": "list-emails",
@@ -1114,10 +1115,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-email",
             "action": "get-email",
@@ -1130,10 +1131,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetEmailDataProvider::ProviderInfo,
             "output_type": InstantlyGetEmailDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetEmailRequestDataType::Fields),
-        });
+        };
 
         # Patch Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-email",
             "action": "patch-email",
@@ -1145,10 +1146,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchEmailDataProvider::ProviderInfo,
             "output_type": InstantlyPatchEmailDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchEmailRequestDataType::Fields),
-        });
+        };
 
         # Delete Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-email",
             "action": "delete-email",
@@ -1160,10 +1161,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteEmailDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteEmailDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteEmailRequestDataType::Fields),
-        });
+        };
 
         # Reply to Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/reply-to-email",
             "action": "reply-to-email",
@@ -1175,10 +1176,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyReplyToEmailDataProvider::ProviderInfo,
             "output_type": InstantlyReplyToEmailDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyReplyToEmailRequestDataType::Fields),
-        });
+        };
 
         # Count Unread Emails
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/count-unread-emails",
             "action": "count-unread-emails",
@@ -1191,10 +1192,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCountUnreadEmailsDataProvider::ProviderInfo,
             "output_type": InstantlyCountUnreadEmailsDataProvider::ResponseType,
             "options": {},
-        });
+        };
 
         # Mark Thread as Read
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/mark-thread-as-read",
             "action": "mark-thread-as-read",
@@ -1206,10 +1207,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyMarkThreadAsReadDataProvider::ProviderInfo,
             "output_type": InstantlyMarkThreadAsReadDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyMarkThreadAsReadRequestDataType::Fields),
-        });
+        };
 
         # Get Campaign for Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-campaign-for-email",
             "action": "get-campaign-for-email",
@@ -1222,12 +1223,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCampaignForEmailDataProvider::ProviderInfo,
             "output_type": InstantlyGetCampaignForEmailDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCampaignForEmailRequestDataType::Fields),
-        });
+        };
 
         # ========== BLOCK LIST ACTIONS ==========
 
         # List Block List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/block-list",
             "action": "list-block-list",
@@ -1249,10 +1250,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Block List Entry
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-block-list-entry",
             "action": "create-block-list-entry",
@@ -1264,10 +1265,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateBlockListEntryDataProvider::ProviderInfo,
             "output_type": InstantlyCreateBlockListEntryDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateBlockListEntryRequestDataType::Fields),
-        });
+        };
 
         # Delete Block List Entry
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-block-list-entry",
             "action": "delete-block-list-entry",
@@ -1279,10 +1280,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteBlockListEntryDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteBlockListEntryDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteBlockListEntryRequestDataType::Fields),
-        });
+        };
 
         # Patch Block List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-block-list",
             "action": "patch-block-list",
@@ -1294,12 +1295,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchBlockListDataProvider::ProviderInfo,
             "output_type": InstantlyPatchBlockListDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchBlockListRequestDataType::Fields),
-        });
+        };
 
         # ========== CUSTOM TAG ACTIONS ==========
 
         # List Custom Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/custom-tags",
             "action": "list-custom-tags",
@@ -1328,10 +1329,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Custom Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-custom-tag",
             "action": "create-custom-tag",
@@ -1343,10 +1344,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateCustomTagDataProvider::ProviderInfo,
             "output_type": InstantlyCreateCustomTagDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateCustomTagRequestDataType::Fields),
-        });
+        };
 
         # Get Custom Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-custom-tag",
             "action": "get-custom-tag",
@@ -1359,10 +1360,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetCustomTagDataProvider::ProviderInfo,
             "output_type": InstantlyGetCustomTagDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetCustomTagRequestDataType::Fields),
-        });
+        };
 
         # Patch Custom Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-custom-tag",
             "action": "patch-custom-tag",
@@ -1374,10 +1375,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchCustomTagDataProvider::ProviderInfo,
             "output_type": InstantlyPatchCustomTagDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchCustomTagRequestDataType::Fields),
-        });
+        };
 
         # Delete Custom Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-custom-tag",
             "action": "delete-custom-tag",
@@ -1389,10 +1390,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteCustomTagDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteCustomTagDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteCustomTagRequestDataType::Fields),
-        });
+        };
 
         # Assign Custom Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/assign-custom-tag",
             "action": "assign-custom-tag",
@@ -1404,12 +1405,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyAssignCustomTagDataProvider::ProviderInfo,
             "output_type": InstantlyAssignCustomTagDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyAssignCustomTagRequestDataType::Fields),
-        });
+        };
 
         # ========== INBOX PLACEMENT TEST ACTIONS ==========
 
         # List Inbox Placement Tests
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/inbox-placement-tests",
             "action": "list-inbox-placement-tests",
@@ -1431,10 +1432,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Inbox Placement Test
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-inbox-placement-test",
             "action": "create-inbox-placement-test",
@@ -1446,10 +1447,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateInboxPlacementTestDataProvider::ProviderInfo,
             "output_type": InstantlyCreateInboxPlacementTestDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateInboxPlacementTestRequestDataType::Fields),
-        });
+        };
 
         # Get Inbox Placement Test
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-inbox-placement-test",
             "action": "get-inbox-placement-test",
@@ -1462,10 +1463,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetInboxPlacementTestDataProvider::ProviderInfo,
             "output_type": InstantlyGetInboxPlacementTestDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetInboxPlacementTestRequestDataType::Fields),
-        });
+        };
 
         # Patch Inbox Placement Test
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-inbox-placement-test",
             "action": "patch-inbox-placement-test",
@@ -1477,10 +1478,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchInboxPlacementTestDataProvider::ProviderInfo,
             "output_type": InstantlyPatchInboxPlacementTestDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchInboxPlacementTestRequestDataType::Fields),
-        });
+        };
 
         # Delete Inbox Placement Test
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-inbox-placement-test",
             "action": "delete-inbox-placement-test",
@@ -1492,12 +1493,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteInboxPlacementTestDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteInboxPlacementTestDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteInboxPlacementTestRequestDataType::Fields),
-        });
+        };
 
         # ========== INBOX PLACEMENT ANALYTICS ACTIONS ==========
 
         # Get Inbox Placement Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-inbox-placement-analytics",
             "action": "get-inbox-placement-analytics",
@@ -1510,10 +1511,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetInboxPlacementAnalyticsDataProvider::ProviderInfo,
             "output_type": InstantlyGetInboxPlacementAnalyticsDataProvider::ResponseType,
             "options": {},
-        });
+        };
 
         # Get IP Analytics Stats by Date
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-ip-analytics-stats-by-date",
             "action": "get-ip-analytics-stats-by-date",
@@ -1526,10 +1527,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetIPAnalyticsStatsByDateDataProvider::ProviderInfo,
             "output_type": InstantlyGetIPAnalyticsStatsByDateDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetIPAnalyticsStatsByDateRequestDataType::Fields),
-        });
+        };
 
         # Get IP Analytics Stats by Test
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-ip-analytics-stats-by-test",
             "action": "get-ip-analytics-stats-by-test",
@@ -1542,10 +1543,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetIPAnalyticsStatsByTestDataProvider::ProviderInfo,
             "output_type": InstantlyGetIPAnalyticsStatsByTestDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetIPAnalyticsStatsByTestRequestDataType::Fields),
-        });
+        };
 
         # Get IP Deliverability Insights
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-ip-deliverability-insights",
             "action": "get-ip-deliverability-insights",
@@ -1558,10 +1559,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetIPDeliverabilityInsightsDataProvider::ProviderInfo,
             "output_type": InstantlyGetIPDeliverabilityInsightsDataProvider::ResponseType,
             "options": {},
-        });
+        };
 
         # List IP Analytics
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/ip-analytics",
             "action": "list-ip-analytics",
@@ -1583,10 +1584,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get IP Blacklist Report
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-ip-blacklist-report",
             "action": "get-ip-blacklist-report",
@@ -1599,10 +1600,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetIPBlacklistReportDataProvider::ProviderInfo,
             "output_type": InstantlyGetIPBlacklistReportDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetIPBlacklistReportRequestDataType::Fields),
-        });
+        };
 
         # List IP Blacklist Reports
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/ip-blacklist-reports",
             "action": "list-ip-blacklist-reports",
@@ -1624,12 +1625,12 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== EMAIL VERIFICATION ACTIONS ==========
 
         # Create Email Verification
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-email-verification",
             "action": "create-email-verification",
@@ -1642,10 +1643,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateEmailVerificationDataProvider::ProviderInfo,
             "output_type": InstantlyCreateEmailVerificationDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateEmailVerificationRequestDataType::Fields),
-        });
+        };
 
         # Get Email Verification Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-email-verification-status",
             "action": "get-email-verification-status",
@@ -1658,12 +1659,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetEmailVerificationStatusDataProvider::ProviderInfo,
             "output_type": InstantlyGetEmailVerificationStatusDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetEmailVerificationStatusRequestDataType::Fields),
-        });
+        };
 
         # ========== BACKGROUND JOB ACTIONS ==========
 
         # List Background Jobs
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/background-jobs",
             "action": "list-background-jobs",
@@ -1685,10 +1686,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Background Job
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-background-job",
             "action": "get-background-job",
@@ -1701,12 +1702,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetBackgroundJobDataProvider::ProviderInfo,
             "output_type": InstantlyGetBackgroundJobDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetBackgroundJobRequestDataType::Fields),
-        });
+        };
 
         # ========== WORKSPACE ACTIONS ==========
 
         # Get Workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-workspace",
             "action": "get-workspace",
@@ -1719,10 +1720,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetWorkspaceDataProvider::ProviderInfo,
             "output_type": InstantlyGetWorkspaceDataProvider::ResponseType,
             "options": {},
-        });
+        };
 
         # Get Workspace Admin
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-workspace-admin",
             "action": "get-workspace-admin",
@@ -1735,10 +1736,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetWorkspaceAdminDataProvider::ProviderInfo,
             "output_type": InstantlyGetWorkspaceAdminDataProvider::ResponseType,
             "options": {},
-        });
+        };
 
         # Patch Workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-workspace",
             "action": "patch-workspace",
@@ -1750,12 +1751,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchWorkspaceDataProvider::ProviderInfo,
             "output_type": InstantlyPatchWorkspaceDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchWorkspaceRequestDataType::Fields),
-        });
+        };
 
         # ========== WORKSPACE MEMBER ACTIONS ==========
 
         # List Workspace Members
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/workspace-members",
             "action": "list-workspace-members",
@@ -1777,10 +1778,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Workspace Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-workspace-member",
             "action": "create-workspace-member",
@@ -1792,10 +1793,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateWorkspaceMemberDataProvider::ProviderInfo,
             "output_type": InstantlyCreateWorkspaceMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateWorkspaceMemberRequestDataType::Fields),
-        });
+        };
 
         # Get Workspace Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-workspace-member",
             "action": "get-workspace-member",
@@ -1808,10 +1809,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetWorkspaceMemberDataProvider::ProviderInfo,
             "output_type": InstantlyGetWorkspaceMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetWorkspaceMemberRequestDataType::Fields),
-        });
+        };
 
         # Patch Workspace Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/patch-workspace-member",
             "action": "patch-workspace-member",
@@ -1823,10 +1824,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyPatchWorkspaceMemberDataProvider::ProviderInfo,
             "output_type": InstantlyPatchWorkspaceMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyPatchWorkspaceMemberRequestDataType::Fields),
-        });
+        };
 
         # Delete Workspace Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-workspace-member",
             "action": "delete-workspace-member",
@@ -1838,12 +1839,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteWorkspaceMemberDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteWorkspaceMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteWorkspaceMemberRequestDataType::Fields),
-        });
+        };
 
         # ========== WORKSPACE GROUP MEMBER ACTIONS ==========
 
         # List Workspace Group Members
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/workspace-group-members",
             "action": "list-workspace-group-members",
@@ -1865,10 +1866,10 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Workspace Group Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/create-workspace-group-member",
             "action": "create-workspace-group-member",
@@ -1880,10 +1881,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyCreateWorkspaceGroupMemberDataProvider::ProviderInfo,
             "output_type": InstantlyCreateWorkspaceGroupMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyCreateWorkspaceGroupMemberRequestDataType::Fields),
-        });
+        };
 
         # Get Workspace Group Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/get-workspace-group-member",
             "action": "get-workspace-group-member",
@@ -1896,10 +1897,10 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyGetWorkspaceGroupMemberDataProvider::ProviderInfo,
             "output_type": InstantlyGetWorkspaceGroupMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyGetWorkspaceGroupMemberRequestDataType::Fields),
-        });
+        };
 
         # Delete Workspace Group Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/delete-workspace-group-member",
             "action": "delete-workspace-group-member",
@@ -1911,12 +1912,12 @@ module InstantlyDataProvider {
             "data_provider_info": InstantlyDeleteWorkspaceGroupMemberDataProvider::ProviderInfo,
             "output_type": InstantlyDeleteWorkspaceGroupMemberDataProvider::ResponseType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(InstantlyDeleteWorkspaceGroupMemberRequestDataType::Fields),
-        });
+        };
 
         # ========== AUDIT LOG ACTIONS ==========
 
         # List Audit Logs
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/audit-logs",
             "action": "list-audit-logs",
@@ -1969,12 +1970,12 @@ module InstantlyDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # Reply Received Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/events/reply_received",
             "action": "reply-received",
@@ -1985,10 +1986,10 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a reply is received to a campaign email.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyReplyReceivedEventDataProvider::ProviderInfo,
-        });
+        };
 
         # Email Bounced Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/events/email_bounced",
             "action": "email-bounced",
@@ -1999,10 +2000,10 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign email bounces.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyEmailBouncedEventDataProvider::ProviderInfo,
-        });
+        };
 
         # Lead Interested Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/events/lead_interested",
             "action": "lead-interested",
@@ -2013,10 +2014,10 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a lead's interest status changes to interested.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyLeadInterestedEventDataProvider::ProviderInfo,
-        });
+        };
 
         # Campaign Completed Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": InstantlyDataProvider::AppName,
             "path": "/events/campaign_completed",
             "action": "campaign-completed",
@@ -2027,7 +2028,8 @@ module InstantlyDataProvider {
             "desc": "This event is triggered when a campaign finishes sending all its emails.",
             "action_code": DPAT_EVENT,
             "data_provider_info": InstantlyCampaignCompletedEventDataProvider::ProviderInfo,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

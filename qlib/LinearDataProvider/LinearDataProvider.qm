@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) LinearRestClient
 # masks the request and response data in debug output
@@ -74,7 +74,8 @@ module LinearDataProvider {
         });
 
         # Register actions for issues
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/create-issue",
             "action": "create-issue",
@@ -174,9 +175,9 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearIssueDataType(),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/issues",
             "action": "search-issues",
@@ -245,9 +246,9 @@ module LinearDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/issues",
             "action": "get-issue",
@@ -269,9 +270,9 @@ module LinearDataProvider {
                     "ref_data": "issues",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/update-issue",
             "action": "update-issue",
@@ -370,9 +371,9 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearIssueDataType(),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/archive-issue",
             "action": "archive-issue",
@@ -394,10 +395,10 @@ module LinearDataProvider {
                 },
             },
             "output_type": LinearArchiveIssueDataProvider::ResponseType,
-        });
+        };
 
         # Register actions for comments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/create-comment",
             "action": "create-comment",
@@ -428,10 +429,10 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearCommentDataType(),
-        });
+        };
 
         # Register actions for projects
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/create-project",
             "action": "create-project",
@@ -501,9 +502,9 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearProjectDataType(),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/projects",
             "action": "search-projects",
@@ -538,10 +539,10 @@ module LinearDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
         # Register actions for cycles
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/create-cycle",
             "action": "create-cycle",
@@ -584,9 +585,9 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearCycleDataType(),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/cycles",
             "action": "search-cycles",
@@ -614,10 +615,10 @@ module LinearDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
         # Register actions for labels
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/create-label",
             "action": "create-label",
@@ -660,9 +661,9 @@ module LinearDataProvider {
                 },
             },
             "output_type": new LinearLabelDataType(),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/labels",
             "action": "search-labels",
@@ -690,10 +691,10 @@ module LinearDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
         # Register actions for teams (read-only)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/teams",
             "action": "search-teams",
@@ -714,9 +715,9 @@ module LinearDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/teams",
             "action": "get-team",
@@ -738,10 +739,10 @@ module LinearDataProvider {
                     "ref_data": "teams",
                 },
             },
-        });
+        };
 
         # Register triggers (events)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/events/issue-created",
             "action": "issue-created",
@@ -761,9 +762,9 @@ module LinearDataProvider {
                     "ref_data": "teams",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/events/issue-updated",
             "action": "issue-updated",
@@ -783,9 +784,9 @@ module LinearDataProvider {
                     "ref_data": "teams",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": LinearDataProvider::AppName,
             "path": "/events/comment-created",
             "action": "comment-created",
@@ -796,7 +797,8 @@ module LinearDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": EVENT_COMMENT_CREATED,
             "get_output_type": AbstractDataProviderType sub () { return new LinearCommentWebhookEventDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

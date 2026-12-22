@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 
 %modern
@@ -59,7 +59,8 @@ module EdifactUtil {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": EdifactUtil::AppName,
             "path": "/",
             "action": "read",
@@ -80,8 +81,8 @@ module EdifactUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": EdifactUtil::AppName,
             "path": "/",
             "action": "write",
@@ -102,8 +103,8 @@ module EdifactUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": EdifactUtil::AppName,
             "path": "/",
             "action": "schema",
@@ -124,8 +125,8 @@ module EdifactUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": EdifactUtil::AppName,
             "path": "/",
             "action": "schema-summary",
@@ -146,7 +147,8 @@ module EdifactUtil {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
@@ -503,7 +505,7 @@ qdp '@Edifact/schema{release=D21A,dir=/path/to/edifact/D21A,skip_cache_read=true
 
     @code{.py}
 %requires EdifactUtil
-%requires DataProvider
+%requires DataProvider >= 3.27
 
 # Get a data provider for reading
 auto provider = DataProvider::getFactoryObjectFromExample(

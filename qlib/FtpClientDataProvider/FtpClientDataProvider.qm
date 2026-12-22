@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires FileLocationHandler
 
 module FtpClientDataProvider {
@@ -61,7 +61,8 @@ module FtpClientDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FtpClientDataProvider::AppName,
             "path": "/get-file-location",
             "action": "get-file",
@@ -78,9 +79,9 @@ module FtpClientDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FtpClientGetFileRequestDataType::Fields - ("path", "location")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FtpClientDataProvider::AppName,
             "path": "/create-file-location",
             "action": "send-file",
@@ -97,9 +98,9 @@ module FtpClientDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 FtpClientGetFileRequestDataType::Fields - ("path", "location", "encoding_errors")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FtpClientDataProvider::AppName,
             "path": "/delete",
             "action": "delete-file",
@@ -114,7 +115,8 @@ module FtpClientDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

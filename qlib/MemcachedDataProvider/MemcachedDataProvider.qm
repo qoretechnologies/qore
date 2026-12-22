@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider >= 3.10
-%requires(reexport) DataProvider >= 3.3
+%requires(reexport) DataProvider >= 3.27
 
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -64,7 +64,8 @@ module MemcachedDataProvider {
         });
 
         # register storage actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/storage/set",
             "action": "set",
@@ -73,9 +74,9 @@ module MemcachedDataProvider {
             "desc": "Store a key-value pair in memcached, overwriting any existing value",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/storage/add",
             "action": "add",
@@ -84,9 +85,9 @@ module MemcachedDataProvider {
             "desc": "Store a key-value pair in memcached only if the key doesn't already exist",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/storage/replace",
             "action": "replace",
@@ -95,9 +96,9 @@ module MemcachedDataProvider {
             "desc": "Replace a value in memcached only if the key already exists",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/storage/cas",
             "action": "cas",
@@ -106,10 +107,10 @@ module MemcachedDataProvider {
             "desc": "Update a value only if its CAS token matches (optimistic locking)",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
         # register retrieval actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/retrieval/get",
             "action": "get",
@@ -119,9 +120,9 @@ module MemcachedDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/retrieval/gets",
             "action": "gets",
@@ -131,9 +132,9 @@ module MemcachedDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/retrieval/multi-get",
             "action": "multi-get",
@@ -143,10 +144,10 @@ module MemcachedDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
         # register delete action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/delete",
             "action": "delete",
@@ -155,10 +156,10 @@ module MemcachedDataProvider {
             "desc": "Remove a key and its value from the cache",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
         # register numeric actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/numeric/incr",
             "action": "incr",
@@ -167,9 +168,9 @@ module MemcachedDataProvider {
             "desc": "Atomically increment a numeric value in the cache",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/numeric/decr",
             "action": "decr",
@@ -178,10 +179,10 @@ module MemcachedDataProvider {
             "desc": "Atomically decrement a numeric value in the cache",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
         # register touch action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/touch",
             "action": "touch",
@@ -190,10 +191,10 @@ module MemcachedDataProvider {
             "desc": "Update the expiration time of an existing key",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
         # register stats actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/stats/general",
             "action": "stats",
@@ -203,10 +204,10 @@ module MemcachedDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
         # register admin actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/admin/version",
             "action": "version",
@@ -216,9 +217,9 @@ module MemcachedDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MemcachedDataProvider::AppName,
             "path": "/admin/flush-all",
             "action": "flush-all",
@@ -227,7 +228,8 @@ module MemcachedDataProvider {
             "desc": "Invalidate all items in the cache",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

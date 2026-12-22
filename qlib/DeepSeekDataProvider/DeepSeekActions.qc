@@ -153,12 +153,12 @@ public class DeepSeekActions {
         };
     }
 
-    #! Registers documented REST actions
-    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+    #! Returns documented REST action metadata
+    /** @return the list of documented REST action definitions
 
-        @throw DATA-PROVIDER-ACTION-ERROR invalid action metadata
+        @since %DeepSeekDataProvider 1.2
     */
-    static registerActions() [dom=PROCESS_CONTROL] {
+    static list<hash<DataProviderActionInfo>> getActionInfoList() {
         list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (Operations.pairIterator()) {
             hash<DeepSeekActionInfo> op = entry.value;
@@ -179,7 +179,16 @@ public class DeepSeekActions {
                 "options": options, "output_type": op.response_type,
             };
         }
-        DataProviderActionCatalog::registerActions(batch);
+        return batch;
+    }
+
+    #! Registers documented REST actions
+    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+
+        @throw DATA-PROVIDER-ACTION-ERROR invalid action metadata
+    */
+    static registerActions() [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::registerActions(getActionInfoList());
     }
 }
 }

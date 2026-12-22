@@ -24,7 +24,7 @@
 
 %requires qore >= 2.0
 
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ConnectionProvider
 %requires(reexport) A2aClient
 %requires HttpClientIo
@@ -120,7 +120,8 @@ namespace Priv {
         # Register actions — all DPAT_API actions MUST have options and output_type
 
         # Agent card actions (no request options, output only)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/agent-card/get",
             "action": "get-agent-card",
@@ -130,9 +131,9 @@ namespace Priv {
             "action_code": DPAT_API,
             "mutates_state": False,
             "output_type": A2aClientDataProvider::A2aAgentCardResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/agent-card/get-extended",
             "action": "get-extended-agent-card",
@@ -142,10 +143,10 @@ namespace Priv {
             "action_code": DPAT_API,
             "mutates_state": False,
             "output_type": A2aClientDataProvider::A2aAgentCardResultDataType,
-        });
+        };
 
         # Message actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/messages/send",
             "action": "send-message",
@@ -162,10 +163,10 @@ namespace Priv {
                 A2aMessageSendRequestDataType::Fields - ("role", "parts"),
             ),
             "output_type": A2aClientDataProvider::A2aTaskResultDataType,
-        });
+        };
 
         # Task actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/tasks/get",
             "action": "get-task",
@@ -181,9 +182,9 @@ namespace Priv {
                 },
             ),
             "output_type": A2aClientDataProvider::A2aTaskResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/tasks/cancel",
             "action": "cancel-task",
@@ -198,9 +199,9 @@ namespace Priv {
                 },
             ),
             "output_type": A2aClientDataProvider::A2aTaskResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/tasks/list",
             "action": "list-tasks",
@@ -213,10 +214,10 @@ namespace Priv {
                 A2aTaskListRequestDataType::Fields,
             ),
             "output_type": A2aClientDataProvider::A2aTaskListResultDataType,
-        });
+        };
 
         # Push notification actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/push-notifications/set",
             "action": "set-push-notification-config",
@@ -233,9 +234,9 @@ namespace Priv {
                 A2aPushNotificationSetRequestDataType::Fields - ("id", "url"),
             ),
             "output_type": A2aClientDataProvider::A2aPushNotificationResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/push-notifications/get",
             "action": "get-push-notification-config",
@@ -251,9 +252,9 @@ namespace Priv {
                 },
             ),
             "output_type": A2aClientDataProvider::A2aPushNotificationResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/push-notifications/list",
             "action": "list-push-notification-configs",
@@ -269,9 +270,9 @@ namespace Priv {
                 },
             ),
             "output_type": A2aClientDataProvider::A2aPushNotificationResultDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/push-notifications/delete",
             "action": "delete-push-notification-config",
@@ -286,10 +287,10 @@ namespace Priv {
                 },
             ),
             "output_type": A2aClientDataProvider::A2aPushNotificationResultDataType,
-        });
+        };
 
         # Event-driven actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/events",
             "action": "task-status-update",
@@ -299,9 +300,9 @@ namespace Priv {
             "action_code": DPAT_EVENT,
             "action_val": A2aClientDataProvider::EVENT_A2A_TASK_STATUS_UPDATE,
             "output_type": A2aClientDataProvider::A2aEventDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/events",
             "action": "task-artifact-update",
@@ -311,9 +312,9 @@ namespace Priv {
             "action_code": DPAT_EVENT,
             "action_val": A2aClientDataProvider::EVENT_A2A_TASK_ARTIFACT_UPDATE,
             "output_type": A2aClientDataProvider::A2aEventDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
             "path": "/events",
             "action": "task-message-update",
@@ -323,6 +324,7 @@ namespace Priv {
             "action_code": DPAT_EVENT,
             "action_val": A2aClientDataProvider::EVENT_A2A_TASK_MESSAGE_UPDATE,
             "output_type": A2aClientDataProvider::A2aEventDataType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     }
 }

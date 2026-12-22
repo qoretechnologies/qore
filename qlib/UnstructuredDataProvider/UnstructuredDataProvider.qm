@@ -79,7 +79,8 @@ module UnstructuredDataProvider {
             "groups": (DataProvider::AppGroup::AiLlm, DataProvider::AppGroup::Documents,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": UnstructuredDataProvider::AppName,
             "path": "/partition-file",
             "action": "partition-file",
@@ -114,9 +115,9 @@ module UnstructuredDataProvider {
                 )
             ),
             "output_type": UnstructuredPartitionFileDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnstructuredDataProvider::AppName,
             "path": "/partition-text",
             "action": "partition-text",
@@ -144,9 +145,9 @@ module UnstructuredDataProvider {
                 UnstructuredPartitionTextRequestDataType::Fields - ("text",)
             ),
             "output_type": UnstructuredPartitionTextDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnstructuredDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
@@ -179,7 +180,8 @@ module UnstructuredDataProvider {
                 )
             ),
             "output_type": UnstructuredExtractDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
 
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
@@ -196,9 +198,8 @@ module UnstructuredDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": UnstructuredDataProvider::AppName,
                 "path": "/" + UnstructuredPlatformDataProvider::ProviderName + "/"
                     + UnstructuredConnectorFieldsDataProvider::ProviderName,
@@ -223,9 +224,9 @@ module UnstructuredDataProvider {
                     UnstructuredConnectorFieldsRequestDataType::Fields
                 ),
                 "output_type": UnstructuredConnectorFieldsDataProvider::ResponseType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": UnstructuredDataProvider::AppName,
                 "path": "/" + UnstructuredPlatformDataProvider::ProviderName + "/"
                     + UnstructuredPlatformDataProvider::EventsChildName + "/"
@@ -271,7 +272,8 @@ module UnstructuredDataProvider {
                     },
                 },
                 "output_type": UnstructuredJobEventDataType,
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

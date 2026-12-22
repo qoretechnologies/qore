@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestClientIo >= 1.3
 %requires RestClient >= 2.14
 %requires json
@@ -80,7 +80,8 @@ module EmpathicBuildingDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": EmpathicBuildingDataProvider::AppName,
             "path": "/measurements/create",
             "action": "create-measurements",
@@ -107,9 +108,9 @@ module EmpathicBuildingDataProvider {
                 },
             },
             "output_type": EmpathicBuildingMeasurementsCreateDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": EmpathicBuildingDataProvider::AppName,
             "path": "/organizations/{org}/locations/{loc}/sensors/{sensor}/watch",
             "action": "watch-sensor",
@@ -148,7 +149,8 @@ module EmpathicBuildingDataProvider {
                 },
             },
             "output_type": EmpathicBuildingWatchSensorDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

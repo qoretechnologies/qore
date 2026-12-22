@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.11
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SGLangRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -70,7 +70,8 @@ module SGLangDataProvider {
         });
 
         # register chat-completion action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SGLangDataProvider::AppName,
             "path": "/chat-completion",
             "action": "chat-completion",
@@ -102,10 +103,10 @@ module SGLangDataProvider {
                 )
             ),
             "output_type": SGLangChatCompletionDataProvider::ResponseType,
-        });
+        };
 
         # register create-embeddings action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SGLangDataProvider::AppName,
             "path": "/create-embeddings",
             "action": "create-embeddings",
@@ -135,10 +136,10 @@ module SGLangDataProvider {
                 )
             ),
             "output_type": SGLangEmbeddingsDataProvider::ResponseType,
-        });
+        };
 
         # register native generate action (constrained decoding)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SGLangDataProvider::AppName,
             "path": "/generate",
             "action": "generate",
@@ -173,10 +174,10 @@ module SGLangDataProvider {
                 )
             ),
             "output_type": SGLangGenerateDataProvider::ResponseType,
-        });
+        };
 
         # register server-info action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SGLangDataProvider::AppName,
             "path": "/server-info",
             "action": "server-info",
@@ -190,10 +191,10 @@ module SGLangDataProvider {
             "groups": ("Admin",),
             "options": {},
             "output_type": SGLangServerInfoDataProvider::ResponseType,
-        });
+        };
 
         # register flush-cache action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SGLangDataProvider::AppName,
             "path": "/flush-cache",
             "action": "flush-cache",
@@ -206,7 +207,8 @@ module SGLangDataProvider {
             "groups": ("Admin",),
             "options": {},
             "output_type": SGLangFlushCacheDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GorgiasRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -73,7 +73,8 @@ module GorgiasDataProvider {
         # ========== TICKET ACTIONS ==========
 
         # Create Ticket
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tickets/create",
             "action": "create-ticket",
@@ -89,10 +90,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasCreateTicketRequestDataType::Fields),
-        });
+        };
 
         # Update Ticket
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tickets/update",
             "action": "update-ticket",
@@ -107,10 +108,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasUpdateTicketRequestDataType::Fields),
-        });
+        };
 
         # Delete Ticket
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tickets/delete",
             "action": "delete-ticket",
@@ -125,10 +126,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasDeleteTicketRequestDataType::Fields),
-        });
+        };
 
         # List Tickets
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tickets",
             "action": "list-tickets",
@@ -178,10 +179,10 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Ticket
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tickets",
             "action": "get-ticket",
@@ -199,12 +200,12 @@ module GorgiasDataProvider {
                     "ref_data": "tickets",
                 },
             },
-        });
+        };
 
         # ========== CUSTOMER ACTIONS ==========
 
         # Create Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/customers/create",
             "action": "create-customer",
@@ -219,10 +220,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasCreateCustomerRequestDataType::Fields),
-        });
+        };
 
         # Update Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/customers/update",
             "action": "update-customer",
@@ -237,10 +238,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasUpdateCustomerRequestDataType::Fields),
-        });
+        };
 
         # Delete Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/customers/delete",
             "action": "delete-customer",
@@ -255,10 +256,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasDeleteCustomerRequestDataType::Fields),
-        });
+        };
 
         # List Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/customers",
             "action": "list-customers",
@@ -288,10 +289,10 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer",
@@ -309,12 +310,12 @@ module GorgiasDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # ========== TAG ACTIONS ==========
 
         # Create Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tags/create",
             "action": "create-tag",
@@ -329,10 +330,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasCreateTagRequestDataType::Fields),
-        });
+        };
 
         # Update Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tags/update",
             "action": "update-tag",
@@ -347,10 +348,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasUpdateTagRequestDataType::Fields),
-        });
+        };
 
         # Delete Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tags/delete",
             "action": "delete-tag",
@@ -365,10 +366,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasDeleteTagRequestDataType::Fields),
-        });
+        };
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -392,10 +393,10 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/tags",
             "action": "get-tag",
@@ -413,12 +414,12 @@ module GorgiasDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # ========== MESSAGE ACTIONS ==========
 
         # Create Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/messages/create",
             "action": "create-message",
@@ -433,10 +434,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasCreateMessageRequestDataType::Fields),
-        });
+        };
 
         # List Messages
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/messages",
             "action": "list-messages",
@@ -465,10 +466,10 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/messages",
             "action": "get-message",
@@ -492,10 +493,10 @@ module GorgiasDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Update Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/messages/update",
             "action": "update-message",
@@ -510,10 +511,10 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasUpdateMessageRequestDataType::Fields),
-        });
+        };
 
         # Delete Message
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/messages/delete",
             "action": "delete-message",
@@ -528,12 +529,12 @@ module GorgiasDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GorgiasDeleteMessageRequestDataType::Fields),
-        });
+        };
 
         # ========== USER ACTIONS ==========
 
         # List Users
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/users",
             "action": "list-users",
@@ -557,10 +558,10 @@ module GorgiasDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/users",
             "action": "get-user",
@@ -578,12 +579,12 @@ module GorgiasDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # New Ticket
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_TICKET,
             "action": EVENT_NEW_TICKET,
@@ -593,10 +594,10 @@ module GorgiasDataProvider {
             "desc": "Fires when a new ticket is created in Gorgias",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TICKET,
-        });
+        };
 
         # Ticket Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GorgiasDataProvider::AppName,
             "path": "/events/" + EVENT_TICKET_UPDATE,
             "action": EVENT_TICKET_UPDATE,
@@ -606,7 +607,8 @@ module GorgiasDataProvider {
             "desc": "Fires when a ticket is modified in Gorgias",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_TICKET_UPDATE,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

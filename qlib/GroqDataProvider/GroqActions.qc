@@ -258,13 +258,14 @@ public class GroqActions {
         };
     }
 
-    #! Registers the additional REST actions
-    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+    #! Returns the additional REST action metadata
+    /** @return the list of additional REST action definitions
 
         @throw OPTION-ERROR action metadata is invalid
-        @throw DATA-PROVIDER-ACTION-ERROR action registration fails
+
+        @since %GroqDataProvider 1.2
     */
-    static registerActions() [dom=PROCESS_CONTROL] {
+    static list<hash<DataProviderActionInfo>> getActionInfoList() {
         list<hash<DataProviderActionInfo>> batch = ();
         foreach hash<auto> entry in (Operations.pairIterator()) {
             hash<GroqActionInfo> op = entry.value;
@@ -293,7 +294,17 @@ public class GroqActions {
                 "output_type": op.response_type,
             };
         }
-        DataProviderActionCatalog::registerActions(batch);
+        return batch;
+    }
+
+    #! Registers the additional REST actions
+    /** The actions are registered in one list, so that they are published together, in one walk (qore#6947).
+
+        @throw OPTION-ERROR action metadata is invalid
+        @throw DATA-PROVIDER-ACTION-ERROR action registration fails
+    */
+    static registerActions() [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::registerActions(getActionInfoList());
     }
 }
 }

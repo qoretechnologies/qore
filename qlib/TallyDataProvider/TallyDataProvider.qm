@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) TallyRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -79,7 +79,8 @@ module TallyDataProvider {
         # --- Form Actions ---
 
         # create-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/create-form",
             "action": "create-form",
@@ -105,10 +106,10 @@ module TallyDataProvider {
                     "templateId")
             ),
             "output_type": TallyCreateFormDataProvider::ResponseType,
-        });
+        };
 
         # get-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/get-form",
             "action": "get-form",
@@ -124,10 +125,10 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyGetFormDataProvider::ResponseType,
-        });
+        };
 
         # update-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/update-form",
             "action": "update-form",
@@ -148,10 +149,10 @@ module TallyDataProvider {
                 TallyUpdateFormRequestDataType::Fields - ("id", "name", "status")
             ),
             "output_type": TallyUpdateFormDataProvider::ResponseType,
-        });
+        };
 
         # delete-form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/delete-form",
             "action": "delete-form",
@@ -166,10 +167,10 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyDeleteFormDataProvider::ResponseType,
-        });
+        };
 
         # search-forms
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/forms",
             "action": "search-forms",
@@ -202,12 +203,12 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyFormDataType,
-        });
+        };
 
         # --- Submission Actions ---
 
         # get-submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/get-submission",
             "action": "get-submission",
@@ -239,10 +240,10 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyGetSubmissionDataProvider::ResponseType,
-        });
+        };
 
         # delete-submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/delete-submission",
             "action": "delete-submission",
@@ -273,10 +274,10 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyDeleteSubmissionDataProvider::ResponseType,
-        });
+        };
 
         # search-submissions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/submissions",
             "action": "search-submissions",
@@ -339,12 +340,12 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallySubmissionDataType,
-        });
+        };
 
         # --- Question Actions ---
 
         # search-questions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/questions",
             "action": "search-questions",
@@ -364,12 +365,12 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyQuestionDataType,
-        });
+        };
 
         # --- Webhook Actions ---
 
         # create-webhook
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/create-webhook",
             "action": "create-webhook",
@@ -388,10 +389,10 @@ module TallyDataProvider {
                 TallyCreateWebhookRequestDataType::Fields - ("formId", "url", "eventTypes")
             ),
             "output_type": TallyCreateWebhookDataProvider::ResponseType,
-        });
+        };
 
         # update-webhook
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/update-webhook",
             "action": "update-webhook",
@@ -414,10 +415,10 @@ module TallyDataProvider {
                 TallyUpdateWebhookRequestDataType::Fields - ("id", "formId")
             ),
             "output_type": TallyUpdateWebhookDataProvider::ResponseType,
-        });
+        };
 
         # delete-webhook
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/delete-webhook",
             "action": "delete-webhook",
@@ -432,10 +433,10 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyDeleteWebhookDataProvider::ResponseType,
-        });
+        };
 
         # search-webhooks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/webhooks",
             "action": "search-webhooks",
@@ -461,10 +462,10 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyWebhookDataType,
-        });
+        };
 
         # search-webhook-events
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/webhook-events",
             "action": "search-webhook-events",
@@ -492,10 +493,10 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyWebhookEventDataType,
-        });
+        };
 
         # retry-webhook-event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/retry-webhook-event",
             "action": "retry-webhook-event",
@@ -517,12 +518,12 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyRetryWebhookEventDataProvider::ResponseType,
-        });
+        };
 
         # --- Workspace Actions ---
 
         # create-workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/create-workspace",
             "action": "create-workspace",
@@ -536,10 +537,10 @@ module TallyDataProvider {
                 TallyCreateWorkspaceRequestDataType::Fields
             ),
             "output_type": TallyCreateWorkspaceDataProvider::ResponseType,
-        });
+        };
 
         # get-workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/get-workspace",
             "action": "get-workspace",
@@ -555,10 +556,10 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyGetWorkspaceDataProvider::ResponseType,
-        });
+        };
 
         # update-workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/update-workspace",
             "action": "update-workspace",
@@ -575,10 +576,10 @@ module TallyDataProvider {
                 TallyUpdateWorkspaceRequestDataType::Fields{"name",}
             ),
             "output_type": TallyUpdateWorkspaceDataProvider::ResponseType,
-        });
+        };
 
         # delete-workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/delete-workspace",
             "action": "delete-workspace",
@@ -593,10 +594,10 @@ module TallyDataProvider {
                 }
             ),
             "output_type": TallyDeleteWorkspaceDataProvider::ResponseType,
-        });
+        };
 
         # search-workspaces
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/workspaces",
             "action": "search-workspaces",
@@ -616,12 +617,12 @@ module TallyDataProvider {
                 },
             },
             "output_type": TallyWorkspaceDataType,
-        });
+        };
 
         # --- User Actions ---
 
         # get-current-user
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/get-current-user",
             "action": "get-current-user",
@@ -633,12 +634,12 @@ module TallyDataProvider {
             "groups": ("User",),
             "options": {},
             "output_type": TallyGetCurrentUserDataProvider::ResponseType,
-        });
+        };
 
         # --- Event Actions ---
 
         # watch form submissions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TallyDataProvider::AppName,
             "path": "/events/" + EVENT_FORM_SUBMISSION,
             "action": EVENT_FORM_SUBMISSION,
@@ -665,7 +666,8 @@ module TallyDataProvider {
                         + DefaultPollInterval + "`)",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

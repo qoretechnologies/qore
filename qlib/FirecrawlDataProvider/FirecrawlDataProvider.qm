@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FirecrawlRestClient
 %requires(reexport) RestClientIo
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
@@ -81,7 +81,8 @@ module FirecrawlDataProvider {
         # ============================================================
 
         # scrape
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/scrape",
             "action": "scrape",
@@ -115,10 +116,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlScrapeResponseDataType();
             },
             "groups": ("Scraping",),
-        });
+        };
 
         # batch-scrape
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/batch-scrape",
             "action": "batch-scrape",
@@ -146,10 +147,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlBatchScrapeResponseDataType();
             },
             "groups": ("Scraping",),
-        });
+        };
 
         # cancel-batch-scrape
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-batch-scrape",
             "action": "cancel-batch-scrape",
@@ -166,10 +167,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlCancelResponseDataType();
             },
             "groups": ("Scraping",),
-        });
+        };
 
         # get-batch-scrape-status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-batch-scrape-status",
             "action": "get-batch-scrape-status",
@@ -188,14 +189,14 @@ module FirecrawlDataProvider {
                 return new FirecrawlBatchScrapeResponseDataType();
             },
             "groups": ("Scraping",),
-        });
+        };
 
         # ============================================================
         # Crawling Actions
         # ============================================================
 
         # crawl
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/crawl",
             "action": "crawl",
@@ -224,10 +225,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlCrawlResponseDataType();
             },
             "groups": ("Crawling",),
-        });
+        };
 
         # get-crawl-status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-crawl-status",
             "action": "get-crawl-status",
@@ -246,10 +247,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlCrawlResponseDataType();
             },
             "groups": ("Crawling",),
-        });
+        };
 
         # cancel-crawl
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-crawl",
             "action": "cancel-crawl",
@@ -266,14 +267,14 @@ module FirecrawlDataProvider {
                 return new FirecrawlCancelResponseDataType();
             },
             "groups": ("Crawling",),
-        });
+        };
 
         # ============================================================
         # Discovery & Search Actions
         # ============================================================
 
         # map
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/map",
             "action": "map",
@@ -301,10 +302,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlMapResponseDataType();
             },
             "groups": ("Discovery & Search",),
-        });
+        };
 
         # search
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/search",
             "action": "search",
@@ -338,14 +339,14 @@ module FirecrawlDataProvider {
                 return new FirecrawlSearchResponseDataType();
             },
             "groups": ("Discovery & Search",),
-        });
+        };
 
         # ============================================================
         # Extraction Actions
         # ============================================================
 
         # extract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
@@ -372,10 +373,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlExtractResponseDataType();
             },
             "groups": ("Extraction",),
-        });
+        };
 
         # get-extract-status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-extract-status",
             "action": "get-extract-status",
@@ -394,14 +395,14 @@ module FirecrawlDataProvider {
                 return new FirecrawlExtractResponseDataType();
             },
             "groups": ("Extraction",),
-        });
+        };
 
         # ============================================================
         # Agent Actions
         # ============================================================
 
         # agent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/agent",
             "action": "agent",
@@ -429,10 +430,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlAgentResponseDataType();
             },
             "groups": ("Agent",),
-        });
+        };
 
         # cancel-agent
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-agent",
             "action": "cancel-agent",
@@ -449,10 +450,10 @@ module FirecrawlDataProvider {
                 return new FirecrawlCancelResponseDataType();
             },
             "groups": ("Agent",),
-        });
+        };
 
         # get-agent-status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-agent-status",
             "action": "get-agent-status",
@@ -471,14 +472,14 @@ module FirecrawlDataProvider {
                 return new FirecrawlAgentResponseDataType();
             },
             "groups": ("Agent",),
-        });
+        };
 
         # ============================================================
         # Parse Action
         # ============================================================
 
         # parse
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": FirecrawlDataProvider::AppName,
             "path": "/parse",
             "action": "parse",
@@ -508,7 +509,8 @@ module FirecrawlDataProvider {
                 return new FirecrawlParseResponseDataType();
             },
             "groups": ("Parsing",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
 
     };
 }

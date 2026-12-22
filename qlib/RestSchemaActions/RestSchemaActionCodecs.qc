@@ -35,7 +35,7 @@ public namespace RestSchemaActions {
     the codec's type and values are converted in both directions automatically, so the manifest never has to
     carry executable code.
 
-    Applications may register their own codecs with @ref registerCodec().
+    Applications may register their own codecs with @ref registerCodec() or @ref registerCodecs().
 
     @par Example:
     @code{.py}
@@ -176,6 +176,41 @@ public class RestSchemaActionCodecs {
         DataProvider::freezePublishedObjects(codec);
         AutoLock al(lck);
         codecmap{codec.name} = codec;
+    }
+
+    #! Registers a list of codecs in one publication pass, replacing any codecs already registered under the same names
+    /** Every caller of the registry uses the same codecs. Registration marks their data provider types, fields,
+        and REST schema objects as shared together in a single publication pass before updating the registry entries
+        (qore#8974). An empty list is a no-op. If any codec in the list is invalid, busy, or ineligible for
+        process-wide publication, no entry in the registry is modified.
+
+        @param codecs the list of codecs to register
+
+        @throw REST-SCHEMA-CODEC-ERROR a codec name is empty
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or a value is ineligible for process-wide publication
+        @throw SANDBOX-REGISTRATION-BUSY an object is busy during publication. Previous entries remain available
+        and the caller can retry registration.
+
+        @see registerCodec()
+
+        @since RestSchemaActions 1.1
+    */
+    static registerCodecs(list<hash<RestSchemaWireCodecInfo>> codecs) {
+        if (!codecs) {
+            return;
+        }
+        foreach hash<RestSchemaWireCodecInfo> codec in (codecs) {
+            if (!codec.name.val()) {
+                throw "REST-SCHEMA-CODEC-ERROR", "cannot register a codec with an empty name";
+            }
+        }
+        # every caller's REST field values pass through the codecs of the process-wide registry; publish the entire
+        # batch together in one walk before updating codecmap (qore#6747, qore#7838, qore#8974)
+        DataProvider::freezePublishedObjects(codecs);
+        AutoLock al(lck);
+        foreach hash<RestSchemaWireCodecInfo> codec in (codecs) {
+            codecmap{codec.name} = codec;
+        }
     }
 
     #! Removes a codec from the registry

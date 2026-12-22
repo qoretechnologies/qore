@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) OpenAiRestClient
 %requires RestClientIo
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
@@ -85,7 +85,8 @@ module OpenAiDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/multi-chat",
             "action": "multi-chat",
@@ -104,8 +105,8 @@ module OpenAiDataProvider {
                 OpenAiChatCompletionRequestType.getFields() - ("model", "messages")
             ),
             "output_type": OpenAiChatCompletionDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/simple-chat",
             "action": "simple-chat",
@@ -124,8 +125,8 @@ module OpenAiDataProvider {
                 OpenAiSimpleChatCompletionRequestType.getFields() - ("model", "role", "content")
             ),
             "output_type": OpenAiChatCompletionDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -141,8 +142,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiFileUploadFromLocationDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/files/{file}/delete",
             "action": "delete-file",
@@ -160,8 +161,8 @@ module OpenAiDataProvider {
                 },
             },
             "output_type": OpenAiDeleteResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/create-assistant",
             "action": "create-assistant",
@@ -179,8 +180,8 @@ module OpenAiDataProvider {
                 OpenAiAssistantCreateRequestType.getFields() - ("model",)
             ),
             "output_type": OpenAiAssistantCreateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/assistants/{assistant}/update",
             "action": "update-assistant",
@@ -206,8 +207,8 @@ module OpenAiDataProvider {
                 OpenAiAssistantUpdateRequestType::Fields - ("name", "model", "instructions")
             ),
             "output_type": OpenAiAssistantUpdateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/assistants/{assistant}/delete",
             "action": "delete-assistant",
@@ -225,8 +226,8 @@ module OpenAiDataProvider {
                 },
             },
             "output_type": OpenAiDeleteResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/threads/create",
             "action": "create-thread",
@@ -244,8 +245,8 @@ module OpenAiDataProvider {
                 OpenAiThreadCreateRequestType.getFields() - ("messages",)
             ),
             "output_type": OpenAiThreadCreateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/threads/update",
             "action": "update-thread",
@@ -263,8 +264,8 @@ module OpenAiDataProvider {
                 OpenAiThreadUpdateRequestType.getFields() - "thread_id"
             ),
             "output_type": OpenAiThreadUpdateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/threads/delete",
             "action": "delete-thread",
@@ -280,8 +281,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiDeleteResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/models/{model}/create-response",
             "action": "create-response",
@@ -307,8 +308,8 @@ module OpenAiDataProvider {
                 OpenAiModelCreateResponseRequestDataType::Fields - "input"
             ),
             "output_type": OpenAiModelCreateResponseResponseDataType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/models/{model}/create-response/stream",
             "action": "stream-response",
@@ -334,8 +335,8 @@ module OpenAiDataProvider {
                 OpenAiModelCreateResponseRequestDataType::Fields - "input"
             ),
             "output_type": OpenAiResponseStreamEventDataType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/create",
             "action": "create-conversation",
@@ -354,8 +355,8 @@ module OpenAiDataProvider {
                 OpenAiConversationCreateRequestType::Fields - ("items",)
             ),
             "output_type": OpenAiConversationCreateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/get",
             "action": "get-conversation",
@@ -372,8 +373,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiConversationGetDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/update",
             "action": "update-conversation",
@@ -389,8 +390,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiConversationUpdateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/delete",
             "action": "delete-conversation",
@@ -407,8 +408,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiConversationDeleteDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/items/list",
             "action": "list-conversation-items",
@@ -432,8 +433,8 @@ module OpenAiDataProvider {
                 OpenAiConversationItemListRequestType::Fields - ("conversation_id", "limit", "order")
             ),
             "output_type": OpenAiConversationItemListDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/items/create",
             "action": "create-conversation-items",
@@ -451,8 +452,8 @@ module OpenAiDataProvider {
                 OpenAiConversationItemCreateRequestType::Fields - ("conversation_id", "items")
             ),
             "output_type": OpenAiConversationItemCreateDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/items/get",
             "action": "get-conversation-item",
@@ -469,8 +470,8 @@ module OpenAiDataProvider {
                 OpenAiConversationItemGetRequestType::Fields - ("conversation_id", "item_id")
             ),
             "output_type": OpenAiConversationItemGetDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/conversations/items/delete",
             "action": "delete-conversation-item",
@@ -482,8 +483,8 @@ module OpenAiDataProvider {
             "mutates_state": True,
             "options": OpenAiConversationItemActionOptions,
             "output_type": OpenAiConversationItemDeleteDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/responses/cancel",
             "action": "cancel-response",
@@ -500,8 +501,8 @@ module OpenAiDataProvider {
                 }
             ),
             "output_type": OpenAiResponseCancelDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/responses/input-items",
             "action": "list-response-input-items",
@@ -525,8 +526,8 @@ module OpenAiDataProvider {
                 OpenAiResponseInputItemsRequestType::Fields - ("id", "limit", "order")
             ),
             "output_type": OpenAiResponseInputItemsDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/create-image",
             "action": "create-image",
@@ -544,8 +545,8 @@ module OpenAiDataProvider {
                 OpenAiImageCreateRequestType::Fields - "prompt"
             ),
             "output_type": OpenAiCreateImageResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": OpenAiDataProvider::AppName,
             "path": "/transcribe-audio",
             "action": "transcribe-audio",
@@ -568,7 +569,8 @@ module OpenAiDataProvider {
                 OpenAiTranscribeAudioRequestType::Fields - ("file", "model", "language", "response_format")
             ),
             "output_type": OpenAiTranscribeAudioDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

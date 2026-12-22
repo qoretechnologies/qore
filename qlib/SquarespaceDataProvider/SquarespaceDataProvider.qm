@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SquarespaceRestClient
 %requires Logger >= 1.5
 %try-module uuid
@@ -78,7 +78,8 @@ module SquarespaceDataProvider {
         # ========== ORDER ACTIONS ==========
 
         # Create an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/orders/create",
             "action": "create-order",
@@ -90,10 +91,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceCreateOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SquarespaceOrderDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceCreateOrderRequestDataType::Fields),
-        });
+        };
 
         # Fulfill an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/orders/fulfill",
             "action": "fulfill-order",
@@ -105,10 +106,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceFulfillOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceFulfillOrderRequestDataType::Fields),
-        });
+        };
 
         # List Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/orders",
             "action": "list-orders",
@@ -159,10 +160,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/orders",
             "action": "get-order",
@@ -180,12 +181,12 @@ module SquarespaceDataProvider {
                     "ref_data": "orders",
                 },
             },
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # Create a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/create",
             "action": "create-product",
@@ -197,10 +198,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceCreateProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SquarespaceProductDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceCreateProductRequestDataType::Fields),
-        });
+        };
 
         # Update a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/update",
             "action": "update-product",
@@ -212,10 +213,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceUpdateProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SquarespaceProductDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceUpdateProductRequestDataType::Fields),
-        });
+        };
 
         # Delete a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/delete",
             "action": "delete-product",
@@ -227,10 +228,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceDeleteProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceDeleteProductRequestDataType::Fields),
-        });
+        };
 
         # List Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products",
             "action": "list-products",
@@ -275,10 +276,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products",
             "action": "get-product",
@@ -296,12 +297,12 @@ module SquarespaceDataProvider {
                     "ref_data": "products",
                 },
             },
-        });
+        };
 
         # ========== PRODUCT VARIANT ACTIONS ==========
 
         # Create a Product Variant
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/product-variants/create",
             "action": "create-product-variant",
@@ -313,10 +314,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceCreateProductVariantDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SquarespaceProductVariantDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceCreateProductVariantRequestDataType::Fields),
-        });
+        };
 
         # Update a Product Variant
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/product-variants/update",
             "action": "update-product-variant",
@@ -328,10 +329,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceUpdateProductVariantDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SquarespaceProductVariantDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceUpdateProductVariantRequestDataType::Fields),
-        });
+        };
 
         # Delete a Product Variant
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/product-variants/delete",
             "action": "delete-product-variant",
@@ -343,10 +344,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceDeleteProductVariantDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceDeleteProductVariantRequestDataType::Fields),
-        });
+        };
 
         # List Product Variants
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/product-variants",
             "action": "list-product-variants",
@@ -375,12 +376,12 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== PRODUCT IMAGE ACTIONS ==========
 
         # Upload a Product Image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/images/upload",
             "action": "upload-product-image",
@@ -392,10 +393,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceUploadProductImageDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceUploadProductImageRequestDataType::Fields),
-        });
+        };
 
         # Assign a Product Image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/images/assign",
             "action": "assign-product-image",
@@ -407,10 +408,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceAssignProductImageDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceAssignProductImageRequestDataType::Fields),
-        });
+        };
 
         # Update a Product Image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/images/update",
             "action": "update-product-image",
@@ -422,10 +423,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceUpdateProductImageDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceUpdateProductImageRequestDataType::Fields),
-        });
+        };
 
         # Delete a Product Image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/products/images/delete",
             "action": "delete-product-image",
@@ -437,12 +438,12 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceDeleteProductImageDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceDeleteProductImageRequestDataType::Fields),
-        });
+        };
 
         # ========== INVENTORY ACTIONS ==========
 
         # Update Stock Quantities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/inventory/update-stock",
             "action": "update-stock-quantities",
@@ -454,10 +455,10 @@ module SquarespaceDataProvider {
             "data_provider_info": SquarespaceUpdateStockDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SquarespaceUpdateStockRequestDataType::Fields),
-        });
+        };
 
         # List Inventory
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/inventory",
             "action": "list-inventory",
@@ -490,10 +491,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Inventory
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/inventory",
             "action": "get-inventory",
@@ -510,12 +511,12 @@ module SquarespaceDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== TRANSACTION ACTIONS ==========
 
         # List Transactions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/transactions",
             "action": "list-transactions",
@@ -548,10 +549,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Transaction
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/transactions",
             "action": "get-transaction",
@@ -568,12 +569,12 @@ module SquarespaceDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== TRIGGERS ==========
 
         # Order Created/Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_UPDATED,
             "action": EVENT_ORDER_UPDATED,
@@ -594,10 +595,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Product Created/Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/events/" + EVENT_PRODUCT_UPDATED,
             "action": EVENT_PRODUCT_UPDATED,
@@ -618,10 +619,10 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Transaction Created/Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquarespaceDataProvider::AppName,
             "path": "/events/" + EVENT_TRANSACTION_UPDATED,
             "action": EVENT_TRANSACTION_UPDATED,
@@ -642,7 +643,8 @@ module SquarespaceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

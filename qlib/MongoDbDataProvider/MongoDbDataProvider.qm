@@ -32,7 +32,7 @@
 
 %requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) DataProvider >= 3.3
+%requires(reexport) DataProvider >= 3.27
 %requires mongodb
 %requires QoreRagTypes
 
@@ -89,7 +89,8 @@ module MongoDbDataProvider {
         };
 
         # register CRUD actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/insert",
             "path_vars": collection_path_vars,
@@ -99,9 +100,9 @@ module MongoDbDataProvider {
             "desc": "Insert one or more documents into a MongoDB collection",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/find",
             "path_vars": collection_path_vars,
@@ -112,9 +113,9 @@ module MongoDbDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/update",
             "path_vars": collection_path_vars,
@@ -124,9 +125,9 @@ module MongoDbDataProvider {
             "desc": "Update one or more documents in a MongoDB collection",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/delete",
             "path_vars": collection_path_vars,
@@ -136,9 +137,9 @@ module MongoDbDataProvider {
             "desc": "Delete one or more documents from a MongoDB collection",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/aggregate",
             "path_vars": collection_path_vars,
@@ -148,9 +149,9 @@ module MongoDbDataProvider {
             "desc": "Execute an aggregation pipeline on a MongoDB collection",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/bulk",
             "path_vars": collection_path_vars,
@@ -160,9 +161,9 @@ module MongoDbDataProvider {
             "desc": "Execute bulk insert, update, and delete operations on a MongoDB collection",
             "action_code": DPAT_API,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/find-one",
             "path_vars": collection_path_vars,
@@ -177,9 +178,9 @@ module MongoDbDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/count",
             "path_vars": collection_path_vars,
@@ -193,9 +194,9 @@ module MongoDbDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MongoDbDataProvider::AppName,
             "path": "/databases/{database}/{collection}/vector-search",
             "path_vars": collection_path_vars,
@@ -215,7 +216,8 @@ module MongoDbDataProvider {
             # the pipeline is fixed: $vectorSearch and $addFields, never $out or $merge (qore#7454)
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

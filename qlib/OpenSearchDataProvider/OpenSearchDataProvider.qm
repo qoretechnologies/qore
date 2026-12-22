@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes
@@ -85,7 +85,8 @@ module OpenSearchDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/search",
             "action": "search-index",
@@ -106,9 +107,9 @@ module OpenSearchDataProvider {
                 OpenSearchIndexSearchRequestDataType::Fields - ("index",)
             ),
             "output_type": OpenSearchIndexSearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/knn-search",
             "action": "knn-search",
@@ -129,9 +130,9 @@ module OpenSearchDataProvider {
                 OpenSearchKnnSearchRequestDataType::Fields - ("index", "field", "vector")
             ),
             "output_type": OpenSearchKnnSearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/neural-search",
             "action": "neural-search",
@@ -152,9 +153,9 @@ module OpenSearchDataProvider {
                 OpenSearchNeuralSearchRequestDataType::Fields - ("index", "field", "query_text")
             ),
             "output_type": OpenSearchNeuralSearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/hybrid-search",
             "action": "hybrid-search",
@@ -175,9 +176,9 @@ module OpenSearchDataProvider {
                 OpenSearchHybridSearchRequestDataType::Fields - ("index", "queries")
             ),
             "output_type": OpenSearchHybridSearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/vector-index/create",
             "action": "create-vector-index",
@@ -196,9 +197,9 @@ module OpenSearchDataProvider {
                 OpenSearchVectorIndexCreateRequestDataType::Fields - ("index", "vector_field", "dimension")
             ),
             "output_type": OpenSearchVectorIndexCreateDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/document/create",
             "action": "create-document",
@@ -217,9 +218,9 @@ module OpenSearchDataProvider {
                 OpenSearchDocumentCreateRequestDataType::Fields - ("index",)
             ),
             "output_type": OpenSearchDocumentCreateResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/document/bulk",
             "action": "bulk-operations",
@@ -238,9 +239,9 @@ module OpenSearchDataProvider {
                 OpenSearchBulkRequestDataType::Fields - ("operations",)
             ),
             "output_type": OpenSearchBulkResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/scroll-search",
             "action": "scroll-search",
@@ -261,9 +262,9 @@ module OpenSearchDataProvider {
                 OpenSearchScrollSearchRequestDataType::Fields - ("index",)
             ),
             "output_type": OpenSearchScrollSearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OpenSearchDataProvider::AppName,
             "path": "/index/aggregate",
             "action": "aggregate",
@@ -284,7 +285,8 @@ module OpenSearchDataProvider {
                 OpenSearchAggregationRequestDataType::Fields - ("index",)
             ),
             "output_type": OpenSearchAggregationDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
