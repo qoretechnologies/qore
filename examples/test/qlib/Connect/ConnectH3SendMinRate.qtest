@@ -69,7 +69,8 @@ class ConnectH3SendMinRateTest inherits QUnit::Test {
         string url;
         bool h3;
 
-        #! the time on the monotonic clock in microseconds when a handler had handed its first message to the stream
+        #! the time on the monotonic clock in microseconds taken before a handler handed its first message to the stream,
+        #! pushed after the write
         Queue started();
         #! the outcome of the second write of a handler: the exception that ended it, or COMPLETED
         Queue outcomes();
@@ -94,8 +95,9 @@ class ConnectH3SendMinRateTest inherits QUnit::Test {
             # debug-builtin-guard: only stalledTest() calls Test/Stall, which skips without library debugging
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
                 call_function("dbg_quic_hold_stream_data", stream.getSessionId(), stream.getStreamId());
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
                 resume.get(60s);
                 writeAgain(stream);
             });
@@ -106,14 +108,16 @@ class ConnectH3SendMinRateTest inherits QUnit::Test {
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
                 # held also after the body has ended (with_end), as the client takes nothing of the end either
                 call_function("dbg_quic_hold_stream_data", stream.getSessionId(), stream.getStreamId(), False, True);
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
             });
         # writes one message, sends nothing for several windows, and writes another
         handler.registerServerStream("Test", "Idle",
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
                 # the time of the idle stream is what the case checks: a stream whose data was taken is not charged
                 usleep(IdleTime);
                 writeAgain(stream);

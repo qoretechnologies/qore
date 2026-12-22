@@ -94,7 +94,8 @@ class ConnectH2SendMinRateTest inherits QUnit::Test {
         Connect::YamlConnectCodec codec();
         int port;
 
-        #! the time on the monotonic clock in microseconds when a handler had handed its first message to the stream
+        #! the time on the monotonic clock in microseconds taken before a handler handed its first message to the stream,
+        #! pushed after the write
         Queue started();
         #! the outcome of the second write of a handler: the exception that ended it, or COMPLETED
         Queue outcomes();
@@ -116,22 +117,25 @@ class ConnectH2SendMinRateTest inherits QUnit::Test {
         # writes one message; once the test has seen the stream reset, writes another, which must fail
         handler.registerServerStream("Test", "Stall",
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
                 resume.get(60s);
                 writeAgain(stream);
             });
         # writes one message and returns: the end of the response is sent by the handler of the module
         handler.registerServerStream("Test", "End",
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
             });
         # writes one message, sends nothing for several windows, and writes another
         handler.registerServerStream("Test", "Idle",
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                started.push(clock_get_monotonic_us());
+                started.push(start_us);
                 # the time of the idle stream is what the case checks: a stream whose data was taken is not charged
                 usleep(IdleTime);
                 writeAgain(stream);
