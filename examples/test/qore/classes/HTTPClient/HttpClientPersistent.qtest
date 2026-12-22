@@ -40,6 +40,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpStreamClient
+%requires RestClient
 %requires ../../../TestCertificates.qm
 %requires ../../../TestConnectionCount.qm
 %requires ../../../RawHttp2TestServer.qm
@@ -471,6 +472,7 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         addTestCase("a request in progress when its client is deleted", \deleteBusyTest());
         addTestCase("a streamed response that is too large", \largeResponseTest());
         addTestCase("an event stream that cannot be decoded", \badEventTest());
+        addTestCase("a RestClient response that is too large", \largeRestResponseTest());
         addTestCase("closeConnections()", \closeConnectionsTest());
         addTestCase("closeConnections() in sandboxed code", \closeConnectionsSandboxTest());
         addTestCase("a response stream that is closed", \responseStreamTest());
@@ -2050,6 +2052,32 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             assertOtherConnection(hc, id, i.key);
             hc.disconnect();
             waitEnded(id + 1, i.key);
+        }
+    }
+
+    largeRestResponseTest() {
+        foreach string path in ("/large", "/large-chunked") {
+            RestClient rc({
+                "url": server.getUrl(),
+                "timeout": Guard,
+                "content_encoding": "identity",
+                "data": "text",
+            }, True);
+            connect(rc);
+            checkGivenUp(rc, sub () {
+                assertThrows("REST-RESPONSE-BODY-TOO-LARGE", \rc.doRequestWithResponseLimit(),
+                    ("GET", path, NOTHING, 100), path);
+            }, "RestClient " + path);
+
+            # a client that is not persistent makes a new connection
+            connect(rc);
+            int id = server.getConnections();
+            assertThrows("REST-RESPONSE-BODY-TOO-LARGE", \rc.doRequestWithResponseLimit(),
+                ("GET", path, NOTHING, 100), path);
+            assertEq(id, server.ended.get(Guard), path);
+            assertEq(string(id + 1), string(rc.send(NOTHING, "GET", "/ok").body), path);
+            rc.disconnect();
+            assertEq(id + 1, server.ended.get(Guard), path);
         }
     }
 

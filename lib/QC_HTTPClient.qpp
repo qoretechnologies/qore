@@ -4704,11 +4704,11 @@ httpclient.get("/session/data");
     A WebSocket upgrade that another thread started before the client was persistent has a connection of its own and
     does not end persistence.
 
-    A class based on this one that calls @ref connect() or @ref disconnect() itself, as
-    @ref RestClient::RestClient "RestClient" does to drop a connection whose response is larger than its limit, ends
-    persistence as well; @ref isPersistent() tells whether the client is still persistent.  Code that gives up a
-    connection because of what the server sent uses @ref closeConnections(), which keeps the client persistent, as
-    @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" does when it is closed before its end.
+    A class based on this one that calls @ref connect() or @ref disconnect() itself ends persistence as well;
+    @ref isPersistent() tells whether the client is still persistent.  Code that gives up a connection because of what
+    the server sent uses @ref closeConnections(), which keeps the client persistent, as
+    @ref RestClient::RestClient "RestClient" does when a response is larger than its limit, and
+    @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" when it is closed before its end.
     @ref RestClient::RestClient::copyWithUrl() "RestClient::copyWithUrl()" returns a client that is not persistent.
 
     <b>Concurrent requests:</b> a request that cannot share the connection with the request of another thread waits

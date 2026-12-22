@@ -4387,6 +4387,8 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - a response that is larger than its limit does not end the persistence of a client
+        (@ref restclientv2_23; <a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
       - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
         hold credentials is masked in its errors
         (@ref restclientv2_22; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
@@ -4446,10 +4448,10 @@
       - the token signer of a client or a connection applies to the settings that it was set with, and code that uses
         the client cannot read its signatures; signed requests use no cookies (see @ref restclientv2_21;
         <a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
-      - see @ref restclientv2_22, @ref restclientv2_21, @ref restclientv2_20, @ref restclientv2_19, @ref restclientv2_18,
-        @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12,
-        @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and
-        @ref restclientv2_7 for all changes
+      - see @ref restclientv2_23, @ref restclientv2_22, @ref restclientv2_21, @ref restclientv2_20,
+        @ref restclientv2_19, @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14,
+        @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11, @ref restclientv2_10,
+        @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref swaggerdataproviderintro "SwaggerDataProvider" module
       - the \c setRestClient() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose

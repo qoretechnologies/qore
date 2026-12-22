@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.22";
+    version = "2.23";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -354,6 +354,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_23 RestClient v2.23
+    - a persistent client (see @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()") stays persistent
+      when a response is larger than the limit of its request: the next request raises \c PERSISTENCE-ERROR, where
+      the client opened another connection before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
 
     @section restclientv2_22 RestClient v2.22
     - the default trust store that is kept for
@@ -10976,9 +10982,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-BODY-TOO-LARGE") {
                 # The body was deliberately not drained. Drop the transport so no unread bytes can be mistaken for a
-                # subsequent response; the RestClient remains reusable and reconnects on demand.
+                # subsequent response; the RestClient remains reusable and reconnects on demand, but a persistent
+                # client stays persistent: the server must not be able to make it reconnect (qore#9677).
                 try {
-                    disconnect();
+                    HTTPClient::closeConnections();
                 } catch () {
                     # Preserve the response-limit exception if transport cleanup also fails.
                 }
