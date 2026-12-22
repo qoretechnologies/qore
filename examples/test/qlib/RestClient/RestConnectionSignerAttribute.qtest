@@ -44,6 +44,10 @@ string sub refused(object conn, string method, *softlist<auto> args) {
     }
 }
 
+object sub copyConnection(object conn) {
+    return conn.copy();
+}
+
 string sub readMember(string url, *object conn, string member) {
     try {
         Reader r(url);
@@ -198,6 +202,17 @@ public class RestConnectionSignerAttributeTest inherits QUnit::Test {
             # the same subclass reads the member of an object of its own
             assertEq("read", p.callFunction("readMember", url, NOTHING, member), member);
         }
+        # a borrower's copy has the signer, and the borrower can neither read nor change it there
+        RestConnection lent_copy = cast<RestConnection>(p.callFunction("copyConnection", conn));
+        assertTrue(lent_copy.hasAltTokenSigner());
+        foreach string member in ("alt_token_signer", "alt_token_signer_header") {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("readMember", url, lent_copy, member), member);
+        }
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("refused", lent_copy, "clearAltTokenSigner"));
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("refused", lent_copy, "setAltTokenSigner",
+            (string sub (hash<auto> h) { return "x"; }, Header)));
+        checkSigned(lent_copy, "a borrower's copy");
+
         string str = sprintf("%y", p.callFunction("getData", conn));
         assertFalse(str =~ /token_signer|X-Sig/, "data of the connection");
         # a copy by serialization has no code
