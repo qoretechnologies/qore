@@ -1815,7 +1815,7 @@ public namespace RestHandler {
 
             @return the value that \a code returns
 
-            @since RestHandler 1.9
+            @since RestHandler 1.11
         */
         auto runInValidatorView(code code) {
             # the validator is read once, so that the logger of the view is decided for the validator that runs it;

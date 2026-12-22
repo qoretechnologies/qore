@@ -26,7 +26,7 @@
 %requires json
 
 %requires(reexport) ConnectionProvider >= 2.2
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.30
 %requires(reexport) FhirRestClient
 %requires(reexport) Mime
 %requires Util
@@ -216,7 +216,7 @@ try {
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.30 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection fhirrestdataprovider_v1_2 FhirRestDataProvider v1.2
     - \c getAsyncClient() now gives an asynchronous client built for a borrower (sandboxed, restricted from external

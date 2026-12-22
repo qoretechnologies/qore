@@ -28,11 +28,11 @@
 
 %requires Logger >= 1.5
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.15
+%requires(reexport) RestClient >= 2.18
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.8
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 2.8
+%requires(reexport) RestSchemaValidator >= 2.9
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7

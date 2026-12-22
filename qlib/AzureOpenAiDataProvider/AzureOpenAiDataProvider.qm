@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.30
 %requires(reexport) AzureOpenAiRestClient
 %requires(reexport) AzureAuth
 %requires RestClientIo

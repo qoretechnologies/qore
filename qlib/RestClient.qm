@@ -5511,7 +5511,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
         @return the value that \a code returns
 
-        @since RestClient 2.13
+        @since RestClient 2.18
     */
     auto runInValidatorView(code code) {
         # the validator is read once, so that the logger of the view is decided for the validator that runs it

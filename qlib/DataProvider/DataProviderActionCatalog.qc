@@ -4652,7 +4652,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         registered.
 
         The action is published with the lock of the owner that it names in the registration scope of the thread, if
-        it names one (see @ref dataprovider_registration_owner; since %DataProvider 3.27).
+        it names one (see @ref dataprovider_registration_owner; since %DataProvider 3.30).
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
         # the record of the thread's registration scope is taken and cleared on every exit (see
@@ -4743,7 +4743,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @note The list is published with the lock of the owner that its actions name in the registration scope of the
         thread, if they name one (see @ref dataprovider_registration_owner)
 
-        @since DataProvider 3.27
+        @since DataProvider 3.30
     */
     static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
         # the record of the thread's registration scope is taken and cleared on every exit (see

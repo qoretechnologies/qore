@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.30
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
@@ -437,7 +437,7 @@ public namespace RestSchemaValidator {
     }
 
     #! The settings of one user of a schema: its base path and logger (see AbstractRestSchemaValidator::runInView())
-    /** @since RestSchemaValidator 2.8
+    /** @since RestSchemaValidator 2.9
     */
     public hashdecl RestSchemaViewInfo {
         #! the base path of the user, which replaces the schema's own; an empty string clears it; @ref nothing "NOTHING"
@@ -4667,7 +4667,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
 
-            @since RestSchemaValidator 2.8
+            @since RestSchemaValidator 2.9
         */
         auto runPublication(code publish) {
             SandboxManager::checkSharedObjectCallback(self, publish, "run a publication");
@@ -5292,7 +5292,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of a schema that its sandbox did not create
 
-            @since RestSchemaValidator 2.8
+            @since RestSchemaValidator 2.9
         */
         setLogger(*LoggerInterface logger) {
             AbstractRestSchemaValidator::checkNotPublished(self, "set the logger");
@@ -5317,7 +5317,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @return the value that \a code returns
 
-            @since RestSchemaValidator 2.8
+            @since RestSchemaValidator 2.9
         */
         auto runInView(hash<RestSchemaViewInfo> view, code code) {
             # the settings that the view does not give are those of the view around it, if any; an untyped hash, as
@@ -5363,7 +5363,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw SCHEMA-PUBLISHED-ERROR the object is published
 
-            @since RestSchemaValidator 2.8
+            @since RestSchemaValidator 2.9
         */
         static checkNotPublished(object obj, string action) {
             if (SandboxManager::isRegisteredObject(obj) && SandboxManager::isSharedObject(obj)) {
@@ -5390,7 +5390,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         #! Returns the base path that the request processing uses: the view's, if one sets it, or \a own
         /** @param own the base path of the schema itself (@ref nothing "NOTHING" if it has none)
 
-            @since RestSchemaValidator 2.8
+            @since RestSchemaValidator 2.9
         */
         private *string getEffectiveBasePath(*string own) {
             # no further call when the thread runs no view, as on the validation path

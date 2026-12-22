@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.30
 %requires(reexport) RestSchemaActions
 %requires GitLabRestClient
 %requires RestClientIo
@@ -172,7 +172,7 @@ module GitLabDataProvider {
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.30 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section gitlabdataproviderv1_1 GitLabDataProvider v1.1
     - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
