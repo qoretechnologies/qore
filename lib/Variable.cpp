@@ -59,6 +59,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
@@ -2046,6 +2047,9 @@ LValueHelper::~LValueHelper() {
     }
 #endif
 
+    // the lock of the changes through weak references first (it was taken after the lvalue's)
+    releaseWeakWrite();
+
     // first free any locks
     vl.del();
 
@@ -2777,6 +2781,7 @@ QoreListNode* LValueHelper::lockWeakList() {
         return static_cast<QoreListNode*>(weakRegisteredTarget(l));
     }
     holdWeakLock(l);
+    lockWeakWrite(l);
     if (recordCellWeakTarget(l)) {
         return nullptr;
     }
@@ -2920,6 +2925,8 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
                 commits.push_back(weak_registered_commits(e.orig));
             }
             // an lvalue holds the write lock of its container (see setAndLock()), which is taken again after the wait
+            // no thread waits while it holds the lock of the changes through weak references (lockWeakWrite())
+            releaseWeakWrite();
             QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
             assert(!l || qore_var_rwlock_ops(l).writeLockedByCurrentThread());
             if (l) {
@@ -3186,6 +3193,7 @@ QoreHashNode* LValueHelper::lockWeakHash() {
         return static_cast<QoreHashNode*>(weakRegisteredTarget(h));
     }
     holdWeakLock(h);
+    lockWeakWrite(h);
     if (recordCellWeakTarget(h)) {
         return nullptr;
     }
@@ -3208,6 +3216,34 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
         throw;
     }
     cold_flags |= ColdHoldsWeakLocks;
+}
+
+//! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
+//! hold, by helper; innermost last
+static thread_local std::vector<std::pair<const LValueHelper*, std::recursive_mutex*>> weak_write_table;
+
+void LValueHelper::lockWeakWrite(const void* container) {
+    releaseWeakWrite();
+    // room for the entry first, so that nothing fails after the lock is taken
+    weak_write_table.reserve(weak_write_table.size() + 1);
+    std::recursive_mutex& m = qore_weak_write_lock(container);
+    m.lock();
+    weak_write_table.emplace_back(this, &m);
+    cold_flags |= ColdWeakWriteLocked;
+}
+
+void LValueHelper::releaseWeakWriteLocked() noexcept {
+    assert(cold_flags & ColdWeakWriteLocked);
+    for (auto i = weak_write_table.rbegin(); i != weak_write_table.rend(); ++i) {
+        if (i->first == this) {
+            std::recursive_mutex* m = i->second;
+            // erase never throws for the last element, and the entry of a helper is among the last of the thread
+            weak_write_table.erase(std::next(i).base());
+            m->unlock();
+            break;
+        }
+    }
+    cold_flags &= ~ColdWeakWriteLocked;
 }
 
 bool LValueHelper::releaseOwnWeakLocks(AbstractQoreNode* n) {
@@ -4049,6 +4085,7 @@ int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* membe
     dropRegisteredWrite(qore_object_private::get(*object));
     auto entry = std::make_unique<MemberLValue>(object, member, accessor_info, vl.xsink);
     // Keep the receiver before unlocking the parent lvalue; a gate can call external or Qore code.
+    releaseWeakWrite();
     vl.del();
     clearPtr();
     clearPathContainers();
@@ -4877,6 +4914,7 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // the object stays referenced while its lock is released; the reference is released with no lock of the lvalue
         // held
         rw.holdObject();
+        releaseWeakWrite();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
@@ -5350,6 +5388,7 @@ int LValueHelper::doLValue(const QoreValue& n, bool for_remove) {
         // room for the save first: the reference is taken for it (qore#8081)
         reserveTemp();
         saveTemp(n.refSelf());
+        releaseWeakWrite();
         vl.del();
     }
     qore_type_t ntype = n.getType();
@@ -5493,6 +5532,7 @@ int LValueHelper::doLValue(const QoreValue& n, RuntimeConfig& rc, bool for_remov
         // room for the save first: the reference is taken for it (qore#8081)
         reserveTemp();
         saveTemp(n.refSelf());
+        releaseWeakWrite();
         vl.del();
     }
     qore_type_t ntype = n.getType();

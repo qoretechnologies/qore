@@ -64,6 +64,7 @@ cannot deadlock with a thread that keeps to the order.
 | 40 | AOT lazy constant initialization lock | RESET | anything (runs compiled initializers) |
 | 50 | module manager (`QMM.mutex`) | RESET | anything (held across `dlopen()`) |
 | 60 | module locks held across user code or input (`QFR_MODULE_RESET`: linenoise) | RESET | anything |
+| 70 | the stripes of the locks that serialize the writes through weak references to one list or hash (`qore_weak_write_lock()`, qore#9641) | RESET | anything that a change through a weak reference does (never acquired before `fork()`) |
 | 100 | signal manager (`QSM.mutex`, with `QSM.tcount`) | ACQUIRE | thread list, signal thread counter |
 | 150 | JIT compile lock (`QoreJIT::compile_mutex`) | TRY | JIT caches, JIT queue, type caches, environment |
 | 200 | async I/O controller singleton | ACQUIRE | Program cleanup callbacks |

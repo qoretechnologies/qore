@@ -4773,6 +4773,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - threads that change one list or hash through different @ref weak_assignment_operator "weak references" to it no
+      longer corrupt it or crash the process; the changes are serialized
+      (<a href="https://github.com/qoretechnologies/qore/issues/9641">issue 9641</a>)
+
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

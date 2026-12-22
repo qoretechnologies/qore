@@ -2595,6 +2595,11 @@ if (x || y)
     variable that is given it while a weak reference designates it takes a copy of its own, see below: after
     <tt>b = a</tt>, where \a a is the source of the weak reference, \a b does not see it), and an element of a list
     whose element type does not take @ref nothing "NOTHING" is not removed (the list is not retyped).\n<br>
+    Threads that change one list or hash through weak references to it (each held by a variable or an object member
+    of its own) are serialized: a change made through a weak reference takes a lock of the container, held until the
+    lvalue's own lock is released, so that no change is lost and the container is not corrupted.  A read of the
+    container, and a change made through a strong reference to it, take no such lock, so a thread that does either
+    while others change the container through weak references must synchronize with them itself.\n<br>
     Likewise, the @ref plus_equals_operator "+=" operator with a hash or an object, and the
     @ref minus_equals_operator "-=" operator with a key or a list of keys, change the object that a weak reference
     held by the lvalue designates, as through the object itself, and the lvalue keeps the weak reference; their value

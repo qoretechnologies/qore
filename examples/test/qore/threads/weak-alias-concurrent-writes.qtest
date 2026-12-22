@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - concurrent threads changing one container through weak references, in every execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakAliasConcurrentWritesTest
+
+#! Tests that threads changing one list or hash through different weak references to it do not corrupt it (qore#9641)
+/** The container has no lock of its own, and each weak reference is held by a variable or object member with a lock of
+    its own, so two threads writing through two weak references changed the same container at once: the list or hash
+    was freed and reallocated under a writer (a crash, a double free, or lost updates).  Each check runs in a child
+    process so that a crash fails the test with its output instead of ending it.
+*/
+class WeakAliasConcurrentWritesTest inherits QUnit::Test {
+    public {
+        const Threads = 4;
+        const Count = 1500;
+
+        #! the common start of every program: a shared container, an object per thread holding a weak reference to it
+        const Header = "%modern
+%allow-weak-references
+const N = @N@;
+const T = @T@;
+our list<auto> g_list = ();
+our hash<auto> g_hash = {};
+class W { public { list<auto> lv; hash<auto> hv; } }
+list<W> objs = ();
+for (int i = 0; i < T; ++i) {
+    W o();
+    o.lv := g_list;
+    o.hv := g_hash;
+    objs += o;
+}
+our Counter c(T);
+sub fin() { c.dec(); }
+";
+
+        #! the programs: the code that each thread runs and the check; each prints one line
+        const Programs = (
+            "push": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { push o.lv, base * 100000 + i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+c.waitForZero();
+hash<string, bool> seen;
+foreach auto v in (g_list) { seen{string(v)} = True; }
+printf(\"push:%d:%d:%d\\n\", g_list.size(), seen.size(), T * N);
+",
+            "insert": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv{sprintf(\"k%d_%d\", base, i)} = i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+c.waitForZero();
+int sum = 0;
+foreach string k in (keys g_hash) { sum += g_hash{k}; }
+printf(\"insert:%d:%d:%d\\n\", g_hash.size(), sum, T * (N * (N - 1) / 2));
+",
+            "mixed": "
+sub run(W o, int base) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) {
+        push o.lv, i;
+        o.hv{sprintf(\"k%d_%d\", base, i)} = i;
+        if (i % 3 == 2) {
+            remove o.hv{sprintf(\"k%d_%d\", base, i - 1)};
+        }
+    }
+}
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+c.waitForZero();
+printf(\"mixed:%d:%d:%d:%d\\n\", g_list.size(), g_hash.size(), T * N, T * (N - N / 3));
+",
+            "element": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[base * N + i] = i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+c.waitForZero();
+int sum = 0;
+foreach auto v in (g_list) { sum += v ?? 0; }
+printf(\"element:%d:%d:%d\\n\", g_list.size(), sum, T * (N * (N - 1) / 2));
+");
+
+        const Expected = (
+            "push": sprintf("push:%d:%d:%d", Threads * Count, Threads * Count, Threads * Count),
+            "insert": sprintf("insert:%d:%d:%d", Threads * Count, Threads * (Count * (Count - 1) / 2),
+                Threads * (Count * (Count - 1) / 2)),
+            "mixed": sprintf("mixed:%d:%d:%d:%d", Threads * Count, Threads * (Count - Count / 3), Threads * Count,
+                Threads * (Count - Count / 3)),
+            "element": sprintf("element:%d:%d:%d", Threads * Count, Threads * (Count * (Count - 1) / 2),
+                Threads * (Count * (Count - 1) / 2)),
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("WeakAliasConcurrentWrites", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("concurrent writes through weak references", \testConcurrentWrites());
+
+        set_return_value(main());
+    }
+
+    testConcurrentWrites() {
+        TmpDir tmp("qore-weak-alias-writes-");
+        foreach string name in (keys Programs) {
+            string path = tmp.path + DirSep + name + ".q";
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(replace(replace(Header, "@N@", string(Count)), "@T@", string(Threads)) + Programs{name});
+            f.close();
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug "
+                    "--exec-mode=%s %s", libqore_dir, qore_bin, mode, path), ExecModeHarness::NativeCheck::None);
+                assertEq(Expected{name}, trim(out), sprintf("%s in %s", name, mode));
+            }
+        }
+    }
+}

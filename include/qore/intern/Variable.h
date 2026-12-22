@@ -1656,8 +1656,11 @@ private:
         //! there, and the container that the source of a weak assignment designates, are marked as part of a registered
         //! graph (qore#8936); a flag of its own bit: the helper is limited in size, and a bit of its flags is free
         ColdRegisteredPath = 512,
+        //! the helper holds the lock that serializes the changes of the list or hash that a weak reference designates
+        //! (lockWeakWrite(), qore#9641); released before the lvalue's lock is
+        ColdWeakWriteLocked = 1024,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
-        ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell,
+        ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
         ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease
             | ColdRegisteredCell | ColdWeakRegistered,
@@ -2777,6 +2780,26 @@ public:
 
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
+
+    //! takes the lock that serializes the changes of the list or hash \a container that are made through weak references
+    //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds
+    /** The container has no lock of its own, and each weak reference is held by an lvalue with a lock of its own, so
+        without it two threads changing the container through two weak references change it at once.  The helper holds
+        one such lock: the one it holds is released first, so that the locks of the containers of a path are never held
+        together (no thread waits for one while it holds another).  It is released before the helper releases or
+        replaces the lock of its lvalue (releaseWeakWrite()), with no code of the change running.
+    */
+    DLLLOCAL __attribute__((cold)) void lockWeakWrite(const void* container);
+
+    //! releases the lock of lockWeakWrite(), if the helper holds it
+    DLLLOCAL void releaseWeakWrite() noexcept {
+        if (cold_flags & ColdWeakWriteLocked) [[unlikely]] {
+            releaseWeakWriteLocked();
+        }
+    }
+
+    //! releases the lock of lockWeakWrite(), which the helper holds
+    DLLLOCAL __attribute__((cold)) void releaseWeakWriteLocked() noexcept;
 
     //! Makes the list or hash that the lvalue holds unique and pins it as the target of a weak reference (qore#7318); if
     //! the path reached it through a registered member or captured variable, or through a list or hash of a registered
