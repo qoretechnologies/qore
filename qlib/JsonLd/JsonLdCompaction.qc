@@ -1253,7 +1253,7 @@ public class JsonLdCompaction {
                         }
                     }
                     result{grp_alias} = lang_map;
-                    return;
+                    continue;
                 }
                 auto compacted_value;
                 if (compact_arrays && items.size() == 1
