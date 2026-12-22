@@ -510,6 +510,9 @@ DLLLOCAL QoreProgram* runtime_get_program(const ThreadData* td);
 
 //! runtime_get_module_call_program() with the current thread's data (qore_get_thread_data())
 DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td);
+//! returns the restrictions that the code of the module of runtime_get_module_call_program() has only because the
+//! sandboxed caller that it runs for has them (QoreRuntimePoState::caller_restrictions), or none
+DLLLOCAL QoreParseOptions runtime_get_module_call_caller_restrictions(const ThreadData* td);
 
 //! Returns the number of cancellations and interrupts that cancellation points have raised in the current thread
 /** A caller that runs code on behalf of the thread compares the number before and after the code to know whether the

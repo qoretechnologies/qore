@@ -1245,7 +1245,19 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
     QoreParseOptions compared = qore_restricting_domains & ~QoreParseOptions(QDOM_IN_MODULE);
     bool default_module = access == Access::MemberDefault && pgm
         && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
-    bool privileged = !((po & compared) & ~tpo)
+    // the restrictions that the calling module code has only because the sandboxed caller that it runs for has them
+    // do not make it less privileged than the Program of a module: the code of a module that it calls also runs with
+    // them, as the boundary of the call into the module composes them (qore_set_module_call_runtime_po_override(), as
+    // for a direct call or one with a call method of the Program object, qore#8670); they are the module call's while
+    // the caller's own module code runs, and none otherwise, so that the comparison fails closed
+    QoreParseOptions caller_po = po;
+    if (tpo.hasAny(QoreParseOptions(PO_IN_MODULE)) && pgm) {
+        ThreadData* td = qore_get_thread_data();
+        if (td && runtime_get_module_call_program(td) == pgm) {
+            caller_po &= ~runtime_get_module_call_caller_restrictions(td);
+        }
+    }
+    bool privileged = !((caller_po & compared) & ~tpo)
         && (access == Access::Structural || default_module || !((tpo & qore_positive_domains) & ~po));
     // code restricted from embedded logic may inspect the declarations of another Program, but not reach its code or
     // data, whatever the options of that Program: only those of a module's Program and of a Program that it created
@@ -1256,6 +1268,8 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
         privileged = false;
         embedded_logic_refused = true;
     }
+    // the library caller fallback compares all of the restrictions of the code, as it did before (caller_po is only for
+    // the comparison with the module's Program above)
     if (!privileged && !((po & compared) & ~tpo) && pgm
             && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE))) {
         // A library can reflect back into its active caller (for example, to construct an application subclass).
