@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires dbitest
 %requires Logger
 
 %exec-class SandboxPublishedObjectsStrictTest
@@ -273,7 +274,7 @@ string sub run(code c) {
     }
 }
 
-string sub get_last_desc() {
+*string sub get_last_desc() {
     return last_desc;
 }
 

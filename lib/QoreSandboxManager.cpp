@@ -10374,7 +10374,10 @@ static int qore_host_recheck_marked(const char* what, const QoreValue* values, s
                     kept.objects.push_back(nullptr);
                     o->ref();
                     kept.objects.back() = o;
-                    if (!qore_object_private::get(*o)->isRegistered()) {
+                    // a constant of the process (ex: a reflection object of a type) is never marked, nor walked by the
+                    // marking walk: no walk of the check is needed after it
+                    const qore_object_private* op = qore_object_private::get(*o);
+                    if (!op->isRegistered() && !op->process_constant) {
                         // final_list keeps it referenced
                         unmarked.push_back(QoreValue(o));
                     }
