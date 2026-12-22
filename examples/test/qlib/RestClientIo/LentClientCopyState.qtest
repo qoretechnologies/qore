@@ -162,7 +162,7 @@ public class LentClientCopyStateTest inherits QUnit::Test {
     globalSetUp() {
         server = new HttpServer(<HttpServerOptionInfo>{});
         server.setDefaultHandler("rec", handler);
-        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
     }
 
     globalTearDown() {
