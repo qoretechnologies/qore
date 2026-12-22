@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - condition wake-ups between concurrent unbuffered channel senders
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%exec-class ChannelHandoffTest
+
+class ChannelHandoffTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ChannelHandoff", "1.0", \ARGV) {
+        addTestCase("recv wakes the sender and the next contender", \handoffs(), False);
+        addTestCase("channel_select takes the slot through tryRecv", \handoffs(), True);
+        set_return_value(main());
+    }
+
+    handoffs(bool use_select) {
+        for (int round = 0; round < 10; ++round) {
+            oneRound(use_select);
+        }
+    }
+
+    oneRound(bool use_select) {
+        Channel<int> ch(0);
+        Channel<int> returned(-1);
+        Counter ready(3);
+        Counter done(3);
+        on_exit {
+            # On failure, stop contenders and drain any committed handoff before leaving the test.
+            ch.close();
+            ch.tryRecv();
+            done.waitForZero(5s);
+        }
+        list<int> senders = ();
+        for (int i = 1; i <= 3; ++i) {
+            int tid = background sub(int id) {
+                on_exit done.dec();
+                ready.dec();
+                try {
+                    ch.send(id, 15s);
+                    returned.send(id);
+                } catch (hash<ExceptionInfo> ex) {
+                    returned.send(-id);
+                }
+            }(i);
+            push senders, tid;
+        }
+        assertEq(0, ready.waitForZero(5s));
+%ifdef QoreDebug
+        # Park all three in send() before taking the first value.
+        foreach int tid in (senders) {
+            assertTrue(dbg_wait_for_cancellable_wait(tid, 5000));
+        }
+%endif
+        list<int> values = ();
+        for (int i = 0; i < 3; ++i) {
+            int value;
+            if (use_select) {
+                auto result = channel_select(({"channel": ch, "op": "recv"},), 5s);
+                assertTrue(exists result, "waiting sender must make progress");
+                value = result.value;
+            } else {
+                value = ch.recv(5s);
+            }
+            # The sender must return even if another sender has already filled the slot (qore#9769).
+            assertEq(value, returned.recv(5s));
+            push values, value;
+        }
+        assertEq((1, 2, 3), sort(values));
+        assertEq(0, done.waitForZero(5s));
+    }
+}
