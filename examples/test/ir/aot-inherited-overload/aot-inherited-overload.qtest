@@ -21,6 +21,7 @@ class InheritedOverloadTest inherits QUnit::Test {
             "own/base base first\nerrors " + Denied + " / " + Denied + "\n"
             "closures base own base/base base/own\n"
             "default own\n"
+            "init own indirect closure own own own base\n"
             "static body body body body\ninstance method/method/body method\n"
             "references body method value\nparents string visible multi concrete 0\n"
             "constructors string string function string\n";

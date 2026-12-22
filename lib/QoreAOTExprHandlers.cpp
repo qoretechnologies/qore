@@ -750,39 +750,6 @@ static const QoreMethod* resolve_aot_instance_method(const QoreClass* qc, const 
     return priv->runtimeFindCommittedMethod(method_name, access, class_ctx);
 }
 
-static const QoreMethod* resolve_aot_static_call_method(const QoreClass* qc, const char* method_name) {
-    if (const QoreMethod* m = resolve_aot_static_method(qc, method_name)) {
-        return m;
-    }
-    return resolve_aot_instance_method(qc, method_name, nullptr);
-}
-
-static const AbstractQoreFunctionVariant* resolve_aot_static_method_variant_by_ref(
-        QoreProgram* pgm, const QoreMethod*& method, const QoreAOTStaticMethodRef& method_ref) {
-    if (!method || !method_ref.sig_text) {
-        return nullptr;
-    }
-
-    const QoreMethod* variant_method = method;
-    if (method_ref.variant_class_path && *method_ref.variant_class_path) {
-        const QoreClass* variant_qc = qore_aot_resolve_class_ref(pgm, method_ref.variant_class_path, false);
-        if (variant_qc) {
-            if (const QoreMethod* m = resolve_aot_static_call_method(variant_qc, method_ref.method_name)) {
-                variant_method = m;
-            }
-        }
-    }
-
-    MethodFunctionBase* mfb = qore_method_private::get(
-        *const_cast<QoreMethod*>(variant_method))->getFunction();
-    const AbstractQoreFunctionVariant* variant = mfb
-        ? mfb->findVariantBySignatureText(method_ref.sig_text) : nullptr;
-    if (variant) {
-        method = variant_method;
-    }
-    return variant;
-}
-
 static constexpr const char* AOT_EXPR_CLASS_REF_MODULE_PREFIX = "@qore-module:";
 static constexpr size_t AOT_EXPR_CLASS_REF_MODULE_PREFIX_LEN = 13;
 
@@ -983,7 +950,7 @@ static QoreValue read_expr_static_method_call_intern(AOTExprReadCtx& ctx, const 
     }
     const AbstractQoreFunctionVariant* resolved_variant = nullptr;
     if (method_ref.sig_text) {
-        resolved_variant = resolve_aot_static_method_variant_by_ref(ctx.pgm, m, method_ref);
+        resolved_variant = qore_aot_resolve_static_method_variant(ctx.pgm, m, method_ref, false);
     }
     const QoreTypeInfo* receiver_type_info = nullptr;
     if (receiver_type_path && *receiver_type_path) {

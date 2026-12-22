@@ -168,6 +168,41 @@ class DefaultChild inherits DefaultBase {
     string read(string s = DefaultChild::value()) { return s; }
 }
 
+# Base constructor arguments are restored outside the method body.
+class Fallback {
+    static string value(*int i) { return "base"; }
+}
+
+class Receiver {
+    public { string arg; }
+    constructor(string s) { arg = s; }
+}
+
+class Direct inherits Fallback, Receiver {
+    private:internal static string value() { return "own"; }
+    public const Test = Direct::value();
+    public { string member = Direct::value(); static string shared = Direct::value(); }
+    constructor() : Receiver(Direct::value()) {}
+}
+
+class Middle inherits Fallback {
+}
+
+class Indirect inherits Middle, Receiver {
+    private:internal static string value() { return "indirect"; }
+    constructor() : Receiver(Indirect::value()) {}
+}
+
+class ViaClosure inherits Fallback, Receiver {
+    private:internal static string value() { return "closure"; }
+    constructor() : Receiver((string sub () { return ViaClosure::value(); })()) {}
+}
+
+hashdecl Init {
+    string item = Direct::value();
+}
+
+
 public class Check {
     static string foreign(auto v) {
         try {
@@ -185,6 +220,10 @@ public class Check {
         printf("closures %s %s %s %s\n", PrivatePath::nested(), ClosureChild::direct(), Outsider::test(),
             fromOutside());
         printf("default %s\n", (new DefaultChild()).read());
+        Direct d();
+        hash<Init> h();
+        printf("init %s %s %s %s %s %s %s\n", d.arg, (new Indirect()).arg, (new ViaClosure()).arg,
+            d.member, Direct::shared, Direct::Test, h.item);
         Child c();
         code f = \Child::reply();
         code m = \c.method();

@@ -380,6 +380,14 @@ DLLLOCAL bool qore_aot_decode_call_type_args(QoreProgram* pgm, const char* encod
 DLLLOCAL bool qore_aot_apply_explicit_type_args(FunctionCallBase& call, const QoreAOTStaticMethodRef& method_ref,
     QoreProgram* pgm, const UserSignature* containing_signature);
 
+//! Restores the parser's chosen variant by declaring class, method kind and signature.
+/** Both inline expressions (including base constructor arguments) and body slots must use the recorded
+    declaration, even when the class loading the expression cannot see that declaration (qore#9781).
+*/
+DLLLOCAL const AbstractQoreFunctionVariant* qore_aot_resolve_static_method_variant(
+        QoreProgram* pgm, const QoreMethod*& method, const QoreAOTStaticMethodRef& method_ref,
+        bool pseudo);
+
 //! Returns the local static method of an unbound call before any lookup using the loader's access
 DLLLOCAL const QoreMethod* qore_aot_local_static_call(const QoreClass* qc, const QoreAOTStaticMethodRef& ref);
 
