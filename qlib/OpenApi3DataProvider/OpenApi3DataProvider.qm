@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) OpenApi3 >= 1.4
 %requires(reexport) RestClientIo >= 1.5
 %requires Logger >= 1.5
@@ -40,7 +40,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -105,16 +105,11 @@ module OpenApi3DataProvider {
 
     @section openapi3dataprovider_relnotes Release Notes
 
-    @subsection openapi3dataprovider_v1_2 OpenApi3DataProvider v1.2
+    @subsection openapi3dataprovider_v1_1 OpenApi3DataProvider v1.1
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
-
-    @subsection openapi3dataprovider_v1_1 OpenApi3DataProvider v1.1
-    - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider::getInfo() "OpenApi3RequestDataProvider::getInfo()"
-      publishes provider info types handed to sandboxed code so trusted tenants cannot mutate shared types in place
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection openapi3dataprovider_v1_0 OpenApi3DataProvider v1.0
     - initial release

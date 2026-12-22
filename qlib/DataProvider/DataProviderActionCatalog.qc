@@ -1407,8 +1407,12 @@ AbstractDataProviderType output_type = action.output_type;
     it builds is handled as a sandboxed reader: also a reader whose creations record the restrictions of a sandboxed
     Program, of any functional domain, including code that is not restricted itself but that a sandboxed Program
     calls, such as a closure of the host's code (Qore::SandboxManager::recordsCreationProvenance(), see
-    DataProviderSandboxState::mayPublishShared()): the worker runs the trusted registrations, output types and dynamic
-    options (see checkAppActionOptions()) that it needs, and delivers the changes that it makes to the listeners
+    DataProviderSandboxState::mayPublishShared()), and a reader whose code is restricted in any functional domain, also
+    only with parse options (the code that Qore::SandboxManager::isCallerRestricted() decides; not the host's code that
+    such a Program calls, which is not restricted), as what trusted code registered must not run with the reader's
+    restrictions (qore#8245): the worker runs the trusted registrations,
+    output types and dynamic options (see checkAppActionOptions()) that it needs, and delivers the changes that it
+    makes to the listeners
     (qore#8804).  There is no worker when the module was loaded first by code that may not
     create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code loading the module
     by path): then every deferred registration runs when it is registered, and so do the callbacks of an action.
@@ -4688,10 +4692,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         ++catalog_revision;
                     }
                 }
-                # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
-                # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
-                # not published, and a failure retained for the action stays, as does its state for the readers,
-                # whether the callbacks completed the action or failed (qore#8999)
+                # callbacks that ran now for code that may not publish what they build (a sandbox governs it, or its
+                # code is restricted, also only with parse options, see mayPublishBuiltValue()) are no evidence for the
+                # action that every caller reads: what they built is not published, and a failure retained for the
+                # action stays, as does its state for the readers, whether the callbacks completed the action or failed
+                # (qore#8999)
                 bool trusted_run = !callbacks_ran || DataProviderActionCatalog::mayPublishBuiltValue();
                 # the failure of a callback of the registered action that ran again now is retained as for its first
                 # registration, replacing the failure retained before, without a new catalog revision if it failed the
@@ -6573,7 +6578,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
-        creations record restrictions, also as code that a restricted Program calls, see mayPublishBuiltValue()) calls
+        creations record restrictions, also as code that a restricted Program calls, or whose code is restricted, also
+        only with parse options, see mayPublishBuiltValue()) calls
         no callback: the callback was registered by code that no sandbox governs (code that a sandbox governs builds
         the options of an action when it registers it, see registerAction()), and what it would create on the
         caller's thread would record the caller's sandbox or restrictions (qore#7745, qore#8804); a callback that
@@ -6881,8 +6887,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         revision, so retrying it does not invalidate a discovery snapshot.
 
         A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
-        trusted (governed) sandbox, that may not change a process-wide registry, or whose creations record
-        restrictions, also as code that a restricted Program calls) calls no callback:
+        trusted (governed) sandbox, that may not change a process-wide registry, whose creations record
+        restrictions, also as code that a restricted Program calls, or whose code is restricted, also only with parse
+        options) calls no callback:
         every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
         the output type of an action when it registers it, see registerAction()), and the type that a callback builds
         on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
@@ -8339,10 +8346,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         sandboxed Program calls (Qore::SandboxManager::recordsCreationProvenance(),
         DataProviderSandboxState::mayPublishShared()) (qore#8803, qore#8804).  Such a
         thread also runs no callback or deferred registration that trusted code registered, and calls no catalog
-        change listener: the catalog worker does
+        change listener: the catalog worker does.
+
+        Code that only its parse options restrict, with no sandbox, needs no protection (qore#8245), but it is
+        handled in the same way: what trusted code registered must not run with the restrictions of the code that
+        reads it, or a reader restricted in a functional domain that the registration uses would get the error of
+        that domain, and the registration would run again for each reader (qore#8804)
     */
     private:internal static bool mayPublishBuiltValue() {
-        return DataProviderSandboxState::mayPublishShared();
+        return DataProviderSandboxState::mayPublishShared() && !SandboxManager::isCallerRestricted(-1);
     }
 
     #! Returns @ref True if the getters give the current thread the actions with callables that act for it

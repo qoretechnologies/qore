@@ -123,8 +123,8 @@ public class KeapUpdateOpportunityDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType ResponseType = new KeapOpportunityDataType();
-        const AbstractDataProviderType RequestType = new KeapUpdateOpportunityRequestDataType();
+        static *AbstractDataProviderType ResponseType = new KeapOpportunityDataType();
+        static *AbstractDataProviderType RequestType = new KeapUpdateOpportunityRequestDataType();
     }
 
     constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {

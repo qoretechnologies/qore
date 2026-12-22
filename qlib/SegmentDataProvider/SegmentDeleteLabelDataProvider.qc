@@ -72,10 +72,10 @@ public class SegmentDeleteLabelDataProvider inherits SegmentDataProviderBase {
         });
 
         #! Request type
-        const SegmentDeleteLabelRequestDataType RequestType = new SegmentDeleteLabelRequestDataType();
+        static SegmentDeleteLabelRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType();
+        static HashDataType ResponseType();
     }
 
     #! Creates the object with a REST client

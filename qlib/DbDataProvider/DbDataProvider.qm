@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.21
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.18
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.12";
+    version = "2.11";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -547,13 +547,6 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
-
-    @subsection dbdataprovider_v2_12 DbDataProvider v2.12
-    - @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" and
-      @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider" publish expression, create-option, and recursive
-      record types handed to sandboxed code through the base @ref DataProvider::AbstractDataProvider
-      "AbstractDataProvider" getters and helpers so trusted tenants cannot mutate shared types in place
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection dbdataprovider_v2_11 DbDataProvider v2.11
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

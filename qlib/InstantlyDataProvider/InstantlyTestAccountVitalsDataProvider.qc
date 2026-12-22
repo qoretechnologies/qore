@@ -61,10 +61,10 @@ public class InstantlyTestAccountVitalsDataProvider inherits InstantlyDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyTestAccountVitalsRequestDataType RequestType = new InstantlyTestAccountVitalsRequestDataType();
+        static InstantlyTestAccountVitalsRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("TestAccountVitalsResponse");
+        static HashDataType ResponseType("TestAccountVitalsResponse");
     }
 
     #! Creates the object with a REST client

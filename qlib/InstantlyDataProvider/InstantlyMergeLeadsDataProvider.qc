@@ -67,10 +67,10 @@ public class InstantlyMergeLeadsDataProvider inherits InstantlyDataProviderBase 
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyMergeLeadsRequestDataType RequestType = new InstantlyMergeLeadsRequestDataType();
+        static InstantlyMergeLeadsRequestDataType RequestType();
 
         #! Response type
-        const InstantlyLeadDataType ResponseType = new InstantlyLeadDataType();
+        static InstantlyLeadDataType ResponseType();
     }
 
     #! Creates the object with a REST client

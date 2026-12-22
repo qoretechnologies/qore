@@ -41,10 +41,10 @@ public class MailgunValidateEmailDataProvider inherits MailgunDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const MailgunValidateEmailRequestDataType RequestType = new MailgunValidateEmailRequestDataType();
+        static MailgunValidateEmailRequestDataType RequestType();
 
         #! Response type
-        const MailgunValidateEmailResponseDataType ResponseType = new MailgunValidateEmailResponseDataType();
+        static MailgunValidateEmailResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

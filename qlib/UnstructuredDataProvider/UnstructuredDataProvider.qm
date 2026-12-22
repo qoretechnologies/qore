@@ -35,7 +35,7 @@
 module UnstructuredDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for Unstructured.io services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -458,9 +458,6 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     connection created with the default URL keeps working on either deployment.
 
     @section UnstructuredDataProviderRelnotes Release Notes
-
-    @subsection UnstructuredDataProviderv1_2 UnstructuredDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection UnstructuredDataProviderv1_1 UnstructuredDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

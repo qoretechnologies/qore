@@ -61,10 +61,10 @@ public class InstantlyMarkAccountFixedDataProvider inherits InstantlyDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyMarkAccountFixedRequestDataType RequestType = new InstantlyMarkAccountFixedRequestDataType();
+        static InstantlyMarkAccountFixedRequestDataType RequestType();
 
         #! Response type
-        const InstantlyAccountDataType ResponseType = new InstantlyAccountDataType();
+        static InstantlyAccountDataType ResponseType();
     }
 
     #! Creates the object with a REST client

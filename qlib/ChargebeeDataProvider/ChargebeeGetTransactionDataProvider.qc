@@ -60,10 +60,10 @@ public class ChargebeeGetTransactionDataProvider inherits ChargebeeDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ChargebeeGetTransactionRequestDataType RequestType = new ChargebeeGetTransactionRequestDataType();
+        static ChargebeeGetTransactionRequestDataType RequestType();
 
         #! Response type
-        const ChargebeeTransactionDataType ResponseType = new ChargebeeTransactionDataType();
+        static ChargebeeTransactionDataType ResponseType();
     }
 
     #! Creates the object with a REST client

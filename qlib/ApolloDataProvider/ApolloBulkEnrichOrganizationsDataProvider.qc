@@ -57,7 +57,7 @@ public class ApolloBulkEnrichOrganizationsDataProvider inherits ApolloDataProvid
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType RequestType = new ApolloBulkEnrichOrganizationsRequestDataType();
+        static *AbstractDataProviderType RequestType = new ApolloBulkEnrichOrganizationsRequestDataType();
     }
 
     constructor(ApolloRestClient::ApolloRestClientIo rest) : ApolloDataProviderBase(rest) {

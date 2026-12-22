@@ -218,8 +218,8 @@ public class ClickFunnelsCreateOrderDataProvider inherits ClickFunnelsDataProvid
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsOrderDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsCreateOrderRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsOrderDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateOrderRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)
@@ -274,8 +274,8 @@ public class ClickFunnelsUpdateOrderDataProvider inherits ClickFunnelsDataProvid
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const AbstractDataProviderType ResponseType = new ClickFunnelsOrderDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateOrderRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsOrderDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateOrderRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)

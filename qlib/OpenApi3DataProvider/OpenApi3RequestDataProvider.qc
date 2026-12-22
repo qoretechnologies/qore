@@ -157,7 +157,6 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             "name": getName(),
         });
         rv += getStaticInfoImpl();
-        publishProviderInfoForSandbox(rv);
         return rv;
     }
 

@@ -61,11 +61,10 @@ public class InstantlyGetCampaignDailyAnalyticsDataProvider inherits InstantlyDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCampaignDailyAnalyticsRequestDataType RequestType =
-            new InstantlyGetCampaignDailyAnalyticsRequestDataType();
+        static InstantlyGetCampaignDailyAnalyticsRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetCampaignDailyAnalyticsResponse");
+        static HashDataType ResponseType("GetCampaignDailyAnalyticsResponse");
     }
 
     #! Creates the object with a REST client

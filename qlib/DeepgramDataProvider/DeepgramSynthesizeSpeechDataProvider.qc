@@ -35,8 +35,10 @@ public class DeepgramSynthesizeSpeechDataProvider inherits DeepgramDataProviderC
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        const DeepgramSynthesizeSpeechRequestDataType RequestType = new DeepgramSynthesizeSpeechRequestDataType();
-        const DeepgramSynthesizeSpeechResponseDataType ResponseType = new DeepgramSynthesizeSpeechResponseDataType();
+        static DeepgramSynthesizeSpeechRequestDataType RequestType =
+            new DeepgramSynthesizeSpeechRequestDataType();
+        static DeepgramSynthesizeSpeechResponseDataType ResponseType =
+            new DeepgramSynthesizeSpeechResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : DeepgramDataProviderCommon(rest) {}

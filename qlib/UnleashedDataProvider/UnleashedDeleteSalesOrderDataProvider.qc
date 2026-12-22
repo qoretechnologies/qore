@@ -41,10 +41,10 @@ public class UnleashedDeleteSalesOrderDataProvider inherits UnleashedDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const UnleashedDeleteSalesOrderRequestDataType RequestType = new UnleashedDeleteSalesOrderRequestDataType();
+        static UnleashedDeleteSalesOrderRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("UnleashedDeleteSalesOrderResponse");
+        static HashDataType ResponseType("UnleashedDeleteSalesOrderResponse");
     }
 
     #! Creates the object with a REST client

@@ -32,7 +32,7 @@
 module DeepSeekDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for DeepSeek AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,9 +189,6 @@ hash<auto> invoice = response.doRequest({
     @endcode
 
     @section DeepSeekDataProviderRelnotes Release Notes
-
-    @subsection DeepSeekDataProviderv1_2 DeepSeekDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection DeepSeekDataProviderv1_1 DeepSeekDataProvider v1.1
     - initial release

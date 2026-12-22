@@ -124,8 +124,8 @@ public class SendCloudSearchServicePointsDataProvider inherits SendCloudDataProv
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType RequestType = new SendCloudSearchServicePointsRequestDataType();
-        const AbstractDataProviderType ResponseType = new SoftListDataType(
+        static *AbstractDataProviderType RequestType = new SendCloudSearchServicePointsRequestDataType();
+        static *AbstractDataProviderType ResponseType = new SoftListDataType(
             new SendCloudServicePointDataType(), True);
     }
 

@@ -41,11 +41,10 @@ public class ConstantContactUpdateSegmentDataProvider inherits ConstantContactDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        const ConstantContactUpdateSegmentRequestDataType RequestType =
-            new ConstantContactUpdateSegmentRequestDataType();
+        static ConstantContactUpdateSegmentRequestDataType RequestType();
 
         #! Static response type
-        const ConstantContactSegmentDataType ResponseType = new ConstantContactSegmentDataType();
+        static ConstantContactSegmentDataType ResponseType();
     }
 
     #! Creates the object with a REST client

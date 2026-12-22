@@ -114,8 +114,7 @@ public class ConvertApiConvertPowerPointToPdfDataProvider inherits ConvertApiCon
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        const ConvertApiConvertPowerPointToPdfRequestDataType RequestType =
-            new ConvertApiConvertPowerPointToPdfRequestDataType();
+        static ConvertApiConvertPowerPointToPdfRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

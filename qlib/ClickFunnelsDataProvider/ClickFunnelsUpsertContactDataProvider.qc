@@ -37,8 +37,8 @@ public class ClickFunnelsUpsertContactDataProvider inherits ClickFunnelsDataProv
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const AbstractDataProviderType ResponseType = new ClickFunnelsContactDataType();
-        const AbstractDataProviderType RequestType = new ClickFunnelsCreateContactRequestDataType();
+        static *AbstractDataProviderType ResponseType = new ClickFunnelsContactDataType();
+        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateContactRequestDataType();
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)

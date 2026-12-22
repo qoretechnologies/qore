@@ -62,10 +62,10 @@ public class CustomerIoGetBroadcastDataProvider inherits CustomerIoDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoGetBroadcastRequestDataType RequestType = new CustomerIoGetBroadcastRequestDataType();
+        static CustomerIoGetBroadcastRequestDataType RequestType();
 
         #! Response type
-        const CustomerIoBroadcastDataType ResponseType = new CustomerIoBroadcastDataType();
+        static CustomerIoBroadcastDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -36,9 +36,11 @@ public class FireworksEmbeddingDataProvider inherits FireworksDataProviderCommon
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        const FireworksEmbeddingRequestDataType RequestType = new FireworksEmbeddingRequestDataType();
+        static FireworksEmbeddingRequestDataType RequestType =
+            new FireworksEmbeddingRequestDataType();
 
-        const FireworksEmbeddingResponseDataType ResponseType = new FireworksEmbeddingResponseDataType();
+        static FireworksEmbeddingResponseDataType ResponseType =
+            new FireworksEmbeddingResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : FireworksDataProviderCommon(rest) {

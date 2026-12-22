@@ -105,10 +105,10 @@ public class LemlistCreateContactDataProvider inherits LemlistDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const LemlistCreateContactRequestDataType RequestType = new LemlistCreateContactRequestDataType();
+        static LemlistCreateContactRequestDataType RequestType();
 
         #! Response type
-        const LemlistContactDataType ResponseType = new LemlistContactDataType();
+        static LemlistContactDataType ResponseType();
     }
 
     #! Creates the object with a REST client

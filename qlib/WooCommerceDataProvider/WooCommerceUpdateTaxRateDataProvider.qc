@@ -127,9 +127,9 @@ public class WooCommerceUpdateTaxRateDataProvider inherits WooCommerceDataProvid
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const WooCommerceUpdateTaxRateRequestDataType RequestType = new WooCommerceUpdateTaxRateRequestDataType();
+        static WooCommerceUpdateTaxRateRequestDataType RequestType();
 
-        const WooCommerceTaxRateDataType ResponseType = new WooCommerceTaxRateDataType();
+        static WooCommerceTaxRateDataType ResponseType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

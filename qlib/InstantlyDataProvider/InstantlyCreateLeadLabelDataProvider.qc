@@ -78,10 +78,10 @@ public class InstantlyCreateLeadLabelDataProvider inherits InstantlyDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyCreateLeadLabelRequestDataType RequestType = new InstantlyCreateLeadLabelRequestDataType();
+        static InstantlyCreateLeadLabelRequestDataType RequestType();
 
         #! Response type
-        const InstantlyLeadLabelDataType ResponseType = new InstantlyLeadLabelDataType();
+        static InstantlyLeadLabelDataType ResponseType();
     }
 
     #! Creates the object with a REST client

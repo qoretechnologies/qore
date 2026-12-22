@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.28
+%requires(reexport) DataProvider >= 3.15
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3
 %requires(reexport) RestClient
@@ -41,15 +41,11 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
     license = "MIT";
-    init = sub () {
-        # register the module's data provider type constants so sandboxed code cannot mutate them in place (qore#7938)
-        DataProvider::registerModuleTypeConstants(Class::forName("RestSchemaActions::RestSchemaActionCodecs"));
-    };
 }
 
 /** @mainpage RestSchemaActions Module
@@ -440,10 +436,6 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
-
-    @section restschemaactionsv1_1 RestSchemaActions v1.1
-    - registered the module's data provider type constants at module initialization so sandboxed code cannot mutate
-      them in place (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @section restschemaactionsv1_0 RestSchemaActions v1.0
     - initial release

@@ -41,10 +41,10 @@ public class MailgunSendEmailDataProvider inherits MailgunDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const MailgunSendEmailRequestDataType RequestType = new MailgunSendEmailRequestDataType();
+        static MailgunSendEmailRequestDataType RequestType();
 
         #! Response type
-        const MailgunSendEmailResponseDataType ResponseType = new MailgunSendEmailResponseDataType();
+        static MailgunSendEmailResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -68,9 +68,8 @@ public class EasyPostCreateCarrierAccountDataProvider inherits EasyPostDataProvi
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostCreateCarrierAccountRequestDataType RequestType =
-            new EasyPostCreateCarrierAccountRequestDataType();
-        const EasyPostCarrierAccountType ResponseType = new EasyPostCarrierAccountType();
+        static EasyPostCreateCarrierAccountRequestDataType RequestType();
+        static EasyPostCarrierAccountType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

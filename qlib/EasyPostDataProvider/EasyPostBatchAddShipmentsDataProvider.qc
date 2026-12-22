@@ -42,8 +42,8 @@ public class EasyPostBatchAddShipmentsDataProvider inherits EasyPostDataProvider
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostBatchAddShipmentsRequestDataType RequestType = new EasyPostBatchAddShipmentsRequestDataType();
-        const EasyPostBatchType ResponseType = new EasyPostBatchType();
+        static EasyPostBatchAddShipmentsRequestDataType RequestType();
+        static EasyPostBatchType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

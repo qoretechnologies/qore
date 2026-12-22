@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.11";
+    version = "1.10";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,10 +350,6 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
-
-    @section mapperv1_11 Mapper v1.11
-    - @ref Mapper::Mapper::recordType "Mapper::recordType" is a constant, as every %Program of the process shares it
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @section mapperv1_10 Mapper v1.10
     - the duplicate record and its existing record are logged masked, as they can carry credentials
@@ -720,8 +716,8 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
             "type": True,
         };
 
-        #! the input and output record type; a constant, as every Program of the process shares it (qore#7938)
-        const Type recordType = new Type("hash<string, AbstractDataField>");
+        #! the input and output record type
+        static Type recordType("hash<string, AbstractDataField>");
     }
 
     private {

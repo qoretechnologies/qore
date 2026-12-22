@@ -77,11 +77,10 @@ public class InstantlyUpdateLeadInterestStatusDataProvider inherits InstantlyDat
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyUpdateLeadInterestStatusRequestDataType RequestType =
-            new InstantlyUpdateLeadInterestStatusRequestDataType();
+        static InstantlyUpdateLeadInterestStatusRequestDataType RequestType();
 
         #! Response type
-        const InstantlyLeadDataType ResponseType = new InstantlyLeadDataType();
+        static InstantlyLeadDataType ResponseType();
     }
 
     #! Creates the object with a REST client

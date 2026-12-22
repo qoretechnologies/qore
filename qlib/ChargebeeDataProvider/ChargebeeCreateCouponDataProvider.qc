@@ -139,10 +139,10 @@ public class ChargebeeCreateCouponDataProvider inherits ChargebeeDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ChargebeeCreateCouponRequestDataType RequestType = new ChargebeeCreateCouponRequestDataType();
+        static ChargebeeCreateCouponRequestDataType RequestType();
 
         #! Response type
-        const ChargebeeCouponDataType ResponseType = new ChargebeeCouponDataType();
+        static ChargebeeCouponDataType ResponseType();
     }
 
     #! Creates the object with a REST client

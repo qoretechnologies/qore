@@ -154,7 +154,7 @@ public class DbViewDataProvider inherits DbDataProviderBase {
     #! Returns data provider info
     hash<DataProviderInfo> getInfo() {
         hash<DataProviderInfo> rv = AbstractDataProvider::getInfo();
-        rv.expressions = getExpressionsWithOptions();
+        rv.expressions = DbTableReadHelper::getTableExpressionInfo(table);
         return rv;
     }
 
@@ -164,7 +164,7 @@ public class DbViewDataProvider inherits DbDataProviderBase {
 
         @return expression metadata annotated with native pushdown capability
     */
-    private *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptionsImpl(*hash<auto> options) {
+    *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptions(*hash<auto> options) {
         return DbTableReadHelper::getTableExpressionInfo(table);
     }
 

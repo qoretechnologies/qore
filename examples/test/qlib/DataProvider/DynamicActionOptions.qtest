@@ -119,7 +119,8 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             \trustedGovernedTest());
         addTestCase("a sandboxed caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker "
             "built", \restrictedTest());
-        addTestCase("a caller that only parse options restrict builds the options itself", \parseOptionsOnlyTest());
+        addTestCase("a caller that only parse options restrict gets the options that the catalog worker built",
+            \parseOptionsOnlyTest());
         addTestCase("a sandboxed caller restricted with PO_NO_DATABASE gets the options that the catalog worker built",
             \otherDomainTest());
         addTestCase("the host's code that a restricted Program calls gets the options that the catalog worker built",
@@ -182,20 +183,14 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         workerTest(getSandboxedReader(PO_NO_UNCONTROLLED_APIS));
     }
 
-    #! Checks that a caller that only parse options restrict (no sandbox) builds the options itself
-    /** Only a sandbox needs protection (qore#8245): the callback runs on the caller's thread, as for any caller that
-        no sandbox governs, and the options are published
+    #! Checks that a caller that only parse options restrict (no sandbox) gets the options that the catalog worker built
+    /** The callback that trusted code registered must never run with the caller's restrictions (qore#8804): such a
+        caller needs no protection (qore#8245), but the callback would be refused on its thread what its parse options
+        forbid, so the worker builds the options for it (GM fix-forward decision)
     */
     parseOptionsOnlyTest() {
         foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
-            string app = registerFixture();
-            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
-            string key = app + "/act";
-            string desc = sprintf("parse options 0x%x", po);
-            hash<auto> rv = getReader(po).callFunction("get", app);
-            assertEq("options built for trusted code", rv.desc, desc);
-            assertEq((gettid(),), Calls::tids{key}, desc + ": the callback ran on the caller's thread");
-            assertPublished(app, "options built for trusted code");
+            workerTest(getReader(po));
         }
     }
 

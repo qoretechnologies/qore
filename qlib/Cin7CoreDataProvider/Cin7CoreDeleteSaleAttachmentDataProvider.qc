@@ -41,11 +41,10 @@ public class Cin7CoreDeleteSaleAttachmentDataProvider inherits Cin7CoreDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const Cin7CoreDeleteSaleAttachmentRequestDataType RequestType =
-            new Cin7CoreDeleteSaleAttachmentRequestDataType();
+        static Cin7CoreDeleteSaleAttachmentRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType();
+        static HashDataType ResponseType();
     }
 
     #! Creates the object with a REST client

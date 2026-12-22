@@ -85,11 +85,10 @@ public class ShipStationUnassignUserFromOrderDataProvider inherits ShipStationDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationUnassignUserFromOrderRequestDataType RequestType =
-            new ShipStationUnassignUserFromOrderRequestDataType();
+        static ShipStationUnassignUserFromOrderRequestDataType RequestType();
 
         #! Response type
-        const ShipStationUnassignUserResponseDataType ResponseType = new ShipStationUnassignUserResponseDataType();
+        static ShipStationUnassignUserResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

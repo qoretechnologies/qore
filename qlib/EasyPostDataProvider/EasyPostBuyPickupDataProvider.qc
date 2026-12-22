@@ -51,8 +51,8 @@ public class EasyPostBuyPickupDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostBuyPickupRequestDataType RequestType = new EasyPostBuyPickupRequestDataType();
-        const EasyPostPickupType ResponseType = new EasyPostPickupType();
+        static EasyPostBuyPickupRequestDataType RequestType();
+        static EasyPostPickupType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

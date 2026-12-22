@@ -93,8 +93,8 @@ public class SmartSheetGroupsDataProvider inherits SmartSheetDataProviderBase {
 #! Create group action
 public class SmartSheetCreateGroupDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetCreateGroupRequestDataType RequestType = new SmartSheetCreateGroupRequestDataType();
-        const SmartSheetGroupDataType ResponseType = new SmartSheetGroupDataType();
+        static SmartSheetCreateGroupRequestDataType RequestType();
+        static SmartSheetGroupDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",
@@ -123,8 +123,8 @@ public class SmartSheetCreateGroupDataProvider inherits SmartSheetDataProviderBa
 #! Update group action
 public class SmartSheetUpdateGroupDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetUpdateGroupRequestDataType RequestType = new SmartSheetUpdateGroupRequestDataType();
-        const SmartSheetGroupDataType ResponseType = new SmartSheetGroupDataType();
+        static SmartSheetUpdateGroupRequestDataType RequestType();
+        static SmartSheetGroupDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "update",
@@ -154,7 +154,7 @@ public class SmartSheetUpdateGroupDataProvider inherits SmartSheetDataProviderBa
 #! Delete group action
 public class SmartSheetDeleteGroupDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetDeleteGroupRequestDataType RequestType = new SmartSheetDeleteGroupRequestDataType();
+        static SmartSheetDeleteGroupRequestDataType RequestType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",

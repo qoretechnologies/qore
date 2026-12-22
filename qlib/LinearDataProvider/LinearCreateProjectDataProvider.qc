@@ -41,10 +41,10 @@ public class LinearCreateProjectDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the project data to create
-        const LinearProjectCreateDataType RequestType = new LinearProjectCreateDataType();
+        static LinearProjectCreateDataType RequestType();
 
         #! Response type - the created project
-        const LinearProjectDataType ResponseType = new LinearProjectDataType();
+        static LinearProjectDataType ResponseType();
     }
 
     #! Creates the object with a REST client

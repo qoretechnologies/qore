@@ -72,10 +72,10 @@ public class WooCommerceCreateTagDataProvider inherits WooCommerceDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceCreateTagRequestDataType RequestType = new WooCommerceCreateTagRequestDataType();
+        static WooCommerceCreateTagRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceTagDataType ResponseType = new WooCommerceTagDataType();
+        static WooCommerceTagDataType ResponseType();
     }
 
     #! Creates the object with a REST client

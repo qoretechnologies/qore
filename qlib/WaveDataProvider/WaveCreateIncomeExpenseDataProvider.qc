@@ -109,10 +109,10 @@ public class WaveCreateIncomeExpenseDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the income/expense data to create
-        const WaveIncomeExpenseCreateDataType RequestType = new WaveIncomeExpenseCreateDataType();
+        static WaveIncomeExpenseCreateDataType RequestType();
 
         #! Response type - the created transaction
-        const WaveTransactionDataType ResponseType = new WaveTransactionDataType();
+        static WaveTransactionDataType ResponseType();
     }
 
     #! Creates the object with a REST client

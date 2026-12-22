@@ -344,17 +344,25 @@ class RegexSplitParityTest inherits QUnit::Test {
     #! Verifies that short one-shot splitRegex() agrees with StringRegexSplitIterator, regex(), and >= 256-byte
     #! subjects for backtracking control verbs (B1) and recursion-loop error codes (L1) (qore#9534).
     backtrackingVerbAndRecursionParity() {
-        bool jit_active = regexEngine("a", 0) == "jit";
-
         # Exact B1 reproducer: "abc".splitRegex("a*(*SKIP)(*FAIL)|b") must match iterator and 256+ byte subjects.
         {
             string pat = "a*(*SKIP)(*FAIL)|b";
-            list<string> want_short = jit_active ? ("a", "c") : ("abc",);
+            # Which result is right depends on the engine, not only on whether JIT is active: the interpreter, and the
+            # JIT of PCRE2 10.50 and later, find no match (`a*` reaches (*SKIP) at every start position, and
+            # backtracking onto it fails the attempt before the `|b` alternative is tried), while the JIT of earlier
+            # versions matches "b" (PCRE2 10.50 ChangeLog item 50, #1039/#1050).  A Regex object compiles its pattern
+            # with JIT up front, so its result is the one every split path must agree with.
+            bool engine_matches_b = (new Regex(pat)).match("abc");
+            if (regexEngine(pat, 0, "abc") != "jit") {
+                # without JIT the result is the same with every PCRE2 version
+                assertFalse(engine_matches_b, "B1 interpreter finds no match");
+            }
+            list<string> want_short = engine_matches_b ? ("a", "c") : ("abc",);
             assertEq(want_short, "abc".splitRegex(pat, False), "B1 3-arg splitRegex on short subject");
             assertEq(want_short, "abc".splitRegex(pat, 0, False), "B1 4-arg splitRegex on short subject");
             assertEq(want_short, collect("abc".splitLinesRegex(pat, 0)), "B1 iterator on short subject");
             string padded = strmul("x", 260) + "abc";
-            list<string> want_long = jit_active ? (strmul("x", 260) + "a", "c") : (padded,);
+            list<string> want_long = engine_matches_b ? (strmul("x", 260) + "a", "c") : (padded,);
             assertEq(want_long, padded.splitRegex(pat, False), "B1 3-arg splitRegex on long subject");
             assertEq(want_long, collect(padded.splitLinesRegex(pat, 0)), "B1 iterator on long subject");
             # Non-UTF-8 pattern encodings (UTF-16, ISO-8859-1) must still detect (* after UTF-8 conversion.

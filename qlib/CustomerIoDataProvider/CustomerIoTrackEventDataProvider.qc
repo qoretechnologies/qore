@@ -81,7 +81,7 @@ public class CustomerIoTrackEventDataProvider inherits CustomerIoDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoTrackEventRequestDataType RequestType = new CustomerIoTrackEventRequestDataType();
+        static CustomerIoTrackEventRequestDataType RequestType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

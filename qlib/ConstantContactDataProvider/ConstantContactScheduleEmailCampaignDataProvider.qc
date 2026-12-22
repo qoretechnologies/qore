@@ -41,8 +41,7 @@ public class ConstantContactScheduleEmailCampaignDataProvider inherits ConstantC
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        const ConstantContactScheduleEmailCampaignRequestDataType RequestType =
-            new ConstantContactScheduleEmailCampaignRequestDataType();
+        static ConstantContactScheduleEmailCampaignRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

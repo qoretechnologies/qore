@@ -41,10 +41,10 @@ public class ShippoGetShipmentDataProvider inherits ShippoDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShippoGetShipmentRequestDataType RequestType = new ShippoGetShipmentRequestDataType();
+        static ShippoGetShipmentRequestDataType RequestType();
 
         #! Response type
-        const ShippoShipmentDataType ResponseType = new ShippoShipmentDataType();
+        static ShippoShipmentDataType ResponseType();
     }
 
     #! Creates the object with a REST client

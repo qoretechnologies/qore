@@ -93,11 +93,10 @@ public class ShipStationAssignUserToOrderDataProvider inherits ShipStationDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationAssignUserToOrderRequestDataType RequestType =
-            new ShipStationAssignUserToOrderRequestDataType();
+        static ShipStationAssignUserToOrderRequestDataType RequestType();
 
         #! Response type
-        const ShipStationAssignUserResponseDataType ResponseType = new ShipStationAssignUserResponseDataType();
+        static ShipStationAssignUserResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

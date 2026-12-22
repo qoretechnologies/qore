@@ -73,10 +73,10 @@ public class InstantlyPatchCampaignDataProvider inherits InstantlyDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyPatchCampaignRequestDataType RequestType = new InstantlyPatchCampaignRequestDataType();
+        static InstantlyPatchCampaignRequestDataType RequestType();
 
         #! Response type
-        const InstantlyCampaignDataType ResponseType = new InstantlyCampaignDataType();
+        static InstantlyCampaignDataType ResponseType();
     }
 
     #! Creates the object with a REST client

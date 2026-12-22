@@ -61,11 +61,10 @@ public class InstantlyGetCampaignForEmailDataProvider inherits InstantlyDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCampaignForEmailRequestDataType RequestType =
-            new InstantlyGetCampaignForEmailRequestDataType();
+        static InstantlyGetCampaignForEmailRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetCampaignForEmailResponse");
+        static HashDataType ResponseType("GetCampaignForEmailResponse");
     }
 
     #! Creates the object with a REST client

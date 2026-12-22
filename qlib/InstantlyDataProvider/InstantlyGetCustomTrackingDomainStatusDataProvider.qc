@@ -59,11 +59,10 @@ public class InstantlyGetCustomTrackingDomainStatusDataProvider inherits Instant
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCustomTrackingDomainStatusRequestDataType RequestType =
-            new InstantlyGetCustomTrackingDomainStatusRequestDataType();
+        static InstantlyGetCustomTrackingDomainStatusRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetCustomTrackingDomainStatusResponse");
+        static HashDataType ResponseType("GetCustomTrackingDomainStatusResponse");
     }
 
     #! Creates the object with a REST client

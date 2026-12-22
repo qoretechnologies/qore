@@ -77,7 +77,7 @@ public class HuggingFaceDatasetListDataProvider inherits HuggingFaceDataProvider
         };
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys});
-        const HuggingFaceListRequestDataType RequestType = new HuggingFaceListRequestDataType();
+        static HuggingFaceListRequestDataType RequestType();
         const ResponseType = new ListDataType("HuggingFaceDatasetList", HuggingFaceDatasetDataType, True);
     }
 

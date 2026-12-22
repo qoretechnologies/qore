@@ -41,10 +41,12 @@ public class DeepSeekChatCompletionDataProvider inherits DeepSeekDataProviderCom
         });
 
         #! Request type
-        const DeepSeekChatCompletionRequestDataType RequestType = new DeepSeekChatCompletionRequestDataType();
+        static DeepSeekChatCompletionRequestDataType RequestType =
+            new DeepSeekChatCompletionRequestDataType();
 
         #! Response type
-        const DeepSeekChatCompletionResponseDataType ResponseType = new DeepSeekChatCompletionResponseDataType();
+        static DeepSeekChatCompletionResponseDataType ResponseType =
+            new DeepSeekChatCompletionResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

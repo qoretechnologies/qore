@@ -52,11 +52,10 @@ public class InstantlyGetIPDeliverabilityInsightsDataProvider inherits Instantly
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetIPDeliverabilityInsightsRequestDataType RequestType =
-            new InstantlyGetIPDeliverabilityInsightsRequestDataType();
+        static InstantlyGetIPDeliverabilityInsightsRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetIPDeliverabilityInsightsResponse");
+        static HashDataType ResponseType("GetIPDeliverabilityInsightsResponse");
     }
 
     #! Creates the object with a REST client

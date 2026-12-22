@@ -75,11 +75,10 @@ public class WooCommerceUpdateStockQuantityDataProvider inherits WooCommerceData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceUpdateStockQuantityRequestDataType RequestType =
-            new WooCommerceUpdateStockQuantityRequestDataType();
+        static WooCommerceUpdateStockQuantityRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceProductDataType ResponseType = new WooCommerceProductDataType();
+        static WooCommerceProductDataType ResponseType();
     }
 
     #! Creates the object with a REST client

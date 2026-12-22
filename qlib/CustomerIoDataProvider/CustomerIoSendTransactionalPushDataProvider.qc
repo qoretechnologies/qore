@@ -111,12 +111,10 @@ public class CustomerIoSendTransactionalPushDataProvider inherits CustomerIoData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoSendTransactionalPushRequestDataType RequestType =
-            new CustomerIoSendTransactionalPushRequestDataType();
+        static CustomerIoSendTransactionalPushRequestDataType RequestType();
 
         #! Response type
-        const CustomerIoSendTransactionalPushResponseDataType ResponseType =
-            new CustomerIoSendTransactionalPushResponseDataType();
+        static CustomerIoSendTransactionalPushResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

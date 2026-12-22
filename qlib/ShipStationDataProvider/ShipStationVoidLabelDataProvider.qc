@@ -85,10 +85,10 @@ public class ShipStationVoidLabelDataProvider inherits ShipStationDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationVoidLabelRequestDataType RequestType = new ShipStationVoidLabelRequestDataType();
+        static ShipStationVoidLabelRequestDataType RequestType();
 
         #! Response type
-        const ShipStationVoidLabelResponseDataType ResponseType = new ShipStationVoidLabelResponseDataType();
+        static ShipStationVoidLabelResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

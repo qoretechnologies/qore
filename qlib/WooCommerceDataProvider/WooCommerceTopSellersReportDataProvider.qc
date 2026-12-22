@@ -74,11 +74,10 @@ public class WooCommerceTopSellersReportDataProvider inherits WooCommerceDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceTopSellersReportRequestDataType RequestType = new WooCommerceTopSellersReportRequestDataType();
+        static WooCommerceTopSellersReportRequestDataType RequestType();
 
         #! Response type - list of top sellers
-        const AbstractDataProviderType ResponseType =
-            new ListDataType("TopSellerList", new WooCommerceTopSellerDataType(), True);
+        static *AbstractDataProviderType ResponseType = new ListDataType("TopSellerList", new WooCommerceTopSellerDataType(), True);
     }
 
     #! Creates the object with a REST client

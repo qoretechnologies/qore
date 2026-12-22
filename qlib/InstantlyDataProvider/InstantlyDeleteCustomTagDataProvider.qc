@@ -61,10 +61,10 @@ public class InstantlyDeleteCustomTagDataProvider inherits InstantlyDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyDeleteCustomTagRequestDataType RequestType = new InstantlyDeleteCustomTagRequestDataType();
+        static InstantlyDeleteCustomTagRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("DeleteCustomTagResponse");
+        static HashDataType ResponseType("DeleteCustomTagResponse");
     }
 
     #! Creates the object with a REST client

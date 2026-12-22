@@ -39,7 +39,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.2";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1094,14 +1094,11 @@ printf("Created invoice: %s\n", invoice.id);
 
     @section wavedataproviderrelnotes Release Notes
 
-    @subsection wavedataproviderv1_3 WaveDataProvider v1.3
+    @subsection wavedataproviderv1_2 WaveDataProvider v1.2
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
-
-    @subsection wavedataproviderv1_2 WaveDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection wavedataproviderv1_1 WaveDataProvider v1.1
     - code that is lent a provider now gets the connection and the credentials that the provider holds instead of

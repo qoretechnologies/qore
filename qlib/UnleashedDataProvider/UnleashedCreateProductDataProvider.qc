@@ -41,10 +41,10 @@ public class UnleashedCreateProductDataProvider inherits UnleashedDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const UnleashedCreateProductRequestDataType RequestType = new UnleashedCreateProductRequestDataType();
+        static UnleashedCreateProductRequestDataType RequestType();
 
         #! Response type
-        const UnleashedProductDataType ResponseType = new UnleashedProductDataType();
+        static UnleashedProductDataType ResponseType();
     }
 
     #! Creates the object with a REST client

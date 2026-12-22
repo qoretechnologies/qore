@@ -78,7 +78,7 @@ public class CustomerIoAddRelationshipsDataProvider inherits CustomerIoDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const CustomerIoAddRelationshipsRequestDataType RequestType = new CustomerIoAddRelationshipsRequestDataType();
+        static CustomerIoAddRelationshipsRequestDataType RequestType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

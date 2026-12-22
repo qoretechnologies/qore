@@ -41,7 +41,7 @@ public class ConstantContactGetAccountDataProvider inherits ConstantContactDataP
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static response type
-        const ConstantContactAccountDataType ResponseType = new ConstantContactAccountDataType();
+        static ConstantContactAccountDataType ResponseType();
     }
 
     #! Creates the object with a REST client

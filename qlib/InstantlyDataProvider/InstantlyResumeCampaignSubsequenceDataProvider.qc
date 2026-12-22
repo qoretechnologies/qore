@@ -61,11 +61,10 @@ public class InstantlyResumeCampaignSubsequenceDataProvider inherits InstantlyDa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyResumeCampaignSubsequenceRequestDataType RequestType =
-            new InstantlyResumeCampaignSubsequenceRequestDataType();
+        static InstantlyResumeCampaignSubsequenceRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("ResumeCampaignSubsequenceResponse");
+        static HashDataType ResponseType("ResumeCampaignSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

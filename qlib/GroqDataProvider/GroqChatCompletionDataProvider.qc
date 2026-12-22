@@ -41,10 +41,12 @@ public class GroqChatCompletionDataProvider inherits GroqDataProviderCommon {
         });
 
         #! Request type
-        const GroqChatCompletionRequestDataType RequestType = new GroqChatCompletionRequestDataType();
+        static GroqChatCompletionRequestDataType RequestType =
+            new GroqChatCompletionRequestDataType();
 
         #! Response type
-        const GroqChatCompletionResponseDataType ResponseType = new GroqChatCompletionResponseDataType();
+        static GroqChatCompletionResponseDataType ResponseType =
+            new GroqChatCompletionResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

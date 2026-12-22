@@ -97,10 +97,10 @@ public class ShipStationUpdateStoreDataProvider inherits ShipStationDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShipStationUpdateStoreRequestDataType RequestType = new ShipStationUpdateStoreRequestDataType();
+        static ShipStationUpdateStoreRequestDataType RequestType();
 
         #! Response type
-        const ShipStationStoreDataType ResponseType = new ShipStationStoreDataType();
+        static ShipStationStoreDataType ResponseType();
     }
 
     #! Creates the object with a REST client

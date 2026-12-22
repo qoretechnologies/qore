@@ -1212,15 +1212,6 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     hashes and lists are copy-on-write values.  A module that lets such code change a value exports a function or
     method that sets it.  See @ref module_public_variables.
 
-    The standard modules therefore keep no process-wide state in public static members (qore#7938): a value that does
-    not change after the module's initialization is a constant, such as the request, response and record types of the
-    data providers and the shared types of \c DataProvider and \c Mapper; state that changes is \c private:internal,
-    behind a checked API, such as
-    @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" and
-    @ref DataProvider::AbstractDataProvider::registerExpressionImplementation() "AbstractDataProvider::registerExpressionImplementation()";
-    and the types that a data provider hands out are registered objects (see @ref sandbox_registered_objects), so that
-    code that a sandbox governs cannot change them in place.
-
     Reading is not restricted: a class that sandboxed code derives from a public class of a module can read the
     class's static members that are visible to subclasses (\c private, which is \c private:hierarchy), and call the
     methods of the objects that they hold.  State that a class keeps for all of its callers (caches of objects and
@@ -1562,10 +1553,9 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
       (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
-    - a public static member cannot be hidden from sandboxed code: the standard modules keep the state that the host
-      sets in no public member, but behind a setter and a getter that refuse sandboxed code, such as
-      \c AbstractConnection::setPostProcessing() (qore#9491, qore#7938) and
-      \c AbstractDataProvider::registerExpressionImplementation() (qore#9497)
+    - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
+      member is replaced by a setter and a getter that refuse sandboxed code, such as
+      \c AbstractConnection::setPostProcessing(), which replaced the removed \c AbstractConnection::post_processing
 
     @since %Qore 3.0
 

@@ -26,8 +26,8 @@ public namespace SmartSheetDataProvider {
 #! Smartsheet update sheet action data provider
 public class SmartSheetUpdateSheetDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetUpdateSheetRequestDataType RequestType = new SmartSheetUpdateSheetRequestDataType();
-        const SmartSheetSheetDataType ResponseType = new SmartSheetSheetDataType();
+        static SmartSheetUpdateSheetRequestDataType RequestType();
+        static SmartSheetSheetDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "update",

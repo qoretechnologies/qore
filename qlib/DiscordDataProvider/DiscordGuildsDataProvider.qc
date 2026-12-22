@@ -26,10 +26,8 @@
 public namespace DiscordDataProvider {
 #! The parent class for REST APIs related to specific Discord guilds
 public class DiscordGuildsDataProvider inherits DiscordDataProviderBase {
-    private:internal {
-        #! Provider info; see getProviderInfo()
-        /** private:internal: every Program of the process reads it (qore#7938)
-        */
+    public {
+        #! Provider info
         static hash<DataProviderInfo> ProviderInfo = <DataProviderInfo>{
             "name": "guilds",
             "desc": "Discord guilds data provider; parent provider for REST APIs related to specific Discord "
@@ -40,23 +38,13 @@ public class DiscordGuildsDataProvider inherits DiscordDataProviderBase {
             "children_can_support_apis": True,
             "children_identical": True,
         };
+
+        #! Provider summary info
+        static hash<DataProviderSummaryInfo> ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+            AbstractDataProvider::DataProviderSummaryInfoKeys
+        });
     }
 
-    #! Returns the provider info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderInfo> getProviderInfo() {
-        # the flags of the children that are registered for guilds (qore#7938)
-        return cast<hash<DataProviderInfo>>(ProviderInfo + DiscordGuildDataProvider::getChildFlags());
-    }
-
-    #! Returns the provider summary info
-    /** @since DiscordDataProvider 2.4
-    */
-    static hash<DataProviderSummaryInfo> getProviderSummaryInfo() {
-        return cast<hash<DataProviderSummaryInfo>>(
-            getProviderInfo(){AbstractDataProvider::DataProviderSummaryInfoKeys});
-    }
     private {
         #! Guild list
         hash<string, hash<auto>> guilds;
@@ -116,7 +104,7 @@ public class DiscordGuildsDataProvider inherits DiscordDataProviderBase {
 
     #! Returns data provider static info
     private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
-        return getProviderInfo();
+        return ProviderInfo;
     }
 
     #! Returns access info for all tables

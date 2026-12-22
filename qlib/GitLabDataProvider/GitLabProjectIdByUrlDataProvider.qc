@@ -158,10 +158,10 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
         };
 
         #! The request type
-        const GitLabProjectIdByUrlRequestDataType RequestType = new GitLabProjectIdByUrlRequestDataType();
+        static GitLabProjectIdByUrlRequestDataType RequestType();
 
         #! The response type
-        const GitLabProjectIdByUrlResponseDataType ResponseType = new GitLabProjectIdByUrlResponseDataType();
+        static GitLabProjectIdByUrlResponseDataType ResponseType();
     }
 
     private {

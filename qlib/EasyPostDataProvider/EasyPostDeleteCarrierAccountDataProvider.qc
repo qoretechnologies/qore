@@ -34,9 +34,8 @@ public class EasyPostDeleteCarrierAccountDataProvider inherits EasyPostDataProvi
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        const EasyPostDeleteCarrierAccountRequestDataType RequestType =
-            new EasyPostDeleteCarrierAccountRequestDataType();
-        const EasyPostDeleteResponseType ResponseType = new EasyPostDeleteResponseType();
+        static EasyPostDeleteCarrierAccountRequestDataType RequestType();
+        static EasyPostDeleteResponseType ResponseType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

@@ -72,10 +72,6 @@ module DataProvider {
             AbstractDataProvider::registerExpressionImplementation(i.key, i.value);
         }
 
-        # the shared "any" type is the default type of the processors of every caller: it is marked as registered, as
-        # the types that the data providers hand out are (qore#7938)
-        DataProviderSandboxState::publishType(AbstractDataProviderType::anyDataType);
-
         # register the data provider factory
         DataProvider::registerFactory(new NullDataProviderFactory());
 
@@ -745,38 +741,6 @@ set QORE_DATA_PROVIDERS=MyDataProvider;OtherDataProvider
     @verbatim
 $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     @endverbatim
-
-    @section dataprovider_type_sharing Data Provider Types Shared With Sandboxed Code
-
-    The data provider types and fields that every %Program of the process uses are protected from the code of a
-    sandboxed %Program as follows (qore#7879, qore#7882, qore#7938):
-    - a type or field that trusted code created is shared: code that is restricted, or acts for restricted code,
-      cannot change it (\c SANDBOX-REGISTRATION-ERROR); code that a trusted (governed) sandbox governs can, as other
-      trusted code can (qore#7879)
-    - a registered type or field (see @ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()")
-      cannot be changed in place by any code that a sandbox governs, trusted or restricted: the types of the
-      process-wide type cache and of the action catalog, the types that the classes and namespaces of a module keep in
-      constants (marked when the module registers a factory with @ref DataProvider::DataProvider::registerFactory()
-      "registerFactory()", registers a type with @ref DataProvider::DataProvider::registerType() "registerType()", or
-      calls @ref DataProvider::DataProvider::registerModuleTypeConstants() "registerModuleTypeConstants()" in its
-      initialization), and the types that the getters of
-      @ref DataProvider::AbstractDataProvider "AbstractDataProvider" and
-      @ref DataProvider::AbstractDataProviderFactory "AbstractDataProviderFactory" hand to code that a sandbox governs
-      (@ref DataProvider::AbstractDataProvider::getRequestType() "getRequestType()",
-      @ref DataProvider::AbstractDataProvider::getExpressionsWithOptions() "getExpressionsWithOptions()",
-      @ref DataProvider::AbstractDataProvider::getInfo() "getInfo()", the option getters,
-      @ref DataProvider::AbstractDataProviderFactory::getProviderInfo() "AbstractDataProviderFactory::getProviderInfo()",
-      and the other type getters).  Subclasses that override a public getter instead of its \c *Impl method (for
-      example, \c getInfo(), \c getExpressionsWithOptions(), an option getter, or a record getter) must publish the
-      types they return through the base getter or the protected \c publish*ForSandbox() helpers of
-      @ref DataProvider::AbstractDataProvider "AbstractDataProvider"
-    - a type or field that the host gives to such code in another way (as an argument, as the return value of a
-      callback that the tenant calls, in an object that is shared but not registered) keeps the first rule, so a
-      trusted tenant can change it; a host that wants it protected from trusted tenants registers it first with
-      @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
-      (from code that no sandbox governs, the call only marks the value, with what it holds), or stores it in a
-      registered object, or hands over a copy (\c copy()); a copy is shallow: it has its own list of fields, but the
-      field objects are those of the type copied, so a change of a field changes the field of the original type too
 
     @section dataprovider_external_io Apps With I/O That the Sandbox Does Not See
 
@@ -2392,26 +2356,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       as trusted code instead of running at once; the code of a sandboxed %Program that a trusted initialization calls
       is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
-    - this reverses, for code that only parse options restrict, what the 3.21 entry for
-      <a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a> says about code whose creations
-      record restrictions: such code records none, so it runs the deferred registrations, output types and dynamic
-      option callbacks on its own thread again and publishes what they build; only code that a sandbox governs has
-      them run by the catalog worker
+    - code that only parse options restrict records no restrictions in what it creates, and may register and publish
+      as code that no sandbox governs; as a reader it is still served by the catalog worker, which runs the deferred
+      registrations, output types and dynamic option callbacks that trusted code registered for it, as the 3.21 entry
+      for <a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a> says, so that they never run
+      with its restrictions
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
-    - @ref DataProvider::AbstractDataProviderType::nothingType "AbstractDataProviderType::nothingType",
-      @ref DataProvider::AbstractDataProviderType::anyType "anyType" and
-      @ref DataProvider::AbstractDataProviderType::anyDataType "anyDataType" are constants, as every %Program of the
-      process shares them; the types that the classes and namespaces of a module keep in constants, and the types
-      that a data provider hands to code that a sandbox governs, are marked as registered, so that such code cannot
-      change them in place (see @ref dataprovider_type_sharing;
-      <a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
-    - added @ref DataProvider::DataProvider::registerModuleTypeConstants() "DataProvider::registerModuleTypeConstants()"
-      for modules without factories, updated @ref DataProvider::DataProvider::registerType()
-      "DataProvider::registerType()" to mark the type's module constants, and added
-      @ref DataProvider::AbstractDataProvider::getExpressionsWithOptionsImpl() "getExpressionsWithOptionsImpl()",
-      @ref DataProvider::AbstractDataProvider::getCreateOptionsImpl() "getCreateOptionsImpl()", and protected
-      \c publish*ForSandbox() helpers on @ref DataProvider::AbstractDataProvider "AbstractDataProvider"
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @section dataprovider_v3_27 DataProvider v3.27
     - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs

@@ -61,11 +61,10 @@ public class InstantlyGetCampaignAnalyticsOverviewDataProvider inherits Instantl
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCampaignAnalyticsOverviewRequestDataType RequestType =
-            new InstantlyGetCampaignAnalyticsOverviewRequestDataType();
+        static InstantlyGetCampaignAnalyticsOverviewRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetCampaignAnalyticsOverviewResponse");
+        static HashDataType ResponseType("GetCampaignAnalyticsOverviewResponse");
     }
 
     #! Creates the object with a REST client

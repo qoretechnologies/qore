@@ -65,9 +65,9 @@ public class WooCommerceDeleteTagDataProvider inherits WooCommerceDataProviderBa
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const WooCommerceDeleteTagRequestDataType RequestType = new WooCommerceDeleteTagRequestDataType();
+        static WooCommerceDeleteTagRequestDataType RequestType();
 
-        const WooCommerceTagDataType ResponseType = new WooCommerceTagDataType();
+        static WooCommerceTagDataType ResponseType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

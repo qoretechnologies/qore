@@ -101,8 +101,8 @@ public class SmartSheetWorkspacesDataProvider inherits SmartSheetDataProviderBas
 #! Create workspace action
 public class SmartSheetCreateWorkspaceDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetCreateWorkspaceRequestDataType RequestType = new SmartSheetCreateWorkspaceRequestDataType();
-        const SmartSheetWorkspaceDataType ResponseType = new SmartSheetWorkspaceDataType();
+        static SmartSheetCreateWorkspaceRequestDataType RequestType();
+        static SmartSheetWorkspaceDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "create",
@@ -131,8 +131,8 @@ public class SmartSheetCreateWorkspaceDataProvider inherits SmartSheetDataProvid
 #! Update workspace action
 public class SmartSheetUpdateWorkspaceDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetUpdateWorkspaceRequestDataType RequestType = new SmartSheetUpdateWorkspaceRequestDataType();
-        const SmartSheetWorkspaceDataType ResponseType = new SmartSheetWorkspaceDataType();
+        static SmartSheetUpdateWorkspaceRequestDataType RequestType();
+        static SmartSheetWorkspaceDataType ResponseType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "update",
@@ -162,7 +162,7 @@ public class SmartSheetUpdateWorkspaceDataProvider inherits SmartSheetDataProvid
 #! Delete workspace action
 public class SmartSheetDeleteWorkspaceDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetDeleteWorkspaceRequestDataType RequestType = new SmartSheetDeleteWorkspaceRequestDataType();
+        static SmartSheetDeleteWorkspaceRequestDataType RequestType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",

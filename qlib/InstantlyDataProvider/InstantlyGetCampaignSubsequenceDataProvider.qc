@@ -61,11 +61,10 @@ public class InstantlyGetCampaignSubsequenceDataProvider inherits InstantlyDataP
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetCampaignSubsequenceRequestDataType RequestType =
-            new InstantlyGetCampaignSubsequenceRequestDataType();
+        static InstantlyGetCampaignSubsequenceRequestDataType RequestType();
 
         #! Response type
-        const InstantlyCampaignSubsequenceDataType ResponseType = new InstantlyCampaignSubsequenceDataType();
+        static InstantlyCampaignSubsequenceDataType ResponseType();
     }
 
     #! Creates the object with a REST client

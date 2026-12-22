@@ -41,10 +41,10 @@ public class VoyageRerankDataProvider inherits VoyageDataProviderCommon {
         });
 
         #! Request type
-        const VoyageRerankRequestDataType RequestType = new VoyageRerankRequestDataType();
+        static VoyageRerankRequestDataType RequestType = new VoyageRerankRequestDataType();
 
         #! Response type
-        const VoyageRerankResponseDataType ResponseType = new VoyageRerankResponseDataType();
+        static VoyageRerankResponseDataType ResponseType = new VoyageRerankResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

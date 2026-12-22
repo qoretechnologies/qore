@@ -66,10 +66,10 @@ public class WaveExecuteGraphQLDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the GraphQL query to execute
-        const WaveExecuteGraphQLRequestDataType RequestType = new WaveExecuteGraphQLRequestDataType();
+        static WaveExecuteGraphQLRequestDataType RequestType();
 
         #! Response type - arbitrary hash response
-        const AbstractDataProviderType ResponseType = AbstractDataProviderType::get(AutoHashType);
+        static AbstractDataProviderType ResponseType = AbstractDataProviderType::get(AutoHashType);
     }
 
     #! Creates the object with a REST client

@@ -32,7 +32,7 @@
 module GroqDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.1";
     desc = "user module providing a data provider API for Groq LPU inference";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -227,9 +227,6 @@ printf("%s\n", transcript.text);
     speech and file downloads are binary. Typed responses retain additive service metadata.
 
     @section GroqDataProviderRelnotes Release Notes
-
-    @subsection groqdataproviderv1_2 GroqDataProvider v1.2
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection groqdataproviderv1_1 GroqDataProvider v1.1
     - initial release

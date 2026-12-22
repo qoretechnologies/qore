@@ -52,10 +52,10 @@ public class InstantlyGetWorkspaceAdminDataProvider inherits InstantlyDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyGetWorkspaceAdminRequestDataType RequestType = new InstantlyGetWorkspaceAdminRequestDataType();
+        static InstantlyGetWorkspaceAdminRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("GetWorkspaceAdminResponse");
+        static HashDataType ResponseType("GetWorkspaceAdminResponse");
     }
 
     #! Creates the object with a REST client

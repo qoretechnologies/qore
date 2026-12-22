@@ -229,7 +229,8 @@ hash<auto> sub check_options(string app) {
 
         addTestCase("a trusted reader gets the registered callbacks", \trustedTest());
         addTestCase("a sandboxed reader gets callbacks that act for it", \sandboxedTest());
-        addTestCase("a reader that only parse options restrict gets the registered callbacks", \parseOptionsOnlyTest());
+        addTestCase("a reader that only parse options restrict gets callbacks that act for it",
+            \parseOptionsOnlyTest());
         addTestCase("a trusted governed reader gets callbacks that act for it", \trustedGovernedTest());
         addTestCase("a sandboxed reader restricted with PO_NO_UNCONTROLLED_APIS gets callbacks that act for it",
             \restrictedTest());
@@ -285,20 +286,14 @@ hash<auto> sub check_options(string app) {
         actingTest(reader);
     }
 
-    #! A reader that only parse options restrict gets the registered callbacks, which run on its thread
-    /** Only a sandbox needs protection (qore#8245): no sandbox enforces the restrictions of the reader on what the
-        callbacks create, so the reader is handled as a trusted one
+    #! A reader that only parse options restrict gets callbacks that act for it: the catalog worker runs them
+    /** The callbacks that trusted code registered must never run with the reader's restrictions (qore#8804): such a
+        reader needs no protection (qore#8245), but a trusted callback that ran on its thread would be refused what its
+        parse options forbid, so the worker serves it as it serves a sandboxed reader (GM fix-forward decision)
     */
     parseOptionsOnlyTest() {
         foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
-            string app = registerFixture();
-            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
-            hash<auto> rv = getReader(po).callFunction("call_options", "getAppActionEx", app, Scheme);
-            assertTrue(rv.found, sprintf("parse options 0x%x", po));
-            assertEq("options built", rv.desc, sprintf("parse options 0x%x", po));
-            assertEq(1, Calls::options{app}, sprintf("parse options 0x%x", po));
-            assertEq(gettid(), Calls::options_tids{app}[0],
-                sprintf("parse options 0x%x: the callback ran for the reader on its thread", po));
+            actingTest(getReader(po));
         }
     }
 

@@ -39,7 +39,7 @@
 module KlaviyoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing a data provider API for Klaviyo";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -195,9 +195,6 @@ module KlaviyoDataProvider {
 */
 /** @page klaviyodataproviderrelnotes Release Notes
 
-
-    @section klaviyodataproviderv1_1 KlaviyoDataProvider v1.1
-    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @section klaviyodataproviderv1_0 KlaviyoDataProvider v1.0
     - initial release

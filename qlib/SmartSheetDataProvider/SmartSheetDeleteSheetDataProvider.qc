@@ -26,7 +26,7 @@ public namespace SmartSheetDataProvider {
 #! Smartsheet delete sheet action data provider
 public class SmartSheetDeleteSheetDataProvider inherits SmartSheetDataProviderBase {
     public {
-        const SmartSheetDeleteSheetRequestDataType RequestType = new SmartSheetDeleteSheetRequestDataType();
+        static SmartSheetDeleteSheetRequestDataType RequestType();
 
         const ProviderInfo = <DataProviderInfo>{
             "name": "delete",

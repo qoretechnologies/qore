@@ -44,10 +44,10 @@ public class ShippoValidateAddressDataProvider inherits ShippoDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ShippoValidateAddressRequestDataType RequestType = new ShippoValidateAddressRequestDataType();
+        static ShippoValidateAddressRequestDataType RequestType();
 
         #! Response type
-        const ShippoAddressValidationResponseDataType ResponseType = new ShippoAddressValidationResponseDataType();
+        static ShippoAddressValidationResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

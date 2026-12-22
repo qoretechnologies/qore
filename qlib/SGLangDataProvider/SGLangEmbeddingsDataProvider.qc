@@ -44,10 +44,10 @@ public class SGLangEmbeddingsDataProvider inherits SGLangDataProviderCommon {
         });
 
         #! Request type
-        const SGLangEmbeddingsRequestDataType RequestType = new SGLangEmbeddingsRequestDataType();
+        static SGLangEmbeddingsRequestDataType RequestType = new SGLangEmbeddingsRequestDataType();
 
         #! Response type
-        const SGLangEmbeddingsResponseDataType ResponseType = new SGLangEmbeddingsResponseDataType();
+        static SGLangEmbeddingsResponseDataType ResponseType = new SGLangEmbeddingsResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

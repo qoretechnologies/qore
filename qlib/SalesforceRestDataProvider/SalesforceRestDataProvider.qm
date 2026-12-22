@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.4";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -259,15 +259,11 @@ module SalesforceRestDataProvider {
 
     @section salesforcerestdataprovider_relnotes Release Notes
 
-    @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
+    @subsection salesforcerestdataprovider_v2_4 SalesforceRestDataProvider v2.4
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
-
-    @subsection salesforcerestdataprovider_v2_4 SalesforceRestDataProvider v2.4
-    - \c SalesforceRestTablesDataProvider::ProviderSummaryInfo is a constant now
-      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection salesforcerestdataprovider_v2_3 SalesforceRestDataProvider v2.3
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

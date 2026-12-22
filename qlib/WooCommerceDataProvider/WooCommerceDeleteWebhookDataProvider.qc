@@ -68,10 +68,10 @@ public class WooCommerceDeleteWebhookDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const WooCommerceDeleteWebhookRequestDataType RequestType = new WooCommerceDeleteWebhookRequestDataType();
+        static WooCommerceDeleteWebhookRequestDataType RequestType();
 
         #! Response type
-        const WooCommerceWebhookDataType ResponseType = new WooCommerceWebhookDataType();
+        static WooCommerceWebhookDataType ResponseType();
     }
 
     #! Creates the object with a REST client

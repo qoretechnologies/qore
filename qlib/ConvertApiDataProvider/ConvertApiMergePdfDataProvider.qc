@@ -135,7 +135,7 @@ public class ConvertApiMergePdfDataProvider inherits ConvertApiConversionDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        const ConvertApiMergePdfRequestDataType RequestType = new ConvertApiMergePdfRequestDataType();
+        static ConvertApiMergePdfRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

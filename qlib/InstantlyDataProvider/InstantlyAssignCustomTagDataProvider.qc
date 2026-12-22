@@ -86,10 +86,10 @@ public class InstantlyAssignCustomTagDataProvider inherits InstantlyDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const InstantlyAssignCustomTagRequestDataType RequestType = new InstantlyAssignCustomTagRequestDataType();
+        static InstantlyAssignCustomTagRequestDataType RequestType();
 
         #! Response type
-        const HashDataType ResponseType = new HashDataType("AssignCustomTagResponse");
+        static HashDataType ResponseType("AssignCustomTagResponse");
     }
 
     #! Creates the object with a REST client

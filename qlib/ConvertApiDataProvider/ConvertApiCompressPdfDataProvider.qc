@@ -169,7 +169,7 @@ public class ConvertApiCompressPdfDataProvider inherits ConvertApiConversionData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        const ConvertApiCompressPdfRequestDataType RequestType = new ConvertApiCompressPdfRequestDataType();
+        static ConvertApiCompressPdfRequestDataType RequestType();
     }
 
     #! Creates the object with a REST client

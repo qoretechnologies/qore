@@ -41,10 +41,10 @@ public class WaveCreateInvoiceDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the invoice data to create
-        const WaveInvoiceCreateDataType RequestType = new WaveInvoiceCreateDataType();
+        static WaveInvoiceCreateDataType RequestType();
 
         #! Response type - the created invoice
-        const WaveInvoiceDataType ResponseType = new WaveInvoiceDataType();
+        static WaveInvoiceDataType ResponseType();
     }
 
     #! Creates the object with a REST client

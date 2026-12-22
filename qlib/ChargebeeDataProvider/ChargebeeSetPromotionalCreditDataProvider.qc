@@ -98,11 +98,10 @@ public class ChargebeeSetPromotionalCreditDataProvider inherits ChargebeeDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const ChargebeeSetPromotionalCreditRequestDataType RequestType =
-            new ChargebeeSetPromotionalCreditRequestDataType();
+        static ChargebeeSetPromotionalCreditRequestDataType RequestType();
 
         #! Response type
-        const ChargebeeCustomerDataType ResponseType = new ChargebeeCustomerDataType();
+        static ChargebeeCustomerDataType ResponseType();
     }
 
     #! Creates the object with a REST client

@@ -2660,9 +2660,6 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         if (!rv.info) {
             rv.info = getAdditionalInfo();
         }
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishProviderInfo(rv);
-        }
         return rv;
     }
 
@@ -4325,21 +4322,10 @@ if (provider.supportsRequestObservation()) {
     /** @return the request type for this provider
 
         @throw INVALID-OPERATION the data provider does not support the request API
-
-        @note for code that a sandbox governs, the type returned is marked as registered (see
-        @ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()") if it could register it,
-        so that such code cannot change it in place; the types that a module keeps in constants are registered at its
-        initialization (qore#7938)
     */
     *AbstractDataProviderType getRequestType() {
         checkRequest();
-        auto rv = getRequestTypeImpl();
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getRequestTypeImpl();
     }
 
     #! Returns the description of a successful request message with call data, if any
@@ -4362,13 +4348,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getRequestTypeWithData(auto req) {
         checkRequest();
-        auto rv = getRequestTypeWithDataImpl(req);
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getRequestTypeWithDataImpl(req);
     }
 
     #! Returns the description of a successful request message in the context of the given option data
@@ -4384,13 +4364,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getRequestTypeWithOptions(*hash<auto> options) {
         checkRequest();
-        auto rv = getRequestTypeWithOptionsImpl(options);
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getRequestTypeWithOptionsImpl(options);
     }
 
     #! Returns action options corresponding to the request type with the given request data, if possible
@@ -4455,21 +4429,10 @@ if (provider.supportsRequestObservation()) {
     /** @return the response type for this response message
 
         @throw INVALID-OPERATION the data provider does not support the request API
-
-        @note for code that a sandbox governs, the type returned is marked as registered (see
-        @ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()") if it could register it,
-        so that such code cannot change it in place; the types that a module keeps in constants are registered at its
-        initialization (qore#7938)
     */
     *AbstractDataProviderType getResponseType() {
         checkRequest();
-        auto rv = getResponseTypeImpl();
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getResponseTypeImpl();
     }
 
     #! Returns the description of a successful response message with call data, if any
@@ -4485,13 +4448,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getResponseTypeWithData(auto req) {
         checkRequest();
-        auto rv = getResponseTypeWithDataImpl(req);
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getResponseTypeWithDataImpl(req);
     }
 
     #! Returns the description of a successful response message in the context of the given option data
@@ -4507,13 +4464,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getResponseTypeWithOptions(*hash<auto> options) {
         checkRequest();
-        auto rv = getResponseTypeWithOptionsImpl(options);
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getResponseTypeWithOptionsImpl(options);
     }
 
     #! Returns a hash of error responses, if any
@@ -4523,13 +4474,7 @@ if (provider.supportsRequestObservation()) {
     */
     *hash<string, AbstractDataProviderType> getErrorResponseTypes() {
         checkRequest();
-        auto rv = getErrorResponseTypesImpl();
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getErrorResponseTypesImpl();
     }
 
     #! Returns the type for the given error code
@@ -4542,11 +4487,7 @@ if (provider.supportsRequestObservation()) {
     */
     AbstractDataProviderType getErrorResponseType(string error_code) {
         checkRequest();
-        AbstractDataProviderType rv = getErrorResponseTypeImpl(error_code);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getErrorResponseTypeImpl(error_code);
     }
 
     #! Returns the input type for the pipeline processor, if any
@@ -4558,11 +4499,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getPipelineProcessorInputType() {
         checkPipelineProcessor();
-        *AbstractDataProviderType rv = getPipelineProcessorInputTypeImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getPipelineProcessorInputTypeImpl();
     }
 
     #! Returns the input type for the pipeline processor in the context of the given option data
@@ -4579,11 +4516,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getPipelineProcessorInputTypeWithOptions(*hash<auto> options) {
         checkPipelineProcessor();
-        *AbstractDataProviderType rv = getPipelineProcessorInputTypeWithOptionsImpl(options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getPipelineProcessorInputTypeWithOptionsImpl(options);
     }
 
     #! Returns the output type for the pipeline processor, if any
@@ -4595,11 +4528,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getPipelineProcessorOutputType() {
         checkPipelineProcessor();
-        *AbstractDataProviderType rv = getPipelineProcessorOutputTypeImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getPipelineProcessorOutputTypeImpl();
     }
 
     #! Returns the output type for the pipeline processor in the context of the given option data
@@ -4616,11 +4545,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getPipelineProcessorOutputTypeWithOptions(*hash<auto> options) {
         checkPipelineProcessor();
-        *AbstractDataProviderType rv = getPipelineProcessorOutputTypeWithOptionsImpl(options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getPipelineProcessorOutputTypeWithOptionsImpl(options);
     }
 
     #! Returns the output type for the pipeline processor given the input type from the preceding state
@@ -4638,11 +4563,7 @@ if (provider.supportsRequestObservation()) {
     */
     *AbstractDataProviderType getPipelineProcessorOutputTypeWithInputType(*AbstractDataProviderType input_type) {
         checkPipelineProcessor();
-        *AbstractDataProviderType rv = getPipelineProcessorOutputTypeWithInputTypeImpl(input_type);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getPipelineProcessorOutputTypeWithInputTypeImpl(input_type);
     }
 
     #! Returns the description of an observable event, if any
@@ -4657,11 +4578,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<DataProviderMessageInfo> getEventInfo(string event_id) {
         checkObservable();
-        hash<DataProviderMessageInfo> rv = getEventInfoImpl(event_id);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getEventInfoImpl(event_id);
     }
 
     #! Returns the description of an observable event, if any with option data, if any
@@ -4679,11 +4596,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<DataProviderMessageInfo> getEventInfoWithOptions(string event_id, *hash<auto> options) {
         checkObservable();
-        hash<DataProviderMessageInfo> rv = getEventInfoWithOptionsImpl(event_id, options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getEventInfoWithOptionsImpl(event_id, options);
     }
 
     #! Returns a hash of all supported event types
@@ -4695,11 +4608,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<string, hash<DataProviderMessageInfo>> getEventTypes() {
         checkObservable();
-        hash<string, hash<DataProviderMessageInfo>> rv = getEventTypesImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getEventTypesImpl();
     }
 
     #! Returns a hash of all supported event types in the context of the given options
@@ -4711,11 +4620,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<string, hash<DataProviderMessageInfo>> getEventTypesWithOptions(*hash<auto> options) {
         checkObservable();
-        hash<string, hash<DataProviderMessageInfo>> rv = getEventTypesWithOptionsImpl(options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getEventTypesWithOptionsImpl(options);
     }
 
     #! Returns action options corresponding to the given option data
@@ -4988,11 +4893,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<DataProviderMessageInfo> getMessageInfo(string message_id) {
         checkMessages();
-        hash<DataProviderMessageInfo> rv = getMessageInfoImpl(message_id);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getMessageInfoImpl(message_id);
     }
 
     #! Returns a hash of all supported outbound messages
@@ -5004,11 +4905,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<string, hash<DataProviderMessageInfo>> getMessageTypes() {
         checkMessages();
-        hash<string, hash<DataProviderMessageInfo>> rv = getMessageTypesImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getMessageTypesImpl();
     }
 
     #! Returns a hash of all supported outbound messages with options
@@ -5022,11 +4919,7 @@ if (provider.supportsRequestObservation()) {
     */
     hash<string, hash<DataProviderMessageInfo>> getMessageTypesWithOptions(*hash<auto> options) {
         checkMessages();
-        hash<string, hash<DataProviderMessageInfo>> rv = getMessageTypesWithOptionsImpl(options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getMessageTypesWithOptionsImpl(options);
     }
 
     #! Returns example data for a request message
@@ -6504,9 +6397,6 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         hash<string, hash<ActionOptionInfo>> rv;
         if (*hash<string, AbstractDataField> rt = getUpdateRecordTypeWithOptionsImpl(options)) {
-            if (SandboxManager::isSandboxed()) {
-                DataProviderSandboxState::publishType(rt);
-            }
             rv.set = <ActionOptionInfo>{
                 "display_name": "Set",
                 "desc": "The field data to set on the records matched",
@@ -6598,9 +6488,6 @@ if (provider.supportsRequestObservation()) {
         *hash<string, hash<ActionOptionInfo>> rv = action.options;
         *HashDataType record_type;
         if (*hash<string, AbstractDataField> rt = getCreateRecordTypeWithOptionsImpl(options)) {
-            if (SandboxManager::isSandboxed()) {
-                DataProviderSandboxState::publishType(rt);
-            }
             record_type = new HashDataType(AutoHashType, "RecordInfo", rt);
         }
         if (!rv.recs) {
@@ -6640,20 +6527,6 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 3.3
     */
     *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptions(*hash<auto> options) {
-        *hash<string, hash<DataProviderExpressionInfo>> rv = getExpressionsWithOptionsImpl(options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishExpressionTypes(rv);
-        }
-        return rv;
-    }
-
-    #! Returns supported expressions in the context of the given option data
-    /** Override this method instead of @ref getExpressionsWithOptions() so that the base getter registers
-        provider-held expression types handed to sandboxed code (see @ref dataprovider_type_sharing).
-
-        @since DataProvider 3.28
-    */
-    private *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptionsImpl(*hash<auto> options) {
         return getStaticInfoImpl().expressions;
     }
 
@@ -8636,13 +8509,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (!hasRecord()) {
             return;
         }
-        auto rv = getRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
-        # a type handed out to code that a sandbox governs is marked as registered (qore#7938); the type
-        # constants of the module were marked at its initialization
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) : NOTHING);
     }
 
     #! Returns the description of the record type for creating records, if any
@@ -8657,11 +8524,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (!hasRecord()) {
             return;
         }
-        auto rv = getCreateRecordTypeImpl(validateCreateOptions(create_options));
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getCreateRecordTypeImpl(validateCreateOptions(create_options));
     }
 
     #! Returns the description of the record type for updating records, if any
@@ -8678,12 +8541,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (!hasRecord()) {
             return;
         }
-        auto rv = getUpdateRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) :
+        return getUpdateRecordTypeImpl(recordRequiresSearchOptions() ? validateSearchOptions(search_options) :
             NOTHING);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
     }
 
     #! Returns the description of the record type with soft types, if any
@@ -8723,11 +8582,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         } else {
             remove search_options;
         }
-        auto rv = getRecordTypeWithOptionsImpl(options, search_options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getRecordTypeWithOptionsImpl(options, search_options);
     }
 
     #! Returns the description of the record type for creating records in the context of the given options
@@ -8744,11 +8599,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             return;
         }
         create_options = validateCreateOptions(create_options);
-        auto rv = getCreateRecordTypeWithOptionsImpl(options, create_options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getCreateRecordTypeWithOptionsImpl(options, create_options);
     }
 
     #! Returns the description of the record type for updating records in the context of the given options
@@ -8771,11 +8622,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         } else {
             remove search_options;
         }
-        auto rv = getUpdateRecordTypeWithOptionsImpl(options, search_options);
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(rv);
-        }
-        return rv;
+        return getUpdateRecordTypeWithOptionsImpl(options, search_options);
     }
 
     #! Returns the description of the record type with soft types, if any
@@ -8802,11 +8649,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         search option; if @ref nothing is returned, then the provider does not support any search options
     */
     *hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().search_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().search_options;
     }
 
     #! Returns options that can be used for creating records
@@ -8814,70 +8657,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         option; if @ref nothing is returned, then the provider does not support any creation options
     */
     *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getCreateOptionsImpl();
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
-    }
-
-    #! Returns options that can be used for creating records
-    /** Override this method instead of @ref getCreateOptions() so that the base getter registers provider-held option
-        types handed to sandboxed code (see @ref dataprovider_type_sharing).
-
-        @since DataProvider 3.28
-    */
-    private *hash<string, hash<DataProviderOptionInfo>> getCreateOptionsImpl() {
         return getStaticInfoImpl().create_options;
-    }
-
-    #! Marks a type or hash/list of types or fields handed out to sandboxed code as registered
-    /** Subclasses that override a public type or record getter instead of its \c *Impl method must call this helper
-        (or the base getter) so that provider-held types handed to sandboxed code are registered (see
-        @ref dataprovider_type_sharing).
-
-        @param value the type, or a hash/list of types, message infos, or fields, to return
-
-        @return \a value
-
-        @since DataProvider 3.28
-    */
-    private static auto publishTypeForSandbox(auto value) {
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishType(value);
-        }
-        return value;
-    }
-
-    #! Marks the return and argument types of expression descriptions handed out to sandboxed code as registered
-    /** @since DataProvider 3.28
-    */
-    private static publishExpressionTypesForSandbox(*hash<string, hash<DataProviderExpressionInfo>> exps) {
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishExpressionTypes(exps);
-        }
-    }
-
-    #! Marks the option types of option descriptions handed out to sandboxed code as registered
-    /** @since DataProvider 3.28
-    */
-    private static publishOptionTypesForSandbox(*hash<string, hash<DataProviderOptionInfo>> opts) {
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(opts);
-        }
-    }
-
-    #! Marks the expression, event, message, and option types of a DataProviderInfo hash handed out to sandboxed code
-    #! as registered
-    /** Subclasses that override @ref getInfo() without delegating every type-bearing member through the base getter
-        must call this helper on the returned info hash (see @ref dataprovider_type_sharing).
-
-        @since DataProvider 3.28
-    */
-    private static publishProviderInfoForSandbox(hash<DataProviderInfo> info) {
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishProviderInfo(info);
-        }
     }
 
     #! Returns options that can be used for upserting records
@@ -8885,11 +8665,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         option; if @ref nothing is returned, then the provider does not support any upsert options
     */
     *hash<string, hash<DataProviderOptionInfo>> getUpsertOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().upsert_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().upsert_options;
     }
 
     #! Returns options that can be used for requests
@@ -8897,11 +8673,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         request option; if @ref nothing is returned, then the provider does not support any request options
     */
     *hash<string, hash<DataProviderOptionInfo>> getRequestOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().request_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().request_options;
     }
 
     #! Returns options that can be used for creating child data providers
@@ -8912,11 +8684,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.0
     */
     *hash<string, hash<DataProviderOptionInfo>> getChildCreateOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().child_create_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().child_create_options;
     }
 
     #! Returns options that can be used for deleting child data providers
@@ -8927,11 +8695,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.0
     */
     *hash<string, hash<DataProviderOptionInfo>> getChildDeleteOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().child_delete_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().child_delete_options;
     }
 
     #! Returns options that can be used for adding new fields to the data provider
@@ -8942,11 +8706,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.0
     */
     *hash<string, hash<DataProviderOptionInfo>> getFieldAddOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().add_field_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().add_field_options;
     }
 
     #! Returns options that can be used for updating fields of the data provider
@@ -8957,11 +8717,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.0
     */
     *hash<string, hash<DataProviderOptionInfo>> getFieldUpdateOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().update_field_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().update_field_options;
     }
 
     #! Returns options that can be used for deleting fields from the data provider
@@ -8972,11 +8728,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.0
     */
     *hash<string, hash<DataProviderOptionInfo>> getFieldDeleteOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().delete_field_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().delete_field_options;
     }
 
     #! Returns options that can be used for sending messages from the data provider
@@ -8987,11 +8739,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 2.5
     */
     *hash<string, hash<DataProviderOptionInfo>> getSendMessageOptions() {
-        *hash<string, hash<DataProviderOptionInfo>> rv = getStaticInfoImpl().send_message_options;
-        if (SandboxManager::isSandboxed()) {
-            DataProviderSandboxState::publishOptionTypes(rv);
-        }
-        return rv;
+        return getStaticInfoImpl().send_message_options;
     }
 
     #! Returns a code describing how the data provider supports sending messages

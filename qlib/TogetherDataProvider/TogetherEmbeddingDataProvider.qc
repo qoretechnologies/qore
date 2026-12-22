@@ -37,9 +37,11 @@ public class TogetherEmbeddingDataProvider inherits TogetherDataProviderCommon {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        const TogetherEmbeddingRequestDataType RequestType = new TogetherEmbeddingRequestDataType();
+        static TogetherEmbeddingRequestDataType RequestType =
+            new TogetherEmbeddingRequestDataType();
 
-        const TogetherEmbeddingResponseDataType ResponseType = new TogetherEmbeddingResponseDataType();
+        static TogetherEmbeddingResponseDataType ResponseType =
+            new TogetherEmbeddingResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TogetherDataProviderCommon(rest) {

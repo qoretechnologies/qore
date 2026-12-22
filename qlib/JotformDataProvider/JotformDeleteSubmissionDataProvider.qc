@@ -91,10 +91,10 @@ public class JotformDeleteSubmissionDataProvider inherits JotformDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the submission ID to delete
-        const JotformDeleteSubmissionRequestDataType RequestType = new JotformDeleteSubmissionRequestDataType();
+        static JotformDeleteSubmissionRequestDataType RequestType();
 
         #! Response type - delete confirmation
-        const JotformDeleteSubmissionResponseDataType ResponseType = new JotformDeleteSubmissionResponseDataType();
+        static JotformDeleteSubmissionResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client

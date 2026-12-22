@@ -125,9 +125,15 @@ public class CdsRestDataProvider inherits CdsRestDataProviderBase {
     #! Return data provider summary info
     *list<hash<DataProviderSummaryInfo>> getChildProviderSummaryInfo() {
         *list<hash<DataProvider::DataProviderSummaryInfo>> rv;
-        # each fixed child describes itself with a constant (qore#7938)
         foreach Class cls in (ChildMap.iterator()) {
-            rv += cls.getConstant("ProviderSummaryInfo").getValue();
+            try {
+                rv += cls.getConstant("ProviderSummaryInfo").getValue();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "UNKNOWN-CONSTANT") {
+                    rethrow;
+                }
+            }
+            rv += cls.getStaticMember("ProviderSummaryInfo").getValue();
         }
         if (conn) {
             map rv += $1.value($1.key, conn).getSummaryInfo(), dynamic_children.pairIterator();

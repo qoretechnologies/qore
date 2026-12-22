@@ -388,7 +388,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
     #! Returns data provider info
     hash<DataProviderInfo> getInfo() {
-        *hash<string, hash<DataProviderExpressionInfo>> expression_info = getExpressionsWithOptions();
+        *hash<string, hash<DataProviderExpressionInfo>> expression_info = getTableExpressionInfo();
 
         hash<DataProviderInfo> rv = AbstractDataProvider::getInfo();
         rv.create_options = getCreateOptions();
@@ -404,14 +404,14 @@ public class DbTableDataProvider inherits DbDataProviderBase {
 
         @return expression metadata annotated with native pushdown capability
     */
-    private *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptionsImpl(*hash<auto> options) {
+    *hash<string, hash<DataProviderExpressionInfo>> getExpressionsWithOptions(*hash<auto> options) {
         return getTableExpressionInfo();
     }
 
     #! Returns create options supported by the current database table
     /** The \c returning option is omitted for database implementations that do not support insert returning clauses.
     */
-    private *hash<string, hash<DataProviderOptionInfo>> getCreateOptionsImpl() {
+    *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
         return table.hasReturning() ? CreateOptions : CreateOptions - "returning";
     }
 
@@ -557,7 +557,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     */
     *hash<string, AbstractDataField> getRecordType(*hash<auto> search_options) {
         if (exists search_options.recursive) {
-            return publishTypeForSandbox(getRecordTypeImpl(validateSearchOptions(search_options)));
+            return getRecordTypeImpl(validateSearchOptions(search_options));
         }
         return AbstractDataProvider::getRecordType(search_options);
     }
@@ -575,7 +575,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     */
     *hash<string, AbstractDataField> getRecordTypeWithOptions(*hash<auto> options, *hash<auto> search_options) {
         if (exists search_options.recursive) {
-            return publishTypeForSandbox(getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options)));
+            return getRecordTypeWithOptionsImpl(options, validateSearchOptions(search_options));
         }
         return AbstractDataProvider::getRecordTypeWithOptions(options, search_options);
     }

@@ -56,8 +56,8 @@ public class CircleRemoveMemberDataProvider inherits CircleDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const CircleRemoveMemberRequestDataType RequestType = new CircleRemoveMemberRequestDataType();
-        const CircleRemoveMemberResponseDataType ResponseType = new CircleRemoveMemberResponseDataType();
+        static CircleRemoveMemberRequestDataType RequestType();
+        static CircleRemoveMemberResponseDataType ResponseType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

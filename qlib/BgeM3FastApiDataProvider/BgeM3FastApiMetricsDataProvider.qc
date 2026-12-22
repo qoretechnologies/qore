@@ -67,7 +67,8 @@ public class BgeM3FastApiMetricsDataProvider inherits BgeM3FastApiDataProviderCo
         });
 
         #! Response type
-        const BgeM3FastApiMetricsResponseDataType ResponseType = new BgeM3FastApiMetricsResponseDataType();
+        static BgeM3FastApiMetricsResponseDataType ResponseType =
+            new BgeM3FastApiMetricsResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

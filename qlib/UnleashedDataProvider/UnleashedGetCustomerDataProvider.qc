@@ -41,10 +41,10 @@ public class UnleashedGetCustomerDataProvider inherits UnleashedDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const UnleashedGetCustomerRequestDataType RequestType = new UnleashedGetCustomerRequestDataType();
+        static UnleashedGetCustomerRequestDataType RequestType();
 
         #! Response type
-        const UnleashedCustomerDataType ResponseType = new UnleashedCustomerDataType();
+        static UnleashedCustomerDataType ResponseType();
     }
 
     #! Creates the object with a REST client

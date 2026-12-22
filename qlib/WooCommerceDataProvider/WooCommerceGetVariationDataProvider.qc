@@ -69,9 +69,9 @@ public class WooCommerceGetVariationDataProvider inherits WooCommerceDataProvide
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        const WooCommerceGetVariationRequestDataType RequestType = new WooCommerceGetVariationRequestDataType();
+        static WooCommerceGetVariationRequestDataType RequestType();
 
-        const WooCommerceVariationDataType ResponseType = new WooCommerceVariationDataType();
+        static WooCommerceVariationDataType ResponseType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

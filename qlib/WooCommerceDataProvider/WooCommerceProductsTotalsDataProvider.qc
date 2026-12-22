@@ -41,8 +41,7 @@ public class WooCommerceProductsTotalsDataProvider inherits WooCommerceDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type - list of totals
-        const AbstractDataProviderType ResponseType =
-            new ListDataType("TotalsList", new WooCommerceTotalsReportDataType(), True);
+        static *AbstractDataProviderType ResponseType = new ListDataType("TotalsList", new WooCommerceTotalsReportDataType(), True);
     }
 
     #! Creates the object with a REST client

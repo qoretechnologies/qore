@@ -96,7 +96,7 @@ public class TableauUpdateProjectDataProvider inherits TableauDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type for action registration
-        const TableauProjectDataType ResponseType = new TableauProjectDataType();
+        static TableauProjectDataType ResponseType();
     }
 
     constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProviderBase(rest) {
