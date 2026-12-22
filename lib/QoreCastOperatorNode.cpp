@@ -687,6 +687,10 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
 }
 
 bool QoreScalarCastOperatorNode::isSupportedCastType(const QoreTypeInfo* typeInfo) {
+    // Resolve the whole union before selecting an operator for any one of its members (qore#9776).
+    if (typeInfo && typeInfo->isUnion()) {
+        return true;
+    }
     if (QoreTypeInfo::getReturnEnum(typeInfo)) {
         return false;
     }
@@ -713,6 +717,10 @@ bool QoreScalarCastOperatorNode::isSupportedCastType(const QoreTypeInfo* typeInf
 const QoreTypeInfo* QoreScalarCastOperatorNode::getConversionTypeInfo(const QoreTypeInfo* typeInfo,
         bool or_nothing) {
     (void)or_nothing;
+    // Use the same member selection and conversions as assignment, including at parse time.
+    if (typeInfo && typeInfo->isUnion()) {
+        return typeInfo;
+    }
     if (typeInfo == autoTypeInfo || typeInfo == autoNoNarrowTypeInfo || typeInfo == anyTypeInfo) {
         return nullptr;
     }
@@ -776,19 +784,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreScalarCastOperatorNode::castValueToTypeI
         return QoreValue();
     }
 
-    // a cast to a union keeps a value of one of its member types as it is, as the union does when it is assigned the
-    // value; any other value is converted as the cast to the first member converts it (qore#6407)
-    if (typeInfo && (inner.isEnum() ? QoreTypeInfo::unionHasEnumTypeFor(typeInfo, inner)
-            : typeInfo->unionAcceptsExactly(inner, inner.getType()))) {
-        return inner.needsRef() ? inner.refSelf() : inner;
-    }
-
     const QoreTypeInfo* conversionTypeInfo = getConversionTypeInfo(typeInfo, or_nothing);
-    // A cast normally converts through the first member. For a date of the wrong subtype that would
-    // use softdate and keep the rejected value. Let the union try its remaining members (qore#9739).
-    if (conversionTypeInfo == softDateOrNothingTypeInfo && inner.getType() == NT_DATE && typeInfo->isUnion()) {
-        conversionTypeInfo = typeInfo;
-    }
     if (!conversionTypeInfo) {
         return inner.needsRef() ? inner.refSelf() : inner;
     }
