@@ -63,6 +63,22 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq({"password": "<masked>", "n": 1}, log_mask_value({"password": Secret, "n": 1}));
         assertTrue(log_is_sensitive_key("password"));
         assertFalse(log_is_sensitive_key("note"));
+        # qore#9193: a stem joined with key or pw, a single sensitive word in any case, and the look-alikes
+        foreach string key in ("clientkey", "CLIENTKEY", "AuthKey", "userpw", "USER_PW", "clientkeyValue", "KeY",
+                "pW", "TOKEN2") {
+            assertTrue(log_is_sensitive_key(key), key);
+        }
+        foreach string key in ("clientkeyboard", "CLIENTKEYBOARD", "USERPWNED", "monkey", "keyboard") {
+            assertFalse(log_is_sensitive_key(key), key);
+        }
+        # qore#9193: a connection string without a scheme, alone and in text (the password is a fake value)
+        assertEq("pgsql:****/****@****%db.example.invalid:5432",
+            log_mask_url("pgsql:fakeu9193/FakePw9193@fakedb(utf8)%db.example.invalid:5432"));
+        assertEq("connecting to oracle:****/****@**** now",
+            log_mask_url("connecting to oracle:fakeu9193/FakePw9193@fakedb now"));
+        assertEq("scott/tiger is not a connection string", log_mask_url("scott/tiger is not a connection string"));
+        assertEq("error connecting to pgsql:****/****@****: connection refused",
+            log_mask_url("error connecting to pgsql:fakeu9193/FakePw9193@fakedb: connection refused"));
         assertTrue(log_is_sensitive_query_param("access_token"));
         assertFalse(log_is_sensitive_query_param("page"));
         assertEq("/x?access_token=<masked>&page=2", log_mask_url_query_values("/x?access_token=" + Secret
