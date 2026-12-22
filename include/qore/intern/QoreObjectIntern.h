@@ -3275,6 +3275,14 @@ public:
         qore_var_rwlock_ops(pobj->rml).wrlock();
     }
 
+    //! hands the lock of the lvalue \a lvh over to the object
+    /** The lock of the changes through weak references that \a lvh holds (LValueHelper::lockWeakWrite(), qore#9641) is
+        released after the object is referenced and before the lock of the lvalue is, so that the lock of the object
+        is never taken with it held (another thread takes them in the other order: the lock of a member that holds a
+        weak reference, then the lock of the container)
+    */
+    DLLLOCAL qore_object_lock_handoff_helper(qore_object_private* n_pobj, LValueHelper& lvh);
+
     DLLLOCAL ~qore_object_lock_handoff_helper() {
         // unlock if lock not saved in AutoVLock structure
         if (pobj) {

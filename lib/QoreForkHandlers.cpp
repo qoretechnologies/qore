@@ -524,6 +524,50 @@ std::mutex& qore_cache_stripe_lock(const void* obj) {
     return cache_stripes[(reinterpret_cast<uintptr_t>(obj) >> 6) % CacheStripeCount].m;
 }
 
+namespace {
+//! One lock per cache line, so that containers hashed to different stripes do not share one
+struct alignas(64) WeakWriteStripe {
+    std::recursive_mutex m;
+};
+
+//! the number of stripes of the locks of the writes through weak references; a power of two
+constexpr size_t WeakWriteStripeCount = 256;
+
+//! the locks of the writes through weak references; see qore_weak_write_lock()
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<WeakWriteStripe[WeakWriteStripeCount]> weak_write_stripes_storage;
+WeakWriteStripe (&weak_write_stripes)[WeakWriteStripeCount] = weak_write_stripes_storage.value;
+
+//! the fork handler of the stripes, which are held while code of a change runs: they are only created again in the
+//! child (see QFLR_WEAK_WRITE)
+class WeakWriteForkHandler : public QoreForkHandler {
+public:
+    WeakWriteForkHandler() : QoreForkHandler(QFLR_WEAK_WRITE, "weak_write_stripes") {
+    }
+
+    void prepare() noexcept override {
+    }
+
+    void parent() noexcept override {
+    }
+
+    void child() noexcept override {
+        // a stripe that another thread held is held forever in the child, which has no such thread
+        for (WeakWriteStripe& s : weak_write_stripes) {
+            new (&s.m) std::recursive_mutex();
+        }
+    }
+};
+
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<WeakWriteForkHandler> weak_write_fork_handler;
+}
+
+std::recursive_mutex& qore_weak_write_lock(const void* container) {
+    // the low bits only reflect the allocation granularity
+    return weak_write_stripes[(reinterpret_cast<uintptr_t>(container) >> 6) % WeakWriteStripeCount].m;
+}
+
 #ifdef DEBUG
 std::mutex* qore_cache_stripe_dbg_lock(size_t i) {
     return i < CacheStripeCount ? &cache_stripes[i].m : nullptr;

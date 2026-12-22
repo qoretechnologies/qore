@@ -1,0 +1,496 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - concurrent threads changing one container through weak references, in every execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakAliasConcurrentWritesTest
+
+#! Tests that threads changing one list or hash through different weak references to it do not corrupt it (qore#9641)
+/** The container has no lock of its own, and each weak reference is held by a variable or object member with a lock of
+    its own, so two threads writing through two weak references changed the same container at once: the list or hash
+    was freed and reallocated under a writer (a crash, a double free, or a wrong content).  Each check runs in a child
+    process so that a crash fails the test with its output instead of ending it.
+*/
+class WeakAliasConcurrentWritesTest inherits QUnit::Test {
+    public {
+        const Threads = 4;
+        const Count = 1500;
+        #! the time that the threads of a program have to end; they need well under a second
+        const Limit = 60s;
+
+        #! the common start of every program: a shared container, an object per thread holding a weak reference to it
+        const Header = "%modern
+%allow-weak-references
+const N = @N@;
+const T = @T@;
+our list<auto> g_list = ();
+our hash<auto> g_hash = {};
+class W { public { list<auto> lv; hash<auto> hv; int x = 0; int y = 0; } }
+list<W> objs = ();
+for (int i = 0; i < T; ++i) {
+    W o();
+    o.lv := g_list;
+    o.hv := g_hash;
+    objs += o;
+}
+our Counter c(T);
+sub fin() { c.dec(); }
+# waits for the threads; two threads that wait for each other's lock never end, so the wait has a limit
+sub finish() {
+    if (c.waitForZero(@L@)) {
+        print(\"BLOCKED: the threads did not end\\n\");
+        flush();
+        exit(1);
+    }
+}
+";
+
+        #! the programs: the code that each thread runs and the check; each prints one line
+        const Programs = (
+            "push": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { push o.lv, base * 100000 + i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+finish();
+hash<string, bool> seen;
+foreach auto v in (g_list) { seen{string(v)} = True; }
+printf(\"push:%d:%d:%d\\n\", g_list.size(), seen.size(), T * N);
+",
+            "insert": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv{sprintf(\"k%d_%d\", base, i)} = i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+finish();
+int sum = 0;
+foreach string k in (keys g_hash) { sum += g_hash{k}; }
+printf(\"insert:%d:%d:%d\\n\", g_hash.size(), sum, T * (N * (N - 1) / 2));
+",
+            "mixed": "
+sub run(W o, int base) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) {
+        push o.lv, i;
+        o.hv{sprintf(\"k%d_%d\", base, i)} = i;
+        if (i % 3 == 2) {
+            remove o.hv{sprintf(\"k%d_%d\", base, i - 1)};
+        }
+    }
+}
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+finish();
+printf(\"mixed:%d:%d:%d:%d\\n\", g_list.size(), g_hash.size(), T * N, T * (N - N / 3));
+",
+            "handoff-list": "
+# thread 1 steps from the weak list into the object that it holds (a lock handoff); thread 2 writes the list through
+# the weak reference that the object holds: the two take the object's lock and the list's lock in opposite orders
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+# the assignment made a new list: the objects hold weak references to it
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"handoff-list:%d:%d:%d\\n\", objs[1].x, g_list[1], N - 1);
+",
+            "handoff-hash": "
+c.dec(); c.dec();
+g_hash = {\"k\": objs[1], \"k2\": 0};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k.x = i; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k2 = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"handoff-hash:%d:%d:%d\\n\", objs[1].x, g_hash.k2, N - 1);
+",
+            "two-objects": "
+# a regression case, which also passed before the lock of the hash was released for an object taken as an operand:
+# thread 1 holds the lock of the object o1, takes the lock of the weak hash
+# that o1 designates and then the lock of the object o2 that the hash holds; thread 2 holds the lock of o2 and takes
+# the lock of the same hash through the weak reference of o2: the lock of the hash is never held while the lock of
+# an object is taken
+c.dec(); c.dec();
+g_hash = {\"k\": objs[1], \"x\": 0};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k.x = i; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.x = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"two-objects:%d:%d:%d\\n\", objs[1].x, g_hash.x, N - 1);
+",
+            "merge-object": "
+# thread 1 merges the members of the object o2 into the weak hash of o1, which takes the lock of o2; thread 2 holds the
+# lock of o2 and writes the same hash through its own weak reference: the lock of the hash is never held while the
+# lock of an object is taken; the object is an argument, as the thread has no value of the local variable objs in the
+# AST mode and would merge nothing
+c.dec(); c.dec();
+# a hash of mixed value types, which takes the members of the object whatever their types
+g_hash = {\"k2\": 0, \"s\": \"s\", \"f\": 1.5};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv += p; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k2 = i; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"merge-object:%d:%d\\n\", g_hash.k2, N - 1);
+",
+            "take-member": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; remove o.lv[0].x; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"take-member:%d:%d:%d\\n\", objs[1].x ?? -1, g_list[1], N - 1);
+",
+            "take-members": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) {
+    o.lv[0].x = i;
+    o.lv[0].y = i;
+    remove o.lv[0].(\"x\", \"y\");
+} }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"take-members:%d:%d:%d\\n\", (objs[1].x ?? -1) + (objs[1].y ?? -1), g_list[1], N - 1);
+",
+            "minus": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; o.lv[0] -= \"x\"; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"minus:%d:%d:%d\\n\", objs[1].x ?? -1, g_list[1], N - 1);
+",
+            "merge": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0] += {\"y\": i}; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"merge:%d:%d:%d\\n\", objs[1].y, g_list[1], N - 1);
+",
+            "nested-merge": "
+# thread 1 merges the members of the object o2 into a hash that the weak hash of o1 holds; thread 2 holds the lock of o2
+# and writes the same hash through its own weak reference (see merge-object)
+c.dec(); c.dec();
+g_hash = {\"k2\": 0, \"sub\": {\"a\": 1, \"s\": \"s\", \"f\": 1.5}};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.sub += p; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k2 = i; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"nested-merge:%d:%d:%d\n\", g_hash.k2, g_hash.sub.a, N - 1);
+",
+            "nested-merge-list": "
+# as nested-merge, with a hash two levels below a weak list
+c.dec(); c.dec();
+g_list = (0, {\"sub\": {\"a\": 1, \"s\": \"s\", \"f\": 1.5}});
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1].sub += p; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0] = i; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"nested-merge-list:%d:%d:%d\n\", g_list[0], g_list[1].sub.a, N - 1);
+",
+            "merge-realloc": "
+# thread 1 changes the object that the weak list holds while thread 2 grows the list, which moves its elements: the
+# operation uses no element of the list after it released the lock of the list
+c.dec(); c.dec();
+our W target();
+g_list = (target, 0);
+foreach W o in (objs) { o.lv := g_list; }
+our int bad = 0;
+sub run1(W o) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) {
+        auto v = (o.lv[0] += {\"y\": i});
+        if (v.typeCode() != NT_OBJECT) { ++bad; }
+        o.lv[0].x = i;
+        remove o.lv[0].x;
+        o.lv[0] -= \"x\";
+    }
+}
+sub run2(W o) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) { push o.lv, i; if (!(i % 100)) { splice o.lv, 2; } }
+}
+background run1(objs[0]);
+background run2(objs[1]);
+finish();
+printf(\"merge-realloc:%d:%d:%d\n\", target.y, bad, N - 1);
+",
+            "merge-replaced": "
+# thread 1 merges into an object or a hash that a nested hash of the weak hash holds, while thread 2 replaces the nested
+# hash, which frees it: the operation uses no container of its path after it released the lock
+c.dec(); c.dec();
+our W target();
+g_hash = {\"n\": {\"o\": target, \"h\": {\"a\": 1, \"s\": \"s\", \"f\": 1.5}}};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) { o.hv.n.o += {\"y\": i}; o.hv.n.h += p; }
+}
+sub run2(W o) {
+    on_exit fin();
+    for (int i = 0; i < N; ++i) { o.hv.n = {\"o\": target, \"h\": {\"a\": 1, \"s\": \"s\", \"f\": 1.5}}; }
+}
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"merge-replaced:%d:%d:%d\n\", target.y, g_hash.n.h.a, N - 1);
+",
+            "two-weak-assign": "
+# thread 1 changes a hash that it reaches through two weak references (an assignment of an object and of an
+# int); thread 2 replaces the hash between the two, which frees it: the statement of thread 1 uses nothing of the first
+# container after it released the lock of that container
+c.dec(); c.dec();
+our hash<auto> inner = {\"k\": 0, \"s\": \"s\", \"f\": 1.5};
+hash<auto!> sub mk() { hash<auto!> n = {\"a\": 1}; n.w := inner; return n; }
+g_hash = cast<hash<auto!>>({\"n\": mk()});
+# made before the threads start, as a weak assignment of the variable inner is not serialized with other changes
+our list<auto!> nested = ();
+for (int i = 0; i < N; ++i) { push nested, mk(); }
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n.w.k = p; o.hv.n.w.k = i; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n = shift nested; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"two-weak-assign:%d:%d\\n\", inner.k ?? -1, N - 1);
+",
+            "two-weak-merge": "
+# thread 1 changes a hash that it reaches through two weak references (+= of a hash and of an object);
+# thread 2 replaces the hash between the two, which frees it: the statement of thread 1 uses nothing of the first
+# container after it released the lock of that container
+c.dec(); c.dec();
+our hash<auto> inner = {\"k\": 0, \"s\": \"s\", \"f\": 1.5};
+hash<auto!> sub mk() { hash<auto!> n = {\"a\": 1}; n.w := inner; return n; }
+g_hash = cast<hash<auto!>>({\"n\": mk()});
+# made before the threads start, as a weak assignment of the variable inner is not serialized with other changes
+our list<auto!> nested = ();
+for (int i = 0; i < N; ++i) { push nested, mk(); }
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n.w += {\"k\": i}; o.hv.n.w += p; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n = shift nested; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"two-weak-merge:%d:%d\\n\", inner.k ?? -1, N - 1);
+",
+            "two-weak-remove": "
+# thread 1 changes a hash that it reaches through two weak references (remove);
+# thread 2 replaces the hash between the two, which frees it: the statement of thread 1 uses nothing of the first
+# container after it released the lock of that container
+c.dec(); c.dec();
+our hash<auto> inner = {\"k\": 0, \"s\": \"s\", \"f\": 1.5};
+hash<auto!> sub mk() { hash<auto!> n = {\"a\": 1}; n.w := inner; return n; }
+g_hash = cast<hash<auto!>>({\"n\": mk()});
+# made before the threads start, as a weak assignment of the variable inner is not serialized with other changes
+our list<auto!> nested = ();
+for (int i = 0; i < N; ++i) { push nested, mk(); }
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n.w.k = p; remove o.hv.n.w.k; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n = shift nested; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"two-weak-remove:%d:%d\\n\", inner.k ?? -1, N - 1);
+",
+            "weak-reference-lvalue": "
+# thread 1 assigns through a reference that a nested hash holds; thread 2 replaces the nested hash, which frees the
+# reference: thread 1 releases the lock of the container before it locks the variable that the reference designates, and
+# keeps the reference
+c.dec(); c.dec();
+our int target = -1;
+hash<auto!> sub mk() { return cast<hash<auto!>>({\"a\": 1, \"r\": \\target}); }
+g_hash = cast<hash<auto!>>({\"n\": mk()});
+our list<auto!> nested = ();
+for (int i = 0; i < N; ++i) { push nested, mk(); }
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o, W p) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n.r = i; o.hv.n.r += 0; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.n = shift nested; } }
+background run1(objs[0], objs[1]);
+background run2(objs[1]);
+finish();
+printf(\"weak-reference-lvalue:%d:%d\\n\", target, N - 1);
+",
+            "two-weak-cross": "
+# each thread goes from one of two hashes on to the other one, in opposite orders: no thread waits for the lock of the
+# second hash while it holds that of the first one
+c.dec(); c.dec();
+our hash<auto!> ga = {\"k\": 0};
+our hash<auto!> gb = {\"k\": 0};
+objs[0].hv := ga; objs[1].hv := gb;
+objs[0].hv.w := gb; objs[1].hv.w := ga;
+sub run(W o) { on_exit fin(); for (int i = 0; i < N * 3; ++i) { o.hv.w.k = i; } }
+background run(objs[0]);
+background run(objs[1]);
+finish();
+printf(\"two-weak-cross:%d:%d:%d\\n\", ga.k, gb.k, N * 3 - 1);
+",
+            "bind-merge": "
+# thread 1 adds a reference to a member of an object to a typed hash, which binds it with the lock of the object;
+# thread 2 changes the hash through a weak reference that the object holds, with the lock of the object: the bind is
+# made after the lock of the changes through weak references was released
+c.dec(); c.dec();
+class A { public { auto c; auto v = \"1\"; } }
+our hash<string, reference<softint>> cont = {};
+our A a1(); our A a2(); a1.c := cont; a2.c := cont;
+sub run1() { on_exit fin(); for (int i = 0; i < N * 3; ++i) { a1.c += {\"a\": \\a2.v}; } }
+sub run2() { on_exit fin(); for (int i = 0; i < N * 3; ++i) { remove a2.c.b; } }
+background run1();
+background run2();
+finish();
+printf(\"bind-merge:%y:%d\\n\", a2.v, cont.size());
+",
+            "bind-local": "
+# as bind-merge, with an assignment through a weak reference that a local variable holds, which has no lock
+c.dec(); c.dec();
+class A { public { auto c; auto v = \"1\"; } }
+our hash<string, reference<softint>> cont = {};
+our A a2(); a2.c := cont;
+sub run1() {
+    on_exit fin();
+    hash<string, reference<softint>> l := cont;
+    # the key is removed first, as an assignment to a key that holds a reference is made through the reference
+    for (int i = 0; i < N * 3; ++i) {
+        string k = \"k\" + (i % 10);
+        remove l{k};
+        l{k} = \\a2.v;
+    }
+}
+sub run2() { on_exit fin(); for (int i = 0; i < N * 3; ++i) { remove a2.c.b; } }
+background run1();
+background run2();
+finish();
+printf(\"bind-local:%y:%d\\n\", a2.v, cont.size());
+",
+            "two-weak-scan": "
+# two objects that are each in a recursive set store objects through their weak references to one hash: the helper
+# does not look for removed objects in the hash that it keeps, which the other thread changes
+c.dec(); c.dec();
+class O { public { auto w; auto s; } }
+our hash<auto!> cont = {\"a\": 1};
+our O o1(); o1.w := cont; o1.s = o1;
+our O o2(); o2.w := cont; o2.s = o2;
+sub run(O o, string p) {
+    on_exit fin();
+    for (int i = 0; i < N * 3; ++i) {
+        string k = p + (i % 10);
+        o.w{k} = new O();
+        remove o.w{k};
+    }
+}
+background run(o1, \"p\");
+background run(o2, \"q\");
+finish();
+printf(\"two-weak-scan:%d\\n\", cont.size());
+remove o1.s;
+remove o2.s;
+",
+            "element": "
+sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[base * N + i] = i; } }
+for (int i = 0; i < T; ++i) { background run(objs[i], i); }
+finish();
+int sum = 0;
+foreach auto v in (g_list) { sum += v ?? 0; }
+printf(\"element:%d:%d:%d\\n\", g_list.size(), sum, T * (N * (N - 1) / 2));
+");
+
+        const Expected = (
+            "push": sprintf("push:%d:%d:%d", Threads * Count, Threads * Count, Threads * Count),
+            "insert": sprintf("insert:%d:%d:%d", Threads * Count, Threads * (Count * (Count - 1) / 2),
+                Threads * (Count * (Count - 1) / 2)),
+            "mixed": sprintf("mixed:%d:%d:%d:%d", Threads * Count, Threads * (Count - Count / 3), Threads * Count,
+                Threads * (Count - Count / 3)),
+            "handoff-list": sprintf("handoff-list:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "handoff-hash": sprintf("handoff-hash:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "two-objects": sprintf("two-objects:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "merge-object": sprintf("merge-object:%d:%d", Count - 1, Count - 1),
+            "take-member": sprintf("take-member:%d:%d:%d", -1, Count - 1, Count - 1),
+            "take-members": sprintf("take-members:%d:%d:%d", -2, Count - 1, Count - 1),
+            "minus": sprintf("minus:%d:%d:%d", -1, Count - 1, Count - 1),
+            "merge": sprintf("merge:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "nested-merge": sprintf("nested-merge:%d:%d:%d", Count - 1, 1, Count - 1),
+            "nested-merge-list": sprintf("nested-merge-list:%d:%d:%d", Count - 1, 1, Count - 1),
+            "merge-realloc": sprintf("merge-realloc:%d:%d:%d", Count - 1, 0, Count - 1),
+            "merge-replaced": sprintf("merge-replaced:%d:%d:%d", Count - 1, 1, Count - 1),
+            "two-weak-assign": sprintf("two-weak-assign:%d:%d", Count - 1, Count - 1),
+            "two-weak-merge": sprintf("two-weak-merge:%d:%d", Count - 1, Count - 1),
+            "two-weak-remove": sprintf("two-weak-remove:%d:%d", -1, Count - 1),
+            "weak-reference-lvalue": sprintf("weak-reference-lvalue:%d:%d", Count - 1, Count - 1),
+            "two-weak-cross": sprintf("two-weak-cross:%d:%d:%d", Count * 3 - 1, Count * 3 - 1, Count * 3 - 1),
+            "bind-merge": "bind-merge:1:1",
+            "bind-local": "bind-local:1:10",
+            "two-weak-scan": "two-weak-scan:1",
+            "element": sprintf("element:%d:%d:%d", Threads * Count, Threads * (Count * (Count - 1) / 2),
+                Threads * (Count * (Count - 1) / 2)),
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("WeakAliasConcurrentWrites", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        # a case for each program, so that a failure of one does not hide the others
+        foreach string name in (keys Programs) {
+            addTestCase("concurrent writes through weak references: " + name, \testConcurrentWrites(), name);
+        }
+
+        set_return_value(main());
+    }
+
+    testConcurrentWrites(string name) {
+        TmpDir tmp("qore-weak-alias-writes-");
+        string path = tmp.path + DirSep + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(replace(replace(replace(Header, "@N@", string(Count)), "@T@", string(Threads)), "@L@",
+            string(Limit.durationMilliseconds())) + Programs{name});
+        f.close();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug "
+                "--exec-mode=%s %s", libqore_dir, qore_bin, mode, path), ExecModeHarness::NativeCheck::None);
+            assertEq(Expected{name}, trim(out), sprintf("%s in %s", name, mode));
+        }
+    }
+}

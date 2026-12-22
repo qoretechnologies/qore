@@ -3406,6 +3406,27 @@ void qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h, Reference
     }
 }
 
+qore_object_lock_handoff_helper::qore_object_lock_handoff_helper(qore_object_private* n_pobj, LValueHelper& lvh)
+        : pobj(n_pobj), vl(lvh.vl) {
+    if (pobj->obj == qore_auto_vlock_ops(vl).getObject()) {
+        assert(qore_auto_vlock_ops(vl).getRWL() == &pobj->rml);
+        qore_auto_vlock_ops(vl).clear();
+        return;
+    }
+
+    // reference current object
+    pobj->obj->tRef();
+
+    // the lock of the changes through weak references first: the object lock is never taken with it held
+    lvh.releaseWeakWrite();
+
+    // unlock previous lock and release from AutoVLock structure
+    vl.del();
+
+    // lock current object
+    qore_var_rwlock_ops(pobj->rml).wrlock();
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int qore_object_private::mergeAccessorMembersImpl(const QoreHashNode* ext, const qore_class_private* class_ctx,
         AutoVLock& vl, ExceptionSink* xsink,
@@ -4287,6 +4308,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_object_private::takeMemberStoreIntern(E
 }
 
 QoreValue qore_object_private::takeMember(LValueHelper& lvh, const char* key, bool for_delete, bool* exists) {
+    // the lock of the object is taken below: not with the lock of the weak container that holds it held (qore#9641)
+    lvh.releaseWeakWriteForObject(obj);
     lvh.disableMemberWriteBack();
     // the lvalue holds this object's lock for writing when it is a member of the object itself (`t.o = t;
     // remove t.o.a`): the member is taken after the lvalue has released it, as from an object in a local variable,
@@ -4440,6 +4463,7 @@ void qore_object_private::takeExternalMembers(QoreLValueGeneric& rv, LValueHelpe
 
 void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, const QoreListNode* l,
         bool for_delete) {
+    lvh.releaseWeakWriteForObject(obj);
     lvh.disableMemberWriteBack();
     // the members of a shared object cannot be removed by sandboxed code (qore#6843); trusted (governed) code removes
     // members of a registered object only if their values are plain data (qore#7882); the removal from a watched
@@ -4801,7 +4825,7 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
     }
 
     // do lock handoff
-    qore_object_lock_handoff_helper qolhh(const_cast<qore_object_private*>(this), lvh.vl);
+    qore_object_lock_handoff_helper qolhh(const_cast<qore_object_private*>(this), lvh);
 
     if (status == OS_DELETED) {
         qore_raise_deleted_object_for(xsink, obj, "write attempted to member \"%s\" in an already-deleted object", key);
@@ -5267,7 +5291,7 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
         info.getStorageTypeInfo(key, member_class_ctx),
         instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
 
-    qore_object_lock_handoff_helper qolhh(this, lvh.vl);
+    qore_object_lock_handoff_helper qolhh(this, lvh);
     if (status == OS_DELETED) {
         qore_raise_deleted_object_for(xsink, obj,
             "write attempted to member \"%s\" in an already-deleted object",

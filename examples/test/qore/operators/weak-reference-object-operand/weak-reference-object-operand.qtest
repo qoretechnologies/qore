@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its program runs in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class WeakReferenceObjectOperandTest
+
+#! Tests that changes made through weak references that lock an object give the results of a strong one (qore#9641)
+/** A list or hash changed through a weak reference is changed with a lock of its own held, with which no lock of an
+    object is taken.  += of an object therefore defers itself, copies the members of the object with no lock held, and
+    is made again; a change of an object that the container holds releases the lock first.  program.q makes each change
+    through a strong and through a weak reference and compares the results, the exceptions, the contents, and the order
+    in which keys, indices and operands are evaluated, each of which must happen once.
+*/
+class WeakReferenceObjectOperandTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+
+        #! the output of the program without a difference; a debug build has a counter that three more rows check
+%ifdef QoreDebug
+        const Expected = "rows: 149, bad: 0";
+%else
+        const Expected = "rows: 146, bad: 0";
+%endif
+    }
+
+    constructor() : QUnit::Test("WeakReferenceObjectOperand", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("changes through weak references: " + mode, \testMode(), mode);
+        }
+        addTestCase("changes through weak references: qcc executable", \testExecutable());
+
+        set_return_value(main());
+    }
+
+    testMode(string mode) {
+        string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "--exec-mode=%s %s", libqore_dir, libqore_dir, qore_bin, mode, get_script_dir() + "/program.q"),
+            ExecModeHarness::NativeCheck::None);
+        assertEq(Expected, trim(out), mode);
+    }
+
+    testExecutable() {
+        TmpDir tmp("qore-weak-object-operand-");
+        string exe = tmp.path + DirSep + "program";
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, get_script_dir() + "/program.q"));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        assertEq(Expected, trim(ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+            libqore_dir, libqore_dir, exe), ExecModeHarness::NativeCheck::None)), "executable");
+    }
+}

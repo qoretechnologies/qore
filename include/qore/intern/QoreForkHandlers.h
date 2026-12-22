@@ -85,6 +85,10 @@ enum QoreForkLockRank : int {
     QFLR_MODULE_MANAGER = 50,
     //! module locks held while user code runs or while a thread waits for input (QFR_MODULE_RESET): reset only
     QFLR_MODULE_RESET = 60,
+    //! the stripes of the locks that serialize the writes through weak references to one list or hash (see
+    //! qore_weak_write_lock()): held by a lvalue helper while it changes the container, with the lock of the lvalue
+    //! that holds the weak reference held, and while code of the change runs; reset only (never acquired)
+    QFLR_WEAK_WRITE = 70,
     //! the signal manager (QSM.mutex): starting the signal thread takes the thread list and the signal thread counter
     QFLR_SIGNAL_MANAGER = 100,
     //! the signal manager's thread counter (QSM.tcount)
@@ -219,6 +223,25 @@ DLLLOCAL std::mutex& qore_cache_stripe_lock(const void* obj);
 #ifdef DEBUG
 //! returns the lock of the stripe \a i of qore_cache_stripe_lock(), or nullptr if there is no such stripe
 DLLLOCAL std::mutex* qore_cache_stripe_dbg_lock(size_t i);
+#endif
+
+//! returns the lock that serializes the changes of the list or hash \a container that are made through weak references
+//! to it (qore#9641), one of a striped array that the fork handlers only re-initialize in the child
+/** The container has no lock of its own, and the locks of the lvalues that hold the weak references differ, so two
+    threads changing the container through two weak references would otherwise change it at once.  A container uses the
+    stripe its address selects.  The lock is recursive: a thread that changes a container through a weak reference can
+    change it again through another one while it does (the code of a conversion).  See LValueHelper::lockWeakWrite().
+
+    The changes of a container of a registered graph do not take it (qore#9670).
+*/
+DLLLOCAL std::recursive_mutex& qore_weak_write_lock(const void* container);
+
+#ifdef DEBUG
+//! true if the calling thread holds the lock of the changes through weak references of a lvalue helper
+/** Debug builds assert that no lock of a variable or an object is taken while it is held: the order of the locks is
+    that of the variable or object lock first, the weak-write lock after it (see qore_weak_write_lock())
+*/
+DLLLOCAL bool qore_thread_holds_weak_write() noexcept;
 #endif
 
 //! returns the TID of the calling thread, or -1 for a thread unknown to Qore; for the fork handlers
