@@ -113,7 +113,45 @@ class ItemRestClass inherits AbstractRestClass {
     }
 
     *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
-        return name == "sub" ? new ItemRestClass() : NOTHING;
+        if (name == "sub") {
+            return new ItemRestClass();
+        }
+        if (name == "mutate") {
+            return new MutatingArgsRestClass();
+        }
+        if (name == "strict") {
+            return new StrictQueryMaskRestClass();
+        }
+        return NOTHING;
+    }
+}
+
+#! A REST class whose handleRequest() tightens cx.query_log_mask for sub-hops while passing the same args (qore#9637 F3)
+class StrictQueryMaskRestClass inherits ItemRestClass {
+    string name() {
+        return "strict";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        cx.query_log_mask = {"mode": "mask-all"};
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
+    }
+}
+
+#! A REST class whose handleRequest() mutates args before forwarding to the next hop (qore#9637 N3)
+class MutatingArgsRestClass inherits ItemRestClass {
+    string name() {
+        return "mutate";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> mutated = (args ?? {}) + {
+            "added_public": "mutated-hop-arg",
+            "added_secret": "SECRET-REQ-mutated",
+        };
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, mutated);
     }
 }
 
@@ -213,6 +251,11 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("rejected Authorization headers", \testRejectedAuthorization());
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
+        addTestCase("multi-hop REST dispatch masks request arguments once (qore#9637)", \testMultiHopSingleMask());
+        addTestCase("multi-hop REST dispatch re-masks when handleRequest mutates args (qore#9637)",
+            \testMultiHopMutatedArgsReMasks());
+        addTestCase("multi-hop REST dispatch re-masks when handleRequest tightens query_log_mask (qore#9637)",
+            \testMultiHopStrictQueryMaskReMasks());
         set_return_value(main());
     }
 
@@ -555,6 +598,52 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertNRegex("response body:", log);
         assertNRegex("public-response-user", log);
         checkNoSecrets(log);
+    }
+
+    testMultiHopSingleMask() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # 4-hop path: /root/sub/sub/sub -> 3 subclass hops + 1 final dispatch
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub/sub/sub"); });
+        # maskData() is called once for the raw body in RestHandler::handleRequest() and once for
+        # getMaskedArgsLogString() across all 4 hops (cached after the first hop)
+        assertEq(2, rest.calls.getCount(), "multi-hop dispatch masks body and args once");
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("dispatching to subclass \"sub\"", log);
+        assertRegex("dispatching method \"post\"", log);
+        testRequestPublic(log);
+        checkNoSecrets(log);
+    }
+
+    testMultiHopMutatedArgsReMasks() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # /root/mutate/sub -> root logs original args, mutate's handleRequest() adds keys and forwards to sub
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/mutate/sub"); });
+        # 1 raw body + 1 original args at root + 1 mutated args at mutate (reused at sub) = 3
+        assertEq(3, rest.calls.getCount(), "mutated args invalidate cache and re-mask once");
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("mutated-hop-arg", log);
+        assertNRegex("SECRET-REQ-mutated", log);
+        testRequestPublic(log);
+        checkNoSecrets(log);
+    }
+
+    testMultiHopStrictQueryMaskReMasks() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # GET /root/strict/sub/leaf?page=FakeQueryV9637 -> root logs under default name-masked (page visible),
+        # strict tightens cx.query_log_mask to mask-all with unchanged args -> strict/sub must re-mask page
+        serve(rest, "^root", sub (HTTPClient client) {
+            client.get("/root/strict/sub/leaf?page=FakeQueryV9637", {"Accept": "application/json"});
+        });
+        # 1 at root (name-masked) + 1 at strict (mask-all, reused at sub) = 2
+        assertEq(2, rest.calls.getCount(), "tightened query_log_mask invalidates cache and re-masks once");
+        list<string> strict_lines = select appender.messages, $1 =~ /\bclass "strict":|\bclass "item":/;
+        assertTrue(strict_lines.size() >= 1, "strict hop log lines present");
+        string strict_log = foldl $1 + "\n" + $2, strict_lines;
+        assertRegex("page: \"<masked>\"", strict_log);
+        assertNRegex("FakeQueryV9637", strict_log);
     }
 }
 

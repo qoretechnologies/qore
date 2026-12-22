@@ -330,6 +330,13 @@ if (laq.isFull()) {
     - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
       \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
+    - optimized @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()",
+      @ref Logger::log_mask_data() "log_mask_data()", and
+      @ref Logger::log_mask_text_url_user_info() "log_mask_text_url_user_info()" for large payloads (such as
+      multi-megabyte base64 HTTP bodies) by scanning camelCase key words from the right in O(1) time without splitting
+      the full string, avoiding redundant decoding passes on unmasked pairs, and short-circuiting regex passes when
+      their required delimiter characters are absent, preserving identical masking output
+      (<a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
 
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
@@ -5064,6 +5071,9 @@ const LogMaskDataDecodeMax = 8;
 *string sub log_mask_data_decode(string str) {
     try {
         for (int i = 0; i < LogMaskDataDecodeMax; ++i) {
+            if (str.find("%") < 0) {
+                return str.find("+") >= 0 ? replace(str, "+", " ") : str;
+            }
             if (str !~ /%[0-9a-f]{2}|\+/i) {
                 return str;
             }
@@ -5092,7 +5102,7 @@ const LogMaskDataDecodeMax = 8;
 # cannot be decoded has its value masked; every encoded pair of a text with more than LogMaskDataEncodedPairMax
 # different encoded pairs is masked whole (fails closed)
 nothing sub log_mask_data_encoded_pairs(reference<string> msg) {
-    if (msg !~ /[%+]/) {
+    if (msg.find("%") < 0 && msg.find("+") < 0) {
         return;
     }
     # the pairs to mask, as "name=value", or "name" for a name without "=": True if the value is masked, False if the
@@ -5118,22 +5128,27 @@ nothing sub log_mask_data_encoded_pairs(reference<string> msg) {
             return;
         }
         *string dname = log_mask_data_decode(name);
-        # a name that cannot be decoded or that carries a credential is masked with its value
-        if (!exists dname || log_mask_data_intern(dname, True) != dname) {
+        if (!exists dname) {
             masked{pair} = False;
             continue;
         }
         if (!has_value) {
+            if (log_mask_data_intern(dname, True) != dname) {
+                masked{pair} = False;
+            }
             continue;
         }
         *string dvalue = log_mask_data_decode(value);
         if (!exists dvalue) {
-            masked{pair} = True;
+            # check whether the decoded name itself carries a credential (masks whole pair) or only the value
+            masked{pair} = log_mask_data_intern(dname, True) == dname;
             continue;
         }
+        # check the combined "dname=dvalue" first to avoid scanning dname twice in the common unmasked case (qore#9637);
+        # only check dname separately when the combined pair was masked, to decide whether to mask the whole pair
         string decoded = dname + "=" + dvalue;
         if (log_mask_data_intern(decoded, True) != decoded) {
-            masked{pair} = True;
+            masked{pair} = log_mask_data_intern(dname, True) == dname;
         }
     }
     if (!masked) {
@@ -5180,10 +5195,14 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
     # that cannot match is skipped whole; the value shapes are masked whatever the names in the text
 
     # PEM private keys: the key up to its end line, or up to the end of the string
-    msg =~ s/(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)(?!<masked>)[^-]*+(?:-(?!----END )[^-]*+)*+(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?/$1<masked>/g;
+    if (msg.find("-----BEGIN ") >= 0) {
+        msg =~ s/(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)(?!<masked>)[^-]*+(?:-(?!----END )[^-]*+)*+(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?/$1<masked>/g;
+    }
     # the value of each part of a multipart text, from the empty line after its headers to the next boundary line;
     # a line ends at a newline or at an escaped one ("\r\n" or "\n" in serialized text)
-    msg =~ s/(Content-Disposition:(?:[^\r\n\\]++|\\(?![rn]))*+(*SKIP)(?:(?:\r?\n|\\r\\n|\\n)(?!\r?\n|\\r\\n|\\n)(?:[^\r\n\\]++|\\(?![rn]))*+){0,16}+(?:\r?\n|\\r\\n|\\n)(?:\r?\n|\\r\\n|\\n))(?!<masked>)(?:[^\r\n\\]++|\\(?![rn])|(?:\r?\n|\\r\\n|\\n)(?!--))*+/$1<masked>/gi;
+    if (msg.find(":") >= 0) {
+        msg =~ s/(Content-Disposition:(?:[^\r\n\\]++|\\(?![rn]))*+(*SKIP)(?:(?:\r?\n|\\r\\n|\\n)(?!\r?\n|\\r\\n|\\n)(?:[^\r\n\\]++|\\(?![rn]))*+){0,16}+(?:\r?\n|\\r\\n|\\n)(?:\r?\n|\\r\\n|\\n))(?!<masked>)(?:[^\r\n\\]++|\\(?![rn])|(?:\r?\n|\\r\\n|\\n)(?!--))*+/$1<masked>/gi;
+    }
 
     # the pairs of a form-encoded text or query whose decoded name or value carries a credential (qore#9192)
     if (!decoded) {
@@ -5192,7 +5211,7 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
 
     # the values of pairs with a sensitive name; before the values of sensitive names, as the name of a pair can be
     # a value with a sensitive name itself, as in {"key": "api_key", ...}
-    {
+    if (msg.find("\"") >= 0 || msg.find("'") >= 0) {
         hash<string, bool> names = {};
         foreach *string name in (regex_extract(msg, LogMaskDataPairNamePattern, RE_Global | RE_Caseless)) {
             if (name && !exists names{name}) {
@@ -5235,7 +5254,7 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
 
     # the values of sensitive names: the names before a separator in the text are checked with
     # log_is_sensitive_key(), so that the names masked here are those masked in hashes
-    {
+    if (msg.find("=") >= 0 || msg.find(":") >= 0 || msg.find(">") >= 0) {
         hash<string, bool> names = {};
         foreach *string name in (regex_extract(msg, LogMaskDataNamePattern, RE_Global)) {
             if (name && !exists names{name}) {
@@ -5258,53 +5277,64 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
     msg = regex_subst(msg, "(pass(?:word)?\\s\\s*+)(?![=:>])" + LogMaskDataValuePattern, "$1<masked>...",
         RE_Global | RE_Caseless);
 
-    # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
-    # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
-    # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
-    # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
-    # identifiers of other keys ("lookup key id1234567") are kept
-    msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
-        |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase)
-        (?:[ \t]++(?:provided|is|was|given|value|used))?+
-        (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
-        (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
-        |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
+    # a credential in an error message that names it, and authorization schemes; all require a space or tab
+    if (msg.find(" ") >= 0 || msg.find("\t") >= 0) {
+        # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
+        # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
+        # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
+        # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
+        # identifiers of other keys ("lookup key id1234567") are kept
+        msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
+            |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase)
+            (?:[ \t]++(?:provided|is|was|given|value|used))?+
+            (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+            (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
+            |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
 
-    # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
-    # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
-    # pass above has masked ("token expired: <masked>") is kept
-    msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api-?key|sharedkey(?:lite)?|sharedaccesssignature
-        |googlelogin|sapisidhash)[ \t]++(?!<masked>(?:[\s"'<>,;\\]|$))
-        (?!(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown)(?:[ \t]*+:)?+[ \t]++<masked>)
-        [^\s"',;\\]++/$1 <masked>/gix;
-    msg =~ s/\b((?:digest|hawk|oauth|mutual|hoba)[ \t]++(?=[\w-]+\s*=)|aws4-hmac-sha256[ \t]++
-        |aws[ \t]++(?=[a-z0-9]{16,}:)|signature[ \t]++(?=keyid\s*=))(?!<masked>(?:[\r\n]|$))[^\r\n]++/$1<masked>/gix;
+        # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
+        # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
+        # pass above has masked ("token expired: <masked>") is kept
+        msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api-?key|sharedkey(?:lite)?|sharedaccesssignature
+            |googlelogin|sapisidhash)[ \t]++(?!<masked>(?:[\s"'<>,;\\]|$))
+            (?!(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown)(?:[ \t]*+:)?+[ \t]++<masked>)
+            [^\s"',;\\]++/$1 <masked>/gix;
+        msg =~ s/\b((?:digest|hawk|oauth|mutual|hoba)[ \t]++(?=[\w-]+\s*=)|aws4-hmac-sha256[ \t]++
+            |aws[ \t]++(?=[a-z0-9]{16,}:)|signature[ \t]++(?=keyid\s*=))(?!<masked>(?:[\r\n]|$))[^\r\n]++/$1<masked>/gix;
+    }
 
-    # the password of a URL, masked up to the "@" also across a "/" and a ":", as a message can give a URL that
-    # parse_url() refuses (a raw "/" or "?" in a password, which Qore 2 accepted; qore#8827), and masking more than
-    # the password is harmless here; in two passes, so that the time taken is linear in the size of the string; it was
-    # quadratic, as each URL start scanned to the end of the password run (#8498)
-    # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
-    # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
-    # attempt starts at the end of the run ((*SKIP))
-    msg =~ s/(:\/\/[^\/\s:@"']*+:)[^\s@"']++(*SKIP)@/$1<masked>@/g;
-    # 2: a URL whose user part has a quote (as "o'brien"): its user part and password run reach past the quote, which
-    # only the last URL start before it can, so the scans of successive attempts do not overlap, and need no skip
-    msg =~ s/(:\/\/[^\/\s:@"']*+["'][^\/\s:@]*+:)[^\s@"']++@/$1<masked>@/g;
-    # 3: user information without a password, which can be a token ("https://token@host/")
-    msg =~ s/(\/\/)[^\/?#\s<>"'@:\\]++(*SKIP)@/$1<masked>@/g;
-
-    # the password of a Qore datasource string (driver:user/password@db) up to its last "@", as Qore parses it; a URL
-    # ("scheme://") is not a datasource
-    msg =~ s/(?<![\w.+-])([A-Za-z][\w-]*+:(?!\/\/)[^\s\/:@"'(){}<>,;=\\]*+\/)[^\s"'\\@]*+(*SKIP)@(?:[^\s"'\\@]*+@)*+/$1<masked>@/g;
+    # the password of a URL and of a Qore datasource string: all require "@"
+    if (msg.find("@") >= 0) {
+        if (msg.find("://") >= 0) {
+            # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
+            # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
+            # attempt starts at the end of the run ((*SKIP))
+            msg =~ s/(:\/\/[^\/\s:@"']*+:)[^\s@"']++(*SKIP)@/$1<masked>@/g;
+            # 2: a URL whose user part has a quote (as "o'brien"): its user part and password run reach past the quote, which
+            # only the last URL start before it can, so the scans of successive attempts do not overlap, and need no skip
+            msg =~ s/(:\/\/[^\/\s:@"']*+["'][^\/\s:@]*+:)[^\s@"']++@/$1<masked>@/g;
+        }
+        if (msg.find("//") >= 0) {
+            # 3: user information without a password, which can be a token ("https://token@host/")
+            msg =~ s/(\/\/)[^\/?#\s<>"'@:\\]++(*SKIP)@/$1<masked>@/g;
+        }
+        if (msg.find(":") >= 0 && msg.find("/") >= 0) {
+            # the password of a Qore datasource string (driver:user/password@db) up to its last "@", as Qore parses it; a URL
+            # ("scheme://") is not a datasource
+            msg =~ s/(?<![\w.+-])([A-Za-z][\w-]*+:(?!\/\/)[^\s\/:@"'(){}<>,;=\\]*+\/)[^\s"'\\@]*+(*SKIP)@(?:[^\s"'\\@]*+@)*+/$1<masked>@/g;
+        }
+    }
 
     # every query, fragment and path parameter value of a URL with a scheme, keeping its name, as with
     # log_mask_url(): a match starts at the first parameter of a URL, and each further match continues at the end of
     # the one before it (\G), so that only the parameters of URLs are masked; a URL without a parameter is skipped
     # whole ((*SKIP) after its run), so that a URL start inside the run is not scanned again: the time taken is linear
     # (#9192)
-    msg =~ s/((?:\b[a-z][a-z0-9+.-]*+(*SKIP):(?:\\?\/){2}[^\s"'<>?#;]*+(*SKIP)[?#;]|\G[?&#;])
-        (?:[^=?&#;\s"'<>\\]*+=)?+)(?:<masked>|[^?&#;\s"'<>\\]*+)/$1<masked>/gix;
+    if ((msg.size() > 0 && (msg[0] == "?" || msg[0] == "&" || msg[0] == "#" || msg[0] == ";"))
+            || (msg.find(":") >= 0 && msg.find("/") >= 0
+                && (msg.find("?") >= 0 || msg.find("#") >= 0 || msg.find(";") >= 0))) {
+        msg =~ s/((?:\b[a-z][a-z0-9+.-]*+(*SKIP):(?:\\?\/){2}[^\s"'<>?#;]*+(*SKIP)[?#;]|\G[?&#;])
+            (?:[^=?&#;\s"'<>\\]*+=)?+)(?:<masked>|[^?&#;\s"'<>\\]*+)/$1<masked>/gix;
+    }
 
     return log_mask_credential_shapes(msg);
 }
@@ -5316,11 +5346,17 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
 # ("AKIA", "ASIA"); a run is skipped whole when it is not one ((*SKIP)), so that the time taken is linear; see
 # log_mask_data() and log_mask_value(), which masks hash keys of these shapes
 string sub log_mask_credential_shapes(string msg) {
-    msg =~ s/\b(eyJ)[A-Za-z0-9_-]++(*SKIP)\.(?:eyJ[A-Za-z0-9_-]*+(?:\.[A-Za-z0-9_-]*+)?+
-        |[A-Za-z0-9_-]*+\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++)/$1<masked>/gx;
-    msg =~ s/\b(sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|xapp-)
-        [A-Za-z0-9_-]{16,}+/$1<masked>/gx;
-    msg =~ s/\b(AIza)[A-Za-z0-9_-]{30,}+|\b(A(?:KIA|SIA))[A-Z0-9]{16}(?![A-Za-z0-9])/$1$2<masked>/g;
+    if (msg.find("eyJ") >= 0 && msg.find(".") >= 0) {
+        msg =~ s/\b(eyJ)[A-Za-z0-9_-]++(*SKIP)\.(?:eyJ[A-Za-z0-9_-]*+(?:\.[A-Za-z0-9_-]*+)?+
+            |[A-Za-z0-9_-]*+\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++)/$1<masked>/gx;
+    }
+    if (msg.find("-") >= 0 || msg.find("_") >= 0) {
+        msg =~ s/\b(sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|xapp-)
+            [A-Za-z0-9_-]{16,}+/$1<masked>/gx;
+    }
+    if (msg.find("AIza") >= 0 || msg.find("AKIA") >= 0 || msg.find("ASIA") >= 0) {
+        msg =~ s/\b(AIza)[A-Za-z0-9_-]{30,}+|\b(A(?:KIA|SIA))[A-Z0-9]{16}(?![A-Za-z0-9])/$1$2<masked>/g;
+    }
     return msg;
 }
 
@@ -5521,72 +5557,195 @@ bool sub log_is_sensitive_key_intern(string key) {
     }
     # a name that ends in a stem that HttpServerUtil 1.6 took as sensitive, without regard to case: the words below are
     # split at the case changes of camel case, so that a name in an irregular mixed case ("ToKeN") would not be found
-    # in them (qore#9192)
-    if (key =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
+    # in them (qore#9192); the longest alternative is 14 characters, so checking the last 32 characters on the original
+    # UTF-8 key preserves PCRE Unicode caseless matching (e.g. U+212A Kelvin sign) in O(1) time (qore#9637)
+    string tail = key.length() > 32 ? key.substr(-32) : key;
+    if (tail =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
             |private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/ix) {
         return True;
     }
-    # the words of the name, in lower case: a run of lower-case letters and digits with an optional capital first
-    # letter, or a run of capitals that does not start a capitalized word
-    list<string> words = map $1.lwr(), (regex_extract(key, "([A-Z]?[a-z0-9]+|[A-Z]+(?![a-z]))", RE_Global) ?? ());
-    int count = words.size();
-    if (!count) {
+    # ISO-8859-1 ensures byte offsets == character offsets for ASCII word scanning (qore#9637)
+    string scan_key = key.size() == key.length() ? key : force_encoding(key, "ISO-8859-1");
+    # scan camelCase words from the right so multi-MB keys (e.g. base64 tokens before "=") are checked in O(1) time
+    # without splitting the entire string (qore#9637)
+    int pos = scan_key.size();
+    *string last = log_extract_prev_word(scan_key, \pos);
+    if (!exists last) {
         return False;
     }
-    for (int i = 0; i < count; ++i) {
-        # a word is compared without its digits and a final "s" (as in "tokens" or "key2")
-        string word = log_sensitive_key_word(words[i]);
-        bool code;
-        if (!LogSensitiveKeyWords{word}) {
-            if (word != "code" || (count > 1
-                    && (!i || !LogCredentialCodeWords{log_sensitive_key_word(words[i - 1])}))) {
-                continue;
-            }
-            code = True;
+    # Walk backwards over trailing value-form words: LogSensitiveKeyWords and "code" are disjoint from
+    # LogSensitiveKeyValueWords, so the first word from the right NOT in LogSensitiveKeyValueWords is the only
+    # candidate sensitive word whose following words are all in LogSensitiveKeyValueWords.
+    *string cur = last;
+    bool has_trailing = False;
+    *string second_last;
+    bool got_second_last = False;
+    while (exists cur && LogSensitiveKeyValueWords{log_sensitive_key_word(cur)}) {
+        has_trailing = True;
+        cur = log_extract_prev_word(scan_key, \pos);
+        if (!got_second_last) {
+            second_last = cur;
+            got_second_last = True;
         }
-        # every word after it must describe the form of a value
-        bool value_form = True;
-        for (int j = i + 1; j < count; ++j) {
-            if (!LogSensitiveKeyValueWords{log_sensitive_key_word(words[j])}) {
-                value_form = False;
-                break;
+    }
+    if (exists cur) {
+        string word = log_sensitive_key_word(cur);
+        bool is_sensitive_word = LogSensitiveKeyWords{word} ?? False;
+        bool is_code = !is_sensitive_word && word == "code";
+        if (is_sensitive_word || is_code) {
+            *string prev_raw = log_extract_prev_word(scan_key, \pos);
+            if (!got_second_last) {
+                second_last = prev_raw;
+                got_second_last = True;
+            }
+            bool has_prev = exists prev_raw;
+            bool multi_word = has_prev || has_trailing;
+            if (is_code) {
+                if (!multi_word || (has_prev && LogCredentialCodeWords{log_sensitive_key_word(prev_raw)})) {
+                    return True;
+                }
+            } else {
+                bool excepted = False;
+                if (has_prev) {
+                    string prev = log_sensitive_key_word(prev_raw);
+                    if (word == "key" && LogDataKeyWords{prev}) {
+                        excepted = True;
+                    } else if (word == "token" && (cur =~ /s$/ ? LogTokenCountWords{prev}
+                            : (prev == "max" || prev == "min" || prev == "num"))) {
+                        excepted = True;
+                    }
+                }
+                if (!excepted) {
+                    return True;
+                }
             }
         }
-        if (!value_form) {
-            continue;
-        }
-        if (!code && i) {
-            string prev = log_sensitive_key_word(words[i - 1]);
-            if (word == "key" && LogDataKeyWords{prev}) {
-                continue;
-            }
-            if (word == "token" && (words[i] =~ /s$/ ? LogTokenCountWords{prev} : (prev == "max" || prev == "min"
-                    || prev == "num"))) {
-                continue;
-            }
-        }
-        return True;
     }
     # the last word ends in a stem, as in "mytoken", "oauth2" or "dbpass"; a count of tokens is not sensitive
-    string last = words[count - 1];
     if (last =~ /(?:pass|pwd|token|auth)s?[0-9]*$/) {
-        if (last =~ /tokens[0-9]*$/ && (count > 1 && LogTokenCountWords{log_sensitive_key_word(words[count - 2])}
-                || last =~ /^(?:max|min|num|total|prompt|completion|input|output|cached|reasoning)tokens/)) {
-            return False;
+        if (last =~ /tokens[0-9]*$/) {
+            if (!got_second_last) {
+                int p2 = scan_key.size();
+                log_extract_prev_word(scan_key, \p2);
+                second_last = log_extract_prev_word(scan_key, \p2);
+            }
+            if ((exists second_last && LogTokenCountWords{log_sensitive_key_word(second_last)})
+                    || last =~ /^(?:max|min|num|total|prompt|completion|input|output|cached|reasoning)tokens/) {
+                return False;
+            }
         }
         return True;
     }
     return False;
 }
 
+# Extracts the previous camelCase word ending at or before \a end_pos in an ISO-8859-1/ASCII \a key and updates
+# \a end_pos to the start of that word; returns NOTHING if no word remains.  Matches the exact word boundaries of
+# regex_extract(key, "([A-Z]?[a-z0-9]+|[A-Z]+(?![a-z]))", RE_Global) from right to left (qore#9637).
+*string sub log_extract_prev_word(string key, reference<int> end_pos) {
+    int p = end_pos - 1;
+    while (p >= 0) {
+        int c = ord(key, p);
+        if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) {
+            break;
+        }
+        --p;
+    }
+    if (p < 0) {
+        end_pos = 0;
+        return NOTHING;
+    }
+    int word_end = p + 1;
+    int c = ord(key, p);
+    if (c >= 65 && c <= 90) {
+        # [A-Z]+(?![a-z])
+        bool checked_long = False;
+        while (p > 0) {
+            int pc = ord(key, p - 1);
+            if (pc < 65 || pc > 90) {
+                break;
+            }
+            --p;
+            if (!checked_long && word_end - p > 32) {
+                checked_long = True;
+                # A >32-letter all-caps word cannot match any word-set entry (max entry length is 13); keep only its
+                # 8-byte suffix with a non-matching prefix unless it ends in "tokens" (which needs the word start and
+                # preceding word for LogTokenCountWords / token-count prefixes).
+                string letter_tail = key.substr(word_end - 8, 8).lwr();
+                if (letter_tail !~ /tokens$/) {
+                    end_pos = 0;
+                    return "__long__" + letter_tail;
+                }
+            }
+        }
+        end_pos = p;
+        return key.substr(p, word_end - p).lwr();
+    }
+    # [A-Z]?[a-z0-9]+
+    # Skip trailing ASCII digits first so a long digit run never hides the word stem or produces a false exception
+    # word after digit stripping (qore#9637)
+    int non_digit_end = word_end;
+    while (non_digit_end > 0) {
+        int dc = ord(key, non_digit_end - 1);
+        if (dc < 48 || dc > 57) {
+            break;
+        }
+        --non_digit_end;
+    }
+    p = non_digit_end;
+    bool checked_long = False;
+    while (p > 0) {
+        int pc = ord(key, p - 1);
+        if (!((pc >= 97 && pc <= 122) || (pc >= 48 && pc <= 57))) {
+            break;
+        }
+        --p;
+        if (!checked_long && non_digit_end - p > 32) {
+            checked_long = True;
+            # A word with >32 chars before trailing digits cannot match any word-set entry (max entry length is 13);
+            # keep its 8-byte pre-digit suffix with a non-matching prefix unless it ends in "tokens" (which needs the
+            # word start and preceding word for LogTokenCountWords / token-count prefixes).
+            string letter_tail = key.substr(non_digit_end - 8, 8).lwr();
+            if (letter_tail !~ /tokens$/) {
+                end_pos = 0;
+                return "__long__" + letter_tail + (non_digit_end < word_end ? "0" : "");
+            }
+        }
+    }
+    if (p > 0) {
+        int prev_c = ord(key, p - 1);
+        if (prev_c >= 65 && prev_c <= 90) {
+            int first_c = ord(key, p);
+            if ((first_c >= 97 && first_c <= 122)
+                    || p == 1
+                    || ord(key, p - 2) < 65
+                    || ord(key, p - 2) > 90) {
+                --p;
+            }
+        }
+    }
+    end_pos = p;
+    if (non_digit_end < word_end) {
+        return key.substr(p, non_digit_end - p).lwr() + "0";
+    }
+    return key.substr(p, word_end - p).lwr();
+}
+
 # returns a word of a key name as it is compared: without its digits and a final "s"
 string sub log_sensitive_key_word(string word) {
     # digits are removed only at the end, as in "key2" or "oauth2"
-    word =~ s/[0-9]+$//;
-    if (word.size() >= 3 && word =~ /s$/ && word !~ /ss$/) {
-        word = word.substr(0, -1);
+    int end = word.size();
+    while (end > 0) {
+        int c = ord(word, end - 1);
+        if (c < 48 || c > 57) {
+            break;
+        }
+        --end;
     }
-    return word;
+    if (end >= 3 && ord(word, end - 1) == 115 && ord(word, end - 2) != 115) {
+        --end;
+    }
+    return end == word.size() ? word : word.substr(0, end);
 }
 
 #! returns a copy of a value that is safe to log
@@ -6246,6 +6405,9 @@ string str = log_mask_text_url_user_info("see http://user:pass word@example.com/
 public string sub log_mask_text_url_user_info(string str) {
     if (!str.isEncodingValid()) {
         return sprintf("<masked: invalid string of %d bytes>", str.size());
+    }
+    if (str.find("@") < 0) {
+        return str;
     }
     # the text is taken in segments separated by "/", "\\", CR and LF: the user information of a URL ends at the last
     # "@" of a segment, and starts at the start of a segment after two of "/" and "\\" or after a special scheme
