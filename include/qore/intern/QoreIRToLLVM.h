@@ -2155,6 +2155,12 @@ private:
         return local && QoreTypeInfo::isReference(local->getTypeInfo());
     }
 
+    //! Returns true if a top-level local must be read from the runtime stack on every load without caching
+    /** See qore_ir_top_level_local_reads_from_runtime(): holding a strong reference in a native reload tracker or
+        entry cleanup slot delays destruction when a callee removes or replaces the top-level variable (qore#9644).
+    */
+    bool readsTopLevelFromRuntime(const LocalVar* local) const;
+
     //! The reference flag of each local that has one: see localReferenceFlag()
     std::unordered_map<const void*, llvm::AllocaInst*> local_reference_flags;
 
@@ -4682,7 +4688,7 @@ private:
         llvm::Function* llvm_func);
     //! returns the i1 that is true if the local of the generic += \a inst paired with its store holds a reference,
     //! read from its reference flag once, or nullptr if the local cannot hold one (auto_add_reference_flags, qore#7421)
-    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Function* llvm_func);
+    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Module& module, llvm::Function* llvm_func);
     //! emits the paired store \a inst of a generic += of an "auto" local: it stores nothing if the operation was made
     //! through a reference that the local holds (QoreIRInstruction::paired_auto_add_store, qore#7421)
     bool lowerPairedAutoAddStore(const QoreIRInstruction* inst, llvm::Value* holds_ref, llvm::Function* llvm_func,

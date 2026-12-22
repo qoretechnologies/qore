@@ -28208,6 +28208,10 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     body.embedLocalClosureFlags();
                     // Classify locals as IR-only vs AST-visible for optimization
                     body.computeIROnlyLocals();
+                    // A read of a top-level container/string/binary that the statement then changes in place
+                    // (e.g. splice l, l.size(), 0, x) is released after its last use, as in StatementBlock.cpp
+                    // and AOT function lowering, so that the in-place change does not copy it (qore#8695, qore#9644)
+                    body.releasePlainLocalReadsBeforeWrites(true);
                 };
                 prepare_top_level(*ir_func);
                 if (separate_native) {

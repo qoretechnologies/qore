@@ -1151,7 +1151,11 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
     std::unordered_map<const LocalVar*, std::vector<Position>> writes;
     // the instructions that can write any variable through a reference (only in a function that creates one)
     std::vector<Position> any_writes;
+    // the instructions that can write a top-level local (calls and cache-invalidating instructions; used only for
+    // reads of top-level locals when creates_reference is false, since any_writes already includes them otherwise)
+    std::vector<Position> top_level_writes;
     bool creates_reference = false;
+    bool has_top_level_read = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::CreateParseRef
@@ -1159,6 +1163,12 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                         && static_cast<const QoreIRInvokeInstruction*>(inst.get())->invoke_opcode
                             == QoreIROpcode::CreateParseRef)) {
                 creates_reference = true;
+            } else if ((inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::StoreLocal)
+                    && inst->result.isValid()) {
+                const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst.get())->local;
+                if (local && local->isTopLevel()) {
+                    has_top_level_read = true;
+                }
             }
         }
     }
@@ -1175,9 +1185,15 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
             }
             // in a function that creates a reference, a write to a local that holds one writes the referenced
             // variable, and a call can write any variable through one
-            if (creates_reference && (written || qore_ir_call_arg_start(inst) >= 0
+            if (creates_reference) {
+                if (written || qore_ir_call_arg_start(inst) >= 0
+                        || qore_ir_instruction_may_invalidate_caller_caches(func, inst)) {
+                    any_writes.push_back({b, i});
+                }
+            } else if (has_top_level_read && (qore_ir_call_arg_start(inst) >= 0
                     || qore_ir_instruction_may_invalidate_caller_caches(func, inst))) {
-                any_writes.push_back({b, i});
+                // a callee or destructor can clear or replace any top-level local even when no reference is created
+                top_level_writes.push_back({b, i});
             }
             if (!inst->result.isValid()) {
                 continue;
@@ -1351,6 +1367,10 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
         for (const Position& w : any_writes) {
             any_block_writes[w.block].push_back(w.index);
         }
+        BlockWrites top_level_block_writes;
+        for (const Position& w : top_level_writes) {
+            top_level_block_writes[w.block].push_back(w.index);
+        }
         // true if one of the writes is in the block after index from and before index to
         auto written_in = [](const BlockWrites* bw, size_t block, size_t from, size_t to) -> bool {
             if (!bw) {
@@ -1370,8 +1390,9 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
             if (qore_ir_analysis_cancelled(check_count, operation)) {
                 goto cancelled;
             }
+            const bool check_top_level = read.local->isTopLevel() && !top_level_writes.empty();
             auto wi = writes.find(read.local);
-            if (wi == writes.end() && any_writes.empty()) {
+            if (wi == writes.end() && any_writes.empty() && !check_top_level) {
                 continue;
             }
             auto lbw = local_block_writes.find(read.local);
@@ -1391,7 +1412,9 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                 }
             }
             bool found = has_local_use && (written_in(bw, read.def.block, read.def.index, last_local_use)
-                || written_in(&any_block_writes, read.def.block, read.def.index, last_local_use));
+                || written_in(&any_block_writes, read.def.block, read.def.index, last_local_use)
+                || (check_top_level
+                    && written_in(&top_level_block_writes, read.def.block, read.def.index, last_local_use)));
             size_t checks = 0;
             for (size_t u = 0; !found && u < other_uses.size(); ++u) {
                 const Position& use = *other_uses[u];
@@ -1411,6 +1434,14 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                 }
                 if (!found) {
                     for (const Position& write : any_writes) {
+                        if (check(write)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found && check_top_level) {
+                    for (const Position& write : top_level_writes) {
                         if (check(write)) {
                             found = true;
                             break;
@@ -22052,6 +22083,38 @@ bool qore_ir_value_may_be_observable(const QoreIRFunction& func, QoreIRValue val
 bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load) {
     return load.local && !load.is_ref && !load.is_closure && !load.local->closureUse() && !load.local->isTopLevel()
         && !QoreTypeInfo::isReference(load.local->getTypeInfo());
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_top_level_local_reads_from_runtime(const LocalVar* local) {
+    if (!local || !local->isTopLevel() || local->closureUse()) {
+        return false;
+    }
+    const QoreTypeInfo* ti = local->getTypeInfo();
+    if (!QoreTypeInfo::hasType(ti)) {
+        return true;
+    }
+    if (ti == bigIntTypeInfo || ti == bigIntOrNothingTypeInfo
+            || ti == softBigIntTypeInfo || ti == softBigIntOrNothingTypeInfo
+            || ti == floatTypeInfo || ti == floatOrNothingTypeInfo
+            || ti == softFloatTypeInfo || ti == softFloatOrNothingTypeInfo
+            || ti == boolTypeInfo || ti == boolOrNothingTypeInfo
+            || ti == softBoolTypeInfo || ti == softBoolOrNothingTypeInfo
+            || ti == charTypeInfo || ti == charOrNothingTypeInfo
+            || ti == softCharTypeInfo || ti == softCharOrNothingTypeInfo
+            || ti == numberTypeInfo || ti == numberOrNothingTypeInfo
+            || ti == softNumberTypeInfo || ti == softNumberOrNothingTypeInfo
+            || ti == dateTypeInfo || ti == dateOrNothingTypeInfo
+            || ti == dateAbsoluteTypeInfo || ti == dateAbsoluteOrNothingTypeInfo
+            || ti == dateRelativeTypeInfo || ti == dateRelativeOrNothingTypeInfo
+            || ti == softDateTypeInfo || ti == softDateOrNothingTypeInfo
+            || ti == timeoutTypeInfo || ti == timeoutOrNothingTypeInfo
+            || ti == nothingTypeInfo || ti == nullTypeInfo || ti == nullOrNothingTypeInfo
+            || ti == bigIntOrFloatTypeInfo || ti == bigIntFloatOrNumberTypeInfo
+            || ti == floatOrNumberTypeInfo) {
+        return false;
+    }
+    return true;
 }
 
 #ifdef DEBUG
