@@ -13,6 +13,7 @@ class EndpointUrlTest inherits QUnit::Test {
         addTestCase("Invalid endpoint and fallback", \invalid());
         addTestCase("Extracting targets from URLs without paths", \targets());
         addTestCase("An authority that parse_url() reads differently is refused", \ambiguousAuthority());
+        addTestCase("The same in every URL parse mode", \ambiguousAuthorityModes());
         set_return_value(main());
     }
     private paths() {
@@ -58,6 +59,25 @@ class EndpointUrlTest inherits QUnit::Test {
             assertThrows("HTTP-ENDPOINT-URL-ERROR", \get_http_endpoint_url(), ("http://example.com/existing", path));
         }
     }
+    #! the compatibility reading, the default URL parse mode, takes the text after an '@' that follows a ':' in the
+    #! path or the query for the host: the endpoint is refused in every mode, so that the clients connect to the host
+    #! that was checked (qore#8827); the checks of the other test cases run in the mode in effect, Compat
+    private ambiguousAuthorityModes() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach string url in ("http://example.com/a:b@evil.example/", "http://example.com?q=a:b@evil.example/",
+                    "http://example.com/x:y@example.com:8080/") {
+                assertThrows("HTTP-ENDPOINT-URL-ERROR", "ambiguous authority", \get_http_endpoint_url(), (url, "/RPC2"),
+                    mi.key + ": " + url);
+            }
+            # an endpoint whose authority both readings read as it was checked is accepted
+            assertEq("http://u:p@example.com:8080/a/b?x=1", get_http_endpoint_url("http://u:p@example.com:8080/a/b?x=1"),
+                mi.key);
+        }
+    }
+
     private ambiguousAuthority() {
         # an '@' that follows a ':' in the path or the query ends user information in parse_url(): another host
         foreach string url in ("http://example.com/a:b@evil.example/", "http://example.com?q=a:b@evil.example/",

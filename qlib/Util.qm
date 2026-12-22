@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.7";
+    version = "3.8";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,12 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_8 Util 3.8
+    - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" refuses an endpoint whose path or query has an
+      \c "\@" that follows a \c ":" in every @ref url_parse_modes "URL parse mode": the compatibility reading, the
+      default mode, takes the text after it for the host, so that the clients would connect to another host than the
+      one that was checked (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section util_3_7 Util 3.7
     - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
@@ -3257,7 +3263,9 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
     is not a path, or either input contains a NUL character, or the path or query has an '@' that
     @ref Qore::parse_url() "parse_url()" would take for the end of user information (an '@' that follows a ':' in the
-    path or the query), so that it reads another host than the authority of the URL; a raw \c "/" or \c "?" in a user
+    path or the query), so that it reads another host than the authority of the URL, in the strict reading or in the
+    reading of the @ref url_parse_modes "URL parse mode" in effect (the compatibility reading of the default mode takes
+    the text after such an '@' for the host); a raw \c "/" or \c "?" in a user
     name or a password, or such an '@' in a path or a query, must be percent-encoded. Invalid URL errors do not
     include credentials.
 
@@ -3295,17 +3303,31 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     string path = parts[1].val() ? parts[1] : "/" + ltrim(default_path ?? "", "/");
     string endpoint = parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
-    # The clients read the endpoint again with parse_url(), which refuses an endpoint whose path or query has an '@'
-    # after a ':' (it would end the user information after the authority, qore#8827); it is refused here as well,
-    # with no text of it, so that the host that was checked is the host that is connected to (qore#8845).  When
-    # parse_url() accepts the endpoint it reads the authority that was checked: both end at the first '/', '?' or '#'.
-    try {
-        parse_url(endpoint);
-    } catch (hash<ExceptionInfo> ex) {
-        throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an ambiguous authority: a raw '/' or '?' in a user "
-            "name or a password must be given as %2F or %3F, and an '@' that follows a ':' in a path or a query as %40";
+    # The clients read the endpoint again with parse_url().  An '@' after a ':' in its path or query ends the user
+    # information after the authority in the compatibility reading of a URL, the default URL parse mode, which takes
+    # the text after the '@' for the host, and the strict reading refuses such an endpoint (qore#8827); it is refused
+    # here, with no text of it, so that the host that was checked is the host that is connected to (qore#8845): the
+    # endpoint must be accepted by the strict reading and by the reading of the URL parse mode in effect, and both
+    # must read the authority that was checked; they end it at the first '/', '?' or '#' then.
+    foreach bool strict in ((True, False)) {
+        hash<UrlInfo> einfo;
+        try {
+            einfo = strict ? parse_url(endpoint, QURL_MODE_STRICT) : parse_url(endpoint);
+        } catch (hash<ExceptionInfo> ex) {
+            Util::throw_ambiguous_endpoint();
+        }
+        if (einfo.host !== info.host || einfo.port !== info.port || einfo.username !== info.username
+                || einfo.password !== info.password) {
+            Util::throw_ambiguous_endpoint();
+        }
     }
     return endpoint;
+}
+
+#! Throws the error of an endpoint whose authority the readings of a URL do not read as it was checked
+sub throw_ambiguous_endpoint() {
+    throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an ambiguous authority: a raw '/' or '?' in a user "
+        "name or a password must be given as %2F or %3F, and an '@' that follows a ':' in a path or a query as %40";
 }
 
 #! Returns a host as it is written in the authority of a URL

@@ -1137,6 +1137,9 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("SafeConnectionUrl", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827); the safe URLs of the compatibility
+        # reading are tested in qlib/UrlMasking/QlibClientHostMasked.qtest (qore#9640)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("rows", \rowTest());
         addTestCase("look-alike names", \lookAlikeTest());
         addTestCase("refused URLs", \refusedTest());
