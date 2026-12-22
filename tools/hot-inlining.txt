@@ -140,3 +140,7 @@ qore_rt_call_function_direct_small_consume_args qore_rt_call_function_direct_sma
 # into checkMemberAccessGetTypeInfoT() when the unit grew with #8782, +11 instructions per iteration of the mw rows;
 # the slow hierarchy walk runtimeCheckMemberAccessContext() stays out of line)
 qore_object_private::checkMemberAccessGetTypeInfoT qore_class_private::runtimeCheckMemberAccess
+# The argument checks for a direct parameter in an interpreted method call (qore#6624). With less inline room,
+# GCC outlined the loop and the primitive check inside it on the fs and mm paths.
+executeInterpreterInlineIRMethodTarget qore_ir_direct_params_accept_args_inline
+executeInterpreterInlineIRMethodTarget exactPrimitiveTypeAcceptsValue
