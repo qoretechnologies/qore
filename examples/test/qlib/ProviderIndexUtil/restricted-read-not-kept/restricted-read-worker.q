@@ -7,7 +7,8 @@
 # Prints one "<name>: <result>" line per result.  Modes:
 # - publish <kind>: publishes the test index: "routing-canonical" (a routing index without a metadata cache, and the
 #   canonical index file, as published without MessagePack), "cache" (a routing index and its metadata cache), or
-#   "canonical-only" (only the canonical index file, as published by earlier versions)
+#   "canonical-only" (only the canonical index file, as published by earlier versions); without MessagePack support,
+#   the index of "cache" has no metadata cache but the canonical index file, like that of "routing-canonical"
 # - read <case>: sandboxed code reads the index first, then the host: "restricted" (restricted from external
 #   information, the file system allowed), "nocap" (the module has no capability to read the index for sandboxed
 #   code, as it is loaded with PO_NO_UNCONTROLLED_APIS, and the host reads the routing index first), "nocap-first"
@@ -20,6 +21,7 @@
 #   variable is changed
 # - has-dir: whether an index directory is configured, for the host and for sandboxed code restricted from external
 #   information, and the error of a DataProvider lookup of an unknown app for that code
+# The modes that publish an index also print whether the worker has MessagePack support.
 
 %modern
 %no-child-restrictions
@@ -99,6 +101,7 @@ switch (mode) {
             remove_cache();
         }
         printf("published: %s\n", kind);
+        printf("messagepack: %y\n", call_static_method("ProviderIndexUtil", "hasMessagePack"));
         break;
     }
 
@@ -196,6 +199,7 @@ auto sub lookup() {
     case "write-canonical": {
         string canonical = dir + DirSep + "qore-data-index.yaml";
         publish(False);
+        printf("messagepack: %y\n", call_static_method("ProviderIndexUtil", "hasMessagePack"));
         printf("canonical: %y\n", is_file(canonical));
         setenv("QORE_PROVIDER_INDEX_CANONICAL_YAML", ENV.QORE_PROVIDER_INDEX_CANONICAL_YAML ? "0" : "1");
         publish(False);
