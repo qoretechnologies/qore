@@ -43,7 +43,7 @@ module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -664,6 +664,12 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_2 AnthropicDataProvider v1.2
+    - @ref AnthropicDataProvider::AnthropicMessageResponseDataType "AnthropicMessageResponseDataType" now lists
+      \c "refusal", \c "pause_turn", \c "model_context_window_exceeded", and \c "schema_enforcement_failed" in
+      \c stop_reason \c allowed_values and sets \c allowed_values_creatable to @ref True "True" so future API values
+      are accepted (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection anthropicdataprovider_v1_1 AnthropicDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

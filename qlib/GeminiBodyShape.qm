@@ -2730,9 +2730,14 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
             <QoreLlmUtils::ChatMessage>{"role": "user", "content": user_prompt},
         ), NOTHING, output_schema, opts).body;
         hash<auto> resp = postGenerate(body, opts);
+        *string raw_finish = resp.body.candidates[0].finishReason;
+        *string stop_reason = raw_finish.val()
+            ? GeminiBodyShape::mapFinishReason(raw_finish)
+            : (resp.body.promptFeedback.blockReason.val() ? "content_filter" : NOTHING);
         return <QoreLlmUtils::LlmCompletionResult>{
             "content": GeminiBodyShape::extractText(resp.body),
             "usage": GeminiBodyShape::normalizeUsage(resp.body.usageMetadata, exists body.cachedContent),
+            "stop_reason": stop_reason,
         };
     }
 

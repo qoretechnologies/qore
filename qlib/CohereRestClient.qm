@@ -479,6 +479,7 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         return <QoreLlmUtils::LlmCompletionResult>{
             "content": resp.content ?? "",
             "usage": resp.usage,
+            "stop_reason": resp.raw.finish_reason.val() ? resp.stop_reason : NOTHING,
         };
     }
 

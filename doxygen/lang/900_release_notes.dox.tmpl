@@ -4806,6 +4806,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - added @ref QoreLlmUtils::LlmCompletionResult::stop_reason "LlmCompletionResult::stop_reason" across all LLM
+      providers, updated Anthropic and Bedrock \c finish_reason translation to pass \c "pause_turn" and unknown stop
+      reasons through verbatim instead of \c "stop", and updated @ref AnthropicDataProvider::AnthropicMessageResponseDataType
+      "AnthropicMessageResponseDataType" with all documented \c stop_reason values (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
+
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
