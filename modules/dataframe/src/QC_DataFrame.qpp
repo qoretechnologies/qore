@@ -138,7 +138,7 @@ static QoreObject* qdfGetSqlStatement(QoreObject* ds, ValueHolder& stmt_val,
         return nullptr;
     }
 
-    QoreObject* stmt = stmt_val->get<QoreObject>();
+    QoreObject* stmt = stmt_val->getType() == NT_OBJECT ? stmt_val->get<QoreObject>() : nullptr;
     if (!stmt) {
         xsink->raiseException("DATAFRAME-DB-ERROR",
             "getSQLStatement() returned type '%s'; expected an SQLStatement object",
@@ -806,6 +806,9 @@ list<float> DataFrame::toVector(string column) [flags=RET_VALUE_ONLY] {
     DataFrame df = DataFrame::fromMatrix(
         ((1.0, 2.0), (3.0, 4.0)), ("x", "y"));
     @endcode
+
+    @throw DATAFRAME-ERROR if the first row is not a list, or another row has a value that is not a list; a row with
+    no value gives a row of nulls
 */
 static DataFrame DataFrame::fromMatrix(list<auto> matrix, *list<string> column_names) [flags=RET_VALUE_ONLY] {
     QoreDataFrame* result = QoreDataFrame::fromMatrix(matrix, column_names, xsink);
@@ -1106,6 +1109,9 @@ DataFrame DataFrame::sortBy(list<string> columns, *list<auto> ascending) [flags=
     DataFrame right({"score": (10.0, 20.0)});
     DataFrame combined = DataFrame::concat((left, right), axis: 1);
     @endcode
+
+    @throw DATAFRAME-ERROR if the axis is not 0 or 1, an element of the list is not a DataFrame (ex: a weak reference to
+    a deleted one), or the DataFrames have different numbers of rows with axis 1
 */
 static DataFrame DataFrame::concat(list<DataFrame> dataframes, *int axis) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     QoreDataFrame* result = QoreDataFrame::concat(dataframes, axis ? static_cast<int>(axis) : 0, xsink);

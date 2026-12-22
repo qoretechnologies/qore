@@ -805,6 +805,19 @@ void setDataFramePrivate(QoreObject& obj, QoreDataFrame* df) {
     df->attach(obj);
 }
 
+//! Returns the hash or list in a list element, or nullptr if the element has another type
+/** QoreValue::get() does not check the type of the value, so the type must be checked first
+*/
+static const QoreHashNode* getElementHash(const QoreListNode* l, size_t i) {
+    QoreValue v = l->retrieveEntry(i);
+    return v.getType() == NT_HASH ? v.get<const QoreHashNode>() : nullptr;
+}
+
+static const QoreListNode* getElementList(const QoreListNode* l, size_t i) {
+    QoreValue v = l->retrieveEntry(i);
+    return v.getType() == NT_LIST ? v.get<const QoreListNode>() : nullptr;
+}
+
 QoreDataFrame* QoreDataFrame::fromRecords(const QoreListNode* records,
         ExceptionSink* xsink) {
     if (qore_check_cancel(xsink, "building DataFrame from records")) {
@@ -815,7 +828,7 @@ QoreDataFrame* QoreDataFrame::fromRecords(const QoreListNode* records,
     }
 
     // First pass: collect column names from the first record
-    const QoreHashNode* first = records->retrieveEntry(0).get<const QoreHashNode>();
+    const QoreHashNode* first = getElementHash(records, 0);
     if (!first) {
         xsink->raiseException("DATAFRAME-ERROR",
             "expected list of hashes, got non-hash element at index 0");
@@ -872,7 +885,7 @@ QoreDataFrame* QoreDataFrame::fromRecords(const QoreListNode* records,
                 delete df;
                 return nullptr;
             }
-            const QoreHashNode* row = records->retrieveEntry(i).get<const QoreHashNode>();
+            const QoreHashNode* row = getElementHash(records, i);
             if (!row) {
                 xsink->raiseException("DATAFRAME-ERROR",
                     "expected hash at index " QLLD ", got non-hash", (int64)i);
@@ -919,7 +932,7 @@ QoreDataFrame* QoreDataFrame::fromRecords(const QoreListNode* records,
         if (i && !(i % 100) && qore_check_cancel(xsink, "inferring DataFrame record columns")) {
             return nullptr;
         }
-        const QoreHashNode* row = records->retrieveEntry(i).get<const QoreHashNode>();
+        const QoreHashNode* row = getElementHash(records, i);
         if (!row) {
             xsink->raiseException("DATAFRAME-ERROR",
                 "expected hash at index " QLLD ", got non-hash", (int64)i);
@@ -1778,7 +1791,7 @@ QoreDataFrame* QoreDataFrame::fromMatrix(const QoreListNode* matrix,
     }
 
     // Determine dimensions from first row
-    const QoreListNode* first_row = matrix->retrieveEntry(0).get<const QoreListNode>();
+    const QoreListNode* first_row = getElementList(matrix, 0);
     if (!first_row) {
         xsink->raiseException("DATAFRAME-ERROR",
             "fromMatrix: first element is not a list");
@@ -1786,6 +1799,17 @@ QoreDataFrame* QoreDataFrame::fromMatrix(const QoreListNode* matrix,
     }
     size_t num_cols = first_row->size();
     int64_t num_rows = (int64_t)matrix->size();
+    for (int64_t r = 1; r < num_rows; ++r) {
+        if (!(r % 100) && qore_check_cancel(xsink, "checking DataFrame matrix rows")) {
+            return nullptr;
+        }
+        QoreValue row = matrix->retrieveEntry(r);
+        if (!row.isNullOrNothing() && row.getType() != NT_LIST) {
+            xsink->raiseException("DATAFRAME-ERROR", "fromMatrix: the row at index " QLLD " is not a list; got type "
+                "'%s' instead", (int64)r, row.getFullTypeName());
+            return nullptr;
+        }
+    }
 
     // Generate column names if not provided
     std::vector<std::string> names;
@@ -1812,7 +1836,7 @@ QoreDataFrame* QoreDataFrame::fromMatrix(const QoreListNode* matrix,
         cd->float_data.resize(num_rows);
 
         for (int64_t r = 0; r < num_rows; ++r) {
-            const QoreListNode* row = matrix->retrieveEntry(r).get<const QoreListNode>();
+            const QoreListNode* row = getElementList(matrix, r);
             if (!row || c >= row->size()) {
                 cd->null_mask[r] = 1;
                 cd->float_data(r) = std::numeric_limits<double>::quiet_NaN();
@@ -2816,7 +2840,12 @@ QoreDataFrame* QoreDataFrame::concat(const QoreListNode* dataframes, int axis,
             if (d && !(d % 100) && qore_check_cancel(xsink, "vertically concatenating DataFrames")) {
                 return nullptr;
             }
-            QoreObject* df_obj = dataframes->retrieveEntry(d).get<QoreObject>();
+            // an element of a list of objects can be a weak reference to an object
+            ValueHolder held(dataframes->retrieveEntry(d).resolveIndirectRef(), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            QoreObject* df_obj = held->getType() == NT_OBJECT ? held->get<QoreObject>() : nullptr;
             if (!df_obj) {
                 xsink->raiseException("DATAFRAME-ERROR", "concat list element %zu is not a DataFrame", d);
                 return nullptr;
@@ -3153,7 +3182,13 @@ QoreDataFrame* QoreDataFrame::concat(const QoreListNode* dataframes, int axis,
             return nullptr;
         }
 
-        QoreObject* df_obj = dataframes->retrieveEntry(d).get<QoreObject>();
+        // an element of a list of objects can be a weak reference to an object
+        ValueHolder held(dataframes->retrieveEntry(d).resolveIndirectRef(), xsink);
+        if (*xsink) {
+            delete result;
+            return nullptr;
+        }
+        QoreObject* df_obj = held->getType() == NT_OBJECT ? held->get<QoreObject>() : nullptr;
         if (!df_obj) {
             delete result;
             xsink->raiseException("DATAFRAME-ERROR",

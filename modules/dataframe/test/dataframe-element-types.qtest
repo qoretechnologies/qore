@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Records that are not hashes and matrix rows that are not lists are refused; concat() takes weak references.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires dataframe
+
+%exec-class DataFrameElementTypesTest
+
+class DataFrameElementTypesTest inherits QUnit::Test {
+    public {
+        const Scalars = ("a string that is not stored inline", "abc", 1, 1.5, 1.5n, True, 2026-12-22, <0102>);
+    }
+
+    constructor() : QUnit::Test("DataFrame element types", "1.0", \ARGV) {
+        addTestCase("records", \testRecords());
+        addTestCase("matrix rows", \testMatrix());
+        addTestCase("concat()", \testConcat());
+        set_return_value(main());
+    }
+
+    #! returns a pattern that matches only the text: assertThrows() takes a regular expression
+    static string exact(string s) {
+        foreach string c in ("\\", "(", ")", "[", "]", "{", "}", ".", "*", "+", "?", "^", "$", "|") {
+            s = replace(s, c, "\\" + c);
+        }
+        return "^" + s + "$";
+    }
+
+    testRecords() {
+        foreach auto v in (Scalars + ((1, 2),)) {
+            assertThrows("DATAFRAME-ERROR", exact("expected list of hashes, got non-hash element at index 0"),
+                sub () { DataFrame df((v, {"a": 1})); }, NOTHING, sprintf("first: %y", v));
+            # columns of one type are read by the fast path
+            assertThrows("DATAFRAME-ERROR", exact("expected hash at index 1, got non-hash"),
+                sub () { DataFrame df(({"a": 1}, v)); }, NOTHING, sprintf("second: %y", v));
+            # columns of several types are inferred from all records
+            assertThrows("DATAFRAME-ERROR", exact("expected hash at index 2, got non-hash"),
+                sub () { DataFrame df(({"a": 1}, {"a": "x"}, v)); }, NOTHING, sprintf("third: %y", v));
+        }
+        DataFrame df(({"a": 1}, {"a": 2}));
+        assertEq(({"a": 1}, {"a": 2}), df.toRecords());
+    }
+
+    testMatrix() {
+        foreach auto v in (Scalars + ({"a": 1},)) {
+            assertThrows("DATAFRAME-ERROR", exact("fromMatrix: first element is not a list"),
+                sub () { DataFrame df = DataFrame::fromMatrix((v, (1.0, 2.0))); }, NOTHING, sprintf("first: %y", v));
+            string desc = sprintf("fromMatrix: the row at index 1 is not a list; got type '%s' instead", v.fullType());
+            assertThrows("DATAFRAME-ERROR", exact(desc),
+                sub () { DataFrame df = DataFrame::fromMatrix(((1.0, 2.0), v)); }, NOTHING, sprintf("second: %y", v));
+        }
+        # a missing row and a short row are filled with nulls
+        DataFrame df = DataFrame::fromMatrix(((1.0, 2.0), NOTHING, (3.0,)), ("x", "y"));
+        list<auto> rows = df.toRecords();
+        assertEq(({"x": 1.0, "y": 2.0}, {"x": NOTHING, "y": NOTHING}, {"x": 3.0, "y": NOTHING}), rows);
+    }
+
+    testConcat() {
+        # the elements of a list of objects can be weak references
+        DataFrame df(({"a": 1},));
+        list<DataFrame> l = (df, df);
+        l[0] := df;
+        assertEq(({"a": 1}, {"a": 1}), DataFrame::concat(l).toRecords(), "vertical");
+        DataFrame other(({"b": 2},));
+        l = (df, other);
+        l[1] := other;
+        assertEq(({"a": 1, "b": 2},), DataFrame::concat(l, 1).toRecords(), "horizontal");
+        # a weak reference to a deleted object is no DataFrame
+        l = (df, other);
+        l[1] := other;
+        delete other;
+        string desc = exact("concat list element 1 is not a DataFrame");
+        assertThrows("DATAFRAME-ERROR", desc, sub () { DataFrame r = DataFrame::concat(l); });
+        assertThrows("DATAFRAME-ERROR", desc, sub () { DataFrame r = DataFrame::concat(l, 1); });
+    }
+}
