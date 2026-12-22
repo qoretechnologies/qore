@@ -147,8 +147,9 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_11 Swagger v2.11
-    - @ref Swagger::SwaggerSchema::getType() "Array types" accept values and generate examples according to
-      the declared type, format and constraints of their items, including nested arrays
+    - @ref Swagger::SwaggerSchema::getType() "Array types" now apply the same types, formats and constraints
+      as scalar fields, including in nested arrays, so they reject invalid strings such as malformed UUIDs
+      that earlier versions accepted
       (<a href="https://github.com/qoretechnologies/qore/issues/9676">issue 9676</a>)
 
     @section swagger_2_10 Swagger v2.10
@@ -1608,7 +1609,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             seen{key} = True;
             push arrays, item;
             if (!item.getItems()) {
-                throw "SWAGGER-SCHEMA-ERROR", "no item definition for nested array";
+                # Keep the inner list with unconstrained elements when its schema omits items.
+                break;
             }
             item = cast<SchemaObject>(item.getItems());
         }

@@ -22,6 +22,8 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
         }
         addTestCase("Swagger parameter locations", \parameters());
         addTestCase("recursive Swagger array references", \recursive());
+        addTestCase("missing items in a nested Swagger array", \missingItems());
+        addTestCase("nullable Swagger array and object items", \nullableItems());
         set_return_value(main());
     }
 
@@ -105,6 +107,37 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
             assertEq(NT_INT, t.getElementType().getBaseTypeCode());
             assertEq((1, 2), t.acceptsValue((1, 2)));
         }
+    }
+
+    private missingItems() {
+        hash<auto> schema = {"swagger": "2.0", "info": {"title": "Arrays", "version": "1"}, "paths": {},
+            "definitions": {"B": {"type": "object", "properties": {
+                "many": {"type": "array", "items": {"type": "array"}}, "other": {"type": "string"},
+            }}}};
+        foreach int flags in ((0, Swagger::LM_ALL)) {
+            Swagger::SwaggerSchema doc = Swagger::SwaggerLoader::fromString(make_json(schema), True,
+                {"parse_flags": flags});
+            AbstractDataProviderType t = doc.definitions.B.getDataType();
+            assertEq({"other": "x"}, t.acceptsValue({"other": "x"}));
+            assertEq((), t.acceptsValue({"many": ()}).many);
+            assertEq((({"a": 1},),), t.acceptsValue({"many": ({"a": 1},)}).many);
+            assertEq((("a",),), t.acceptsValue({"many": (("a",),)}).many);
+        }
+    }
+
+    private nullableItems() {
+        object doc = document(True, {
+            "Lists": {"type": "array", "items": {"type": "array", "x-nullable": True,
+                "items": {"type": "integer"}}},
+            "Objects": {"type": "array", "items": {"type": "object", "x-nullable": True, "required": ("a",),
+                "properties": {"a": {"type": "integer"}}}},
+        });
+        AbstractDataProviderType lists = doc.definitions.Lists.getField("lists", NOTHING).getType();
+        AbstractDataProviderType objects = doc.definitions.Objects.getField("objects", NOTHING).getType();
+        assertTrue(lists.getElementType().isOrNothingType());
+        assertTrue(objects.getElementType().isOrNothingType());
+        assertEq(((1,), NOTHING), lists.acceptsValue(((1,), NOTHING)));
+        assertEq(({"a": 1}, NOTHING), objects.acceptsValue(({"a": 1}, NOTHING)));
     }
 
     private recursive() {
