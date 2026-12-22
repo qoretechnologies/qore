@@ -23,6 +23,18 @@ highlighting, validate it against a field schema, get completions for an editor,
 round-trip an expression back to text. No provider context required; field metadata is
 passed explicitly.
 
+`DataProvider::serializeDpqlExpression()` writes text that `parseDpqlExpression()` reads back as the same
+expression, with these rules for the places where the tokenizer reads the text by what precedes it:
+
+- A comparison operator written as a word (`contains`, `like`, `containsAny`, ...) takes its second operand in
+  call syntax (`contains(@x, -1)`, `containsAny(@x, (a,b))`) when that operand starts with `(` or `-`: after a
+  word a `(` is not a list literal and a `-` is a subtraction, but after the `(` or `,` of a call neither is.
+- `between` and `and` write a negative number in parentheses (`@x between (-1) and (-2)`), for the same reason.
+- A group with nothing between its parentheses, `()`, is the empty list literal; it is the only text DPQL has for
+  an empty list.
+- SQL `NULL` and `NOTHING` are both written as `null`, which is read back as `NOTHING`: DPQL has one null literal,
+  so a `NULL` operand does not come back as `NULL` with any operator, `==` included.
+
 **Session API** — wraps the static API with persistent state (provider, field schema,
 expressions). A single `handleAction()` entry point dispatches named actions
 (`dpql-parse`, `dpql-get-completions`, etc.) and returns structured response hashes.

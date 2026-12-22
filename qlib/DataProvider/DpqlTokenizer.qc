@@ -844,9 +844,11 @@ public class DpqlTokenizer {
         if (c == "(") {
             in_field_ref_context = False;
             string prev = prevNonWhitespaceChar();
+            # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group after
+            # one is a call's, as after an ASCII letter
             if (looksLikeListLiteral()
                 && (!prev || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
-                    || prev == "'" || prev == '"' || prev == ")"))) {
+                    || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))) {
                 return scanListLiteral();
             }
             advance();
@@ -1369,6 +1371,12 @@ public class DpqlTokenizer {
         }
         if (startsWithPrefixOperator(pos + 1)) {
             return False;
+        }
+
+        # "()" is the empty list, the only text that DPQL has for it; parse_to_qore_value() reads "()" as an empty list,
+        # but a group with whitespace between its parentheses as nothing, so only "()" is a list literal
+        if ((pos + 1) < len && chr(input.getByte(pos + 1)) == ")") {
+            return True;
         }
 
         int depth = 0;

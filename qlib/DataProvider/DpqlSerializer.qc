@@ -447,9 +447,10 @@ public class DpqlSerializer {
         string lhs = serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0));
         string rhs = serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
         # An identifier comparison operator followed by '(' (e.g. a structured list literal "(a,b)" / "(a,)" or a
-        # parenthesized expression) is not tokenized as a list literal after a word; emit call syntax so it parses
-        # back to the same expression
-        if (symbol =~ /^[\p{L}_]/ && rhs =~ /^\(/) {
+        # parenthesized expression) is not tokenized as a list literal after a word, and one followed by '-' (a
+        # negative number) reads the '-' as a subtraction after a word; emit call syntax, where a '(' or ',' comes
+        # before the argument, so it parses back to the same expression
+        if (symbol =~ /^[\p{L}_]/ && rhs =~ /^[(\-]/) {
             return serializeFunctionCall(op, args);
         }
         return lhs + " " + symbol + " " + rhs;
@@ -493,9 +494,23 @@ public class DpqlSerializer {
         if (args.size() < 3) {
             return "";
         }
+        # a negative number after "between" or "and" reads its '-' as a subtraction after a word: a group puts a '('
+        # before it
         return serializeArg(args[0], DPQL_PREC_COMPARISON) + " between " +
-            serializeArg(args[1], DPQL_PREC_COMPARISON) + " and " +
-            serializeArg(args[2], DPQL_PREC_COMPARISON);
+            DpqlSerializer::afterWord(serializeArg(args[1], DPQL_PREC_COMPARISON)) + " and " +
+            DpqlSerializer::afterWord(serializeArg(args[2], DPQL_PREC_COMPARISON));
+    }
+
+    #! Returns the text of an operand that follows a word, such as \c between or \c and
+    /** The tokenizer reads a \c '-' that follows a word as a subtraction, not as the sign of a number, so an operand
+        that starts with one (a negative number) is written in parentheses
+
+        @param text the serialized operand
+
+        @return \a text, in parentheses if it starts with \c '-'
+    */
+    private static string afterWord(string text) {
+        return text =~ /^-/ ? "(" + text + ")" : text;
     }
 
     #! Serializes the IN / NOT IN operator
