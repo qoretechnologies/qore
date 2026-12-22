@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# test-platform: macos - load and reinject source modules in child Programs
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# required for Program::loadApplyToUserModule()
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class RootReinjectionTest
+
+class RootReinjectionTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("root-reinjection-");
+    }
+
+    constructor() : QUnit::Test("RootReinjectionTest", "1.0") {
+        addTestCase("reinject root Typedef", sub () {
+            checkRoot("Typedef", "public typedef RootNames = list<string>;", "(cast<RootNames>(('a', 'b'))).size()");
+        });
+        addTestCase("reinject root Class", sub () {
+            checkRoot("Class", "public class RootApi { public { const Value = 2; } }", "RootApi::Value");
+        });
+        addTestCase("reinject root Constant", sub () {
+            checkRoot("Constant", "public const RootAnswer = 2;", "RootAnswer");
+        });
+        addTestCase("reinject root Enum", sub () {
+            checkRoot("Enum", "public enum RootLevel : int { High = 2, }", "RootLevel::High");
+        });
+        addTestCase("reinject root hashdecl", sub () {
+            checkRoot("Hash", "public hashdecl RootInfo { int value = 2; }", "(new hash<RootInfo>()).value");
+        });
+        addTestCase("reinject root Function", sub () {
+            checkRoot("Function", "public int sub rootValue() { return 2; }", "rootValue()");
+        });
+        addTestCase("reinjection checks the resolved type of a root typedef", \changedType());
+        addTestCase("a second declaration of a root enum is an enum conflict", \duplicateEnum());
+        addTestCase("another module cannot reclaim a root constant", \foreignConstant());
+        addTestCase("a private declaration cannot reclaim a public root class", \privateClass());
+        set_return_value(main());
+    }
+
+    private checkRoot(string kind, string decl, string expr) {
+        string api = "RootReinjected" + kind;
+        string path = writeModule(api, moduleHeader(api) + decl + "\n");
+        load_module(path);
+        inheritingProgram().loadApplyToUserModule(path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        # A later consumer must see the inherited declaration exported by the reinjected module.
+        string user = api + "User";
+        load_module(writeModule(user, valueUserSource(user, path, expr)));
+        assertEq(2, call_function(user + "::value"));
+    }
+
+    private changedType() {
+        string api = "RootChangedType";
+        string header = moduleHeader(api);
+        string path = writeModule(api, header + "public typedef RootAlias = list<string>;\n");
+        load_module(path);
+        writeModule(api, header + "public typedef RootAlias = list<int>;\n");
+        assertThrows("PARSE-EXCEPTION", "cannot be declared again as 'list<int>'",
+            \inheritingProgram().loadApplyToUserModule(), (path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+    }
+
+    private duplicateEnum() {
+        string decl = "public enum RootDuplicate : int { One = 1, }\n";
+        string api = "RootEnumDuplicate";
+        string path = writeModule(api, moduleHeader(api) + decl);
+        load_module(path);
+        writeModule(api, moduleHeader(api) + decl + decl);
+        assertThrows("PARSE-EXCEPTION", "enum 'RootDuplicate' is already defined",
+            \inheritingProgram().loadApplyToUserModule(), (path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+    }
+
+    private foreignConstant() {
+        string decl = "public const RootOwned = 3;\n";
+        load_module(writeModule("RootOwner", moduleHeader("RootOwner") + decl));
+        string path = writeModule("RootOther", moduleHeader("RootOther") + decl);
+        assertThrows("PARSE-EXCEPTION", "constant 'RootOwned' has already been defined",
+            \inheritingProgram().loadApplyToUserModule(), (path, True));
+    }
+
+    private privateClass() {
+        string api = "RootPrivateClass";
+        string path = writeModule(api, moduleHeader(api) + "public class RootVisible {}\n");
+        load_module(path);
+        writeModule(api, moduleHeader(api) + "class RootVisible {}\n");
+        assertThrows("PARSE-EXCEPTION", "class 'RootVisible' already exists",
+            \inheritingProgram().loadApplyToUserModule(), (path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+    }
+
+    #! The header of a module
+    private static string moduleHeader(string name) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"reinjected module export test\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n", name);
+    }
+
+    private static string valueUserSource(string name, string required_path, string expr) {
+        return moduleHeader(name) + sprintf("%%requires %s\n"
+            "\n"
+            "public namespace %s {\n"
+            "    public auto sub value() {\n"
+            "        return %s;\n"
+            "    }\n"
+            "}\n", required_path, name, expr);
+    }
+
+    private string writeModule(string name, string source) {
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+
+    #! A Program created here, which inherits the public declarations of the modules loaded here
+    private static Program inheritingProgram() {
+        return new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+    }
+}
