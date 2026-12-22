@@ -177,13 +177,20 @@ ProtobufSchema schema({
 # Set the "text" alternative
 binary data = schema.encode("Event", {"id": 1, "text": "hello"});
 hash<auto> evt = schema.decode("Event", data);
-# evt.text == "hello", evt.error_code == 0 (default)
+# evt == {"id": 1, "text": "hello"}
 
 # Set the "error_code" alternative
 binary data2 = schema.encode("Event", {"id": 2, "error_code": 404});
 hash<auto> evt2 = schema.decode("Event", data2);
-# evt2.error_code == 404, evt2.text == "" (default)
+# evt2 == {"id": 2, "error_code": 404}
     @endcode
+
+    A decoded message includes only the member of a \c oneof that is set, also when it has its default value, and none
+    when no member is set, so encoding the hash sets the same member again.  Encoding a hash with values for two members
+    of the same \c oneof raises \c PROTOBUF-FIELD-ERROR; a member of a message type with no value is ignored.
+
+    @note This applies only to a \c oneof.  Any other scalar field that is not set is decoded with its default value,
+    also a \c proto3 \c optional field and a \c proto2 field, and is set in the message that is encoded from the hash.
 
     @section protobufexenum Enum Fields
 

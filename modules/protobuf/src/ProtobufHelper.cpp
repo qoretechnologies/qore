@@ -34,6 +34,7 @@
 using google::protobuf::Message;
 using google::protobuf::Descriptor;
 using google::protobuf::FieldDescriptor;
+using google::protobuf::OneofDescriptor;
 using google::protobuf::Reflection;
 
 namespace {
@@ -706,6 +707,12 @@ QoreHashNode* ProtobufHelper::messageToHash(const Message& msg, const char* wher
     for (int i = 0; i < desc->field_count(); ++i) {
         const FieldDescriptor* field = desc->field(i);
 
+        // a member of a oneof has a value only when it is set: with the default values of the others, the hash would
+        // not tell which member the message has, and encoding it would set another one (qore#9704)
+        if (field->real_containing_oneof() && !ref->HasField(msg, field)) {
+            continue;
+        }
+
         // the holder releases a value returned with an exception
         ValueHolder val(xsink);
         if (field->is_map()) {
@@ -854,7 +861,18 @@ bool ProtobufHelper::hashToMessage(const QoreHashNode* hash, Message* msg, Excep
                 return false;
             }
         } else {
+            const OneofDescriptor* oneof = field->real_containing_oneof();
+            const FieldDescriptor* other = oneof ? ref->GetOneofFieldDescriptor(*msg, oneof) : nullptr;
             if (!setFieldFromQore(msg, field, ref, val, xsink)) {
+                return false;
+            }
+            // setting a member clears the one that was set, so two members would lose the value of the first one; a
+            // message member with no value sets nothing (qore#9704)
+            if (other && other != field && ref->HasField(*msg, field)) {
+                xsink->raiseException("PROTOBUF-FIELD-ERROR",
+                    "fields '%s' and '%s' of message type '%s' cannot both have a value: they are members of the oneof "
+                    "'%s'", std::string(other->name()).c_str(), std::string(field->name()).c_str(),
+                    std::string(desc->full_name()).c_str(), std::string(oneof->name()).c_str());
                 return false;
             }
         }
