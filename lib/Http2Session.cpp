@@ -5215,7 +5215,10 @@ bool Http2Session::updateSendRateUnlocked(int64_t now_ms, std::vector<int32_t>& 
         return false;
     }
     for (auto& [stream_id, b] : bound_bodies) {
-        if (isBoundBodyWaiting(stream_id)) {
+        // a body whose handler waits for the client (StreamSendBound::send()) is not ended here: the handler is told
+        // of the verdict below (STREAM-SEND-TIMEOUT with the rate that decided) and ends the stream itself, as a
+        // reset first would give it a stream error instead (qore#9520, qore#7280)
+        if (isBoundBodyWaiting(stream_id) && !send_rate_waiters.count(stream_id)) {
             ended_bodies.push_back(stream_id);
         }
     }

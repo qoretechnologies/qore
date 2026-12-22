@@ -9013,6 +9013,12 @@ bool QuicSession::updateSendRateUnlocked(int64_t now_ms, std::vector<int64_t>& e
         if (!isBoundBodyWaiting(stream_id, b) || std::find(ended.begin(), ended.end(), stream_id) != ended.end()) {
             continue;
         }
+        // a body whose handler waits for the client (StreamSendBound::send()) is not ended here: the handler is told
+        // of the verdict below (STREAM-SEND-TIMEOUT with the rate that decided) and ends the stream itself, as a
+        // reset first would give it a stream error instead (qore#9520, qore#7280)
+        if (send_rate_waiters_.count(stream_id)) {
+            continue;
+        }
         qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: HTTP/3 response body on stream %lld ended: the "
             "client took less than the minimum rate of %lld bytes/s", (long long)session_id_, (long long)stream_id,
             (long long)pump_send_rate_.getMinRate());
