@@ -1881,28 +1881,58 @@ void typed_hash_decl_private::freezeDynamicPath() const {
     dynamic_path_frozen.store(true, std::memory_order_release);
 }
 
+void typed_hash_decl_private::recordNamespaceInfoIntern(const qore_ns_private* n) {
+    assert(n);
+    n->getPath(ns_cell->ns_path);
+    ns_cell->ns_visible = n->isExportedPath();
+    ns_cell->has_ns_info = true;
+}
+
+void typed_hash_decl_private::updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept {
+    assert(n);
+    ns_cell->ns_visible = n->isExportedPath();
+    ns_cell->has_ns_info = true;
+}
+
+bool typed_hash_decl_private::getNamespaceInfo(std::string& out_path, bool& visible) const {
+    std::lock_guard<std::mutex> al(nsLock());
+    if (const qore_ns_private* n = ns_cell->ns.load(std::memory_order_relaxed)) {
+        n->getPath(out_path);
+        visible = n->isExportedPath();
+        return true;
+    }
+    if (!ns_cell->has_ns_info) {
+        return false;
+    }
+    out_path = ns_cell->ns_path;
+    visible = ns_cell->ns_visible;
+    return true;
+}
+
 std::string TypedHashDecl::getNamespacePath(bool anchored) const {
     std::string path;
     // when called during construction, this is nullptr
     if (priv) {
+        bool found = false;
         if (priv->hasNamespace()) {
 #ifdef DEBUG
             qore_decl_path_test_hook(getName(), 9);
 #endif
             // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered,
-            // and the thread can be one that Qore does not know (qore#8591); a hashdecl whose namespace has been
-            // destroyed meanwhile has its name alone
-            bool found = false;
+            // and the thread can be one that Qore does not know (qore#8591)
             priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
                 n.getPath(path);
                 found = true;
             });
-            if (!path.empty()) {
-                path += "::";
-            }
-            if (found && anchored) {
-                path.insert(0, "::");
-            }
+        }
+        if (!found) {
+            found = priv->getStoredNamespacePath(path);
+        }
+        if (!path.empty()) {
+            path += "::";
+        }
+        if (found && anchored) {
+            path.insert(0, "::");
         }
         path += getName();
     }

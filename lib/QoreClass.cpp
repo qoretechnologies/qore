@@ -17918,22 +17918,52 @@ const QoreExternalStaticMember* QoreClass::findLocalStaticMember(const char* nam
     return reinterpret_cast<const QoreExternalStaticMember*>(priv->vars.find(name));
 }
 
+void qore_class_private::recordNamespaceInfoIntern(const qore_ns_private* n) {
+    assert(n);
+    n->getPath(decl_ns_path);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+void qore_class_private::updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept {
+    assert(n);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+bool qore_class_private::getNamespaceInfo(std::string& out_path, bool& visible) const {
+    std::lock_guard<std::mutex> al(dataLock());
+    if (const qore_ns_private* n = decl_ns.load(std::memory_order_relaxed)) {
+        n->getPath(out_path);
+        visible = n->isExportedPath();
+        return true;
+    }
+    if (!has_decl_ns_info) {
+        return false;
+    }
+    out_path = decl_ns_path;
+    visible = decl_ns_visible;
+    return true;
+}
+
 std::string QoreClass::getNamespacePath(bool anchored) const {
     std::string path;
-    if (!priv || !priv->hasNamespace()) {
+    if (!priv) {
         return path;
     }
-#ifdef DEBUG
-    qore_class_ns_test_hook(this, 3);
-#endif
-    // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
-    // the thread can be one that Qore does not know (qore#8155)
     bool found = false;
-    priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
-        n.getPath(path);
-        found = true;
-    });
-    if (!found) {
+    if (priv->hasNamespace()) {
+#ifdef DEBUG
+        qore_class_ns_test_hook(this, 3);
+#endif
+        // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
+        // the thread can be one that Qore does not know (qore#8155)
+        priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
+            n.getPath(path);
+            found = true;
+        });
+    }
+    if (!found && !priv->getStoredNamespacePath(path)) {
         return path;
     }
     if (!path.empty()) {

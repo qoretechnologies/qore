@@ -688,6 +688,17 @@ public:
         }
     }
 
+    //! Returns true if this namespace and every ancestor namespace up to the root is exported
+    //! (root, builtin, public, or imported) (qore#8784)
+    DLLLOCAL bool isExportedPath() const {
+        for (const qore_ns_private* i = this; i; i = i->parent) {
+            if (!i->root && !i->builtin && !i->pub && !i->imported) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     DLLLOCAL const char* getModuleName() const {
         if (from_modules.empty()) {
             return nullptr;

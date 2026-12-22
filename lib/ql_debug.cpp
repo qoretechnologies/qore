@@ -50225,28 +50225,10 @@ static QoreValue f_dbg_decl_owner_info(const QoreListNode* params, RuntimeConfig
     return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
 }
 
-//! the path of a namespace without the leading "::" and whether it is exported (each namespace up to the root is
-//! root, builtin, public or imported)
-static QoreHashNode* dbg_ns_path_info(const qore_ns_private& n, ExceptionSink* xsink) {
-    std::string path;
-    n.getPath(path);
-    bool visible = true;
-    for (const qore_ns_private* i = &n; i; i = i->parent) {
-        if (!i->root && !i->builtin && !i->pub && !i->imported) {
-            visible = false;
-            break;
-        }
-    }
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    rv->setKeyValue("path", new QoreStringNode(path), xsink);
-    rv->setKeyValue("visible", visible, xsink);
-    return rv.release();
-}
-
-//! returns the path of the namespace of a declaration and whether it is exported, read from its namespace (qore#8155
-//! keeps no path: NOTHING once the namespace is destroyed); see dbg_ns_path_info()
+//! returns the path of the namespace of a declaration and whether it is exported, read from its live namespace or
+//! from the stored values kept after the namespace is destroyed (qore#8784)
 /** @param kind "class", "hashdecl", "enum" or "object" (then \a pgm is an object and \a path is ignored), as for
-    dbg_decl_owner_info(); the namespace is read under the lock of the declaration (withNamespaceLocked())
+    dbg_decl_owner_info()
 */
 static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringValueHelper kind(get_param_value(params, 0));
@@ -50286,18 +50268,23 @@ static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& r
             return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
         }
     }
-    ReferenceHolder<QoreHashNode> rv(xsink);
-    auto info = [&rv, xsink](const qore_ns_private& n) {
-        rv = dbg_ns_path_info(n, xsink);
-    };
+    std::string ns_path;
+    bool visible = false;
+    bool has_info = false;
     if (qc) {
-        qore_class_private::get(*qc)->withNamespaceLocked(info);
+        has_info = qore_class_private::get(*qc)->getNamespaceInfo(ns_path, visible);
     } else if (hdp) {
-        hdp->withNamespaceLocked(info);
+        has_info = hdp->getNamespaceInfo(ns_path, visible);
     } else {
         assert(edp);
-        edp->withNamespaceLocked(info);
+        has_info = edp->getNamespaceInfo(ns_path, visible);
     }
+    if (!has_info) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("path", new QoreStringNode(ns_path), xsink);
+    rv->setKeyValue("visible", visible, xsink);
     return rv.release();
 }
 
