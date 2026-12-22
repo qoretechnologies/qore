@@ -1259,6 +1259,8 @@ public:
         @param xsink for exception handling
         @param thread_idx if not nullptr, receives the index of the I/O thread the operation was submitted to
         @param key_out if not nullptr, receives the cache key of the operation (the custom key or the socket's hash)
+        when the operation has been queued to its I/O thread, also if an exception is raised after that; it is not
+        changed if the submission is refused before, or in a call on an I/O thread
         @return a Queue object for receiving the result (or nullptr if callback was provided)
     */
     DLLLOCAL QoreObject* submit(QoreObject* self, QoreHashNode* info, bool replace, ExceptionSink* xsink,
@@ -4556,6 +4558,8 @@ private:
 #ifdef DEBUG
     //! test hook: called by cancelByProgram() in a worker thread after it has queued its commands (qore#7225)
     std::function<void()> dbg_cancel_by_program_queued;
+    //! test hook: called by submit() after it has queued the operation, before it checks that the I/O thread still runs
+    std::function<void()> dbg_submit_queued;
     //! test hook: the start of an I/O thread fails (qore#7225)
     bool dbg_fail_io_thread_start = false;
 #endif

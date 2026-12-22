@@ -19137,6 +19137,10 @@ public:
         runCase(c, false);
         drainedCancelCase(c);
         drainedRestrictedOwnerCancelCase(c);
+        drainedKeyCancelCase(c, true);
+        drainedKeyCancelCase(c, false);
+        execStartFailedCase(c, false);
+        execStartFailedCase(c, true);
         quitBatchSubmitCase(c);
         selfSubmitCase(c);
         heldActionTimeoutCase(c);
@@ -19954,6 +19958,154 @@ private:
             "the kept submission of the canceling application is refused");
         xsink.clear();
         UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), "the kept submission of the other application is admitted");
+    }
+
+    //! a cancel of one operation queued to the stopping thread before its last drain, after the operation's submission
+    /** With \a by_object the cancel is that of the caller of an interrupted exec(), which must not return before the
+        operation is canceled, as it can then destroy the socket (qore#9678); without, that of cancelByKey()
+    */
+    static void drainedKeyCancelCase(UnitTestCounters& c, bool by_object) {
+        const std::string what = by_object ? " (exec())" : " (cancelByKey())";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreObject> queue_obj(&xsink);
+        ReferenceHolder<QoreObject> other_sock(&xsink);
+        ReferenceHolder<QoreObject> other_queue(&xsink);
+        holdStopping(*ctrl, true, true);
+        // another submission, which the cancel does not concern: the drain keeps it for the next run
+        int other_idx = submitRunning(*ctrl, other_sock, other_queue, xsink);
+        UT_ASSERT(c, other_idx == 0 && !xsink, ("another operation is submitted before the last drain" + what).c_str());
+        if (other_idx != 0 || xsink) {
+            return;
+        }
+        int idx = submitRunning(*ctrl, sock_obj, queue_obj, xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, ("an operation is submitted before the last drain" + what).c_str());
+        if (idx != 0 || xsink) {
+            return;
+        }
+        WaitSnapshot snap(*ctrl);
+        Ctrl::AsyncOpCompletion* completion = new Ctrl::AsyncOpCompletion(1);
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            // the submissions are taken from the queue to read the key and the object of the last one, and queued again
+            // before the cancel
+            std::vector<Ctrl::Command> cmds;
+            t.cmdq.drain(cmds);
+            Ctrl::Command cmd;
+            cmd.cmd = Ctrl::IoCommand::Cancel;
+            for (Ctrl::Command& i : cmds) {
+                if (i.cmd == Ctrl::IoCommand::SubmitOp) {
+                    cmd.key = i.key;
+                    if (by_object) {
+                        cmd.cancel_spop_obj = i.submit_spop_obj;
+                    }
+                }
+                t.cmdq.push(std::move(i));
+            }
+            UT_ASSERT(c, !cmd.key.empty(), ("the submission is queued" + what).c_str());
+            completion->ROreference();
+            cmd.completion = completion;
+            ++ctrl->submit_seq;
+            ++t.submit_seq;
+            t.cmdq.push(std::move(cmd));
+            t.dbg_hold_before_drain = false;
+            t.dbg_cond.broadcast();
+            waitHeldLocked(*ctrl, t, t.dbg_held);
+            UT_ASSERT(c, t.preserved_submits.size() == 1, ("only the canceled submission is not kept" + what).c_str());
+            // the operation is canceled after the drain
+            UT_ASSERT_EQ(c, !by_object, completion->done,
+                ("only the caller of exec() waits for the end of the operation" + what).c_str());
+            t.dbg_hold_after_drain = false;
+            t.dbg_cond.broadcast();
+            completion->waitForCompletion(ctrl->m);
+        }
+        UT_ASSERT_EQ(c, 1, completion->cancel_count.load(), ("the operation is counted as canceled" + what).c_str());
+        completion->deref();
+        ctrl->start(&xsink);
+        bool processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, processed && !xsink, ("the thread processes its commands after its start" + what).c_str());
+        xsink.clear();
+        UT_ASSERT(c, canceledResult(*queue_obj, xsink), ("the submission has a canceled result" + what).c_str());
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), ("only the other submission is admitted" + what).c_str());
+        // a cancellation on request is not work that the stopped run abandoned
+        bool all_processed = false;
+        bool decided = snap.waitDecided(all_processed, 30000);
+        UT_ASSERT(c, decided && all_processed, ("the wait for both submissions reports them processed" + what).c_str());
+    }
+
+    //! exec() queues its operation to a thread that has stopped and cannot be started again (qore#9678)
+    /** The operation must not stay in the submissions that the thread keeps when exec() returns with an error: the
+        next start would run it, for a socket that the caller can have destroyed
+
+        @param throws the submission throws a C++ exception after it was queued, as when memory cannot be allocated
+    */
+    static void execStartFailedCase(UnitTestCounters& c, bool throws) {
+        const std::string what = throws ? " (C++ exception)" : " (start failed)";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("exec-start-failed", sock_obj, info, xsink)) {
+            UT_ASSERT(c, false, "the operation for exec() is created");
+            return;
+        }
+        QoreObject* op = info->getKeyValue("spop").get<QoreObject>();
+        op->ref();
+        ReferenceHolder<QoreObject> op_obj(op, &xsink);
+        holdStopping(*ctrl, false, true);
+        bool kept = false;
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_fail_io_thread_start = true;
+            // the submitter sees the thread running before it queues the operation, and not after that
+            ctrl->io_threads[0]->running.store(true, std::memory_order_release);
+            ctrl->dbg_submit_queued = [ctrl, &kept, throws]() {
+                {
+                    AutoLocker al(ctrl->m);
+                    Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+                    kept = t.preserved_submits.size() == 1;
+                    t.running.store(false, std::memory_order_release);
+                    t.dbg_hold_after_drain = false;
+                    t.dbg_cond.broadcast();
+                }
+                if (throws) {
+                    throw std::bad_alloc();
+                }
+            };
+        }
+        ReferenceHolder<QoreHashNode> result(&xsink);
+        bool thrown = false;
+        try {
+            result = ctrl->exec(nullptr, info.release(), false, &xsink);
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        UT_ASSERT(c, kept, ("the operation of exec() is kept by the stopping thread" + what).c_str());
+        UT_ASSERT(c, !result && (throws ? thrown : (!thrown && xsink)), ("exec() ends with an error" + what).c_str());
+        xsink.clear();
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = std::function<void()>();
+            UT_ASSERT(c, ctrl->io_threads[0]->preserved_submits.empty(),
+                ("the operation of a failed exec() is not kept for the next start of the thread" + what).c_str());
+            ctrl->dbg_fail_io_thread_start = false;
+        }
+        ctrl->start(&xsink);
+        bool processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, processed && !xsink, ("the thread starts after a failed exec()" + what).c_str());
+        xsink.clear();
+        UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation of a failed exec() is not admitted" + what).c_str());
     }
 
     //! a restricted cancel by owner (of sandboxed code, for its application) made while the I/O thread is past its
@@ -35849,6 +36001,144 @@ static QoreValue f_dbg_http_client_stranded_passes(const QoreListNode* params, R
 static QoreValue f_dbg_event_loop_unmatched_kernel_events(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return QoreEventLoop::dbgUnmatchedKernelEvents();
+}
+
+static Counter* get_counter_arg(const QoreListNode* params, size_t i, ExceptionSink* xsink);
+
+//! Debug-only: makes a blocking call of the C++ QoreSocket class and destroys the socket when the call returns
+/** Tests use this to check that the operation of a call that was interrupted does not use the QoreSocket when it is
+    released after the caller has destroyed it (qore#9678): the Qore classes do not use these operations.  The memory of
+    the destroyed QoreSocket is overwritten, so that a use of it fails also without valgrind.
+
+    @param call the call to make: \c "connect", \c "send", \c "recv", \c "read-header", \c "read-chunked",
+    \c "read-sse", \c "ssl-upgrade", \c "send-stream" or \c "recv-stream"
+    @param port the port on \c 127.0.0.1 of a listener that sends and reads nothing, so that the call waits
+    @param connected decremented when the socket is ready for the call
+    @param go the call is made when this reaches zero
+
+    @return the error code of the exception that ended the call, or @ref nothing if it raised none
+
+    @throw DBG-ARGUMENT-ERROR unknown call
+    @throw DBG-SETUP-ERROR the socket could not be connected, or no pipe could be opened
+*/
+static QoreValue f_dbg_qoresocket_call_and_destroy(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringNodeValueHelper call(get_param_value(params, 0));
+    int port = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    ReferenceHolder<Counter> connected(get_counter_arg(params, 2, xsink), xsink);
+    ReferenceHolder<Counter> go(get_counter_arg(params, 3, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    static const char* const calls[] = {"connect", "send", "recv", "read-header", "read-chunked", "read-sse",
+        "ssl-upgrade", "send-stream", "recv-stream"};
+    const std::string name(call->c_str());
+    if (std::find(std::begin(calls), std::end(calls), name) == std::end(calls)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_qoresocket_call_and_destroy(): unknown call '%s'",
+            name.c_str());
+        return QoreValue();
+    }
+
+    struct Pipe {
+        int fd[2] = {-1, -1};
+
+        ~Pipe() {
+            for (int i : fd) {
+                if (i >= 0) {
+                    ::close(i);
+                }
+            }
+        }
+    } p;
+    if (pipe(p.fd)) {
+        xsink->raiseErrnoException("DBG-SETUP-ERROR", errno, "pipe() failed");
+        return QoreValue();
+    }
+
+    // the socket is made in memory that stays allocated after its destruction
+    struct SocketMemory {
+        alignas(QoreSocket) unsigned char mem[sizeof(QoreSocket)];
+        QoreSocket* sock = nullptr;
+
+        void destroy() {
+            if (sock) {
+                sock->~QoreSocket();
+                sock = nullptr;
+                memset(mem, 0xdd, sizeof(mem));
+            }
+        }
+
+        ~SocketMemory() {
+            destroy();
+        }
+    };
+    // never freed: a late use of the socket must not read the memory of something else
+    static QoreNeverDestroyed<std::mutex> memory_lock;
+    static QoreNeverDestroyed<std::vector<std::unique_ptr<SocketMemory>>> memory;
+    SocketMemory* m;
+    {
+        std::lock_guard<std::mutex> l(memory_lock.value);
+        memory.value.push_back(std::make_unique<SocketMemory>());
+        m = memory.value.back().get();
+    }
+    m->sock = new (m->mem) QoreSocket;
+    struct Destroyer {
+        SocketMemory* m;
+
+        ~Destroyer() {
+            m->destroy();
+        }
+    } destroyer{m};
+
+    if (name != "connect" && m->sock->connectINET("127.0.0.1", port, 30000, xsink)) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-SETUP-ERROR", "cannot connect to port %d", port);
+        }
+        return QoreValue();
+    }
+    connected->dec(xsink);
+    // a hang guard only: the test releases the call
+    go->waitForZero(xsink, 60000);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    constexpr int timeout_ms = 60000;
+    ExceptionSink call_xsink;
+    ValueHolder rv(&call_xsink);
+    if (name == "connect") {
+        // with a TLS handshake that the peer never answers: the connection alone could be made before the interruption
+        const std::string target = "127.0.0.1:" + std::to_string(port);
+        m->sock->connectSSL(&call_xsink, target.c_str(), timeout_ms);
+    } else if (name == "send") {
+        // more than the buffers of the connection hold
+        const std::string data(64 * 1024 * 1024, 'x');
+        m->sock->send(data.data(), data.size(), timeout_ms, &call_xsink);
+    } else if (name == "recv") {
+        rv = m->sock->recv(10, timeout_ms, &call_xsink);
+    } else if (name == "read-header") {
+        rv = m->sock->readHTTPHeader(&call_xsink, nullptr, timeout_ms);
+    } else if (name == "read-chunked") {
+        rv = m->sock->readHTTPChunkedBodyBinary(timeout_ms, &call_xsink);
+    } else if (name == "read-sse") {
+        rv = m->sock->readServerSentEvent(&call_xsink, nullptr, timeout_ms);
+    } else if (name == "ssl-upgrade") {
+        m->sock->upgradeClientToSSL(&call_xsink, timeout_ms);
+    } else if (name == "send-stream") {
+        // nothing is written to the pipe
+        m->sock->send(p.fd[0], 10, timeout_ms, &call_xsink);
+    } else {
+        assert(name == "recv-stream");
+        m->sock->recv(p.fd[1], 10, timeout_ms, &call_xsink);
+    }
+    QoreValue err;
+    if (call_xsink) {
+        QoreStringDataHelper estr(call_xsink.getExceptionErr());
+        err = new QoreStringNode(estr.c_str());
+        call_xsink.clear();
+    }
+    return err;
 }
 
 //! Debug-only: returns the sets of references of synchronous operations that their callers took and refused
@@ -63829,6 +64119,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_event_loop_unmatched_kernel_events", f_dbg_event_loop_unmatched_kernel_events,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_qoresocket_call_and_destroy", f_dbg_qoresocket_call_and_destroy,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 4,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "call",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "port",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "connected",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "go");
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,

@@ -6211,8 +6211,10 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
     } else {
         uh = getSocketHash(sock);
     }
+    // given to the caller once the operation has been queued; made here, where an allocation can fail
+    std::string published_key;
     if (key_out) {
-        *key_out = uh;
+        published_key = uh;
     }
 
     // Route key: that of the socket (see getRouteKey()), so that every operation on one socket - whatever its cache
@@ -6749,7 +6751,15 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 throw;
             }
             socket_async_io_guard.release();
+            if (key_out) {
+                key_out->swap(published_key);
+            }
         }
+#ifdef DEBUG
+        if (dbg_submit_queued) {
+            dbg_submit_queued();
+        }
+#endif
         if (thread_idx) {
             *thread_idx = target->thread_idx;
         }
@@ -6876,6 +6886,20 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
 #else
     const std::shared_ptr<AsyncIoSyncRelease>& controller_sync_release = sync_release;
 #endif
+    // Ends an operation that has no result when exec() returns: the caller can destroy the socket then.  submit() can
+    // also raise an exception after it has queued the operation (the I/O thread stopped meanwhile and cannot be
+    // started again): the submission is kept for the next start of the thread, which would run it (qore#9678).  A
+    // submission that was refused before it was queued has no key here, and must not cancel another submission of the
+    // same object.
+    // The guard acts on every way out without a result, also when a C++ exception is thrown; it runs after the holders
+    // declared below have released the result Queue, and before the wait for the controller's references ends.
+    auto give_up = MakeGuard([&]() {
+        if (!key.empty()) {
+            ExceptionSink cancel_xsink;
+            cancelByKeyOnAllThreads(key, &cancel_xsink, spop_obj);
+            xsink->assimilate(cancel_xsink);
+        }
+    });
     ReferenceHolder<QoreObject> queue_obj(submit(self, info_holder.release(), replace, xsink, nullptr, &key,
         controller_sync_release), xsink);
     if (*xsink) {
@@ -6917,16 +6941,16 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
         // the step returns (pending_aborts), shortly after.  A result that the operation delivered between the
         // interruption and the cancel is dropped with the Queue: the caller gave the call up.  The operation is
         // canceled by its object, as another operation can have taken its key once it completed.  The wait for the
-        // cancel does not wait for Qore code: the I/O threads run none.
-        ExceptionSink cancel_xsink;
-        cancelByKeyOnAllThreads(key, &cancel_xsink, spop_obj);
-        xsink->assimilate(cancel_xsink);
+        // cancel is a wait for the I/O thread, which runs no Qore code but for the case that design/async-socket-io.md
+        // describes for the Queues registered with HTTP/2 and HTTP/3 server operations.
         return nullptr;
     }
     if (timed_out) {
         xsink->raiseException("ASYNC-IO-ERROR", "timed out waiting for async operation result");
         return nullptr;
     }
+    // the operation has ended
+    give_up.Dismiss();
     if (result->getType() != NT_HASH) {
         xsink->raiseException("ASYNC-IO-ERROR",
             "expected SocketPollResultInfo hash from async operation, got '%s'",
@@ -10107,8 +10131,13 @@ void AsyncIoControllerPriv::startIntern(ExceptionSink* xsink) {
         ref();  // Reference for each I/O thread
         IoThreadStartInfo* start_info = new IoThreadStartInfo{this, i};
 #ifdef DEBUG
-        // test hook: the start of the thread fails
-        t.tid = dbg_fail_io_thread_start ? -1 : q_start_thread(xsink, ioThreadEntry, start_info, thread_flags);
+        // test hook: the start of the thread fails, with an exception as in q_start_thread()
+        if (dbg_fail_io_thread_start) {
+            xsink->raiseErrnoException("THREAD-CREATION-FAILURE", EAGAIN, "could not create thread");
+            t.tid = -1;
+        } else {
+            t.tid = q_start_thread(xsink, ioThreadEntry, start_info, thread_flags);
+        }
 #else
         t.tid = q_start_thread(xsink, ioThreadEntry, start_info, thread_flags);
 #endif
@@ -11946,6 +11975,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     // released, as closing a socket can run its destructor and other code that must not run under the controller lock
     std::vector<IoThreadContext::PendingSocketCancel::PendingClose> exit_closes;
     std::vector<AsyncOpCompletion*> exit_completions;
+    // the kept submissions in exit_cancel_pinfos that a Cancel command canceled, by index, with the command's module
+    // cleanup delegation
+    std::vector<std::pair<size_t, bool>> exit_canceled_submits;
     std::map<std::pair<uint64_t, int>, std::shared_ptr<void>> exit_extra_holds;
     bool restart_after_exit = false;
     // true if this run of the thread ends with work that it did not finish: submissions that it did not process, or
@@ -12162,6 +12194,30 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     continue;
                 }
                 if (pending_cmd.cmd == IoCommand::Cancel) {
+                    // the submissions that this drain kept before the cancel are canceled below, as those of another
+                    // thread that reads no commands are by the caller (cancelByKeyOnAllThreads()): admitted when the
+                    // thread starts again, an operation would run after its cancellation, for the caller of an
+                    // interrupted exec() after the call has returned and its socket has been destroyed (qore#9678)
+                    const size_t first_kept = exit_cancel_pinfos.size();
+                    size_t kept = takeKeptSubmitsLocked(t, [&pending_cmd](const Command& c) {
+                        return c.key == pending_cmd.key
+                            && (!pending_cmd.cancel_spop_obj || c.submit_spop_obj == pending_cmd.cancel_spop_obj)
+                            && (!pending_cmd.cancel_key_token || c.submit_key_token == pending_cmd.cancel_key_token)
+                            && submitInProgram(c, pending_cmd.restrict_app);
+                    }, exit_cancel_pinfos);
+                    // canceled on request, they are not work that this run abandons: the waitForProcessing() calls that
+                    // wait for other submissions, which are kept, are decided by the next run
+                    for (size_t i = 0; i < kept; ++i) {
+                        exit_canceled_submits.emplace_back(first_kept + i, pending_cmd.module_cleanup_delegate);
+                    }
+                    if (kept) {
+                        if (pending_cmd.cancel_count) {
+                            pending_cmd.cancel_count->count.fetch_add((int)kept, std::memory_order_relaxed);
+                        }
+                        if (pending_cmd.completion) {
+                            pending_cmd.completion->cancel_count.fetch_add((int)kept, std::memory_order_relaxed);
+                        }
+                    }
                     // Signal cancel waiter — the operation was already completed
                     // naturally (removed from cache) before this Cancel arrived.
                     // Without this, waitCancel() hangs forever on ARM where weak
@@ -12173,6 +12229,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     if (pending_cmd.cancel_count) {
                         pending_cmd.cancel_count->deref();
                         pending_cmd.cancel_count = nullptr;
+                    }
+                    // the caller of an interrupted exec() returns after the operation has been canceled below, as when
+                    // the command is processed (qore#9678)
+                    if (pending_cmd.completion && pending_cmd.cancel_spop_obj) {
+                        exit_completions.push_back(pending_cmd.completion);
+                        pending_cmd.completion = nullptr;
                     }
                     // a cancelByKey() fan-out over several I/O threads waits on a shared completion
                     if (pending_cmd.completion) {
@@ -12274,6 +12336,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             }
         }
     };
+    for (const auto& i : exit_canceled_submits) {
+        // as when the command is processed
+        IoCommandModuleCleanupDelegateHelper cmd_delegate(i.second);
+        applyModuleCleanupCancel(exit_cancel_pinfos[i.first]);
+    }
     for (auto& cmd : abandoned_cmds) {
         attach_program_cancel(cmd, false);
     }
@@ -12542,6 +12609,30 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         cmd.completion->cancel_count.fetch_add(1, std::memory_order_relaxed);
                     }
 
+                    // The caller of a synchronous operation that gives it up (see exec()) returns when this command
+                    // completes, and can then destroy the socket or use it again: the command completes after the
+                    // abort of the operation and the release of its references, which that caller's thread takes over
+                    // as its wait has not ended yet (qore#9678).  No other lock or Qore code is waited for: the native
+                    // abort runs here, as the steps of the operation did while the same caller waited.  An abort() that
+                    // runs on a callback worker (one implemented in Qore, that of an operation whose steps run on
+                    // workers, or one that follows a step that is running) is not waited for (see below); the
+                    // operations of the C++ QoreSocket and the Socket methods have none.
+                    const bool complete_after_abort = cmd.completion && cmd.cancel_spop_obj;
+                    struct CompleteAfterAbort {
+                        QoreThreadLock& m;
+                        AsyncOpCompletion* completion;
+
+                        ~CompleteAfterAbort() {
+                            if (completion) {
+                                {
+                                    AutoLocker al(m);
+                                    completion->completeOne();
+                                }
+                                completion->deref();
+                            }
+                        }
+                    } complete_guard{m, complete_after_abort ? cmd.completion : nullptr};
+
                     // Signal any waiter on this key — brief lock; a restricted cancel that canceled nothing does not
                     // wake the waiters of other cancels of the key (qore#7010)
                     {
@@ -12551,12 +12642,16 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         }
                         // completeOne() must be called under m; the waiter wakes when the last thread has
                         // processed its Cancel
-                        if (cmd.completion) {
+                        if (cmd.completion && !complete_after_abort) {
                             cmd.completion->completeOne();
                         }
                     }
-                    if (cmd.completion) {
+                    if (cmd.completion && !complete_after_abort) {
                         cmd.completion->deref();
+                        cmd.completion = nullptr;
+                    }
+                    if (complete_after_abort) {
+                        // the guard has the reference
                         cmd.completion = nullptr;
                     }
                     // Release the cmd's ref on the count holder.  Done

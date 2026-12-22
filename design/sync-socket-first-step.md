@@ -268,6 +268,16 @@ the worker's wake and wait), 6.5 from the result `Queue`.
   cancellation): the operation reference before the push of the result, which does not use it, the `Queue` references
   after it.  One that the I/O thread drops after the caller's wait has ended is refused, and goes to a callback worker
   as before; the box's lock is held only to add or take references.  Nothing more runs on the I/O thread than before.
+- A caller whose wait is interrupted cancels its operation and waits for the cancel.  That command completes after the
+  abort of the operation and the release of its references, so the caller takes those as well, and neither the operation
+  nor its claim on the socket outlives the call then (qore#9678; `complete_after_abort` in `processCommands()`).  An
+  `abort()` that runs on a callback worker (one implemented in Qore, that of an operation whose steps run on workers,
+  or one that follows a running step), which those of the socket calls do not have, is not waited for.  The same cancel
+  ends a submission that was queued although `submit()` failed, as its I/O thread cannot be started.  A cancel by
+  another thread pushes the result before the release, and an I/O thread that stops can have taken the operation from
+  its queue before the call is interrupted, so the operation can still outlive the call: the abort and the
+  destructor of an operation use only what it holds a counted reference to.  The operations of the C++ `QoreSocket` hold
+  the private data of the socket for this (`QoreSocketOperationRef`), as its caller can destroy the `QoreSocket`.
 - **The operation object of a synchronous call holds its socket with a weak reference.**  Its `sock` member,
   which `SocketPollOperationBase::getReferencedSocketObject()` reads for the poll info, was an ordinary reference:
   setting it and deleting the operation's object each scanned for recursive references, about 10K instructions per
@@ -300,7 +310,8 @@ These were in the code, independent of the design; each was shown by a test befo
    in `AsyncIoControllerPriv::exec()`).  The operation keeps its direction claim until it completes or times out,
    so the next call on the socket in that direction can fail with `SOCKET-NON-BLOCK-ERROR`, and a receive that
    completes later consumes data that no caller gets.  `exec()` must cancel the operation by its key and wait for the
-   cancel (a bounded wait on the I/O thread, which runs no Qore code) before it returns the error.
+   cancel (a wait for the I/O thread, which runs no Qore code but for the destructors that `async-socket-io.md`
+   describes) before it returns the error.
 2. **An extra round trip for every HTTP/1 message call.**  `SocketExecHttp1AllowedPollOperation` is a controller
    operation that only reads whether the socket has an HTTP/2 session.  The check is a read of the session holder
    and can be made on the calling thread (or by the message operation's own first step), saving one round trip for
