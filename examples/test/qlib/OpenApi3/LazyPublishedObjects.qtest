@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires json
+%requires reflection
 %requires Logger
 %requires DataProvider
 %requires OpenApi3
@@ -96,6 +97,8 @@ class LazyPublishedObjectsTest inherits QUnit::Test {
             \nestedTypeBuildRollbackTest());
         addTestCase("post-publish setLogger(), deserialized runtime deps, and guard/subclass #8992 gates",
             \postPublishSetLoggerAndRuntimeDepsTest());
+        addTestCase("DataProviderOpaqueRefGuard caller-module gates on create(), get(), and promoteDocument()",
+            \opaqueRefGuardCallerModuleGateTest());
         set_return_value(main());
     }
 
@@ -1084,5 +1087,91 @@ bool sub check_prov(AbstractDataProviderType t) {
                 \checker.callFunction(), ("check_prov", prov_type),
                 "governed checkPublishedObjects() walks PO_NO_TERMINAL_IO SchemaObject directly instead of hiding it");
         }
+    }
+
+    private assertCallerModuleGateError(code fn, string label) {
+        bool threw = False;
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", ex.err, label + ": error code");
+            assertRegex("reserved for trusted REST schema modules", ex.desc,
+                label + ": caller-module gate description");
+        }
+        assertTrue(threw, label + ": expected SANDBOX-OBJECT-ACCESS-ERROR");
+    }
+
+    opaqueRefGuardCallerModuleGateTest() {
+        # Construct live guards owned by RestSchemaValidator (field_loader_guard) and OpenApi3 (schema_guard)
+        OpenApi3Schema doc = buildHubDoc(70, True);
+        assertTrue(doc.usesLazyHashFields(), "premise: 70-component doc uses lazy hash fields");
+
+        AbstractDataProviderType hub_type = cast<SchemaObject>(doc.components.schemas.Hub).getDataType();
+        OpenApi3UnionDataType c0_union = cast<OpenApi3UnionDataType>(hub_type.getFields().c0.getType());
+        HashDataType c0_lazy = cast<HashDataType>(c0_union.getUnionTypes()[1]);
+        OpenApi3HashDataType composed_type = cast<OpenApi3HashDataType>(hub_type.getFields().composed.getType());
+        assertTrue(c0_lazy.hasFieldLoader(), "premise: c0_lazy has a pending field_loader");
+
+        auto raw_lazy_guard = Class::forName("DataProvider::HashDataType")
+            .getNormalMember("field_loader_guard").getValue(c0_lazy);
+        assertTrue(raw_lazy_guard instanceof DataProviderOpaqueRefGuard,
+            "premise: pending lazy HashDataType holds a live DataProviderOpaqueRefGuard");
+        DataProviderOpaqueRefGuard lazy_guard = raw_lazy_guard;
+
+        auto raw_schema_guard = Class::forName("OpenApi3::OpenApi3HashDataType")
+            .getNormalMember("schema_guard").getValue(composed_type);
+        assertTrue(raw_schema_guard instanceof DataProviderOpaqueRefGuard,
+            "premise: OpenApi3HashDataType holds a live DataProviderOpaqueRefGuard");
+        DataProviderOpaqueRefGuard schema_guard = raw_schema_guard;
+
+        MutableBox key();
+        MutableBox other_doc();
+
+        # 1. Host user code (outside RestSchemaValidator/OpenApi3) is refused by every caller-module gate:
+        #    create() (M4), get() (M4b), and promoteDocument() (M4c)
+        assertCallerModuleGateError(sub () { DataProviderOpaqueRefGuard::create(key, ("v",), NOTHING, "p"); },
+            "host create()");
+        assertCallerModuleGateError(sub () { lazy_guard.get(key); },
+            "host get() on RestSchemaValidator field_loader_guard");
+        assertCallerModuleGateError(sub () { schema_guard.get(key); },
+            "host get() on OpenApi3 schema_guard");
+        assertCallerModuleGateError(sub () { DataProviderOpaqueRefGuard::promoteDocument(key, doc); },
+            "host promoteDocument() with live OpenApi3Schema");
+        assertCallerModuleGateError(sub () { DataProviderOpaqueRefGuard::promoteDocument(key, other_doc); },
+            "host promoteDocument() with arbitrary object");
+
+        # 2. Sandboxed code is likewise refused by every caller-module gate: create(), get(), promoteDocument()
+        Program sb = makeSandboxedProgram();
+        sb.parse("
+%modern
+%requires DataProvider
+sub try_create() {
+    DataProviderOpaqueRefGuard::create(new Mutex(), (\"v\",), NOTHING, \"p\");
+}
+sub try_get(DataProviderOpaqueRefGuard g) {
+    g.get(new Mutex());
+}
+sub try_promote(object d) {
+    DataProviderOpaqueRefGuard::promoteDocument(new Mutex(), d);
+}
+", "opaque-guard-gates-sandbox");
+        assertCallerModuleGateError(sub () { sb.callFunction("try_create"); },
+            "sandbox create()");
+        assertCallerModuleGateError(sub () { sb.callFunction("try_get", lazy_guard); },
+            "sandbox get() on RestSchemaValidator field_loader_guard");
+        assertCallerModuleGateError(sub () { sb.callFunction("try_get", schema_guard); },
+            "sandbox get() on OpenApi3 schema_guard");
+        assertCallerModuleGateError(sub () { sb.callFunction("try_promote", doc); },
+            "sandbox promoteDocument() with live OpenApi3Schema");
+        assertCallerModuleGateError(sub () { sb.callFunction("try_promote", other_doc); },
+            "sandbox promoteDocument() with arbitrary object");
+
+        # 3. Positive control: trusted callers (OpenApi3 and RestSchemaValidator) still use both guards cleanly
+        assertTrue(composed_type.getSchema() instanceof SchemaObject,
+            "control: OpenApi3HashDataType::getSchema() still succeeds after refused external calls");
+        assertEq(("hub", "id", "items", "label", "next"), sort(keys c0_lazy.getFields()),
+            "control: pending lazy HashDataType still expands cleanly via RestSchemaValidator");
+        assertFalse(c0_lazy.hasFieldLoader(), "control: field_loader cleared after expansion");
     }
 }
