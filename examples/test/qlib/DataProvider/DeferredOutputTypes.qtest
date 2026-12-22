@@ -273,6 +273,19 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
                 kind + ": the result is published");
             assertEq((), getFailures(app), kind + ": no failure retained");
         }
+
+        # a Program that parse options restrict and that reads the catalog itself: on its own thread as well
+        foreach int po in ((PO_NO_TERMINAL_IO, PO_NO_UNCONTROLLED_APIS)) {
+            string app = registerFixture(("direct",));
+            Program p(PO_NEW_STYLE | po);
+            p.loadModule("DataProvider");
+            p.parse("string sub read(string app) { return DataProviderActionCatalog::getAppActionEx(app, 'direct')"
+                ".output_type.getName(); }", "direct-reader");
+            assertEq(app + "/direct", p.callFunction("read", app));
+            assertEq(1, Callbacks::count(app, "direct"));
+            assertEq(gettid(), Callbacks::tids{app + "/direct"}, "the callback ran on the reader's thread");
+            assertTrue(SandboxManager::isSharedObject(getStored(app, "direct").output_type), "the result is published");
+        }
     }
 
     recoveryLogTest() {
