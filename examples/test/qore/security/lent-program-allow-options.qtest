@@ -1620,6 +1620,14 @@ hash<auto> sub make_own(int req) {
         assertThrows("OPTIONS-LOCKED", sub () {
             x.setParseOptions(PO_ALLOW_DEBUGGER);
         }, NOTHING, "PO_ALLOW_DEBUGGER still cannot be set");
+        # nor does it regain the DEBUGGER domain through the Programs that it creates: with options that are not
+        # locked otherwise, an independent Program that its code creates does not get PO_ALLOW_DEBUGGER either
+        # (qore_program_private_base::po_debugger_locked in createsUnrestrictedPrograms())
+        x.parse(DbgBorrowerCode + CreatedProgramCode, "created_independent_host");
+        ParseOptions gc = x.callFunction("grandchild", PO_NEW_STYLE | PO_ALLOW_DEBUGGER, True);
+        assertFalse(gc.hasAny(PO_ALLOW_DEBUGGER),
+            "an independent Program that the Program created in the debugger-only call creates does not get "
+            "PO_ALLOW_DEBUGGER");
     }
 
     testDebuggerTenantHost() {

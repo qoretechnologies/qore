@@ -388,7 +388,8 @@ debugger.
   that it creates, and only those locked (qore#8782); the `ProgramControl` operations of module code in a call with a
   debugger-only record: refused for a sandboxed borrower, which the same module called directly refuses by name, also
   in a nested call, a thread and a call reference, and not for a borrower restricted by its options only or locked
-  (qore#9624)
+  (qore#9624); and the independent Program that a Program created in a debugger-only call for a borrower that is
+  only locked creates: no `PO_ALLOW_DEBUGGER` (`po_debugger_locked`; qore#8782)
 - `examples/test/module-cpp-api/sandbox-capture/capture-lent-debugger.qtest`: the work of a `QoreSandboxCapture` of a
   locked Program in a foreign thread is refused a host's debugger (`ThreadData::thread_lent_lacks_debugger`; qore#8782)
 - `examples/test/qore/security/module-created-program-lent.qtest`: the code of a module-created Program for a restricted
