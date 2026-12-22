@@ -654,8 +654,8 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertTrue(source.file_id.val(), "the document can be deleted");
         assertEq(source, client.partitionWithInfo("report.pdf", "application/pdf", Pdf).source);
 
-        # a client that is lent to sandboxed code reaches only the origin of its own URL, which Transform is not: a
-        # limit that qore#9737 removes
+        # a lent client of a self-hosted deployment reaches the origin of its own URL for sandboxed code, and no other;
+        # UnstructuredTransformSandbox.qtest checks the clients of hosted deployments (qore#9737)
         {
             SandboxManager sm();
             sm.setNetworkDefaultPolicy(True);
@@ -669,15 +669,21 @@ string sub parse_doc(object c) {
     } catch (hash<ExceptionInfo> ex) {
         return ex.err + ': ' + ex.desc;
     }
+}
+string sub extract_doc(object c) {
+    try {
+        c.extractData({'schema': {'type': 'object', 'properties': {}}, 'file_data': <aa>});
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
 }", "borrower");
-            # nothing leaves the host: the proxy is a server of this test
-            UnstructuredRestClientIo lent({"url": UnstructuredRestClientBase::DefaultUrl, "apikey": "test-key",
-                "proxy": url});
+            # nothing leaves the host: the Transform URL that the option gives is one of this test's server
+            UnstructuredRestClientIo lent({"url": "http://localhost.invalid", "apikey": "test-key",
+                "transform_url": url});
             handler.configure("parse");
-            assertRegex("^PERMISSION-DENIED: .*does not create connections to https://transform.unstructured.io",
-                p.callFunction("parse_doc", lent));
+            assertRegex("^PERMISSION-DENIED: ", p.callFunction("extract_doc", lent));
             assertEq(0, handler.getRequests().size());
-            # a lent client of a self-hosted deployment, whose URL is the only origin, can be used
             handler.configure("general");
             assertEq("ok", p.callFunction("parse_doc", getClient()));
             assertEq(1, handler.getRequests().size());

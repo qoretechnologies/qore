@@ -28,6 +28,7 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.14
 %requires(reexport) RestClientIo
+%requires HttpClientIo >= 1.10
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
@@ -126,8 +127,8 @@ module UnstructuredRestClient {
     Transform accepts BMP, DOCX, HEIC, HTML, JPEG/JPG, MD, PDF, PNG, PPTX, TIFF and TXT (as of December 2026),
     so <tt>partitionText()</tt> and the Unstructured chunker can submit plain text. It answers any other type,
     such as email and CSV, with HTTP 415 (<tt>UNSTRUCTURED-UNSUPPORTED-FILE-TYPE</tt>), whose message lists the
-    types that it accepts.  Sandboxed code cannot use a hosted client or connection that was lent to it for this (see
-    @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl() "getTransformUrl()").
+    types that it accepts.  For what sandboxed code can do with a hosted client that was lent to it, see
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl() "getTransformUrl()".
     Transform takes the type from the extension of the document's name: a name without one gets the extension of the document's MIME type or of the type recognized in its first bytes, and
     <tt>partitionText()</tt> names text by its \c content_type (text of an unknown type is sent as TXT).
 
@@ -198,9 +199,11 @@ printf("%y\n", result.extracted_data[0].data);
     @subsection UnstructuredRestClientv1_4 UnstructuredRestClient v1.4
     - hosted deployments parse documents with the Transform API, also in the \c partition methods, and the ping of a
       hosted connection lists jobs instead of submitting a document; added \c parseData(), \c getJob(), \c waitJob(),
-      \c deleteJob() and \c deleteUpload(), and methods that also return the page count; sandboxed code cannot parse
-      with or ping a hosted client or connection that was lent to it (see
+      \c deleteJob() and \c deleteUpload(), and methods that also return the page count (see
       @ref unstructuredtransformparse; <a href="https://github.com/qoretechnologies/qore/issues/9257">issue 9257</a>)
+    - sandboxed code can parse documents and extract data with a hosted client or connection, also one that was lent
+      to it, and ping such a connection (see @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl()
+      "getTransformUrl()"; <a href="https://github.com/qoretechnologies/qore/issues/9737">issue 9737</a>)
 
     @subsection UnstructuredRestClientv1_3 UnstructuredRestClient v1.3
     - \c UnstructuredRestClientIo::setSleeper() and
@@ -261,6 +264,77 @@ string sub normalize_endpoint_url(string url) {
     path =~ s/\/+$//;
     return sprintf("%s://%s%s%s%s", scheme, userinfo, host, port ? ":" + port : "", path);
 }
+
+#! The creator proof for the Transform host that the class pairs with the URL of a hosted deployment (qore#9737)
+/** Not public, so that only the classes of this module can create or use one.  The host is taken only from
+    @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", never from an option.  It is not added to the
+    proof of the client or connection for its own URL, as that one also decides which target restricted code may give
+    them; this one is used only for the requests that the class itself makes to Transform.
+*/
+class TransformProof {
+    private:internal {
+        HttpClientIo::HttpClientCreatorProof proof;
+        #! The URL that the client or connection was created with
+        string url;
+        #! The Transform URL that the class pairs with it
+        string transform_url;
+    }
+
+    private:internal constructor(HttpClientIo::HttpClientCreatorProof proof, string url, string transform_url) {
+        self.proof = proof;
+        self.url = url;
+        self.transform_url = transform_url;
+    }
+
+    #! Returns the proof for the calling code
+    /** @param url the URL that the client or connection is created with
+        @param opts its options, of which the proxy and the CA certificate locations are bound
+
+        @return the proof, or nothing if the URL is not of a hosted deployment or the caller may not have a proof
+    */
+    static *TransformProof get(*string url, *hash<auto> opts) {
+        if (!url.val()) {
+            return;
+        }
+        *string transform_url = UnstructuredRestClientBase::TransformUrlMap{
+            UnstructuredRestClient::normalize_endpoint_url(url)
+        };
+        if (!transform_url) {
+            return;
+        }
+        # "auto!": a literal hash would otherwise be narrowed to the type of its values
+        hash<auto!> proof_opts = {};
+        foreach string opt in (("proxy", "ssl_ca_file", "ssl_ca_path")) {
+            if (opts{opt}.typeCode() == NT_STRING && opts{opt} !== "") {
+                proof_opts{opt} = opts{opt};
+            }
+        }
+        *HttpClientIo::HttpClientCreatorProof proof =
+            HttpClientIo::HttpClientCreatorProof::tryGet(transform_url, proof_opts);
+        return proof ? new TransformProof(proof, url, transform_url) : NOTHING;
+    }
+
+    #! Returns True if the given URL is the one that the client or connection was created with
+    bool isFor(string url) {
+        return url == self.url;
+    }
+
+    #! Returns True if the given Transform URL is the one that the class pairs with that URL
+    bool isForTransform(string url) {
+        return url == transform_url;
+    }
+
+    #! Grants the proof to the client that the calling method creates for the Transform URL
+    HttpClientIo::HttpClientCreatorProofGrant grantNext() {
+        return proof.grantNext();
+    }
+}
+
+#! The proof that UnstructuredRestConnection::getAsync() gives to the client that it created on the thread
+/** \c client: the client, \c proof: the proof.  Not public: the client takes its proof from here and not as an argument,
+    whose type would prove nothing, as code can declare a class that is compatible with TransformProof (qore#9737)
+*/
+thread_local *hash<auto> transform_proof_handover;
 
 public class UnstructuredRestClientBase {
     public {
@@ -479,6 +553,13 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         *code<date()> clock;
     }
 
+    private:internal {
+        #! The proof of the client's creator for the Transform host of its hosted deployment (qore#9737)
+        /** Used only by transformClient(), for restricted code
+        */
+        transient *TransformProof transform_proof;
+    }
+
     #! Creates the client
     /** @param opts the options of @ref RestClientIo::RestClientIo "RestClientIo" and in addition:
         - \c apikey: the Unstructured API key, sent as the <tt>unstructured-api-key</tt> header
@@ -490,6 +571,10 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
             : RestClientIo(UnstructuredRestClientBase::getOptions(opts), shared_mgr) {
         if (opts.transform_url.val()) {
             transform_url = UnstructuredRestClientBase::normalizeTransportUrl(opts.transform_url);
+        }
+        # a client that is given a shared manager takes no proof, as in RestClientIo
+        if (!shared_mgr) {
+            transform_proof = TransformProof::get(getUrl(), opts);
         }
     }
 
@@ -504,8 +589,28 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         rv.transform_url = transform_url;
         rv.sleeper = sleeper;
         rv.clock = clock;
+        # the copy for the same URL is the same client; one for another URL has no proof for Transform
+        if (transform_proof && transform_proof.isFor(rv.getUrl())) {
+            rv.transform_proof = transform_proof;
+        }
         return rv;
     }
+
+    #! @cond nodoc
+    #! Takes the proof of the connection that created this client, if the client has the connection's URL (qore#9737)
+    /** Called by @ref UnstructuredRestConnection::getAsync() on the finished client, with the proof in
+        transform_proof_handover, which no other code can set
+    */
+    takeTransformProof() {
+        if (!transform_proof_handover || transform_proof_handover.client != self) {
+            throw "PERMISSION-DENIED", "only the connection that created the client gives it a proof";
+        }
+        TransformProof proof = transform_proof_handover.proof;
+        if (proof.isFor(getUrl())) {
+            transform_proof = proof;
+        }
+    }
+    #! @endcond
 
     #! Sets the sleeper that @ref extractData() waits with between polls (test seam)
     /** Set it before the client is shared between threads.
@@ -538,11 +643,16 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
 
     #! Returns the URL of the Transform API that serves @ref extractData()
     /** Requests to a Transform API with another origin than the client's URL are made with a copy of the client for that
-        origin (see @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()").  Code in a
-        sandbox, or restricted from the \c NETWORK functional domain, cannot make them with a client that was lent to
-        it, which reaches only the origin of its own URL there: parsing, extraction, jobs and the ping of a hosted
-        deployment are refused with \c PERMISSION-DENIED, and a connection that such code pings has the refusal as its
-        status until the next ping (see
+        origin (see @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()").  For code
+        in a sandbox, and for code restricted from the \c NETWORK functional domain that was lent the client, they are
+        made only if the client was created without a shared connection manager for a deployment in
+        @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", still has the URL that it was created with,
+        and uses the Transform URL that is listed there; the network policy of the sandbox applies.  Otherwise the
+        client reaches only the origin of its own URL for such code, and parsing, extraction and jobs are refused with
+        \c PERMISSION-DENIED, also with an object of a subclass, and in a call that an object of code restricted from
+        \c NETWORK makes, such as a child data provider that this code created from a lent one.  The same applies to the
+        clients of a lent connection.  Such a request uses the options that the client was created with, without a
+        schema validator, and not a token or headers that were set later; each call opens a connection of its own (see
         <a href="https://github.com/qoretechnologies/qore/issues/9737">issue 9737</a>).
 
         @return the \c transform_url option if it was given, otherwise the URL paired with the client's URL in
@@ -692,8 +802,56 @@ printf("%y\n", result.extracted_data[0].data);
 
     private UnstructuredRestClientIo transformClient() {
         string url = getTransformUrl();
+        if (url == getUrl()) {
+            return self;
+        }
+        if (useTransformProof(url)) {
+            return boundTransformClient(url);
+        }
         # Do not carry TLS opt-outs or client certificates across origins (qore#9124).
-        return url == getUrl() ? self : cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
+        return cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
+    }
+
+    #! Returns True if a request to Transform is made for restricted code with the proof of the client's creator
+    /** That is if the calling code is sandboxed, or was lent the client and is restricted from the \c NETWORK
+        functional domain, and the client is still at the URL that it was created with, and the
+        Transform URL is the one that the class pairs with that URL.  In any other case the client is copied for the
+        Transform URL, and the copy is bound to the origin of this client's URL for such code, so it is refused.  That
+        includes an object of a subclass, whose methods the client made here would not have (qore#9737).
+    */
+    private:internal bool useTransformProof(string url) {
+        if (!transform_proof || !transform_proof.isFor(getUrl()) || !transform_proof.isForTransform(url)
+                || Class::getClass(self).getPathName() != "UnstructuredRestClient::UnstructuredRestClientIo") {
+            return False;
+        }
+        # code that a connection manager can bind to the proof of its creator; the manager of a client that sandboxed
+        # code created itself is bound too
+        return SandboxManager::isLentToRestricted(DOM_NETWORK) || SandboxManager::isRestricted();
+    }
+
+    #! Returns the client for the requests to Transform of restricted code
+    /** It is the creator's, with a connection manager of its own that is bound to the Transform host for such code,
+        and is not given to that code
+    */
+    private:internal UnstructuredRestClientIo boundTransformClient(string url) {
+        # the TLS options that apply only to the origin of this client are not used for another one (qore#9124)
+        # nor is a schema validator: code that was lent the client or its connection can give it one, which would
+        # choose the path of the requests, and the Transform requests have no schema
+        hash<auto!> opts = getConstructorOptions() - RestClient::ServiceTlsOptions - ("ssl_cert_path", "ssl_cert_data",
+            "ssl_cert_der", "ssl_key_path", "ssl_key_data", "ssl_key_der", "ssl_key_password")
+            - ("validator", "swagger", "openapi3", "swagger_base_path", "swagger_lax_parsing", "validator_base_path")
+            + getTlsOptionsForUrl(url) + {
+                "url": url,
+                "skip_login": True,
+                # what the client masks in its diagnostics is masked there too
+                "url_path_mask_source": self,
+            };
+        # taken by the client that is created here
+        HttpClientIo::HttpClientCreatorProofGrant grant = transform_proof.grantNext();
+        UnstructuredRestClientIo rv(opts);
+        rv.sleeper = sleeper;
+        rv.clock = clock;
+        return rv;
     }
 
     private hash<auto> runTransform(hash<auto> prepared, *hash<auto> options) {
@@ -1690,13 +1848,50 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         const PingFilename = "ping.txt";
     }
 
+    private:internal {
+        #! The proof of the connection's creator for the Transform host of its hosted deployment (qore#9737)
+        transient *TransformProof transform_proof;
+    }
+
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : RestConnection(name, description, url, attributes, options) {
+        setTransformProof();
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
             : RestConnection(config + (exists config.url ? {} : {"url": DefaultUrl}), attr) {
+        setTransformProof();
+    }
+
+    #! Assigns the members of the class after deserialization: the deserializing code is the connection's creator
+    private:internal deserializeMembers(hash<auto> members) {
+        self += members;
+        setTransformProof();
+    }
+
+    #! Takes the proof of the connection's creator for the Transform host of its hosted deployment (qore#9737)
+    private:internal setTransformProof() {
+        transform_proof = TransformProof::get(real_url, opts);
+    }
+
+    #! Returns the async client of the connection
+    /** As @ref ConnectionProvider::AbstractConnection::getAsync() "AbstractConnection::getAsync()"; the client that is
+        created for restricted code that was lent the connection also takes the proof of the connection's creator for
+        the Transform host, if the client has the URL that the creator gave the connection (qore#9737)
+    */
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        object rv = RestConnection::getAsync(connect, rtopts);
+        # given to the finished client only, and not granted to the thread while the client is created: the borrower can
+        # change the public URL members of the connection meanwhile, and a client that it gets for the Transform host
+        # must not take the proof
+        if (transform_proof && isRestrictedBorrower() && rv instanceof UnstructuredRestClientIo) {
+            *hash<auto> saved = transform_proof_handover;
+            on_exit transform_proof_handover = saved;
+            transform_proof_handover = {"client": rv, "proof": transform_proof};
+            cast<UnstructuredRestClientIo>(rv).takeTransformProof();
+        }
+        return rv;
     }
 
     string getType() {

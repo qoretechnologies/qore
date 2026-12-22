@@ -94,6 +94,7 @@ CONSTRUCTOR_CALLS = {
     "SendCloudRestClientIo::getCredentials": "reads options",
     "FireworksRestClientBase::getOptions": "computes options",
     "WooCommerceRestClientIo::getOptions": "computes options",
+    "TransformProof::get": "takes the creator proof for the Transform host, from the class's own URL pairs",
     "LinkedInRestClientBase::resolveVersion": "reads options",
     "LinkedInRestClientBase::setLinkedInVersion": "sets an option",
     "SalesforceRestClientIo::setHeaders": "sets the default headers",
