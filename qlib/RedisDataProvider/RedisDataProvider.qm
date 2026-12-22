@@ -219,6 +219,9 @@ module RedisDataProvider {
     - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
       connection errors of the Redis client
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the safe URL of the Redis client (also in the descriptions of the data providers) and its debug log mask a
+      host that can hold credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection redisdataprovider_v1_2 RedisDataProvider v1.2
     - a Redis client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a

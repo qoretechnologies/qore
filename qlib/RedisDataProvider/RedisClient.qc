@@ -296,7 +296,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             return;
         }
 
-        @debug(logDebug("RedisClient: connecting to %s:%d", host, port));
+        @debug(logDebug("RedisClient: connecting to %s:%d", get_masked_host(host) ?? "", port));
 
         sock.setSendTimeout(io_timeout);
         sock.setRecvTimeout(io_timeout);
@@ -325,7 +325,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         }
 
         connected = True;
-        @debug(logDebug("RedisClient: connected to %s:%d", host, port));
+        @debug(logDebug("RedisClient: connected to %s:%d", get_masked_host(host) ?? "", port));
 
         # Authenticate if password is provided
         if (password) {
@@ -347,7 +347,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
                 # Ignore errors on close
             }
             connected = False;
-            @debug(logDebug("RedisClient: disconnected from %s:%d", host, port));
+            @debug(logDebug("RedisClient: disconnected from %s:%d", get_masked_host(host) ?? "", port));
         }
     }
 
@@ -653,6 +653,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Returns a safe URL for logging (without password)
+    /** A host that can hold credentials (see get_masked_host()) is given as \c "<masked>": the compatibility reading
+        of a URL can take text of its user information, with a password, for the host (qore#9640)
+    */
     string getSafeURL() {
         string proto = tls ? "rediss" : "redis";
         string result = sprintf("%s://", proto);
@@ -660,7 +663,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             result += encode_url(username, True) + "@";
         }
         # an IPv6 address literal is given in brackets (qore#8645)
-        result += sprintf("%s:%d", format_url_host(host), port);
+        # a host that can hold credentials is masked (qore#9640)
+        string url_host = get_masked_host(host) ?? "";
+        result += sprintf("%s:%d", url_host == "<masked>" ? url_host : format_url_host(host), port);
         if (db != 0) {
             result += sprintf("/%d", db);
         }

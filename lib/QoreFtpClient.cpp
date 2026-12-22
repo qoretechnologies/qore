@@ -2964,12 +2964,16 @@ QoreStringNode* QoreFtpClient::getURL() const {
         // from the URL (ex: the path of a "socket=" host or a host with a port); a host set with the C++ API
         // (setHostName()) is not checked, and the writer gives a URL that the parser refuses for an IPv6 address with
         // such a zone
+        // a port that is set is written as before; without one, a host with a ':' (ex: one that the compatibility
+        // reading took from user information) is followed by the default port, as it would otherwise be read back
+        // as a host and a port (qore#9640)
         std::string host;
-        q_url_append_host_value(host, priv->host, strlen(priv->host));
+        q_url_append_host_port(host, priv->host, strlen(priv->host), priv->port,
+            priv->port ? -1 : DEFAULT_FTP_CONTROL_PORT);
         url->concat(host.c_str(), host.size());
-    }
-    if (priv->port)
+    } else if (priv->port) {
         url->sprintf(":%d", priv->port);
+    }
     return url;
 }
 

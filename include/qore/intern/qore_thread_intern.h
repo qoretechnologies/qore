@@ -3237,16 +3237,39 @@ DLLLOCAL std::string qore_msg_text(const QoreString& text);
 /** A host with an '@', with a ':' that is not in an IPv6 address (with or without brackets), or with a '[' or a ']'
     that does not enclose an IPv6 address is masked: the compatibility reading of a URL (UrlParseMode::Compat) can take
     text of its user information, with a password, for the host (ex: \c "http://user:password:3128/" has the host
-    \c "user:password", and \c "http://[user:x@password]:1/" the host \c "password]"); the client still connects to it, and
-    only the message is masked.  A UNIX socket path (starting with \c "/") is given unchanged
+    \c "user:password", and \c "http://[user:x@password]:1/" the host \c "password]"); the client still connects to
+    it, and only the message is masked.  A UNIX socket path (starting with \c "/") is given unchanged, unless it has an
+    '@' or a ':' (ex: the host \c "/user:password" of \c "http:///user:password:80/p@x"), which is masked; the socket
+    is still used (qore#9640).
+
+    A host with a NUL character is masked too: a decoded \c "socket=" host can hold one, and a message or a check that
+    reads the host as a C string would see only the text before it
+
+    @note a caller that holds the host as a \c std::string or a QoreString passes it as one, never its \c c_str(),
+    which ends at the first NUL character, so that the whole host is checked (qore#9640); the runner check
+    \c examples/test/runner/test_msg_host_length.py enforces it
 */
 DLLLOCAL std::string qore_msg_host_text(const char* host);
 
-//! Returns true if qore_msg_host_text() masks \a host (qore#8827)
-DLLLOCAL bool qore_msg_host_masked(const char* host);
-
-//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it
+//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it,
+//! with all of its \c size() bytes checked
 DLLLOCAL std::string qore_msg_host_text(const std::string& host);
+
+//! Returns the host \a host for a connection or name resolution error, as qore_msg_host_text(const char*) gives it,
+//! with all of its \c size() bytes checked, converted from its encoding as qore_msg_text(const QoreString&) converts it
+DLLLOCAL std::string qore_msg_host_text(const QoreString& host);
+
+//! Returns true if qore_msg_host_text() masks the \a len bytes of \a host (qore#8827, qore#9640)
+/** There is no form for a C string alone: a caller passes the length of the host that it holds (see
+    qore_msg_host_text(const char*))
+*/
+DLLLOCAL bool qore_msg_host_masked(const char* host, size_t len);
+
+//! Returns true if qore_msg_host_text() masks \a host, with all of its \c size() bytes (qore#9640)
+DLLLOCAL bool qore_msg_host_masked(const std::string& host);
+
+//! Returns true if qore_msg_host_text() masks \a host, with all of its \c size() bytes (qore#9640)
+DLLLOCAL bool qore_msg_host_masked(const QoreString& host);
 
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);

@@ -8954,7 +8954,7 @@ int QoreCaresAddrInfoResolver::restart(ExceptionSink* xsink) {
         done = true;
         xsink->raiseException("QOREADDRINFO-GETINFO-ERROR", "ares_getaddrinfo(node: '%s', service: '%s', "
             "address_family: %d='%s') error: the resolver lost the lookup's query %u times",
-            has_host ? qore_msg_host_text(host.c_str()).c_str() : "",
+            has_host ? qore_msg_host_text(host).c_str() : "",
             has_service ? qore_msg_text(service.c_str()).c_str() : "", family, q_af_to_str(family),
             QORE_CARES_MAX_LOST_QUERY_RESTARTS);
         return -1;
@@ -9535,7 +9535,7 @@ int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
     // exist) from a failure that might not happen again (such as ETIMEOUT or ESERVFAIL)
     xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(status),
         "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') error: %s",
-        has_host ? qore_msg_host_text(host.c_str()).c_str() : "",
+        has_host ? qore_msg_host_text(host).c_str() : "",
         has_service ? qore_msg_text(service.c_str()).c_str() : "",
         family, q_af_to_str(family), ares_strerror(status));
     return -1;
@@ -10981,7 +10981,7 @@ int SocketConnectInetHappyEyeballsPollState::finishResolve(ExceptionSink* xsink)
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
             "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') returned no addresses",
-            qore_msg_host_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str(), family,
+            qore_msg_host_text(host).c_str(), qore_msg_text(service.c_str()).c_str(), family,
             q_af_to_str(family));
         return -1;
     }
@@ -26859,7 +26859,7 @@ int SocketSendToPollOperation::startSendToPollState(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("SOCKET-SENDTO-ERROR", "could not resolve destination address '%s:%s'",
-            qore_msg_host_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
+            qore_msg_host_text(host).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 

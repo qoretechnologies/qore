@@ -20,7 +20,10 @@
     ex: the host \c "127.0.0.1:8080\#" of <tt>http://127.0.0.1:8080\#:3128</tt> in \c Compat) cannot be used for a
     proxy: the connection fails with \c HTTPCLIENT-OPTION-ERROR, as the connection to such a host of a URL fails.
     The masking of passwords in URLs (get_masked_url(), get_safe_url() and the URLs given in
-    error messages) is the same in every mode: it hides a password as either reading finds it.
+    error messages) is the same in every mode: it hides a password as either reading finds it, and a URL whose host
+    can hold credentials in the compatibility reading, which can take it from the user information of a URL, and that
+    the strict reading does not give, is given as \c "<masked>", also in the mode \c Strict, as a URL can be shown by
+    code in another mode than the code that reads it (see @ref url_parse_mode_always; issue 9640).
 
     The default mode is planned to become \c Strict in a later release; code can opt in now and use \c Warn to find
     the URLs that it would affect.
@@ -56,14 +59,18 @@
       with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as a request reads its URL in that mode
     - the connection and name resolution errors and the other exceptions and log messages of the sockets, the
       clients and the user modules that connect to the host of a URL (ex: the connection manager of
-      @ref httpclientiointro "HttpClientIo", RestClient, WebSocketClient, SmtpClient, Pop3Client, ImapClient,
-      TelnetClient, RedisClient and MllpClient) give \c "<masked>" for a host with an
+      @ref httpclientiointro "HttpClientIo", RestClient, WebSocketClient, ServerSentEventClient, SmtpClient,
+      Pop3Client, ImapClient, TelnetClient, RedisClient and MllpClient), and the safe URLs that are given in
+      messages (get_safe_url(), @ref Qore::HTTPClient::getSafeURL() "HTTPClient::getSafeURL()" and
+      @ref Qore::HTTPClient::getSafeProxyURL() "HTTPClient::getSafeProxyURL()", the safe URLs of the connection
+      providers and of the Redis and memcached clients; issue 9640) give \c "<masked>" for a host with an
       \c "\@", or with a \c ":" outside of an IPv6 address, which the compatibility reading can find in a URL whose
       user information holds credentials; the client still connects to that host as %Qore 2 did, and
       get_masked_host() masks a host in the same way for the messages of other code; a host with a \c "[" or a
       \c "]" that does not enclose an IPv6 address is masked too, as the compatibility reading takes a bracket
       outside of a host in brackets as %Qore 2 did, so that the text of user information can be in the host (ex:
-      <tt>http://[user:x\@password]:1/</tt> has the host \c "password]")
+      <tt>http://[user:x\@password]:1/</tt> has the host \c "password]"), and so is a host with a NUL character,
+      which a \c "socket=" host gives for \c "%00" as it is percent-decoded
     - a host in brackets must end with a \c "]", and only a port may follow it: a URL with other text after the
       \c "]" (ex: <tt>http://[::1]x</tt>), with no \c "]" or with a second port (ex: <tt>http://[::1]:80:90</tt>) is
       refused, where %Qore 2 dropped the text silently (it read <tt>http://[::1]:80:90</tt> with the port \c 90),

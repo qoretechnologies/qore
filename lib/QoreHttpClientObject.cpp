@@ -806,17 +806,22 @@ static std::string get_origin_url(const con_info& c, bool for_msg = false) {
         rv += c.unix_urlencoded_path;
         return rv;
     }
-    if (for_msg && qore_msg_host_masked(c.host.c_str())) {
-        // a host that can hold credentials is masked in a message, as connection errors mask it (qore#8827)
+    int default_port = c.ssl ? 443 : 80;
+    if (for_msg && (qore_msg_host_masked(c.host) || c.msg_origin_hidden())) {
+        // a host that can hold credentials is masked in a message, as connection errors mask it (qore#8827), and so
+        // is the host of a URL whose text get_masked_url() hides more of than its password, as the host can be that
+        // text (ex: the host "PW" of "http://u/v@PW:80/p"; qore#9640)
         rv += "<masked>";
+        if (c.port && c.port != default_port) {
+            rv += ':';
+            rv += std::to_string(c.port);
+        }
     } else {
         // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC
-        // 6874 delimiter "%25", also for an IPv6 host in brackets (qore#8789)
-        q_url_append_host_value(rv, c.host.c_str(), c.host.size());
-    }
-    if (c.port && c.port != (c.ssl ? 443 : 80)) {
-        rv += ':';
-        rv += std::to_string(c.port);
+        // 6874 delimiter "%25", also for an IPv6 host in brackets (qore#8789); the default port is left out, except
+        // after a host with a ':', such as one that the compatibility reading took from user information, which
+        // would be read back as a host and a port (ex: "http://u:1234/" for the host "u:1234"; qore#9640)
+        q_url_append_host_port(rv, c.host.c_str(), c.host.size(), c.port, default_port);
     }
     return rv;
 }
@@ -845,11 +850,19 @@ static std::string get_plain_proxy_request_target(const con_info& c, const char*
 
 // returns the absolute URL of a request target on a connection, with no user information; the asterisk-form of an
 // OPTIONS request names the origin alone (RFC 9112 section 3.2.4); for a message (\a for_msg), a host that can hold
-// credentials is masked (qore#8827)
+// credentials is masked (qore#8827), and so is the target after it, which the text of the user information can go on
+// into (ex: the path "/SECRET@host" of "http://u:x:8080/SECRET@host", whose host is "u:x"), and the target of a URL
+// whose text get_masked_url() hides more of than its password (ex: the path "/PW@host" of "http:///user:8080/PW@host",
+// whose host is "/user"; qore#9640)
 static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr,
         bool for_msg = false) {
     std::string rv = get_origin_url(c, for_msg);
     if (method && !strcmp(method, "OPTIONS") && target == "*") {
+        return rv;
+    }
+    if (for_msg && ((!c.is_unix && qore_msg_host_masked(c.host)) || c.msg_origin_hidden() || c.msg_target_masked
+            || con_info::target_hides_more(target))) {
+        rv += "/<masked>";
         return rv;
     }
     if (target.empty() || target[0] != '/') {
@@ -3838,6 +3851,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (connection.set_url(url, port_set, xsink)) {
             return -1;
         }
+        connection.set_host_masked(str);
 
         const prot_map_t& active_pm = *pm;
         const QoreString* tmp = url.getProtocol();
@@ -3862,7 +3876,6 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 connection.port = def_port;
             }
         }
-
         return 0;
     }
 
@@ -3875,8 +3888,10 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         const char* ref_str;
         //! the length of the reference in bytes
         size_t ref_len;
-        //! the URL of the request that received a redirect response, or nullptr for the URL of a request
-        const std::string* request_url;
+        //! the connection of the request that received a redirect response, or nullptr for the URL of a request
+        const con_info* request_conn;
+        //! the target of the request that received a redirect response, if \a request_conn is set
+        const std::string* request_target;
         //! the status code of the redirect response
         int code;
 
@@ -3884,12 +3899,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         //! parser refuses (qore#8959), and with the values of the query of the reference and of the request URL
         //! masked (qore#9001)
         DLLLOCAL std::string get() const {
-            std::string rv = request_url ? "redirect location '" : "request URL '";
+            std::string rv = request_conn ? "redirect location '" : "request URL '";
             rv += mask_url_query_values(q_url_message_text(std::string(ref_str, ref_len)));
             rv += '\'';
-            if (request_url) {
+            if (request_conn) {
+                // the URL of the request for a message is made only for an error (qore#9640)
                 rv += " from '";
-                rv += mask_url_query_values(*request_url);
+                rv += get_request_url_msg(*request_conn, *request_target);
                 rv += "' (code ";
                 rv += std::to_string(code);
                 rv += ')';
@@ -4003,6 +4019,22 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
         if (checkCredentialOrigin(conn, resolved.scheme.c_str(), xsink)) {
             return -1;
+        }
+        // only flags are kept for the messages of the request, not the text; a text is parsed only if it has an '@'
+        // (qore#9640)
+        std::string ref_text(ref_str, ref_len);
+        if (ref.has_scheme || ref.has_authority) {
+            conn.msg_origin_masked = con_info::ref_hides_more(ref_text);
+            conn.msg_target_masked = false;
+        } else if (!ref.path.empty() && ref.path[0] == '/') {
+            // nothing of the earlier target is left
+            conn.msg_target_masked = con_info::target_hides_more(ref_text);
+        } else {
+            // the earlier target can go on in the new one: a target that was masked stays masked
+            std::string merged = ref.path.empty() ? base.path : base.path.substr(0, base.path.rfind('/') + 1);
+            merged += ref_text;
+            conn.msg_target_masked = conn.msg_target_masked || con_info::target_hides_more(base_target)
+                || con_info::target_hides_more(merged);
         }
         // octets that cannot appear in a request target are percent-encoded; everything else is sent as received
         target.clear();
@@ -4142,7 +4174,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             : base.path;
         // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
         // the message always did, while the reference is resolved with its whole size
-        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
+        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, nullptr, 0};
         return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
             str->size(), base, base_path, rv.conn, rv.target, pm, def_port);
     }
@@ -4176,11 +4208,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
 
         std::string request_url = get_request_url(conn, target);
-        // the request URL for a message, with a host that can hold credentials masked (qore#8827)
-        std::string request_url_msg = get_request_url(conn, target, nullptr, true);
 
-        // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
-        HttpRefName what{loc->c_str(), loc->size(), &request_url_msg, code};
+        // the location is given with any password masked, as it is in every error of the redirect (qore#8912); the
+        // request URL for a message, with a host that can hold credentials masked (qore#8827), is made only for an
+        // error (qore#9640)
+        HttpRefName what{loc->c_str(), loc->size(), &conn, &target, code};
         if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what, loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target, pm, def_port)) {
             return -1;
@@ -4203,7 +4235,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (!next.drop_body && !body_replayable) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request body was streamed and cannot be sent again", code,
-                mask_url_query_values(request_url_msg).c_str(),
+                get_request_url_msg(conn, target).c_str(),
                 get_request_url_msg(next.conn, next.target).c_str(), method);
             return -1;
         }
@@ -4213,8 +4245,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (!next.drop_body && chain.isReturnToClientOrigin(next.conn)) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request was sent to another origin than the client's, and its body is not sent to the "
-                "client's origin", code, mask_url_query_values(request_url).c_str(),
-                mask_url_query_values(target_url).c_str(), method);
+                "client's origin", code, get_request_url_msg(conn, target).c_str(),
+                get_request_url_msg(next.conn, next.target).c_str(), method);
             return -1;
         }
 
@@ -4274,6 +4306,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
+        next.set_host_masked(str);
 
         const QoreString* tmp = url.getProtocol();
         if (tmp) {
@@ -4333,6 +4366,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 return -1;
             }
         }
+        // the URL for messages is made from the text of the URL once all of its parts are set (qore#9640)
+        next.set_masked_text(str, url.getPassword());
         // the copies of the requests in progress are older than the client's settings from now on; a URL that is
         // refused changes nothing (qore#9509)
         settings_gen.fetch_add(1, std::memory_order_acq_rel);
@@ -4360,6 +4395,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
+        next.set_host_masked(pstr);
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
@@ -4394,6 +4430,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             }
         }
 
+        // the URL for messages is made from the text of the URL once all of its parts are set (qore#9640)
+        next.set_masked_text(pstr, url.getPassword());
         // the copies of the requests in progress are older than the client's settings from now on; a URL that is
         // refused changes nothing (qore#9509)
         settings_gen.fetch_add(1, std::memory_order_acq_rel);

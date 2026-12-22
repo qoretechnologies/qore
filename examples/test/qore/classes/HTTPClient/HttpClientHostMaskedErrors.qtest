@@ -38,6 +38,8 @@
 %requires RestClientIo
 %requires RestClient
 %requires WebSocketClient
+%requires ServerSentEventClient
+%requires ConnectionProvider
 %requires Logger
 %requires ../../../DnsTestServer.qm
 
@@ -119,6 +121,76 @@ class HostInfoConnection inherits HttpClientConnection {
     }
 }
 
+#! A connection that is draining (the server ended it with GOAWAY) before it became ready, to the host of its URL
+/** The draining state of a connection to a host that can hold credentials cannot be reached with a real connection,
+    as the name of such a host is not resolved; the URL information of the connection is the one that its error gives
+    (qore#9640)
+*/
+class DrainingHostConnection inherits HttpClientConnection {
+    constructor(string host, int port) : HttpClientConnection({"host": host, "port": port}, 1s, NOTHING, 1,
+            NOTHING) {
+    }
+
+    bool isClosed() {
+        return False;
+    }
+
+    int getConnectionState() {
+        return HttpClientConnectionState::Draining;
+    }
+
+    string getProtocol() {
+        return "h2";
+    }
+
+    HttpClientPollOperation getPollOperation() {
+        throw "UNEXPECTED-CALL", "getPollOperation()";
+    }
+
+    Socket getSocket() {
+        return new Socket();
+    }
+
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) {
+        return 0;
+    }
+
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) {
+        return 0;
+    }
+
+    cancelRequestImpl(int sid) {
+    }
+
+    closeImpl(*timeout t) {
+    }
+}
+
+#! Answers every request, also one with an absolute URL for its target, as an HTTP proxy does, with the status and the
+#! content type set (qore#9640)
+class SseProxyPeer inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(code, code == 200 ? "ok" : "nothing here", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Answers every request as an HTTP proxy does: a target that ends with "/r" with a redirect to "/next", and anything
+#! else with 404 (qore#9640)
+class DefaultPortProxyPeer inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if ((cx.raw_path ?? "") =~ /\/r$/) {
+            return makeResponse(302, "", {"Location": "/next"});
+        }
+        return makeResponse(404, "nothing here", {"Content-Type": "text/plain"});
+    }
+}
+
 #! A stream handle that submits nothing, for the timeout that ends the wait for its connection
 class HostInfoStreamHandle inherits HttpClientStreamHandle {
     constructor(HttpClientConnection conn) : HttpClientStreamHandle(conn) {
@@ -131,6 +203,23 @@ class HostInfoStreamHandle inherits HttpClientStreamHandle {
     hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
             EventNotifier notifier) {
         throw "UNEXPECTED-CALL", "submitAsyncWithNotifierImpl()";
+    }
+}
+
+#! Headers with a value that is not text for Host, for http_mask_host_headers()
+hashdecl HostMaskTestHeaders {
+    int Host = 5;
+    string Accept = "text/html";
+}
+
+#! Gives the request information of a failed connection as the server-sent event client masks it for its log and
+#! its exception
+class SseConnectInfoMasker inherits ServerSentEventClient {
+    constructor() : ServerSentEventClient({"url": "sse://127.0.0.1:1/"}) {
+    }
+
+    static auto mask(auto info) {
+        return ServerSentEventClient::maskConnectInfo(info);
     }
 }
 
@@ -260,6 +349,9 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     public {
         #! the fake password of each URL
         const Secret = "FAKEPW8827";
+        #! the halves of a fake password text, for the checks of safe URLs against get_masked_url()
+        const SecretA = "FAKEPW8827a";
+        const SecretB = "FAKEPW8827b";
 
         #! hosts that are masked; each holds the fake password
         const MaskedHosts = (
@@ -285,6 +377,13 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
             "[::1][" + Secret + "]",
         );
 
+        #! the user name before the passwords of digits, which the compatibility reading takes with them for the host
+        #! ("fakeuser:4321" in "http://fakeuser:4321:80/"; qore#9640)
+        const DigitUser = "fakeuser";
+
+        #! fake passwords of digits that look like a port, also the default port of https
+        const DigitSecrets = ("4321", "65535", "443");
+
         #! hosts that are given unchanged
         const PlainHosts = (
             "localhost",
@@ -294,6 +393,9 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
             "2001:db8::1",
             "fe80::1%eth0",
             "[fe80::1%25eth0]",
+            # the zone "25" of "http://[fe80::1%2525]/", which the parser gives decoded, after a single '%' (qore#9640)
+            "fe80::1%25",
+            "[fe80::1%25]",
             "nx.example.invalid",
             "/run/qore-8827.sock",
             "/run/a:b@c.sock",
@@ -322,6 +424,21 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         addTestCase("errors and logs of every client in every URL parse mode", \messageAuditTest());
         addTestCase("the proxy of HTTPClient is read as parse_url() reads it", \proxyReadingTest());
         addTestCase("a WebSocket connect whose time runs out after a failed attempt", \webSocketAttemptTimeoutTest());
+        addTestCase("safe URLs in every URL parse mode", \safeUrlTest());
+        addTestCase("errors and logs of the server-sent event client", \sseClientTest());
+        addTestCase("Host header values (http_mask_host_headers())", \sseHostValueTest());
+        addTestCase("masked request information from hashes of any type", \typedInfoTest());
+        addTestCase("the server-sent event client with a password of digits and the default port",
+            \sseDefaultPortTest());
+        addTestCase("URLs written from a host with a ':' are read back with the same host", \writtenUrlTest());
+        addTestCase("the request output of a connection with a password of digits and the default port",
+            \httpBasedConnectionTest());
+        addTestCase("the request information of RestClient with a password of digits and the default port",
+            \restClientInfoTest());
+        addTestCase("the backstop timeouts of the connection manager of HTTPClient", \backstopTimeoutTest());
+        addTestCase("the error of a connection that drains before it is ready", \drainingConnectionTest());
+        addTestCase("safe URLs show no more of the URL than get_masked_url()", \safeUrlMaskedTextTest());
+        addTestCase("generated URLs: safe URLs show no more than get_masked_url()", \safeUrlGeneratedTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
@@ -926,6 +1043,971 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                 assertEq(-1, msg.find(Secret), label + ": log: " + replace(msg, Secret, "<pw>"));
             }
         }
+    }
+
+    #! The safe URLs (get_safe_url(), HTTPClient::getSafeURL(), HTTPClient::getSafeProxyURL(),
+    #! RestClient::getSafeUrl()) give a host that can hold credentials as "<masked>" in the modes Compat and Warn, which
+    #! take it from the user information of a URL, and the mode Strict refuses such a URL; a host that cannot hold
+    #! credentials is given as it is, and a password is masked as before, in every mode (the blind review of
+    #! qore#8827 on b2107ca706, seat 1 NB1; qore#9640)
+    safeUrlTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        string s = Secret + "S2";
+        list<string> urls = (
+            "http://u:" + s + ":8443/",
+            "http://[x:y@nx." + s + "]:80/",
+            "http://nx." + s + "]:80/",
+            "http://dual." + s + "]:8080/p",
+        );
+        # each API, with the URL to give it
+        hash<string, code> apis = {
+            "get_safe_url": string sub (string u) { return get_safe_url(u); },
+            "HTTPClient::getSafeURL": string sub (string u) { return (new HTTPClient({"url": u})).getSafeURL(); },
+            "HTTPClient::getSafeProxyURL": string sub (string u) {
+                return (new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u})).getSafeProxyURL();
+            },
+            "HTTPClient::getURL(URL_NORMAL | UC_MASK_PASSWORD)": string sub (string u) {
+                return (new HTTPClient({"url": u})).getURL(URL_NORMAL | UC_MASK_PASSWORD);
+            },
+            "RestClient::getSafeUrl": string sub (string u) { return (new RestClient({"url": u}, True)).getSafeUrl(); },
+        };
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> ai in (apis.pairIterator()) {
+                foreach string u in (urls) {
+                    string label = sprintf("%s: %s: %s: ", mi.key, ai.key, replace(u, s, "<pw>"));
+                    *string rv;
+                    *hash<ExceptionInfo> err;
+                    try {
+                        rv = ai.value(u);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                    if (mi.key == "Strict") {
+                        assertTrue(exists err, label + "the strict reading refuses the URL");
+                    } else {
+                        assertNothing(err, label + "the URL is accepted");
+                        assertRegex("<masked>", rv ?? "", label + "the host is masked: " + replace(rv ?? "", s, "<pw>"));
+                    }
+                    string all = (rv ?? "") + (err ? sprintf("%s: %s: %y", err.err, err.desc, err.arg) : "");
+                    assertEq(-1, all.find(s), label + "no credential text: " + replace(all, s, "<pw>"));
+                }
+                # hosts that cannot hold credentials are given as they are; a password is masked
+                hash<string, string> plain = {
+                    "http://host.example:8080": "http://host.example:8080",
+                    "http://user:" + s + "@host.example:8080": "http://user:<masked>@host.example:8080",
+                    "http://[::1]:8080": "http://[::1]:8080",
+                    # the zone "25", which the parser gives decoded as "fe80::1%25"
+                    "http://[fe80::1%2525]:8080": "http://[fe80::1%2525]:8080",
+                    "http://user:" + s + "@[fe80::1%25lo]:8080": "http://user:<masked>@[fe80::1%25lo]:8080",
+                };
+                foreach hash<auto> pi in (plain.pairIterator()) {
+                    string label = sprintf("%s: %s: %s: ", mi.key, ai.key, replace(pi.key, s, "<pw>"));
+                    assertEq(pi.value, ai.value(pi.key), label + "the URL");
+                }
+            }
+        }
+    }
+
+    #! the number of the halves of the fake password text that a text gives
+    private static int halves(string text) {
+        return (text.find(SecretA) >= 0 ? 1 : 0) + (text.find(SecretB) >= 0 ? 1 : 0);
+    }
+
+    #! the safe URL that an API gives for a URL, or the text of the exception that it raises
+    private static string safeText(code api, string u) {
+        try {
+            return api(u) ?? "";
+        } catch (hash<ExceptionInfo> ex) {
+            string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+            for (*hash<ExceptionInfo> next = ex.next; next; next = next.next) {
+                all += sprintf(" / %s: %s %y", next.err, next.desc, next.arg);
+            }
+            return all;
+        }
+    }
+
+    #! the APIs that give a safe URL for a URL
+    private static hash<string, code> safeUrlApis() {
+        return {
+            "get_safe_url": *string sub (string u) { return get_safe_url(u); },
+            "HTTPClient::getSafeURL": *string sub (string u) { return (new HTTPClient({"url": u})).getSafeURL(); },
+            "HTTPClient::getSafeProxyURL": *string sub (string u) {
+                return (new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u})).getSafeProxyURL();
+            },
+            "RestClient::getSafeUrl": *string sub (string u) {
+                return (new RestClient({"url": u}, True)).getSafeUrl();
+            },
+        };
+    }
+
+    #! a URL rebuilt from the parts that a client read is given as get_masked_url() gives the URL where it would show
+    #! text that get_masked_url() hides (qore#9640)
+    safeUrlMaskedTextTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # the reports of the mode Warn are not written to the standard error output
+        Queue warnings();
+        set_url_parse_warning_queue(warnings);
+        on_exit set_url_parse_warning_queue();
+        string s = SecretA + SecretB;
+        # the URLs that the compatibility reading reads with text of the password outside of its password
+        list<string> urls = (
+            # the host is masked, and the path holds the password
+            "http:user:8080/" + s + "@host",
+            "http://u:x:8080/" + s + "@127.0.0.1/",
+            # no host is masked
+            "//user:8080/" + s + "@host",
+            "//user:" + SecretA + "@h/" + SecretB + "@host",
+            "http:/user:" + SecretA + "@h/" + SecretB + "@host",
+        );
+        # the URLs that are given as before: a password is masked, and an '@' in the path is kept
+        hash<string, string> plain = {
+            "http://host/a@b": "http://host/a@b",
+            "http://host.example:8080/a@b/c": "http://host.example:8080/a@b/c",
+            "http://user:" + s + "@host/p": "http://user:<masked>@host/p",
+            "http://user:" + s + "@host.example:8080/a": "http://user:<masked>@host.example:8080/a",
+        };
+        hash<string, code> apis = safeUrlApis();
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> ai in (apis.pairIterator()) {
+                foreach string u in (urls) {
+                    string label = sprintf("%s: %s: %s: ", mi.key, ai.key, replace(u, s, "<pw>"));
+                    string masked = get_masked_url(u);
+                    assertEq(0, halves(masked), label + "get_masked_url() hides the password");
+                    *string rv;
+                    *hash<ExceptionInfo> err;
+                    try {
+                        rv = ai.value(u);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                    if (!err && exists rv && ai.key != "get_safe_url") {
+                        # the result of get_masked_url() of the URL
+                        assertEq(masked, rv, label + "the safe URL");
+                    }
+                    assertEq(0, halves(safeText(ai.value, u)), label + "no text of the password");
+                }
+                foreach hash<auto> pi in (plain.pairIterator()) {
+                    string label = sprintf("%s: %s: %s: ", mi.key, ai.key, replace(pi.key, s, "<pw>"));
+                    assertEq(pi.value, ai.value(pi.key), label + "the URL");
+                }
+            }
+            # the clients of the compatibility reading accept the URLs, which Qore 2 accepted too
+            if (mi.key != "Strict") {
+                assertEq("<masked>", (new HTTPClient({"url": urls[0]})).getSafeURL(), mi.key + ": the first URL");
+                assertEq("<masked>", (new HTTPClient({"url": urls[1]})).getSafeURL(), mi.key + ": the second URL");
+                foreach string u in (urls) {
+                    string label = sprintf("%s: %s: ", mi.key, replace(u, s, "<pw>"));
+                    assertEq(get_masked_url(u), (new HTTPClient({"url": u})).getSafeURL(), label + "HTTPClient");
+                    assertEq(get_masked_url(u), (new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u}))
+                        .getSafeProxyURL(), label + "the proxy of HTTPClient");
+                }
+            }
+        }
+
+        # a user name with a '#' and an empty password, after which Qore 2 read another password: get_safe_url() gives
+        # the URL as get_masked_url() gives it
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach string u in ("http://u#:@" + s + "/@host", "http://u?:@" + SecretA + "/" + SecretB + "@host") {
+                string label = sprintf("%s: get_safe_url(): %s: ", mi.key, replace(u, s, "<pw>"));
+                assertEq(0, halves(get_masked_url(u)), label + "get_masked_url() hides the password");
+                assertEq(0, halves(safeText(\get_safe_url(), u)), label + "no text of the password");
+                if (mi.key == "Compat") {
+                    assertEq(get_masked_url(u), get_safe_url(u), label + "the safe URL");
+                }
+            }
+        }
+        set_global_url_parse_mode(UrlParseMode::Compat);
+
+        # a URL whose password is all that get_masked_url() hides is given as the client writes it, with the scheme in
+        # lower case and without the default port
+        foreach string u in ("http://user:" + s + "@host.example:80/a", "HTTP://user:" + s + "@host.example/a") {
+            string label = replace(u, s, "<pw>") + ": ";
+            assertEq("http://user:<masked>@host.example/a", (new HTTPClient({"url": u})).getSafeURL(),
+                label + "the safe URL");
+            assertEq("http://user:<masked>@host.example/a", (new HTTPClient({"url": "http://127.0.0.1:1/",
+                "proxy": u})).getSafeProxyURL(), label + "the safe proxy URL");
+        }
+
+        # the URL given for the text of a URL is not given once a part of the connection is changed: it is not the
+        # URL of the connection then
+        string u = urls[3];
+        assertNeq("<masked>", get_masked_url(u), "the masked text of the URL is not only the mask");
+        HTTPClient hc({"url": u});
+        assertEq(get_masked_url(u), hc.getSafeURL(), "before the change");
+        hc.setUserPassword("other", Secret + "C");
+        assertEq("<masked>", hc.getSafeURL(), "after setUserPassword()");
+        hc = new HTTPClient({"url": u});
+        hc.clearUserPassword();
+        assertEq("<masked>", hc.getSafeURL(), "after clearUserPassword()");
+        hc = new HTTPClient({"url": u});
+        hc.setSecure();
+        assertEq("<masked>", hc.getSafeURL(), "after setSecure()");
+        # a URL set again from its text gives the URL for that text
+        hc.setURL(u);
+        assertEq(get_masked_url(u), hc.getSafeURL(), "after setURL()");
+        hc.setURL("http://host.example/a@b");
+        assertEq("http://host.example/a@b", hc.getSafeURL(), "after setURL() with another URL");
+        hc = new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u});
+        hc.setProxyUserPassword("other", Secret + "C");
+        assertEq("<masked>", hc.getSafeProxyURL(), "the proxy after setProxyUserPassword()");
+
+        # the error of a request of RestClient gives the URL as it is safe
+        skipWithoutDns();
+        foreach string mode in ("Compat", "Warn") {
+            set_global_url_parse_mode(mode == "Compat" ? UrlParseMode::Compat : UrlParseMode::Warn);
+            # the URLs with a host, which is not found
+            foreach string url in ((urls[0], urls[1], urls[3], urls[4])) {
+                string label = sprintf("%s: RestClient: %s: ", mode, replace(url, s, "<pw>"));
+                RestClient rc({"url": url, "connect_timeout": 5s, "timeout": 5s}, True);
+                hash<ExceptionInfo> ex = checkNoSecret(sub () { rc.get("/x"); }, label + "the error", False);
+                string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+                assertEq(0, halves(all), label + "no half of the password: " + replace(all, s, "<pw>"));
+                assertRegex("REST URL", ex.desc, label + "the URL is given");
+            }
+        }
+    }
+
+    #! for URLs made from parts with a fixed seed, no safe URL and no error of the APIs that give one shows a part of
+    #! the password that get_masked_url() hides, in every URL parse mode (qore#9640)
+    safeUrlGeneratedTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # the reports of the mode Warn are not written to the standard error output
+        Queue warnings();
+        set_url_parse_warning_queue(warnings);
+        on_exit set_url_parse_warning_queue();
+        list<string> schemes = ("http://", "", "//", "http:/", "http:", "http:///", "https://", "HTTP://");
+        list<string> users = ("user", "", "u@x", "u:x", "u/x", "u#", "u?", "8080", "[u", "u%40x");
+        list<string> sep = (":", "::", ":80", ":8080/", ":@", "%3A", ":/", ":?", ":#");
+        list<string> mid = ("", "/", "?", "#", "@", ":", "%2F", "%40", "@h/", "@h:80/", "/a:");
+        list<string> ats = ("@", "@@", "/@", "?@", "#@", "]@");
+        list<string> hosts = ("host", "127.0.0.1", "[::1]", "h:80", "", "host:abc", "h@g", "socket=%2Ftmp%2Fs");
+        list<string> tails = ("", "/", "/p", "?q=1", "#f", "/p@q", "/a:b@host", ":80");
+        # a linear congruential generator with a fixed seed, so that every run tests the same URLs
+        int seed = 9640;
+        code pick = auto sub (list<auto> l) {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            # the first element half of the time
+            if (!(seed & 1)) {
+                return l[0];
+            }
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            return l[(seed >> 8) % l.size()];
+        };
+        hash<string, bool> seen;
+        while (seen.size() < 1500) {
+            string u = pick(schemes) + pick(users) + pick(sep) + SecretA + pick(mid) + SecretB + pick(ats)
+                + pick(hosts) + pick(tails);
+            seen{u} = True;
+        }
+        list<string> urls = keys seen;
+        hash<string, code> apis = safeUrlApis();
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> ai in (apis.pairIterator()) {
+                list<string> shown = ();
+                foreach string u in (urls) {
+                    if (halves(safeText(ai.value, u)) > halves(get_masked_url(u))) {
+                        shown += u;
+                    }
+                }
+                assertEq(0, shown.size(), sprintf("%s: %s: URLs that show text that get_masked_url() hides: %y",
+                    mi.key, ai.key, map replace(replace($1, SecretA, "<a>"), SecretB, "<b>"), shown[0..4]));
+            }
+        }
+    }
+
+    #! The request information of a failed connection is masked whatever the type of its hashes
+    /** a copy of a typed hash keeps its type, which a masked value may not have: the connection error gave only the
+        status code, and the server-sent event client threw RUNTIME-TYPE-ERROR (the delta review of qore#9640)
+    */
+    typedInfoTest() {
+        hash<string, hash<string, int>> th = {"headers": {"Host": 5, "X-Count": 1}};
+        hash<string, hash<string, string>> ts = {"headers": {"Host": "[u:" + Secret + "]:8080", "Accept": "text/html"}};
+        hash<string, hash<string, hash<string, int>>> ti = {"info": th};
+        hash<string, list<hash<string, hash<string, int>>>> tr = {"redirects": (th,)};
+        hash<string, hash<HostMaskTestHeaders>> td = {"headers": new hash<HostMaskTestHeaders>()};
+        hash<auto> exp_int = {"headers": {"Host": "<masked>", "X-Count": 1}};
+        hash<auto> exp_str = {"headers": {"Host": "<masked>:8080", "Accept": "text/html"}};
+        hash<auto> exp_hd = {"headers": {"Host": "<masked>", "Accept": "text/html"}};
+
+        assertEq(exp_int, HttpClientIoPollOperation::getMaskedErrorArg(th), "getMaskedErrorArg(): hash<string, int>");
+        assertEq(exp_str, HttpClientIoPollOperation::getMaskedErrorArg(ts),
+            "getMaskedErrorArg(): hash<string, string>");
+        assertEq({"info": exp_int}, HttpClientIoPollOperation::getMaskedErrorArg(ti), "getMaskedErrorArg(): info");
+        assertEq({"redirects": (exp_int,)}, HttpClientIoPollOperation::getMaskedErrorArg(tr),
+            "getMaskedErrorArg(): redirects");
+        assertEq(exp_hd, HttpClientIoPollOperation::getMaskedErrorArg(td), "getMaskedErrorArg(): a hashdecl");
+
+        assertEq(exp_int, SseConnectInfoMasker::mask(th), "maskConnectInfo(): hash<string, int>");
+        assertEq(exp_str, SseConnectInfoMasker::mask(ts), "maskConnectInfo(): hash<string, string>");
+        assertEq({"redirects": (exp_int,)}, SseConnectInfoMasker::mask(tr), "maskConnectInfo(): redirects");
+        assertEq(exp_hd, SseConnectInfoMasker::mask(td), "maskConnectInfo(): a hashdecl");
+
+        # values that are not hashes are given as they are
+        assertEq(NOTHING, SseConnectInfoMasker::mask(), "maskConnectInfo(): NOTHING");
+        assertEq("x", SseConnectInfoMasker::mask("x"), "maskConnectInfo(): a string");
+        assertEq({"redirects": ("x", NOTHING, 1), "headers": NOTHING},
+            SseConnectInfoMasker::mask({"redirects": ("x", NOTHING, 1), "headers": NOTHING}),
+            "maskConnectInfo(): redirect entries that are not hashes");
+        assertEq({"info": "x", "redirects": ("x", NOTHING, 1), "headers": NOTHING},
+            HttpClientIoPollOperation::getMaskedErrorArg({"info": "x", "redirects": ("x", NOTHING, 1),
+                "headers": NOTHING}), "getMaskedErrorArg(): values that are not hashes");
+        assertEq({"info": {"redirects": ("x", NOTHING), "headers": "h"}},
+            HttpClientIoPollOperation::getMaskedErrorArg({"info": {"redirects": ("x", NOTHING), "headers": "h"}}),
+            "getMaskedErrorArg(): info values that are not hashes");
+        assertEq({}, HttpClientIoPollOperation::getMaskedErrorArg({}), "getMaskedErrorArg(): an empty hash");
+
+        # RestDiagnostics builds new hashes
+        hash<string, string> rh = {"Host": "[u:" + Secret + "]:8080", "Accept": "text/html"};
+        assertEq({"Host": "<masked>:8080", "Accept": "text/html"}, RestDiagnostics::headers(rh),
+            "RestDiagnostics::headers(): hash<string, string>");
+        assertEq(exp_str, RestDiagnostics::redact(ts), "RestDiagnostics::redact(): hash<string, string>");
+        assertEq({"headers": {"Host": "<masked>", "X-Count": 1}}, RestDiagnostics::redact(th),
+            "RestDiagnostics::redact(): a Host value that is not text is given as http_mask_host_headers() gives it");
+    }
+
+    #! The Host header values that http_mask_host_headers() gives, which masks the request headers of the request
+    #! information in the errors and logs of the clients (the server-sent event client, the connections): a host that
+    #! can hold credentials is masked, also when its password is all digits and so looks like a port, and a host that
+    #! cannot is given as it is; the names Host and :authority are matched in any case, list values are masked, and
+    #! other headers and values that are not hashes are not changed (the review of qore#9640, S2; the delta review)
+    sseHostValueTest() {
+        hash<string, string> rows = {
+            # a password of digits: not a port (more than 5 digits or above 65535), or followed by a port
+            "u:98765432": "<masked>",
+            "u:765432": "<masked>",
+            "u:70000": "<masked>",
+            "u:98765432:8080": "<masked>",
+            "u:" + Secret + ":8080": "<masked>",
+            "a:1:2": "<masked>",
+            "dual." + Secret + "]": "<masked>",
+            "dual." + Secret + "]:8080": "<masked>:8080",
+            "[x:y@nx." + Secret + "]:8080": "<masked>:8080",
+            "[u:" + Secret + "]": "<masked>",
+            # hosts that cannot hold credentials
+            "h.example": "h.example",
+            "h.example:8080": "h.example:8080",
+            "127.0.0.1:65535": "127.0.0.1:65535",
+            "[::1]": "[::1]",
+            "[::1]:80": "[::1]:80",
+            "::1": "::1",
+            "[fe80::1%25lo]:8080": "[fe80::1%25lo]:8080",
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            string label = replace(i.key, Secret, "<pw>");
+            foreach string name in ("Host", "host", "HOST", ":authority", ":Authority") {
+                assertEq({name: i.value, "Accept": "u:" + Secret},
+                    http_mask_host_headers({name: i.key, "Accept": "u:" + Secret}), label + ": " + name);
+            }
+            assertEq({"Host": (i.value, "h.example")}, http_mask_host_headers({"Host": (i.key, "h.example")}),
+                label + ": list");
+        }
+        # values that are not text are not given; values that are not hashes are returned as they are
+        assertEq({"Host": "<masked>"}, http_mask_host_headers({"Host": {"a": "u:" + Secret}}), "hash value");
+        assertEq({"Host": NOTHING}, http_mask_host_headers({"Host": NOTHING}), "no value");
+        assertEq("u:" + Secret, http_mask_host_headers("u:" + Secret), "string");
+        assertEq(NOTHING, http_mask_host_headers(), "nothing");
+
+        # arguments of every type: the result is a new hash<auto> with the keys in their order, so that a masked value
+        # can replace a value of another type, and the function does not throw (the delta review of qore#9640)
+        string pwhost = "[u:" + Secret + "]";
+        assertEq({"Host": "<masked>"}, http_mask_host_headers({"Host": 5}), "an integer");
+        hash<string, hash<auto>> hh = {"Host": {"a": "u:" + Secret}, "X": {"b": 1}};
+        assertEq({"Host": "<masked>", "X": {"b": 1}}, http_mask_host_headers(hh), "hash<string, hash<auto>>");
+        hash<string, list<int>> hl = {"Host": (1, 2), "X": (3,)};
+        assertEq({"Host": ("<masked>", "<masked>"), "X": (3,)}, http_mask_host_headers(hl), "hash<string, list<int>>");
+        assertEq({"Host": ("<masked>", "<masked>", "h.example", "<masked>")},
+            http_mask_host_headers({"Host": (pwhost, {"a": pwhost}, "h.example", (pwhost,))}), "a mixed list");
+        hash<string, string> hs = {"A": "1", "host": pwhost + ":8080", "Accept": "text/html"};
+        hash<auto> r = http_mask_host_headers(hs);
+        assertEq({"A": "1", "host": "<masked>:8080", "Accept": "text/html"}, r, "hash<string, string>");
+        assertEq(("A", "host", "Accept"), keys r, "the order of the keys");
+        assertEq("hash<auto>", r.fullType(), "the type of the result");
+        assertEq({"Host": "<masked>", "Accept": "text/html"}, http_mask_host_headers(new hash<HostMaskTestHeaders>()),
+            "a hashdecl");
+        hash<string, bool> hb = {"Host": True};
+        assertEq({"Host": "<masked>"}, http_mask_host_headers(hb), "hash<string, bool>");
+    }
+
+    #! The errors of the server-sent event client (SSE-ERROR, made with HTTPClient::getSafeURL()) and the request
+    #! headers of its connection error log (the Host header) give a host that can hold credentials as "<masked>", in
+    #! every URL parse mode, through an HTTP proxy that answers with the wrong content type and with 404 (the blind
+    #! review of qore#8827 on b2107ca706, seat 1 NB1; qore#9640)
+    sseClientTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        SseProxyPeer peer();
+        HttpServer proxy_server(<HttpServerOptionInfo>{});
+        on_exit proxy_server.stop();
+        proxy_server.setDefaultHandler("peer", peer);
+        int proxy_port = proxy_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string proxy = sprintf("http://127.0.0.1:%d", proxy_port);
+        string s = Secret + "S3";
+        list<string> authorities = (
+            "u:" + s + ":%d",
+            "[x:y@dual." + s + "]:%d",
+            "dual." + s + "]:%d",
+        );
+        HostMaskCaptureLogger logger();
+        int checked;
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach int code in (200, 404) {
+                peer.code = code;
+                # the client takes only the sse and sses schemes; it refuses another scheme before it connects, which
+                # is checked for no credential text only
+                foreach string scheme in ("sse", "http") {
+                    foreach string a in (authorities) {
+                        string u = scheme + "://" + sprintf(a, proxy_port) + "/";
+                        string label = sprintf("%s: %d: %s: ", mi.key, code, replace(u, s, "<pw>"));
+                        *hash<ExceptionInfo> err;
+                        try {
+                            ServerSentEventClient c({"url": u, "proxy": proxy, "connect_timeout": 2s, "timeout": 5s,
+                                "logger": logger});
+                            on_exit c.disconnect();
+                            c.connect();
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex;
+                        }
+                        list<string> msgs = logger.take();
+                        if (!err) {
+                            fail(label + "the connection did not fail");
+                            continue;
+                        }
+                        string all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+                        for (*hash<ExceptionInfo> next = err.next; next; next = next.next) {
+                            all += sprintf(" / %s: %s: %y", next.err, next.desc, next.arg);
+                        }
+                        assertEq(-1, all.find(s), label + "exception: " + replace(all, s, "<pw>"));
+                        foreach string msg in (msgs) {
+                            assertEq(-1, msg.find(s), label + "log: " + replace(msg, s, "<pw>"));
+                        }
+                        if (mi.key != "Strict" && code == 200 && scheme == "sse") {
+                            # the client checks the content type: the error names the URL, with the host masked
+                            assertEq("SSE-ERROR", err.err, label + "the wrong content type: " + replace(all, s, "<pw>"));
+                            # (the user information of the compatibility reading is given with its password masked)
+                            assertRegex(sprintf("^HTTP server at URL \"http://([^\"@]*:<masked>@)?<masked>:%d/\" did "
+                                "not return Content-Type", proxy_port), err.desc,
+                                label + "the URL of the error: " + replace(err.desc, s, "<pw>"));
+                            ++checked;
+                        }
+                        if (mi.key != "Strict" && code == 404 && scheme == "sse") {
+                            # the connection error log gives the request headers, with the Host header masked
+                            list<string> hl = select msgs, $1 =~ /error connecting to/;
+                            assertGt(0, hl.size(), label + "the connection error is logged");
+                            foreach string msg in (hl) {
+                                assertRegex(sprintf("\\bHost: \"<masked>:%d\"", proxy_port), msg,
+                                    label + "the Host header is masked: " + replace(msg, s, "<pw>"));
+                            }
+                            ++checked;
+                        }
+                    }
+                }
+            }
+        }
+        assertEq(2 * 2 * authorities.size(), checked, "every sse case of Compat and Warn is checked");
+    }
+
+    #! The connection error log and the errors of the server-sent event client give no password of digits of a host
+    #! that the compatibility reading takes from user information when the URL has the default port
+    #! ("sse://fakeuser:4321:80/"), through a proxy that answers 404 and one that answers 200 to the CONNECT of sses:
+    #! HTTPClient wrote the effective-url of the request info with the default port left out ("http://fakeuser:4321/"),
+    #! which every reading reads as the host "fakeuser" with the password for the port, so that get_masked_url()
+    #! masked nothing in it (the delta review of qore#9640, D-B1)
+    sseDefaultPortTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        SseProxyPeer peer();
+        HttpServer proxy_server(<HttpServerOptionInfo>{});
+        on_exit proxy_server.stop();
+        proxy_server.setDefaultHandler("peer", peer);
+        int proxy_port = proxy_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string proxy = sprintf("http://127.0.0.1:%d", proxy_port);
+        HostMaskCaptureLogger logger();
+        int with_url;
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach int code in (200, 404) {
+                peer.code = code;
+                foreach hash<auto> si in ({"sse": 80, "sses": 443}.pairIterator()) {
+                    foreach string pw in (DigitSecrets) {
+                        string u = sprintf("%s://%s:%s:%d/", si.key, DigitUser, pw, si.value);
+                        string label = sprintf("%s: %d: %s: ", mi.key, code, replace(u, pw, "<pw>"));
+                        *hash<ExceptionInfo> err;
+                        try {
+                            ServerSentEventClient c({"url": u, "proxy": proxy, "connect_timeout": 10s,
+                                "timeout": 10s, "logger": logger});
+                            on_exit c.disconnect();
+                            c.connect();
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex;
+                        }
+                        list<string> msgs = logger.take();
+                        if (!err) {
+                            fail(label + "the connection did not fail");
+                            continue;
+                        }
+                        string all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+                        for (*hash<ExceptionInfo> next = err.next; next; next = next.next) {
+                            all += sprintf(" / %s: %s: %y", next.err, next.desc, next.arg);
+                        }
+                        checkNoDigitSecret(all, pw, proxy_port, label + "exception");
+                        foreach string msg in (msgs) {
+                            checkNoDigitSecret(msg, pw, proxy_port, label + "log");
+                        }
+                        if (mi.key == "Strict") {
+                            # the strict reading refuses the URL before any connection
+                            assertEq(0, (select msgs, $1 =~ /effective-url/).size(), label + "no request");
+                        } else if (code == 404 || si.key == "sses") {
+                            # the connection error is logged with the request info and its effective-url
+                            assertGt(0, (select msgs, $1 =~ /effective-url/).size(),
+                                label + "the effective-url is logged");
+                            ++with_url;
+                        }
+                    }
+                }
+            }
+        }
+        # Compat and Warn: 404 for sse and sses, 200 for sses, with each password
+        assertEq(2 * 3 * DigitSecrets.size(), with_url, "every row with a request info is checked");
+    }
+
+    #! The URLs that HTTPClient and FtpClient write from the host and the port of their connection are read back with
+    #! the same host and port: a host with a ':', which the compatibility reading takes from user information
+    #! ("fakeuser:4321" in "http://fakeuser:4321:80/"), is followed by its port also when it is the default port, so
+    #! that it is not read as the host "fakeuser" with the password for the port; other hosts are written as before
+    #! (the delta review of qore#9640, D-B1)
+    writtenUrlTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # URLs written as before: a host without a ':', an IPv6 address and a UNIX domain socket
+        hash<string, string> plain = {
+            "http://h.example:80/": "http://h.example/",
+            "https://h.example:443/p": "https://h.example/p",
+            "http://h.example:8080/p": "http://h.example:8080/p",
+            "http://127.0.0.1/": "http://127.0.0.1/",
+            "http://[::1]:80/": "http://[::1]/",
+            "https://[::1]:8443/": "https://[::1]:8443/",
+            "http://[fe80::1%25lo]/": "http://[fe80::1%25lo]/",
+            "http://user:pw@h.example/": "http://user:pw@h.example/",
+            "http://socket=%2Ftmp%2Fx.sock/p": "http://socket=%2Ftmp%2Fx.sock/p",
+        };
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> i in (plain.pairIterator()) {
+                string label = sprintf("%s: %s: ", mi.key, i.key);
+                assertEq(i.value, new HTTPClient({"url": i.key}).getURL(), label + "getURL()");
+                assertEq(i.value, new HTTPClient({"proxy": i.key}).getProxyURL(), label + "getProxyURL()");
+                HTTPClient hc({"url": i.key});
+                HTTPClient hc2 = Serializable::deserialize(hc.serialize());
+                assertEq(i.value, hc2.getURL(), label + "deserialized getURL()");
+            }
+            assertEq("ftp://h.example:21", new FtpClient("ftp://h.example").getURL(), mi.key + ": FtpClient");
+            assertEq("ftp://[::1]:21", new FtpClient("ftp://[::1]/").getURL(), mi.key + ": FtpClient IPv6");
+
+            foreach string pw in (DigitSecrets) {
+                string host = DigitUser + ":" + pw;
+                # URL -> (the host, the port)
+                hash<string, list<auto>> urls = {
+                    sprintf("http://%s:80/", host): (host, 80),
+                    sprintf("https://%s:443/", host): (host, 443),
+                    sprintf("http://%s:8080/", host): (host, 8080),
+                    # a host with a stray bracket and a ':' is followed by its port too: "http://a[fakeuser:<pw>/"
+                    # would be read as the host "a[fakeuser" and the port <pw>
+                    sprintf("http://a[%s:80/", host): ("a[" + host, 80),
+                    sprintf("http://%s]:80/", host): (host + "]", 80),
+                };
+                foreach hash<auto> ui in (urls.pairIterator()) {
+                    string u = ui.key;
+                    string label = sprintf("%s: %s: ", mi.key, replace(u, pw, "<pw>"));
+                    if (mi.key == "Strict") {
+                        # the strict reading refuses the URL
+                        assertThrows("PARSE-URL-ERROR", \parse_url(), (u,), label + "parse_url()");
+                        continue;
+                    }
+                    # the URL is written with its port, and read back with the same host and port
+                    list<string> written = (
+                        new HTTPClient({"url": u}).getURL(),
+                        new HTTPClient({"proxy": u}).getProxyURL(),
+                        cast<HTTPClient>(Serializable::deserialize(new HTTPClient({"url": u}).serialize())).getURL(),
+                    );
+                    foreach string w in (written) {
+                        string wlabel = label + replace(w, pw, "<pw>") + ": ";
+                        assertEq(u, w, wlabel + "written");
+                        hash<UrlInfo> h = parse_url(w);
+                        assertEq(ui.value[0], h.host, wlabel + "host read back");
+                        assertEq(ui.value[1], h.port, wlabel + "port read back");
+                        # the safe URL masks the host
+                        checkNoDigitSecret(get_masked_url(w), pw, -1, wlabel + "get_masked_url()");
+                    }
+                    # the URL for messages gives the host as "<masked>", with the port if it is not the default port
+                    string mu = new HTTPClient({"url": u}).getURL(URL_NORMAL | UC_MASK_PASSWORD);
+                    bool tls = u =~ /^https/;
+                    string exp_origin = (tls ? "https" : "http") + "://<masked>"
+                        + (ui.value[1] != (tls ? 443 : 80) ? ":" + ui.value[1] : "");
+                    assertEq(exp_origin, (mu =~ x/^([^\/]*\/\/[^\/]*)/)[0],
+                        label + "getURL(UC_MASK_PASSWORD): " + replace(mu, pw, "<pw>"));
+                }
+                if (mi.key != "Strict") {
+                    # FtpClient always writes its port
+                    string fu = sprintf("ftp://%s:21", host);
+                    assertEq(fu, new FtpClient(fu).getURL(), mi.key + ": FtpClient");
+                }
+            }
+        }
+
+        # the effective-url and the URLs of a redirect in the request info, through a proxy
+        DefaultPortProxyPeer peer();
+        HttpServer proxy_server(<HttpServerOptionInfo>{});
+        on_exit proxy_server.stop();
+        proxy_server.setDefaultHandler("peer", peer);
+        int proxy_port = proxy_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string proxy = sprintf("http://127.0.0.1:%d", proxy_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach string pw in (DigitSecrets) {
+                string host = DigitUser + ":" + pw;
+                string origin = sprintf("http://%s:80", host);
+                string label = sprintf("%s: %s: ", mi.key, replace(origin, pw, "<pw>"));
+                HTTPClient hc({"url": origin + "/", "proxy": proxy, "connect_timeout": 10s, "timeout": 10s});
+                on_exit hc.disconnect();
+                foreach string api in (("sync", "poll")) {
+                    hash<auto> info;
+                    try {
+                        if (api == "sync") {
+                            hc.send(NOTHING, "GET", "/r", NOTHING, False, \info);
+                        } else {
+                            hash<auto> out = drive(hc.startPollSendRecv("GET", "/r"));
+                            info = out.info;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # 404 after the redirect
+                        if (ex.arg.info) {
+                            info = ex.arg.info;
+                        }
+                    }
+                    string alabel = label + api + ": ";
+                    assertEq(origin + "/next", info."effective-url", alabel + "effective-url");
+                    # the location as the server sent it
+                    assertEq("/next", info."redirect-1", alabel + "redirect-1");
+                    assertEq(origin + "/r", info.redirects[0].request_url, alabel + "request_url");
+                    assertEq(origin + "/next", info.redirects[0].target_url, alabel + "target_url");
+                    foreach string w in ((info."effective-url", info.redirects[0].request_url,
+                            info.redirects[0].target_url)) {
+                        if (!exists w) {
+                            continue;
+                        }
+                        assertEq(host, parse_url(w).host, alabel + "host read back");
+                        assertEq(80, parse_url(w).port, alabel + "port read back");
+                        checkNoDigitSecret(get_masked_url(w), pw, proxy_port, alabel + "get_masked_url()");
+                    }
+                }
+            }
+        }
+    }
+
+    #! The output of a request of HTTPClient through a proxy that answers 404, with an effective-url of a host that
+    #! the compatibility reading takes from user information with a password of digits and the default port, has no
+    #! password once masked for an error of a connection (HttpClientIoPollOperation::getMaskedErrorArg(), which masks
+    #! the effective-url of the request info with get_masked_url()); the ping of a connection to such a URL is refused
+    #! with no text of it (the delta review of qore#9640, D-B1)
+    httpBasedConnectionTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        DefaultPortProxyPeer peer();
+        HttpServer proxy_server(<HttpServerOptionInfo>{});
+        on_exit proxy_server.stop();
+        proxy_server.setDefaultHandler("peer", peer);
+        int proxy_port = proxy_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string proxy = sprintf("http://127.0.0.1:%d", proxy_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach string pw in (DigitSecrets) {
+                foreach hash<auto> si in ({"http": 80, "https": 443}.pairIterator()) {
+                    string u = sprintf("%s://%s:%s:%d/", si.key, DigitUser, pw, si.value);
+                    string label = sprintf("%s: %s: ", mi.key, replace(u, pw, "<pw>"));
+                    # the ping of a connection with the URL
+                    try {
+                        drive(new HttpPingPollOperation(u, "GET", "/", {"proxy": proxy, "connect_timeout": 10000,
+                            "timeout": 10000}));
+                        fail(label + "the ping did not fail");
+                    } catch (hash<ExceptionInfo> ex) {
+                        checkNoDigitSecret(sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg), pw, proxy_port,
+                            label + "ping");
+                    }
+                    if (mi.key == "Strict" || si.key == "https") {
+                        continue;
+                    }
+                    # the output of HTTPClient's request, masked for an error
+                    hash<auto> info;
+                    try {
+                        HTTPClient hc({"url": u, "proxy": proxy, "connect_timeout": 10s, "timeout": 10s});
+                        on_exit hc.disconnect();
+                        hc.send(NOTHING, "GET", "/x", NOTHING, False, \info);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label + replace(ex.desc, pw, "<pw>"));
+                    }
+                    assertEq(sprintf("http://%s:%s:80/x", DigitUser, pw), info."effective-url",
+                        label + "effective-url");
+                    hash<auto> masked = HttpClientIoPollOperation::getMaskedErrorArg({
+                        "code": 404,
+                        "effective_url": info."effective-url",
+                        "info": info,
+                    });
+                    checkNoDigitSecret(sprintf("%y", masked), pw, proxy_port, label + "masked output");
+                }
+            }
+        }
+
+        # the request headers of every part of an output, with any case of the names and list values
+        string host = "[" + DigitUser + ":" + DigitSecrets[0] + "]";
+        hash<auto> output = {
+            "code": 404,
+            "headers": {"HOST": host},
+            "request-headers": {"host": (host, "h.example")},
+            "info": {
+                "headers": {"Host": host},
+                "request-headers": {":authority": host + ":8080"},
+                "redirects": ({"status_code": 302, "headers": {"Host": host}},),
+            },
+            "redirects": ({"status_code": 302, "headers": {":Authority": host}},),
+        };
+        hash<auto> masked = HttpClientIoPollOperation::getMaskedErrorArg(output);
+        checkNoDigitSecret(sprintf("%y", masked), DigitSecrets[0], proxy_port, "synthetic output");
+        assertEq("<masked>", masked.headers.HOST, "output headers");
+        assertEq(("<masked>", "h.example"), masked."request-headers".host, "output request-headers");
+        assertEq("<masked>", masked.info.headers.Host, "info headers");
+        assertEq("<masked>:8080", masked.info."request-headers".":authority", "info request-headers");
+        assertEq("<masked>", masked.info.redirects[0].headers.Host, "info redirect headers");
+        assertEq("<masked>", masked.redirects[0].headers.":Authority", "redirect headers");
+
+        # the request information of the server-sent event client's connection error
+        hash<auto> sse_info = SseConnectInfoMasker::mask({
+            "headers": {"host": host},
+            "redirects": ({"status_code": 302, "headers": {"HOST": host}},),
+        });
+        checkNoDigitSecret(sprintf("%y", sse_info), DigitSecrets[0], proxy_port, "server-sent event client info");
+        assertEq("<masked>", sse_info.headers.host, "server-sent event client headers");
+        assertEq("<masked>", sse_info.redirects[0].headers.HOST, "server-sent event client redirect headers");
+    }
+
+    #! The request information that RestClient gives for a failed request and its diagnostic helpers
+    #! (RestDiagnostics::headers(), used by the debug log of a failed OAuth2 token request and by getSafeHeaders(), and
+    #! RestDiagnostics::redact(), used for the request information of a failed request) mask the host of the Host and
+    #! :authority headers if it can hold credentials (the delta review of qore#9640, the audit of the request headers)
+    restClientInfoTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        string host = "[" + DigitUser + ":" + DigitSecrets[0] + "]";
+        # the helpers
+        hash<auto> hdrs = RestDiagnostics::headers({"Host": host, ":authority": host + ":8080",
+            "Authorization": "Basic " + Secret, "Accept": "text/html"});
+        # ":authority" has "auth" in its name: it is a credential header (HTTPClient::isCredentialHeader()), which
+        # RestDiagnostics redacts, as before
+        assertEq({"Host": "<masked>", ":authority": "<redacted>", "Authorization": "<redacted>",
+            "Accept": "text/html"}, hdrs, "RestDiagnostics::headers()");
+        hash<auto> red = RestDiagnostics::redact({"headers": {"HOST": host, "Accept": "text/html",
+            "host": (host, "h.example")},
+            "request-headers": {":authority": (host, "h.example")}, "url": {"host": {"name": "h.example"}}},
+            NOTHING, NOTHING);
+        assertEq("<masked>", red.headers.HOST, "redact(): headers");
+        assertEq(("<masked>", "h.example"), red.headers.host, "redact(): list");
+        assertEq("<redacted>", red."request-headers".":authority", "redact(): :authority is a credential header");
+        # a hash under a "host" key is not a header value
+        assertEq({"name": "h.example"}, red.url.host, "redact(): a hash under host");
+        checkNoDigitSecret(sprintf("%y", red), DigitSecrets[0], -1, "redact()");
+
+        # the URLs of the request information whose host can hold credentials (the HTTP client writes the default port
+        # after a host with a ':'), and those whose host cannot, which are given as they are
+        string pwurl = sprintf("http://%s:%s:80/x", DigitUser, DigitSecrets[0]);
+        red = RestDiagnostics::redact({"effective-url": pwurl, "redirect-1": pwurl, "headers": {"Location": pwurl},
+            "redirects": ({"request_url": pwurl, "target_url": pwurl, "location": pwurl},)});
+        assertEq({"effective-url": "<masked>", "redirect-1": "<masked>", "headers": {"Location": "<masked>"},
+            "redirects": ({"request_url": "<masked>", "target_url": "<masked>", "location": "<masked>"},)}, red,
+            "redact(): URLs of the request information");
+        hash<auto> plain = {"effective-url": "http://h.example:8080/x",
+            "redirects": ({"request_url": "http://h.example/a", "target_url": "http://[::1]:8080/b"},)};
+        assertEq(plain, RestDiagnostics::redact(plain), "redact(): URLs whose host cannot hold credentials");
+
+        # references without an authority have no host: they are given as before (the user information that a
+        # Location value can have is masked as before); a network-path reference is read with a scheme
+        foreach hash<auto> row in ({
+            "/path": "/path",
+            "/a:b@c": "/a:b@c",
+            "path/a:b@c": "path/a:b@c",
+            "": "",
+            "//h.example/x": "//h.example/x",
+            "//fakeuser:" + Secret + "@h.example/x": "//<masked>@h.example/x",
+            sprintf("//%s:%s:80/x", DigitUser, DigitSecrets[0]): "<masked>",
+            "//[x:" + Secret + "]/y": "<masked>",
+            sprintf("HTTPS://%s:%s:443/x", DigitUser, DigitSecrets[0]): "<masked>",
+        }.pairIterator()) {
+            string rlabel = "redact(): reference " + replace(replace(row.key, Secret, "<pw>"), DigitSecrets[0], "<pw>");
+            assertEq(row.value, RestDiagnostics::redact({"headers": {"Location": row.key}}).headers.Location,
+                rlabel + ": Location");
+            assertEq(row.value, RestDiagnostics::redact({"redirect-1": row.key})."redirect-1", rlabel + ": redirect-1");
+            assertEq(row.value, RestDiagnostics::redact({"effective-url": row.key})."effective-url",
+                rlabel + ": effective-url");
+        }
+        # the query: the URLs of the request information have the values of their sensitive query parameters masked,
+        # and the others given; a Location value and redirect-<n> are masked as before (qore#8885): every value of an
+        # absolute URL, the sensitive values of a reference
+        foreach hash<auto> row in ({
+            "http://h.example/r?token=abc&page=2": ("http://h.example/r?token=<masked>&page=2",
+                "http://h.example/r?token=<masked>&page=<masked>"),
+            "//h.example/r?token=abc&page=2": ("//h.example/r?token=<masked>&page=2",
+                "//h.example/r?token=<masked>&page=2"),
+            "/r?token=abc&page=2": ("/r?token=<masked>&page=2", "/r?token=<masked>&page=2"),
+            # a host that the compatibility reading takes with a '#' in it, which get_masked_url() does not mask
+            "http://u#:" + Secret + ":80/x": ("<masked>", "<masked>"),
+        }.pairIterator()) {
+            string qlabel = "redact(): query of " + replace(row.key, Secret, "<pw>");
+            hash<auto> r = RestDiagnostics::redact({"effective-url": row.key, "redirect-1": row.key,
+                "headers": {"Location": row.key},
+                "redirects": ({"request_url": row.key, "target_url": row.key, "location": row.key},)});
+            assertEq(row.value[0], r."effective-url", qlabel + ": effective-url");
+            assertEq(row.value[0], r.redirects[0].request_url, qlabel + ": request_url");
+            assertEq(row.value[0], r.redirects[0].target_url, qlabel + ": target_url");
+            assertEq(row.value[1], r."redirect-1", qlabel + ": redirect-1");
+            assertEq(row.value[1], r.headers.Location, qlabel + ": Location");
+            assertEq(row.value[1], r.redirects[0].location, qlabel + ": location");
+        }
+        # a query and a fragment are masked as values of a Location header were before (qore#8885)
+        assertEq("?x=<masked>", RestDiagnostics::redact({"headers": {"Location": "?x=1"}}).headers.Location,
+            "redact(): a query reference");
+
+        # the request information of a failed request through a proxy that answers 404
+        DefaultPortProxyPeer peer();
+        HttpServer proxy_server(<HttpServerOptionInfo>{});
+        on_exit proxy_server.stop();
+        proxy_server.setDefaultHandler("peer", peer);
+        int proxy_port = proxy_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string proxy = sprintf("http://127.0.0.1:%d", proxy_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach string pw in (DigitSecrets) {
+                string u = sprintf("http://%s:%s:80/", DigitUser, pw);
+                string label = sprintf("%s: %s: ", mi.key, replace(u, pw, "<pw>"));
+                RestClient rc({"url": u, "proxy": proxy, "connect_timeout": 10s, "timeout": 10s,
+                    "data": "json"}, True);
+                on_exit rc.disconnect();
+                hash<auto> info;
+                try {
+                    rc.doRequest("GET", "/x", NOTHING, \info);
+                    fail(label + "the request did not fail");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkNoDigitSecret(sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg), pw, proxy_port,
+                        label + "exception");
+                }
+                assertEq("<masked>", info.headers.Host, label + "the Host header of the request information");
+                checkNoDigitSecret(sprintf("%y", info), pw, proxy_port, label + "request information");
+            }
+        }
+    }
+
+    #! checks that the text has no password of digits: neither the host that holds it nor, for a password that is not
+    #! the default port of https or the port of the proxy, the password alone, as a port
+    private checkNoDigitSecret(string text, string pw, int proxy_port, string label) {
+        string host = DigitUser + ":" + pw;
+        assertEq(-1, text.find(host), label + ": " + replace(text, host, "<host>"));
+        if (pw != "443" && pw != proxy_port.toString()) {
+            assertFalse(regex(text, "(?<![0-9])" + pw + "(?![0-9])"), label + ": " + replace(text, pw, "<pw>"));
+        }
+    }
+
+    #! The backstop timeouts of the connection manager of HTTPClient (its wait for a connection that it created, and
+    #! for the ALPN negotiation through a proxy) name the target with a host that can hold credentials masked: with a
+    #! connect timeout of 0, the wait for a connection through a proxy that never accepts ends at once while the
+    #! connection is still connecting (the blind review of qore#8827 on b2107ca706, seat 1 S-a; qore#9640)
+    backstopTimeoutTest() {
+        if (PlatformOS == "Darwin") {
+            # macOS does not answer a connection to a port whose accept queue is full; the connection is refused
+            testSkip("the accept queue of a listener is filled only on Linux");
+        }
+        Socket proxy();
+        proxy.bind("127.0.0.1:0");
+        int proxy_port = proxy.getSocketInfo().port;
+        proxy.listen(0);
+        list<Socket> fill = ();
+        on_exit {
+            map $1.close(), fill;
+            proxy.close();
+        }
+        bool full;
+        for (int i = 0; i < 16; ++i) {
+            Socket sock();
+            try {
+                sock.connect(sprintf("127.0.0.1:%d", proxy_port), 500ms);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    full = True;
+                    break;
+                }
+                rethrow;
+            }
+            push fill, sock;
+        }
+        if (!full) {
+            testSkip(sprintf("the accept queue of the listener on port %d did not fill", proxy_port));
+        }
+        string proxy_url = sprintf("http://127.0.0.1:%d", proxy_port);
+        string s = Secret + "S4";
+        foreach string url in ("http://u:" + s + ":8080/", "https://u:" + s + ":8443/") {
+            string label = replace(url, s, "<pw>") + ": ";
+            *hash<ExceptionInfo> err;
+            try {
+                HTTPClient hc({"url": url, "proxy": proxy_url, "connect_timeout": 0, "timeout": 5s});
+                hc.get("/");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            if (!err) {
+                fail(label + "the request did not fail");
+                continue;
+            }
+            string all = sprintf("%s: %s: %y", err.err, err.desc, err.arg);
+            for (*hash<ExceptionInfo> next = err.next; next; next = next.next) {
+                all += sprintf(" / %s: %s: %y", next.err, next.desc, next.arg);
+            }
+            assertRegex("(connection to|ALPN negotiation through proxy to) <masked>:(8080|8443) timed out after 0 ms",
+                all, label + "the backstop timeout names the masked target: " + replace(all, s, "<pw>"));
+            assertEq(-1, all.find(s), label + "no credential text: " + replace(all, s, "<pw>"));
+        }
+    }
+
+    #! A connection that drains (the server ended it with GOAWAY) before a request could use it gives its host masked
+    #! in its HTTPCLIENT-STATE-ERROR if it can hold credentials (the blind review of qore#8827 on b2107ca706, seat 1
+    #! S-a; qore#9640)
+    drainingConnectionTest() {
+        string s = Secret + "S5";
+        foreach string host in ("u:" + s, "nx." + s + "]", "[x:y@nx." + s + "]") {
+            string label = replace(host, s, "<pw>") + ": ";
+            DrainingHostConnection conn(host, 8080);
+            *hash<ExceptionInfo> err;
+            try {
+                conn.waitForReady(1ms);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            if (!err) {
+                fail(label + "waitForReady() did not fail");
+                continue;
+            }
+            assertEq("HTTPCLIENT-STATE-ERROR", err.err, label + "the error of a draining connection");
+            assertRegex("^connection [0-9]+ to <masked>:8080 is draining", err.desc,
+                label + "the host is masked: " + replace(err.desc, s, "<pw>"));
+            assertEq(-1, sprintf("%s %y", err.desc, err.arg).find(s), label + "no credential text");
+        }
+        # a host that cannot hold credentials is given
+        DrainingHostConnection conn("host.example", 8080);
+        assertThrows("HTTPCLIENT-STATE-ERROR", "^connection [0-9]+ to host\\.example:8080 is draining",
+            \conn.waitForReady(), 1ms);
     }
 
     static auto drive(AbstractPollOperation op) {

@@ -74,7 +74,7 @@ const UC_USERNAME = UC_USERNAME;
 //! Return password (if any)
 const UC_PASSWORD = UC_PASSWORD;
 
-//! Mask any password returned
+//! Mask any password returned, and a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()"); where @ref Qore::get_masked_url() "get_masked_url()" of the text of the URL hides more than its password, its result is given (see HTTPClient::getSafeURL(); since %Qore 3.0)
 const UC_MASK_PASSWORD = UC_MASK_PASSWORD;
 
 //! Return the path (if any)
@@ -521,8 +521,10 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     The request information hash returned by the blocking methods and by the poll operations reports the redirects
     followed: \c effective-url gives the URL of the last request, which is the URL that produced the response, and
     \c redirects gives a list of @ref Qore::HttpRedirectInfo "HttpRedirectInfo" hashes, one for each redirect
-    followed.  These URLs never contain user information or a fragment.  Resolve relative references in a
-    response body against \c effective-url (RFC 3986 section 5.1.3).
+    followed.  These URLs never contain user information or a fragment; a host with a \c ":" outside brackets, which
+    the @ref url_parse_modes "compatibility reading" of a URL can take from its user information, is followed by
+    its port, also the default port, so that the URL is read back with the same host (issue #9640).  Resolve relative
+    references in a response body against \c effective-url (RFC 3986 section 5.1.3).
 
     The request headers that carry credentials are defined by @ref Qore::HttpCredentialHeaders
     "HttpCredentialHeaders", @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern" and
@@ -3615,6 +3617,15 @@ HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
     @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
     URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
 
+    @note a host with a \c ":" outside brackets, which the @ref url_parse_modes "compatibility reading" of a URL
+    can take from its user information (ex: \c "user:1234" in <tt>http://user:1234:80/</tt>), is followed by its port,
+    also the default port, so that the URL is read back with the same host and port, and not as the host \c "user"
+    with the port \c 1234 (since %Qore 3.0; issue #9640)
+
+    @note with @ref UC_MASK_PASSWORD, a URL of which @ref Qore::get_masked_url() "get_masked_url()" hides more than
+    its password is given as that function gives it for the text of the URL, as a whole (since %Qore 3.0; issue
+    #9640)
+
     @note the user name and the password are given percent-encoded where needed (ex: the password \c "p@ss" set
     with HTTPClient::setUserPassword() is given as \c "p%40ss"), so that the URL gives the same credentials when it is
     set again; before %Qore 3.0 they were given as they were set, and user information in a URL that %Qore 2.x
@@ -3636,6 +3647,19 @@ HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
     @code{.py}
 *string url = httpclient.getSafeURL();
     @endcode
+
+    @note a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is given as
+    \c "<masked>", as the compatibility reading of a URL can take text of its user information, with a password,
+    for the host (ex: \c "user:password" in <tt>http://user:password:3128/</tt>; see @ref url_parse_modes), unless
+    the strict reading of the URL gives the same host (ex: a \c "socket=" host that starts with \c '[') (since
+    %Qore 3.0; issue #9640)
+
+    @note where the URL rebuilt from the parts that the client read would show text of the URL as it was set
+    that @ref Qore::get_masked_url() "get_masked_url()" hides in it (that is, @ref Qore::get_masked_url()
+    "get_masked_url()" hides more of the text than the password that the client found in it, ex: the path
+    \c "/SECRET@host" of <tt>http:user:8080/SECRET@host</tt>), the result of @ref Qore::get_masked_url()
+    "get_masked_url()" of that text is given, or \c "<masked>" once a part of the URL was changed after it was set
+    (since %Qore 3.0; issue #9640)
 
     @see getURL()
 
@@ -3705,6 +3729,15 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
     @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
     URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
 
+    @note a host with a \c ":" outside brackets, which the @ref url_parse_modes "compatibility reading" of a URL
+    can take from its user information (ex: \c "user:1234" in <tt>http://user:1234:80/</tt>), is followed by its port,
+    also the default port, so that the URL is read back with the same host and port, and not as the host \c "user"
+    with the port \c 1234 (since %Qore 3.0; issue #9640)
+
+    @note with @ref UC_MASK_PASSWORD, a URL of which @ref Qore::get_masked_url() "get_masked_url()" hides more than
+    its password is given as that function gives it for the text of the URL, as a whole (since %Qore 3.0; issue
+    #9640)
+
     @note the user name and the password are given percent-encoded where needed (ex: the password \c "p@ss" set
     with HTTPClient::setProxyUserPassword() is given as \c "p%40ss"), so that the URL gives the same credentials when
     it is set again; before %Qore 3.0 they were given as they were set, and user information in a URL that %Qore 2.x
@@ -3732,6 +3765,19 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
 
     @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
     URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
+
+    @note a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is given as
+    \c "<masked>", as the compatibility reading of a URL can take text of its user information, with a password,
+    for the host (ex: \c "user:password" in <tt>http://user:password:3128/</tt>; see @ref url_parse_modes), unless
+    the strict reading of the URL gives the same host (ex: a \c "socket=" host that starts with \c '[') (since
+    %Qore 3.0; issue #9640)
+
+    @note where the proxy URL rebuilt from the parts that the client read would show text of the proxy URL as it was set
+    that @ref Qore::get_masked_url() "get_masked_url()" hides in it (that is, @ref Qore::get_masked_url()
+    "get_masked_url()" hides more of the text than the password that the client found in it, ex: the path
+    \c "/SECRET@host" of <tt>http:user:8080/SECRET@host</tt>), the result of @ref Qore::get_masked_url()
+    "get_masked_url()" of that text is given, or \c "<masked>" once a part of the proxy URL was changed after it was set
+    (since %Qore 3.0; issue #9640)
 
     @see getProxyURL()
 

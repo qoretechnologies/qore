@@ -37,7 +37,7 @@
 %requires Util >= 3.0
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
-%requires HttpServerUtil >= 1.12
+%requires HttpServerUtil >= 1.16
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.12
 %requires HttpClientIo >= 1.6
@@ -357,6 +357,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       read strictly in every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
       @ref Qore::get_masked_host() "get_masked_host()") is masked in the URL that its errors give
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - security fix: @ref RestClient::RestDiagnostics::headers() "RestDiagnostics::headers()" and
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" mask a host that can hold credentials in
+      the \c Host header of the request information of a failed request and of its debug log,
+      and @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" gives a URL of the request
+      information whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") as
+      \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -1074,6 +1081,15 @@ public class RestDiagnostics {
         */
         const UrlHeaders = {"location": True, "content-location": True, "refresh": True, "link": True,
             "referer": True, "destination": True};
+
+        #! Keys of the request information of the HTTP client, in lower case, whose values are URLs, which are masked
+        #! outside of message bodies
+        /** a URL whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") is given as
+            \c "<masked>"
+
+            @since RestClient 2.19
+        */
+        const UrlInfoKeys = {"effective-url": True, "request_url": True, "target_url": True};
     }
 
     private {
@@ -1209,14 +1225,19 @@ public class RestDiagnostics {
         @param extra lower-case names of further sensitive headers declared by a client
 
         @return headers with the values of sensitive headers (see @ref isSensitiveHeader()) replaced by
-        \c "<redacted>"
+        \c "<redacted>", and the host of the \c Host header masked if it can hold credentials (see
+        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()"); the \c :authority header is a
+        sensitive header (its name has \c auth), whose value is replaced
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
+
+        @since RestClient 2.19 the host of the \c Host header is masked if it can hold credentials
     */
     static *hash<auto> headers(*hash<auto> headers, *hash<string, bool> extra) {
         if (!exists headers) { return headers; }
-        return map {$1.key: RestDiagnostics::isSensitiveHeader($1.key, extra) ? "<redacted>" : $1.value},
-            headers.pairIterator();
+        # the Host header of a request gives the host of the URL, which can hold credentials (qore#9640)
+        return http_mask_host_headers(map {$1.key: RestDiagnostics::isSensitiveHeader($1.key, extra) ? "<redacted>"
+            : $1.value}, headers.pairIterator());
     }
 
     #! Redacts sensitive headers and echoed request credentials wherever they appear in a diagnostic value
@@ -1235,7 +1256,12 @@ public class RestDiagnostics {
         are sensitive header names are replaced (outside of message bodies, also those matching
         @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
         @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
-        encoding, as are their encoded forms
+        encoding, as are their encoded forms; outside of message bodies, the host of a \c Host value (a string or a
+        list; a value that is not text or a hash is given as \c "<masked>") is masked if it can hold credentials, as by
+        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" (since RestClient 2.19), and a URL in a
+        \c Location header, in \c effective-url, \c redirect-<i>n</i>, \c request_url or \c target_url whose host can
+        hold credentials is given as \c "<masked>", as by @ref Qore::get_masked_url() "get_masked_url()" (since
+        RestClient 2.19)
 
         @note Values shorter than @ref MinimumEchoedSecretLength (4 characters) are not scrubbed by value to avoid
         over-redacting common short tokens; a \c key=value or \c user:pass sub-value of a header value is scrubbed
@@ -2623,6 +2649,44 @@ public class RestDiagnostics {
         return rv;
     }
 
+    # gives a URL (or each URL of a list) whole as "<masked>" if its host can hold credentials (qore#9640): the
+    # compatibility reading of a URL can take text of its user information, with a password, for the host, which the
+    # HTTP client then writes in the URLs of the request information; any other value is given as it is, for
+    # maskUrlHeader() to mask its user information and the values of its sensitive query parameters, as before.  Only
+    # a URL with an authority has a host: an absolute URL ("scheme://...") or a network-path reference ("//...", read
+    # with a scheme); any other reference (ex: "/path", "?x=1", "path/a:b@c") is given as it is
+    private static auto maskUrlHost(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING: {
+                string url;
+                if (value =~ /^[A-Za-z][-A-Za-z0-9+.]*:\/\//) {
+                    url = value;
+                } else if (value =~ /^\/\//) {
+                    url = "http:" + value;
+                } else {
+                    return value;
+                }
+                # get_masked_url() gives "<masked>" whole for a URL whose host can hold credentials, and for one that
+                # it cannot read
+                return get_masked_url(url) == "<masked>" ? "<masked>" : value;
+            }
+            case NT_LIST: return map RestDiagnostics::maskUrlHost($1), value;
+        }
+        return value;
+    }
+
+    # masks the user information of a URL of the request information (or of each URL of a list) and the values of
+    # its query parameters with sensitive names (mask_sensitive_url_query_values()); the other values of its query
+    # are given as they are
+    private static auto maskInfoUrl(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return mask_sensitive_url_query_values(http_mask_url_header_user_info("location", value));
+            case NT_LIST: return map RestDiagnostics::maskInfoUrl($1), value;
+        }
+        return value;
+    }
+
     # masks the value of a header that carries a URL (qore#8885): the user information of its URLs whole, and the
     # values of the query parameters with sensitive names, as http_mask_data() does
     private static auto maskUrlHeader(string name, auto value) {
@@ -2658,10 +2722,23 @@ public class RestDiagnostics {
                         in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
-                        v = RestDiagnostics::maskUrlHeader(lkey, v);
+                        v = RestDiagnostics::maskUrlHeader(lkey, lkey == "location"
+                            ? RestDiagnostics::maskUrlHost(v)
+                            : v);
                     } else if (!in_body && lkey =~ /^redirect-[0-9]+$/) {
-                        # the Location value of a redirect followed, as the HTTP client gives it (qore#8885)
-                        v = RestDiagnostics::maskUrlHeader("location", v);
+                        # the Location value of a redirect followed, as the HTTP client gives it (qore#8885), whose host
+                        # can be one that holds credentials (qore#9640)
+                        v = RestDiagnostics::maskUrlHeader("location", RestDiagnostics::maskUrlHost(v));
+                    } else if (!in_body && UrlInfoKeys{lkey}) {
+                        # the URLs of the request information, whose host can be one that holds credentials; their user
+                        # information and the values of their sensitive query parameters are masked, the other values
+                        # of their query are given as they are (qore#9640)
+                        v = RestDiagnostics::maskInfoUrl(RestDiagnostics::maskUrlHost(v));
+                    } else if (!in_body && lkey == "host" && v.typeCode() != NT_HASH) {
+                        # the Host header of a request gives the host of the URL, which can hold credentials
+                        # (qore#9640); a value that is not text is given as "<masked>", as http_mask_host_headers()
+                        # gives it, and a hash under a "host" key (ex: a parsed URL) is not a header value
+                        v = http_mask_host_headers({lkey: v}){lkey};
                     }
                     result{item.key} = v;
                 }
@@ -7826,7 +7903,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         preparePath(\path);
 
         on_error {
-            hash<UrlInfo> url_info = parse_url(getSafeURL());
+            # the safe URL is the result of get_masked_url() of the URL where the URL rebuilt from its parts would
+            # show text that get_masked_url() hides, which can be "<masked>": a safe URL that is not read as a URL is
+            # given as it is, so that the error handled here is not replaced (qore#9640)
+            string safe_url = getSafeURL();
+            *hash<UrlInfo> url_info;
+            try {
+                url_info = parse_url(safe_url);
+            } catch (hash<ExceptionInfo> ex) {
+                # the safe URL is not read as a URL: it is not given
+            }
+            if (!url_info) {
+                rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, "<masked>");
+            }
             # the scheme is given only if it is one (qore#8912)
             string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
             if (url_info.username.val()) {

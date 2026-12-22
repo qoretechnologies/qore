@@ -1983,7 +1983,9 @@ sse.setEventQueue();
         if (info.typeCode() != NT_HASH) {
             return http_mask_value(info);
         }
-        hash<auto> rv = info;
+        # a new hash<auto> ({} + ...): a copy keeps the type of the caller's hash (ex: hash<string, int>), which a
+        # masked value may not have, and the result goes into the log and the exception of the failed connection
+        hash<auto> rv = {} + info;
         foreach string k in (keys rv) {
             if (rv{k}.typeCode() == NT_STRING) {
                 if (k == "request-uri") {
@@ -1992,6 +1994,10 @@ sse.setEventQueue();
                     rv{k} = http_mask_url(get_masked_url(rv{k}));
                 }
             }
+        }
+        # the Host header of the request gives the host of the URL, which can hold credentials (qore#9640)
+        if (rv.hasKey("headers")) {
+            rv.headers = http_mask_host_headers(rv.headers);
         }
         if (rv.redirects.typeCode() == NT_LIST) {
             rv.redirects = map ServerSentEventClient::maskRedirect($1), rv.redirects;
@@ -2004,7 +2010,9 @@ sse.setEventQueue();
         if (r.typeCode() != NT_HASH) {
             return r;
         }
-        hash<auto> rv = r;
+        # a new hash<auto> ({} + ...): a copy keeps the type of the caller's hash (ex: hash<string, int>), which a
+        # masked value may not have, and the result goes into the log and the exception of the failed connection
+        hash<auto> rv = {} + r;
         foreach string k in ("request_url", "target_url", "location") {
             if (rv{k}.typeCode() == NT_STRING) {
                 rv{k} = http_mask_url(get_masked_url(rv{k}));
@@ -2022,7 +2030,7 @@ sse.setEventQueue();
                     }
                 }
             }
-            rv.headers = hdrs;
+            rv.headers = http_mask_host_headers(hdrs);
         }
         return rv;
     }

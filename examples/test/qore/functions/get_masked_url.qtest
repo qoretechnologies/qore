@@ -37,6 +37,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("ordinary URLs", \ordinaryUrlTest());
         addTestCase("a password of digits before a raw '/' or '?'", \digitPasswordTest());
         addTestCase("URLs in other encodings", \encodingTest());
+        addTestCase("a host that can hold credentials in every URL parse mode", \credentialHostTest());
         set_return_value(main());
     }
 
@@ -54,6 +55,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "/nodir/usr:" + secret + "@hostx/f",
             # a URL in which the parser finds no password, masked by the fail-safe rule
             "file:///c:" + secret + "#1/f@x",
+            # a URL whose host in the compatibility reading holds the text of the user information (qore#9640)
+            "http://us#r:" + secret + ":80/f",
         );
         # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
         # or UTF-7, and cannot encode GB18030 or Big5)
@@ -82,7 +85,17 @@ class GetMaskedUrlTest inherits QUnit::Test {
                 assertEq(binary(str), binary(rv), enc + ": " + url + ": unchanged");
             }
             # get_safe_url() reads the URL as text too
-            foreach string url in ("http://usr:" + secret + "@hostx/f", "file:///c:" + secret + "#1/f@x") {
+            # a URL whose host in the compatibility reading holds the text of the user information is masked whole, in
+            # the encoding of the argument (qore#9640)
+            {
+                string str = convert_encoding("http://us#r:" + secret + ":80/f", enc);
+                foreach string rv in (get_masked_url(str), get_safe_url(str)) {
+                    assertEq(str.encoding(), rv.encoding(), enc + ": a credential host: encoding");
+                    assertEq("<masked>", convert_encoding(rv, "UTF-8"), enc + ": a credential host");
+                }
+            }
+            foreach string url in ("http://usr:" + secret + "@hostx/f", "file:///c:" + secret + "#1/f@x",
+                    "http://us#r:" + secret + ":80/f") {
                 string rv = get_safe_url(convert_encoding(url, enc));
                 assertEq(get_safe_url(url), convert_encoding(rv, "UTF-8"), enc + ": get_safe_url(): "
                     + get_masked_url(url));
@@ -278,6 +291,82 @@ class GetMaskedUrlTest inherits QUnit::Test {
             rv += chr(ord("a") + rand() % 26);
         }
         return rv;
+    }
+
+    #! A URL whose host can hold credentials in the compatibility reading and that the strict reading does not give is
+    #! "<masked>" in get_masked_url() and get_safe_url() in every URL parse mode, as a URL can be displayed by code in
+    #! another mode than the code that reads it; any other URL is given as before (qore#9640)
+    credentialHostTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Strict);
+        string pw = "FAKEPW" + get_random_string(6);
+        # URLs whose host in the compatibility reading holds the text of the user information
+        list<string> masked = (
+            "http://fakeuser:" + pw + ":80/x",
+            "http://fa#keuser:" + pw + ":80/x",
+            "http://fakeuser#:" + pw + ":80/",
+            "https://fa?keuser:" + pw + ":443/x",
+            "http://[fakeuser:" + pw + "]:80/x",
+            # a "socket=" host is percent-decoded: the whole host is checked, also the text after a NUL character
+            "http://socket=x%u#%00fakeuser:" + pw + ":80/",
+            "http://socket=%00#x#" + pw,
+            "h t://socket=8080%00" + pw,
+            # a stray '[' or ']' and no ':': the text after a raw '#' is part of the host in the compatibility reading
+            "http://h.example#x[" + pw + "]",
+            "http://h.example#[" + pw,
+            "http://h.example#]" + pw + "/x",
+        );
+        # URLs whose readings agree on the host, or that have no host that can hold credentials
+        hash<string, string> plain = {
+            "http://h.example:8080/x?a=1": "http://h.example:8080/x?a=1",
+            "http://fakeuser:" + pw + "@h.example/x": "http://fakeuser:<masked>@h.example/x",
+            "http://[::1]:8080/": "http://[::1]:8080/",
+            "http://[fe80::1%25lo]:8080/": "http://[fe80::1%25lo]:8080/",
+            # a "socket=" host that starts with '[', which the strict reading gives too
+            "http://socket=%5Bx/p": "http://socket=%5Bx/p",
+            # a "socket=" host with a NUL character that the strict reading gives too (an abstract socket name)
+            "http://socket=%00name/p": "http://socket=%00name/p",
+            "/path?a=1": "/path?a=1",
+            # a bracket that is not in the host in any reading
+            "http://h.example/x?ids[]=3": "http://h.example/x?ids[]=3",
+            "http://h.example?ids[]=3": "http://h.example?ids[]=3",
+            "http://h.example/x#a[1]": "http://h.example/x#a[1]",
+            "": "",
+        };
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            # a host with a NUL character is masked: all of its bytes are checked
+            string nul_host = parse_url("http://socket=%00name/p").host ?? "";
+            assertEq(5, nul_host.size(), mi.key + ": the decoded host has the NUL character");
+            assertEq("<masked>", get_masked_host(nul_host), mi.key + ": get_masked_host(): a NUL character");
+            assertEq("<masked>", get_masked_host(parse_url("http://socket=x%u%00:1").host),
+                mi.key + ": get_masked_host(): a NUL character before a ':'");
+            foreach string u in (masked) {
+                string label = sprintf("%s: %s: ", mi.key, replace(u, pw, "<pw>"));
+                assertEq("<masked>", get_masked_url(u), label + "get_masked_url()");
+                *string safe;
+                *hash<ExceptionInfo> err;
+                try {
+                    safe = get_safe_url(u);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                if (err) {
+                    # a URL that the reading in effect refuses gives no text of it
+                    assertEq("PARSE-URL-ERROR", err.err, label + "get_safe_url(): refused");
+                    assertEq(-1, sprintf("%s %y", err.desc, err.arg).find(pw), label + "get_safe_url(): the error");
+                } else {
+                    assertEq("<masked>", safe, label + "get_safe_url()");
+                }
+            }
+            foreach hash<auto> pi in (plain.pairIterator()) {
+                string label = sprintf("%s: %s: ", mi.key, replace(pi.key, pw, "<pw>"));
+                assertEq(pi.value, get_masked_url(pi.key), label + "get_masked_url()");
+                if (pi.key =~ /^http/) {
+                    assertEq(pi.value, get_safe_url(pi.key), label + "get_safe_url()");
+                }
+            }
+        }
     }
 
     maskTest() {

@@ -2536,12 +2536,12 @@ DLLLOCAL std::string q_url_warning_text(const std::string& text);
 //! Returns the origin of a URL for a warning of the URL parse mode Warn: the scheme, the host and the port that the
 //! caller read, without user information, path, query or fragment (qore#8827)
 /** A part that q_mask_url_password() hides in \a url or that holds one of \a passwords is given as \c "<masked>", and
-    so are a host that can hold user information (qore_msg_host_masked(): an '@', a ':' outside an IPv6 address, or a
-    '[' or a ']' that does not enclose one) and a scheme that is not a valid scheme, as they can hold the user
-    information; never gives a password that either reading finds; the host is given up to a '#' or a '?' that the
-    compatibility reading takes into it (with no port then, which comes from the text after it); the whole origin is
-    given as q_url_warning_text() gives it, so that no part of it, also the zone of an IPv6 address (any text but a
-    ':' after its '%'), can give a control character or exceed the cap
+    so are a host that can hold user information (qore_msg_host_masked(): an '@', a ':' outside an IPv6 address, also in
+    a host that starts with '/', or a '[' or a ']' that does not enclose one) and a scheme that is not a valid scheme,
+    as they can hold the user information; never gives a password that either reading finds; the host is given up to a
+    '#' or a '?' that the compatibility reading takes into it (with no port then, which comes from the text after it);
+    the whole origin is given as q_url_warning_text() gives it, so that no part of it, also the zone of an IPv6 address
+    (any text but a ':' after its '%'), can give a control character or exceed the cap
 
     @param url the URL as given
     @param scheme the scheme as read, or nullptr
@@ -4446,9 +4446,38 @@ DLLLOCAL std::string q_mask_url_password(const char* url);
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
 //! Returns a URL for an error message: masked as q_mask_url_password() masks it, or \c "<masked>" for a URL that the
-//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959); an empty string is returned
-//! as is; this is also what get_masked_url() returns
+//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959), and for a URL whose host can
+//! hold credentials (q_url_compat_host_masked(), qore#9640); an empty string is returned as is; this is also what
+//! get_masked_url() returns
 DLLLOCAL std::string q_url_message_text(const std::string& url);
+
+//! Returns true if q_url_message_text() (get_masked_url()) of the text of a URL hides more of it than the password
+//! that a reader of the URL found in it, which a URL that the reader rebuilds from its parts masks (qore#9640)
+/** The hidden text is the text between the longest common prefix and the longest common suffix of the URL and of the
+    result of q_url_message_text(); it is "more" unless it is exactly the raw text of \a password (as
+    QoreURL::getPassword() gives it) and not empty; an empty hidden text of a masked result is "more" too (ex: for a
+    password such as "<", the mask shares its prefix and suffix).  A URL rebuilt from the parts of another reading than
+    that of get_masked_url() can show the text that get_masked_url() hides (ex: the path "/SECRET@host" of
+    "http:user:8080/SECRET@host"); a reader that gets true gives \a masked, the result of q_url_message_text(),
+    instead.  Fails safe: a password whose text cannot be told apart from the mask (ex: one that starts with '<') gives
+    true.
+
+    @param url the text of the URL as the reader read it
+    @param password the raw password that the reader found in the URL, or nullptr if none
+    @param masked set to the result of q_url_message_text() of \a url
+*/
+DLLLOCAL bool q_url_masked_text_hides_more(const std::string& url, const QoreString* password, std::string& masked);
+
+//! Returns true if the compatibility reading of a URL gives a host that can hold credentials (qore_msg_host_masked())
+//! and the strict reading does not give the same host (qore#9640)
+/** The compatibility reading can take text of the user information of a URL, with a password, for the host (ex:
+    \c "user:password" in <tt>http://user:password:3128/</tt>).  The URL is read with the compatibility reading in
+    every URL parse mode, without a warning: it is displayed where the mode can differ from that of the code that reads
+    it.  The \c QURL_MODE_* bits of \a options are ignored; the URL is given in UTF-8; never raises an exception
+
+    Used by q_url_message_text() (get_masked_url()) and get_safe_url()
+*/
+DLLLOCAL bool q_url_compat_host_masked(const std::string& url, int options = 0);
 
 //! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
 /** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
@@ -4581,6 +4610,26 @@ DLLLOCAL bool q_url_append_bracketed_host_value(std::string& out, const char* ho
     @param len the length of the host value
 */
 DLLLOCAL void q_url_append_host_value(std::string& out, const char* host, size_t len);
+
+//! Appends the authority "host[:port]" of a parsed host and port to a URL, so that the URL is read back with the
+//! same host and port (qore#9640)
+/** The host is written with q_url_append_host_value().  The port is written if it is positive and not \a
+    default_port, as the URL writers leave out the default port of a scheme; it is also written, or \a default_port
+    if the port is not positive, when the written host has a ':' and is not one host in brackets: such a host, which
+    the compatibility reading of a URL can take from its user information (ex: "user:1234" in
+    "http://user:1234:80/"), would otherwise be read back as a host and a port (ex: "http://user:1234/" as the host
+    "user" with the port 1234), with the text of a password as the port.  With the port, the URL is read back with
+    the same host and port by the compatibility reading, the strict reading refuses it, and get_masked_url() masks
+    it; an IPv6 address (in brackets) and a host without ':' are written as before.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+    @param port the port; not written if not positive (but see above)
+    @param default_port the default port of the scheme, which is not written for a host without ':' or in brackets;
+    a negative value writes any positive port
+*/
+DLLLOCAL void q_url_append_host_port(std::string& out, const char* host, size_t len, int port, int default_port);
 
 //! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
 //! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())

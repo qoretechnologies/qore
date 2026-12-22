@@ -2499,8 +2499,10 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
 
     @note A URL with an ambiguous authority, which ends at a raw \c '#', \c '?' or \c '/' before an \c '@' that
     %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has an
-    invalid zone (see @ref url_ipv6_zones), or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold
-    part of a user name or a password that %Qore 2 read (see @ref parse_url()); a URL with an empty authority, whose
+    invalid zone (see @ref url_ipv6_zones), and in the mode \c Strict a \c '[' or \c ']' outside the brackets of a
+    host, cannot be parsed, as the host would hold part of a user name or a password that %Qore 2 read (see
+    @ref parse_url() and @ref url_parse_modes; in the modes \c Compat and \c Warn such a host is masked, see below);
+    a URL with an empty authority, whose
     host and port are empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a
     password in a URL that the parser does not find there (see @ref get_masked_url()), the URL is returned as
     @ref get_masked_url() returns it, as given with the passwords masked, and not rebuilt from its parts, so that the
@@ -2513,6 +2515,18 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     raw delimiter can hide a password there from the parser; such a URL is returned masked although it can have no
     password, as a fail-safe: the result is for display only, and code that needs the parts of a URL uses
     @ref parse_url()
+
+    @note A URL whose host can hold credentials in the compatibility reading (see @ref get_masked_host(): the
+    compatibility reading can take text of the user information of a URL, with a password, for the host, ex:
+    \c "user:password" in <tt>http://user:password:3128/</tt>) is returned as \c "<masked>", as
+    @ref get_masked_url() returns it, unless the strict reading of the URL gives the same host (ex: a \c "socket="
+    host that starts with \c '['); the compatibility reading is used in every @ref url_parse_modes "URL parse mode",
+    as a URL can be displayed by code in another mode than the code that reads it (since %Qore 3.0; issue #9640)
+
+    @note A URL that would otherwise be returned with text that @ref get_masked_url() hides (that is,
+    @ref get_masked_url() hides more of the URL than the password that the parser found in it, ex: a user name with
+    a \c '#' and an empty password, after which %Qore 2 read another password) is returned as @ref get_masked_url()
+    returns it (since %Qore 3.0; issue #9640)
 
     @note The URL is read as text, in any encoding (see @ref get_masked_url()); a URL returned as
     @ref get_masked_url() returns it is in the encoding of the argument, one rebuilt from its parts is in UTF-8
@@ -2542,6 +2556,24 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     if (!q_url_utf8_text(*url, raw, converted)) {
         // not expected, as the parser read the string in UTF-8; nothing of it is given
         return new QoreStringNode("<masked>", QCS_UTF8);
+    }
+    // a host that can hold credentials in the compatibility reading of the URL (q_url_compat_host_masked()), which
+    // can take text of its user information for the host, and that the strict reading does not give: the URL is not
+    // given in any form, as get_masked_url() does not give it (qore#9640)
+    if (q_url_compat_host_masked(raw, QURL_KEEP_BRACKETS)) {
+        return q_url_text_to_encoding("<masked>", url->getEncoding());
+    }
+    // a URL for which get_masked_url() hides more than the password that the parser found, which a URL given as it
+    // is, masked in place or rebuilt from the parts that the parser read could show (ex: a user name with a '#' and
+    // an empty password, after which release 2.2.1 read another password), is returned as get_masked_url() returns it
+    // (q_url_masked_text_hides_more(), qore#9640)
+    {
+        std::string masked;
+        if (q_url_masked_text_hides_more(raw, qurl.getPassword(), masked)) {
+            return converted
+                ? q_url_text_to_encoding(masked, url->getEncoding())
+                : new QoreStringNode(masked, url->getEncoding());
+        }
     }
     // a URL whose first "://" is in its fragment had the text before it taken for the scheme by release 2.2.1, with
     // any user information in it: the URL is returned as get_masked_url() returns it (qore#8827); the parser refuses a
@@ -2637,10 +2669,11 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     other URL, a \c ':' in a path, a query or a fragment that comes before an \c '@' (as a
     \c ':' followed by digits and a \c '/' in a path) is not accounted for, so such a URL is masked by this
     fail-safe rule although it can have no password.  A URL without an \c '@', or without a \c ':' before its last
-    \c '@', is never masked when the parser
-    finds no password in it.  The result is for display only: code that needs the parts of a URL (its host, its path
-    or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
-    of the URL.  Any other URL in which the parser finds no password is returned unchanged
+    \c '@', is never masked when the parser finds no password in it, unless its host can hold credentials (see
+    below).  The result is for display only: code that needs the parts of a URL (its host, its path or its user
+    information) uses @ref parse_url(), as the masked text can be masked more than the user information of the URL.
+    Any other URL in which the parser finds no password is returned unchanged, unless its host can hold credentials
+    (see below)
 
     The URL is read as text, in any encoding: a string in an encoding in which the delimiters of a URL are not the
     same bytes as in UTF-8 (such as UTF-16, UTF-32, UTF-7 or an EBCDIC encoding), and a string in an encoding other
@@ -2660,6 +2693,14 @@ logger.info("connecting to %s", get_masked_url(url));
     @endcode
 
     @note A string with a NUL character cannot be parsed as a URL, so \c "<masked>" is returned for it
+
+    @note A URL whose host can hold credentials in the compatibility reading of the URL (see @ref get_masked_host())
+    and that the strict reading does not give is returned as \c "<masked>", in every
+    @ref url_parse_modes "URL parse mode": the compatibility reading can take text of the user information of a URL,
+    with a password, for the host, where the password is not one that the readings find; the reading does not depend
+    on the mode of the caller, as a URL can be displayed by code in another mode than the code that reads it; a URL
+    with a fragment directly after its host or port that holds two or more \c ':' is also given as \c "<masked>", as
+    the compatibility reading takes the start of such a fragment for part of the host (issue #9640)
 
     @see get_safe_url()
 
@@ -2718,9 +2759,11 @@ if (h.protocol && h.protocol != "https") {
     \c "[" or a \c "]" that does not enclose an IPv6 address is masked: the compatibility reading of a URL (see
     @ref url_parse_modes) can take text of its user information, with a password, for the host (ex:
     <tt>http://user:password:3128/</tt> has the host \c "user:password", and <tt>http://[user:x\@password]:1/</tt>
-    the host \c "password]").  The connection
-    and name resolution errors of the sockets and the clients mask such a host in the same way (see
-    @ref url_parse_mode_always).
+    the host \c "password]").  A host that starts with \c "/", as a UNIX socket path does, is masked if it has an
+    \c "@" or a \c ":" (ex: the host \c "/user:password" of <tt>http:///user:password:80/p\@x</tt>); the socket is
+    still used, and only the text is masked.  A host with a NUL character (a \c "socket=" host is percent-decoded, so
+    \c "%00" gives one) is masked too.  The connection and name resolution errors of the sockets and the clients mask
+    such a host in the same way (see @ref url_parse_mode_always).
 
     @param host the host to check, normally the \c host of the hash that @ref parse_url() returns
 
@@ -2745,8 +2788,7 @@ logger.info("connecting to %s:%d", get_masked_host(h.host), h.port ?? 80);
     // the host is checked in UTF-8, as a scheme is (qore#9022)
     std::string utf8;
     bool converted;
-    if (q_url_utf8_text(*host, utf8, converted) && !qore_msg_host_masked(utf8.c_str())
-            && utf8.size() == strlen(utf8.c_str())) {
+    if (q_url_utf8_text(*host, utf8, converted) && !qore_msg_host_masked(utf8)) {
         host->ref();
         return host;
     }

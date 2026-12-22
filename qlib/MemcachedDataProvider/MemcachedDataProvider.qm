@@ -36,7 +36,7 @@
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -296,6 +296,11 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_2 MemcachedDataProvider v1.2
+    - the safe URL of the memcached client masks a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection memcacheddataprovider_v1_1 MemcachedDataProvider v1.1
     - a connection refuses an \c ssl_ca_file at a path that holds a private key or no PEM certificate when it is

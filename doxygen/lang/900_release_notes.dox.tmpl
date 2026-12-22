@@ -2206,10 +2206,11 @@
     (see @ref url_parse_mode_compat_accepted).
     @endparblock
 
-    @par Hosts That Can Hold Credentials Are Masked in Errors and Logs
-    The errors and log messages of the sockets, clients and user modules give \c "<masked>" for a host with an \c "\@",
-    a \c ":" outside of an IPv6 address or a stray \c "[" or \c "]", as it can hold credentials (see
-    @ref url_parse_mode_always; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+    @par Hosts That Can Hold Credentials Are Masked in Errors, Logs and Safe URLs
+    The errors, log messages and safe URLs (ex: @ref Qore::get_safe_url() "get_safe_url()") of the sockets, clients and
+    user modules give \c "<masked>" for a host with an \c "\@", a \c ":" outside of an IPv6 address or a stray \c "["
+    or \c "]", as it can hold credentials (see @ref url_parse_mode_always; issues
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/9640">9640</a>).
 
     @par URL Errors Do Not Give a Refused URL
     The errors of @ref Qore::parse_url() "parse_url()", the clients and the user modules for a URL that cannot be
@@ -3576,6 +3577,8 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - the safe URL of a connection masks a host that can hold credentials
+        (@ref connectionprovider_3_16; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the tests of a module can check that the options of its connection schemes that hold credentials are declared
         sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
@@ -3616,7 +3619,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+      - see @ref connectionprovider_3_16, @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
@@ -3980,6 +3983,8 @@
         @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
+      - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
+        credentials in the \c Host and \c :authority request headers (see @ref httputil1_16 "HttpServerUtil 1.16")
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
         handler (see @ref httputil1_11 "HttpServerUtil 1.11")
       - the trailer fields of a chunked request body are not merged into the request's header fields
@@ -4008,7 +4013,7 @@
         process-wide registration (see @ref httputil1_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
         the server's own dispatch is authenticating a request with its original credentials
-      - see @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
+      - see @ref httputil1_16, @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
         httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -4336,6 +4341,8 @@
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - a host that can hold credentials is masked in the errors of the client and its connection error log
+        (@ref serversenteventclient_v1_9; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - clients redact credential-derived header values in connection errors and logs, and
         @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" honours \c sensitive_headers on
         cross-origin redirects (see @ref serversenteventclient_v1_3;
@@ -4355,7 +4362,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - a host can close a client and know when its last event callback has returned (see
         @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref serversenteventclient_v1_5, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
+      - see @ref serversenteventclient_v1_9, @ref serversenteventclient_v1_5, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
         @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module

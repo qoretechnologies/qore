@@ -4540,7 +4540,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         // compatibility reading of a URL can take text of its user information for the host (qore#8827)
         std::string host_msg = (target_port == 0 && !target_host.empty() && target_host[0] == '/')
             ? qore_msg_path(target_host.c_str())
-            : (qore_msg_host_masked(target_host.c_str()) ? std::string("<masked>") : qore_msg_text(host_str.c_str()));
+            : (qore_msg_host_masked(target_host) ? std::string("<masked>") : qore_msg_text(host_str.c_str()));
         xsink->raiseException("HTTP1-REQUEST-ERROR", "a CONNECT request cannot be sent on a connection to %s through "
             "a plain HTTP proxy; the request was not sent", host_msg.c_str());
         return -1;

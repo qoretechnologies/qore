@@ -24,7 +24,7 @@
 
     The log messages and errors of the clients of the user modules that connect to the host of a URL mask a host that
     can hold credentials, which the compatibility reading of a URL can take from its user information with a
-    password (qore#8827)
+    password (qore#8827), and so do their safe URLs and those of the connections (qore#9640)
 */
 
 %modern
@@ -39,9 +39,29 @@
 %requires TelnetClient
 %requires RedisDataProvider
 %requires MllpUtil
+%requires MemcachedDataProvider
+%requires ConnectionProvider
 %requires ../../DnsTestServer.qm
 
 %exec-class QlibClientHostMaskedTest
+
+#! A connection of a scheme whose URL can have a host list, such as a MongoDB replica set
+class HostListConnection inherits AbstractConnection {
+    constructor(string url) : AbstractConnection({"name": "hl", "url": url}, {"monitor": False}) {
+    }
+
+    string getType() {
+        return "hostlist";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{"cls": Class::forName("HostListConnection")};
+    }
+}
 
 #! Keeps the text of every message logged at every level, formatted, for the checks of the message audit
 class ClientHostCaptureLogger inherits LoggerInterface {
@@ -178,6 +198,8 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
 
     constructor() : Test("user module clients mask hosts that can hold credentials", "1.0") {
         addTestCase("mail, Telnet, Redis and MLLP clients", \clientTest());
+        addTestCase("safe URLs of the Redis and memcached clients and of the connections", \safeUrlTest());
+        addTestCase("host lists in the safe URLs of the connections", \hostListTest());
 
         # name lookups are answered by a local server in a debug build, so that they fail at once without the network
         if (Option::HAVE_LIBRARY_DEBUGGING) {
@@ -234,6 +256,8 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
             },
             "RedisClient": sub (string a) {
                 RedisClient c("redis://" + sprintf(a, 6379), False);
+                # its debug log (code compiled with --enable-debug) gives the target (qore#9640)
+                c.setLogger(logger);
                 c.connect();
             },
             "MllpClient": sub (string a) {
@@ -262,11 +286,107 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
                 foreach string msg in (msgs) {
                     assertEq(-1, msg.find(Secret), label + "log: " + replace(msg, Secret, "<pw>"));
                 }
+                # the debug log of the Redis client gives the target masked, when its debug code is compiled
+                # (qore#9640)
+                if (i.key == "RedisClient") {
+                    foreach string msg in (select msgs, $1 =~ /^RedisClient: connecting to /) {
+                        assertEq("RedisClient: connecting to <masked>:6379", msg, label + "the debug log masks the host");
+                    }
+                }
                 # the target is logged, masked, by the clients that log it on creation
                 if (a == authorities[0] && inlist(i.key, ("SmtpClient", "Pop3Client", "ImapClient", "TelnetClient"))) {
                     assertTrue((select msgs, $1 =~ /<masked>/).size() > 0, label + "the target is logged masked: "
                         + replace(msgs.join(" | "), Secret, "<pw>"));
                 }
+            }
+        }
+    }
+
+    #! The safe URLs of the Redis and memcached clients and of a connection give a host that can hold credentials as
+    #! "<masked>" in the modes Compat and Warn, which take it from the user information of a URL; the mode Strict
+    #! refuses such a URL; a host that cannot hold credentials is given as it is in every mode (the blind review of
+    #! qore#8827 on b2107ca706, seat 1 NB1; qore#9640)
+    safeUrlTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # "u:<pw>", "nx.<pw>]" and "dual.<pw>]" for the host in the compatibility reading
+        list<string> authorities = ("u:" + Secret + ":%d", "[x:y@nx." + Secret + "]:%d", "dual." + Secret + "]:%d");
+        # the safe URLs of each client and connection, by scheme and default port
+        hash<string, code> safe_urls = {
+            "RedisClient": string sub (string a) {
+                return (new RedisClient("redis://" + sprintf(a, 6379), False)).getSafeURL();
+            },
+            "MemcachedClient": string sub (string a) {
+                return (new MemcachedClient({"url": "memcached://" + sprintf(a, 11211)})).getSafeURL();
+            },
+            "HttpConnection": string sub (string a) {
+                return (new HttpConnection("c", "", "http://" + sprintf(a, 8080) + "/p")).getSafeUrl();
+            },
+        };
+        hash<string, list<string>> plain = {
+            "RedisClient": ("redis://host.example:6379", "redis://[::1]:6379"),
+            "MemcachedClient": ("memcached://host.example:11211", "memcached://[::1]:11211"),
+            "HttpConnection": ("http://host.example:8080/p", "http://[::1]:8080/p"),
+        };
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> i in (safe_urls.pairIterator()) {
+                foreach string a in (authorities) {
+                    string label = sprintf("%s: %s: %s: ", mi.key, i.key, replace(a, Secret, "<pw>"));
+                    *string url;
+                    *hash<ExceptionInfo> err;
+                    try {
+                        url = i.value(a);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                    if (mi.key == "Strict") {
+                        # the strict reading refuses a URL whose host would hold user information
+                        assertTrue(exists err, label + "the URL is refused");
+                    } else {
+                        assertNothing(err, label + "the URL is accepted");
+                        assertRegex("<masked>", url ?? "", label + "the host is masked: "
+                            + replace(url ?? "", Secret, "<pw>"));
+                    }
+                    string all = (url ?? "") + (err ? sprintf("%s: %s: %y", err.err, err.desc, err.arg) : "");
+                    assertEq(-1, all.find(Secret), label + "no credential text: " + replace(all, Secret, "<pw>"));
+                }
+                # a host that cannot hold credentials is not masked
+                list<string> plain_urls = plain{i.key};
+                assertEq(plain_urls[0], i.value("host.example:%d"), mi.key + ": " + i.key + ": a plain host");
+                assertEq(plain_urls[1], i.value("[::1]:%d"), mi.key + ": " + i.key + ": an IPv6 address");
+            }
+        }
+    }
+
+    #! A host list, which the strict reading of a URL gives as the host too, is given as it is in the safe URL and in
+    #! the information of a connection in every mode, also with user information: it was not taken from user
+    #! information, though get_masked_host() masks it (the review of qore#9640, B1)
+    hostListTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # the URL, then its safe URL
+        list<list<string>> rows = (
+            ("http://h1:1,h2:2/p", "http://h1:1,h2:2/p"),
+            ("http://u:" + Secret + "@h1:1,h2:2/p", "http://u:<masked>@h1:1,h2:2/p"),
+            ("mongodb://h1:27017,h2:27018/db", "mongodb://h1:27017,h2:27018/db"),
+            ("mongodb://u:" + Secret + "@h1:27017,h2:27018/db?replicaSet=rs0",
+                "mongodb://u:<masked>@h1:27017,h2:27018/db?replicaSet=rs0"),
+        );
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach list<string> row in (rows) {
+                string label = sprintf("%s: %s: ", mi.key, replace(row[0], Secret, "<pw>"));
+                # the host list can hold credentials as get_masked_host() sees it
+                assertEq("<masked>", get_masked_host(parse_url(row[0]).host), label + "get_masked_host()");
+                AbstractConnection c = row[0].equalPartial("http:")
+                    ? new HttpConnection("c", "", row[0])
+                    : new HostListConnection(row[0]);
+                assertEq(row[1], c.getSafeUrl(), label + "getSafeUrl()");
+                hash<ConnectionInfo> info = c.getInfo();
+                assertEq(row[1], info.url, label + "getInfo().url");
+                assertEq(parse_url(row[0]).host, info.url_hash.host, label + "getInfo().url_hash.host");
+                assertEq(-1, sprintf("%y", info).find(Secret), label + "no credential text in the information");
             }
         }
     }

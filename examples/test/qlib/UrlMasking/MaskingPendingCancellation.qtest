@@ -24,9 +24,14 @@
     DEALINGS IN THE SOFTWARE.
 
     The helpers that give a host or a connection target for a message, with a host that can hold credentials masked
-    (qore#8827), are called in catch blocks, cleanup and teardown code, also on a thread whose cancellation is pending
-    (a cancellation stays set after it was raised): they have no cancellation point and raise nothing, so that
-    building a message cannot stop the code that it reports on or replace its error.
+    (qore#8827), and the masker of the Host headers of request information (qore#9640), are called in catch blocks,
+    cleanup and teardown code, also on a thread whose cancellation is pending (a cancellation stays set after it was
+    raised): they raise nothing, so that building a message cannot stop the code that it reports on or replace its
+    error, and they have no cancellation point for the text that is tested here (UTF-8; the masker of the Host
+    headers counts the characters of a value in another multibyte encoding, which checks for a cancellation, and
+    gives "<masked>" for the value then).  The value and its type (fullType()) are the same with a pending
+    cancellation as without one, and the masker of the Host headers gives a hash<auto> (and a list value as a
+    list<auto>) whatever the type of its argument, so that a caller can store a value of any type in it.
 
     http_client_msg_key() and http_client_msg_host() are not public in HttpClientIo and no public method gives their
     value: their source text is taken from the file of the loaded module and parsed into a Program of the test (the
@@ -38,12 +43,18 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires HttpServerUtil
 %requires SmtpClient
 %requires Pop3Client
 %requires ImapClient
 %requires TelnetClient
 
 %exec-class MaskingPendingCancellationTest
+
+#! typed headers for http_mask_host_headers()
+hashdecl MpcHostHeaders {
+    string Host;
+}
 
 # gives the connection target of each client for a message, as its errors and logs give it
 class SmtpTarget inherits SmtpClient {
@@ -97,6 +108,7 @@ class MaskingPendingCancellationTest inherits QUnit::Test {
         helpers = MaskingPendingCancellationTest::parseHelpers();
         addTestCase("HttpClientIo message helpers with a pending cancellation", \httpClientIoTest());
         addTestCase("client targets with a pending cancellation", \clientTargetTest());
+        addTestCase("the Host header masker with a pending cancellation", \hostHeaderTest());
         set_return_value(main());
     }
 
@@ -236,5 +248,50 @@ class MaskingPendingCancellationTest inherits QUnit::Test {
         checkCase("ImapClient", \imap.msg(), "h.example:143");
         TelnetTarget telnet("h.example:23");
         checkCase("TelnetClient", \telnet.msg(), "h.example:23");
+    }
+
+    #! the masker of the Host headers of request information (qore#9640)
+    /** the result is a new hash<auto> whatever the type of the argument, and a list value a new list<auto>, as with a
+        pending cancellation, so that a caller can store a value of any type in them
+    */
+    hostHeaderTest() {
+        string pw = "FAKEPW" + get_random_string(6);
+        checkCase("http_mask_host_headers()", auto sub () {
+            return http_mask_host_headers({"Host": "fakeuser:" + pw, "Accept": "text/html",
+                ":authority": ("h.example:8443", "[::1]:80", 1)});
+        }, {"Host": "<masked>", "Accept": "text/html", ":authority": ("h.example:8443", "[::1]:80", "<masked>")},
+            "hash<auto>");
+        checkCase("http_mask_host_headers(): no headers", auto sub () { return http_mask_host_headers({}); }, {},
+            "hash<auto>");
+        checkCase("http_mask_host_headers(): NOTHING", auto sub () { return http_mask_host_headers(); }, NOTHING,
+            "nothing");
+        checkCase("http_mask_host_headers(): a host and a port",
+            auto sub () { return http_mask_host_headers({"Host": "h.example:8080"}); }, {"Host": "h.example:8080"},
+            "hash<auto>");
+        checkCase("http_mask_host_headers(): hash<string, string>", auto sub () {
+            hash<string, string> hdrs = {"Host": "fakeuser:" + pw, "Accept": "text/html"};
+            return http_mask_host_headers(hdrs);
+        }, {"Host": "<masked>", "Accept": "text/html"}, "hash<auto>");
+        checkCase("http_mask_host_headers(): a hashdecl", auto sub () {
+            return http_mask_host_headers(<MpcHostHeaders>{"Host": "h.example:8080"});
+        }, {"Host": "h.example:8080"}, "hash<auto>");
+        checkCase("http_mask_host_headers(): a list<string> value", auto sub () {
+            list<string> hosts = ("h.example:8443", "fakeuser:" + pw);
+            return http_mask_host_headers({":authority": hosts}){":authority"};
+        }, ("h.example:8443", "<masked>"), "list<auto>");
+        checkCase("http_mask_host_headers(): an empty list<string> value", auto sub () {
+            list<string> hosts = ();
+            return http_mask_host_headers({"Host": hosts}).Host;
+        }, (), "list<auto>");
+        checkCase("http_mask_host_headers(): a non-ASCII host and a port",
+            auto sub () { return http_mask_host_headers({"host": "h\u00e9.example:8080"}); },
+            {"host": "h\u00e9.example:8080"}, "hash<auto>");
+        checkCase("http_mask_host_headers(): a port that is not one",
+            auto sub () { return http_mask_host_headers({"Host": "h.example:" + pw}); }, {"Host": "<masked>"},
+            "hash<auto>");
+        # a value of another type can be stored in the result, as in the result of the foreach that built it before
+        hash<auto> h = http_mask_host_headers({"Host": "h.example:8080"});
+        h.n = 1;
+        assertEq({"Host": "h.example:8080", "n": 1}, h);
     }
 }

@@ -676,6 +676,22 @@ class UrlParseModesTest inherits QUnit::Test {
         parse_url("http://::1:8081/x");
         assertEq("http://[::1]:8081", q.get(-1).origin, "an IPv6 host is given");
         assertEq(0, q.size(), "no other warning");
+        # a "socket=" host is percent-decoded and can hold a NUL character: the origin is decided with all of the bytes
+        # of the host up to its '#', which is masked then, as it is not given in part
+        origins = {
+            "http://socket=%00#x#Xyzzy22": "http://<masked>",
+            "http://socket=%00x#Xyzzy23": "http://<masked>",
+            "http://socket=x%u#%00user:Xyzzy24:80/": "http://x%u",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = "parse_url(): " + replace(i.key, Pw, "<pw>");
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq("URL-STRICT-DIFFERS", w.err, label + ": the strict reading reads the host differently");
+            assertEq(i.value, w.origin, label + ": the origin of the host");
+            checkWarningMasked(w, label);
+        }
 
         # the URL and the proxy URL of an HTTPClient
         try {

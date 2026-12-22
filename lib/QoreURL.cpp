@@ -275,6 +275,23 @@ void q_url_append_host_value(std::string& out, const char* host, size_t len) {
     }
 }
 
+void q_url_append_host_port(std::string& out, const char* host, size_t len, int port, int default_port) {
+    size_t start = out.size();
+    q_url_append_host_value(out, host, len);
+    // a host with a ':' is read back as a host and a port unless the port follows it, except when it is written as
+    // one host in brackets ("[::1]"), whose ':' are inside them; a host with a stray bracket and a ':' (ex:
+    // "u:1234]") is followed by its port too (qore#9640)
+    bool in_brackets = out.size() > start + 1 && out[start] == '[' && out.find(']', start) == out.size() - 1;
+    bool port_required = !in_brackets && out.find(':', start) != std::string::npos;
+    int written_port = (port > 0 && (port != default_port || port_required))
+        ? port
+        : ((port <= 0 && port_required && default_port > 0) ? default_port : 0);
+    if (written_port > 0) {
+        out += ':';
+        out += std::to_string(written_port);
+    }
+}
+
 struct qore_url_private {
 public:
     QoreStringNode* protocol, *path, *username, *password, *host;
@@ -1241,8 +1258,9 @@ private:
                 passwords.emplace_back(pw->c_str(), pw->size());
             }
         }
-        return q_url_warning_origin(url, protocol ? protocol->c_str() : nullptr, host ? host->c_str() : "",
-            port_given ? port : -1, passwords);
+        // the host with its length: a NUL character in it does not cut it (a "socket=" host is decoded)
+        return q_url_warning_origin(url, protocol ? protocol->c_str() : nullptr,
+            host ? std::string(host->c_str(), host->size()) : std::string(), port_given ? port : -1, passwords);
     }
 };
 
@@ -1627,6 +1645,24 @@ bool q_url_legacy_password_differs(const std::string& url) {
     return len != legacy_len || pos != legacy_pos;
 }
 
+bool q_url_compat_host_masked(const std::string& url, int options) {
+    options &= ~QURL_MODE_MASK;
+    // the compatibility reading, in every URL parse mode: a URL is masked where it is displayed, whose mode can differ
+    // from the mode of the code that reads it, and the compatibility reading is the reading that can take text of the
+    // user information for the host; an explicit mode is read without a warning and without the check of a
+    // restricting sandbox, which only applies to the mode in effect
+    QoreURL compat(url, options | QURL_MODE_COMPAT);
+    const QoreString* host = compat.isValid() ? compat.getHost() : nullptr;
+    if (!host || !qore_msg_host_masked(*host)) {
+        return false;
+    }
+    // a host that the strict reading gives too was not taken from the user information (ex: a "socket=" host that
+    // starts with '[')
+    QoreURL strict(url, options | QURL_MODE_STRICT);
+    const QoreString* strict_host = strict.isValid() ? strict.getHost() : nullptr;
+    return !strict_host || !strict_host->equal(*host);
+}
+
 std::string q_url_message_text(const std::string& url) {
     // an empty string has nothing to mask
     if (url.empty()) {
@@ -1637,7 +1673,32 @@ std::string q_url_message_text(const std::string& url) {
         return "<masked>";
     }
     QoreURL u(url.c_str(), QURL_MODE_STRICT);
-    return u.isValid() ? q_mask_url_password(url) : std::string("<masked>");
+    // a URL whose host can hold credentials in the compatibility reading is not given in any form (qore#9640): the
+    // password that such a host holds is not one that the readings find, so it cannot be masked in place
+    if (!u.isValid() || q_url_compat_host_masked(url, QURL_KEEP_BRACKETS)) {
+        return "<masked>";
+    }
+    return q_mask_url_password(url);
+}
+
+bool q_url_masked_text_hides_more(const std::string& url, const QoreString* password, std::string& masked) {
+    masked = q_url_message_text(url);
+    if (masked == url) {
+        return false;
+    }
+    size_t prefix = 0;
+    while (prefix < masked.size() && prefix < url.size() && masked[prefix] == url[prefix]) {
+        ++prefix;
+    }
+    size_t suffix = 0;
+    while (suffix < masked.size() - prefix && suffix < url.size() - prefix
+            && masked[masked.size() - 1 - suffix] == url[url.size() - 1 - suffix]) {
+        ++suffix;
+    }
+    size_t hidden_len = url.size() - prefix - suffix;
+    // the masking hides exactly the password that the reader found, which its own URL masks too
+    return !password || !hidden_len || hidden_len != password->size()
+        || memcmp(url.data() + prefix, password->c_str(), hidden_len);
 }
 
 bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) {
@@ -1942,7 +2003,7 @@ std::string q_url_warning_origin(const std::string& url, const char* scheme, con
     if (!host_part.empty()) {
         // a host that can hold user information (ex: "user:password", which the compatibility reading takes from
         // "http://user:password:3128") is masked as in the messages of connections (qore_msg_host_masked())
-        if (hides(host_part) || qore_msg_host_masked(host_part.c_str())) {
+        if (hides(host_part) || qore_msg_host_masked(host_part)) {
             rv += "<masked>";
         } else if (host_part.find(':') != std::string::npos && host_part[0] != '[') {
             // an IPv6 address, given in brackets
@@ -1964,14 +2025,49 @@ std::string q_url_warning_origin(const std::string& url, const char* scheme, con
     return rv.empty() ? std::string("<masked>") : q_url_warning_text(rv);
 }
 
-bool qore_msg_host_masked(const char* host) {
-    // a UNIX socket path is not masked
-    if (!host || host[0] == '/') {
+// returns true if the host, as the parser gives it, is an IPv6 address that can be followed by '%' and a zone: the
+// parser gives a zone that it decoded after the RFC 6874 delimiter "%25" after a single '%' (ex: the host "fe80::1%25"
+// of "http://[fe80::1%2525]/", whose zone is "25"), which q_url_is_ip_literal() reads as the delimiter "%25" and an
+// empty zone; the zone is read verbatim then, with the rule of every zone (q_url_zone_is_valid()), which no ':' or '@'
+// passes (qore#9640)
+static bool q_msg_host_is_ip_literal(const char* host, size_t len) {
+    if (q_url_is_ip_literal(host, len)) {
+        return true;
+    }
+    const char* pct = static_cast<const char*>(memchr(host, '%', len));
+    if (!pct) {
         return false;
     }
-    size_t len = strlen(host);
+    size_t addr_len = static_cast<size_t>(pct - host);
+    // inet_pton() reads the address as a C string, which a NUL character would cut
+    if (memchr(host, '\0', addr_len)) {
+        return false;
+    }
+    std::string addr(host, addr_len);
+    struct in6_addr in6;
+    if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+        return false;
+    }
+    return q_url_zone_is_valid(pct + 1, len - addr_len - 1);
+}
+
+bool qore_msg_host_masked(const char* host, size_t len) {
+    if (!host || !len) {
+        return false;
+    }
+    // a NUL character: the text after it would be cut from a message, which shows a C string, and from any check of
+    // the host as one; the host is masked, as get_masked_host() masks it, also a UNIX socket path that holds one
+    if (memchr(host, '\0', len)) {
+        return true;
+    }
     if (memchr(host, '@', len)) {
         return true;
+    }
+    // a UNIX socket path is not masked, unless it has a ':': the compatibility reading takes a host that starts with
+    // a '/' from text such as "http:///user:password:80/p@x", where the text up to the port holds user information;
+    // the socket is still used, and only the message is masked (qore#9640)
+    if (host[0] == '/') {
+        return memchr(host, ':', len) != nullptr;
     }
     // a '[' or a ']' outside of an IPv6 address in brackets: the compatibility reading takes a '[' or a ']' outside
     // of a host in brackets as Qore 2 did, so that the text of user information can be in the host (ex: the host
@@ -1979,7 +2075,7 @@ bool qore_msg_host_masked(const char* host) {
     if (memchr(host, '[', len) || memchr(host, ']', len)) {
         if (len > 2 && host[0] == '[' && host[len - 1] == ']' && !memchr(host + 1, '[', len - 2)
                 && !memchr(host + 1, ']', len - 2)) {
-            return !q_url_is_ip_literal(host + 1, len - 2);
+            return !q_msg_host_is_ip_literal(host + 1, len - 2);
         }
         return true;
     }
@@ -1987,21 +2083,42 @@ bool qore_msg_host_masked(const char* host) {
         return false;
     }
     // an IPv6 address without brackets is given
-    return !q_url_is_ip_literal(host, len);
+    return !q_msg_host_is_ip_literal(host, len);
+}
+
+bool qore_msg_host_masked(const std::string& host) {
+    return qore_msg_host_masked(host.data(), host.size());
+}
+
+bool qore_msg_host_masked(const QoreString& host) {
+    return qore_msg_host_masked(host.c_str(), host.size());
 }
 
 std::string qore_msg_host_text(const char* host) {
     if (!host) {
         return std::string();
     }
-    if (qore_msg_host_masked(host)) {
+    // a C string ends at its first NUL character, so its length is the whole host
+    if (qore_msg_host_masked(host, strlen(host))) {
         return "<masked>";
     }
     return qore_msg_text(host);
 }
 
 std::string qore_msg_host_text(const std::string& host) {
-    return qore_msg_host_text(host.c_str());
+    if (qore_msg_host_masked(host)) {
+        return "<masked>";
+    }
+    // a host that is not masked has no NUL character
+    return qore_msg_text(host.c_str());
+}
+
+std::string qore_msg_host_text(const QoreString& host) {
+    if (qore_msg_host_masked(host)) {
+        return "<masked>";
+    }
+    // a host that is not masked has no NUL character
+    return qore_msg_text(host);
 }
 
 // the URL parse modes (qore#8827)
