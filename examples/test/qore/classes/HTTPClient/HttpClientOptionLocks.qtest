@@ -1,0 +1,720 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent requests and option setters/getters of one HTTPClient over loopback sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Follow-up of qore#9516 (qore#9664): HTTPClient option setters (default_headers, prot_map, enc, timeout,
+    connect_timeout_ms, max_redirects, default_port, max_response_body_size, http11, nodelay, error_passthru,
+    redirect_passthru, encoding_passthru, pre_encoded_urls, default_path, connection_path) and disconnect()
+    racing concurrent requests (get(), sendUrl(), startPollSendRecv(), redirects) and getters (including
+    getHttp2StreamId(), getDefaultPath(), getConnectionPath()).  All requests must succeed with consistent
+    state and a race detector (valgrind --tool=helgrind) must report zero races on these fields.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientOptionLocksTest
+
+class OptionLocksHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "/redir") {
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {
+                    "Location": "/ok",
+                    "Content-Type": MimeTypeText,
+                },
+                "body": "redirecting",
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": "ok",
+        };
+    }
+}
+
+public class HttpClientOptionLocksTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        const RequestThreads = 3;
+        const Changes = 100;
+    }
+
+    constructor() : Test("HttpClientOptionLocksTest", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        OptionLocksHandler handler();
+        server.setHandler("ok", "", NOTHING, handler);
+        server.setDefaultHandler("ok", handler);
+        url = "http://127.0.0.1:" + port;
+
+        addTestCase("requests and getters racing option setters", \optionsRaceTest());
+        addTestCase("getHttp2StreamId() racing disconnect()", \h2StreamIdRaceTest());
+        addTestCase("stale option snapshots do not retire newer conn_mgr (M2)", \staleOptionConnMgrTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private drivePoll(AbstractPollOperation poller) {
+        while (*hash<SocketPollInfo> info = poller.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    optionsRaceTest() {
+        HTTPClient hc({"url": url, "headers": {"X-Race": "v0"}, "timeout": 60000, "connect_timeout": 60000});
+        HTTPClient hc2({"url": url});
+
+        list<auto> errors;
+        Mutex lock();
+
+        Counter ready(RequestThreads + 1);
+        Counter start(1);
+        Counter done(RequestThreads + 2);
+        Counter midpoint(RequestThreads + 1);
+        bool changes_done = False;
+        bool mid_open = False;
+        int ok = 0;
+        int reads = 0;
+
+        code add_error = sub (string err) {
+            lock.lock();
+            on_exit lock.unlock();
+            errors += err;
+        };
+
+        # Thread 0: sync get() and post() with string body (exercises getRequestHeaders() encoding path, S1)
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            int iter = 0;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+                    try {
+                        string body = (iter++ % 2 == 0)
+                            ? hc.get("/ok")
+                            : hc.post("/ok", "hello", {"Content-Type": "text/plain"});
+                        if (body != "ok") {
+                            add_error(sprintf("get/post(/ok) unexpected body: %y", body));
+                        } else {
+                            lock.lock();
+                            ++ok;
+                            lock.unlock();
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # changing timeout/connect_timeout/max_response_body_size retires the previous conn_mgr;
+                        # more than MaxShutdownRepeats consecutive retirements during one request raise HTTPCLIENT-SHUTDOWN
+                        if (ex.err != "HTTPCLIENT-SHUTDOWN") {
+                            rethrow;
+                        }
+                    }
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    lock.lock();
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("get thread: %s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        # Thread 1: sendUrl() hitting /redir (exercises prot_map, default_port, redirect_passthru, max_redirects)
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+                    hash<auto> info;
+                    try {
+                        hash<auto> resp = hc.sendUrl(NOTHING, "GET", url + "/redir", NOTHING, False, \info);
+                        if (resp.status_code != 200 && resp.status_code != 302) {
+                            add_error(sprintf("sendUrl(/redir) unexpected status: %y", resp.status_code));
+                        } else {
+                            lock.lock();
+                            ++ok;
+                            lock.unlock();
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # when redirect_passthru is True and error_passthru is False, 302 raises
+                        # HTTP-CLIENT-RECEIVE-ERROR with status_code 302; rapid conn_mgr retirement can raise
+                        # HTTPCLIENT-SHUTDOWN
+                        if (ex.err == "HTTP-CLIENT-RECEIVE-ERROR" && ex.arg.status_code == 302) {
+                            lock.lock();
+                            ++ok;
+                            lock.unlock();
+                        } else if (ex.err != "HTTPCLIENT-SHUTDOWN") {
+                            rethrow;
+                        }
+                    }
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    lock.lock();
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("sendUrl thread: %s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        # Thread 2: async startPollSendRecv() hitting /redir
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+                    try {
+                        AbstractPollOperation op = hc.startPollSendRecv("GET", "/redir");
+                        drivePoll(op);
+                        hash<auto> out = op.getOutput();
+                        int code = out.code ?? out.status_code ?? 0;
+                        if (code != 200 && code != 302) {
+                            add_error(sprintf("poll(/redir) unexpected code: %y", out));
+                        } else {
+                            lock.lock();
+                            ++ok;
+                            lock.unlock();
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # changing timeout/connect_timeout/max_response_body_size retires the previous conn_mgr;
+                        # a poll op that raced that retirement reports HTTPCLIENT-SHUTDOWN
+                        if (ex.err != "HTTPCLIENT-SHUTDOWN") {
+                            rethrow;
+                        }
+                    }
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    lock.lock();
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("poll thread: %s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        # Getter thread
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+
+                    hash<string, string> hdrs = hc.getDefaultHeaders();
+                    if (!hdrs.hasKey("X-Race") || hdrs."X-Race" !~ /^v[0-9]+$/) {
+                        add_error(sprintf("unexpected X-Race header: %y", hdrs));
+                    }
+                    string enc = hc.getEncoding();
+                    if (enc != "UTF-8" && enc != "ISO-8859-1") {
+                        add_error(sprintf("unexpected encoding: %y", enc));
+                    }
+                    int to = hc.getTimeout();
+                    if (to < 60000 || to > 64000) {
+                        add_error(sprintf("unexpected timeout: %y", to));
+                    }
+                    int cto = hc.getConnectTimeout();
+                    if (cto < 60000 || cto > 64000) {
+                        add_error(sprintf("unexpected connect_timeout: %y", cto));
+                    }
+                    int mr = hc.getMaxRedirects();
+                    if (mr < 2 || mr > 5) {
+                        add_error(sprintf("unexpected max_redirects: %y", mr));
+                    }
+                    int mbs = hc.getMaxResponseBodySize();
+                    if (mbs < 0) {
+                        add_error(sprintf("unexpected max_response_body_size: %y", mbs));
+                    }
+                    string hv = hc.getHTTPVersion();
+                    if (hv != "1.0" && hv != "1.1" && hv != "auto") {
+                        add_error(sprintf("unexpected getHTTPVersion(): %y", hv));
+                    }
+                    string ahv = hc.getHttpVersion();
+                    if (ahv != "HTTP/1.0" && ahv != "HTTP/1.1") {
+                        add_error(sprintf("unexpected getHttpVersion(): %y", ahv));
+                    }
+                    hc.getNoDelay();
+                    hc.getErrorPassthru();
+                    hc.getRedirectPassthru();
+                    hc.getEncodingPassthru();
+                    hc.getPreEncodedUrls();
+                    hc.getHttp2StreamId();
+                    hc.getHttpConfig();
+
+                    *string cpath = hc2.getConnectionPath();
+                    *string dpath = hc2.getDefaultPath();
+                    if (cpath && cpath !~ /^\/[cd][0-9]*$/) {
+                        add_error(sprintf("connection path: %y", cpath));
+                    }
+                    if (dpath && dpath !~ /^\/(d[0-9]+)?$/) {
+                        add_error(sprintf("default path: %y", dpath));
+                    }
+
+                    lock.lock();
+                    ++reads;
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("getter thread: %s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        # Mutator thread
+        background sub () {
+            on_exit done.dec();
+            try {
+                ready.waitForZero();
+                start.dec();
+                for (int i = 0; i < Changes; ++i) {
+                    if (i == Changes / 2) {
+                        lock.lock();
+                        mid_open = True;
+                        lock.unlock();
+                        if (midpoint.waitForZero(60s)) {
+                            add_error("a thread did not complete a round at the middle of the changes");
+                        }
+                    }
+                    hc.addDefaultHeaders({"X-Race": "v" + i, "X-Race-2": "w" + i});
+                    hc.setEncoding(i % 2 == 0 ? "UTF-8" : "ISO-8859-1");
+                    hc.setTimeout(60000 + (i % 5) * 1000);
+                    hc.setConnectTimeout(60000 + (i % 5) * 1000);
+                    hc.setMaxRedirects(2 + (i % 3));
+                    hc.setMaxResponseBodySize(1024 * 1024 + i);
+                    hc.setHTTPVersion(i % 2 == 0 ? "1.1" : "1.0");
+                    hc.setNoDelay(True);
+                    hc.setErrorPassthru(i % 2 == 0);
+                    hc.setRedirectPassthru(i % 2 == 0);
+                    hc.setEncodingPassthru(i % 2 == 0);
+                    hc.setPreEncodedUrls(i % 2 == 0);
+                    hc2.setConnectionPath("/c" + i);
+                    hc2.setDefaultPath("/d" + i);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("mutator thread: %s: %s", ex.err, ex.desc));
+            }
+            lock.lock();
+            changes_done = True;
+            lock.unlock();
+        }();
+
+        done.waitForZero();
+        assertEq(0, errors.size(), sprintf("errors: %y", errors));
+        assertTrue(ok >= RequestThreads, sprintf("each requesting thread made a request: %d", ok));
+        assertTrue(reads >= 2, sprintf("the getters were read before and during the changes: %d", reads));
+        int last = Changes - 1;
+        assertEq("v" + last, hc.getDefaultHeaders()."X-Race");
+        assertEq("w" + last, hc.getDefaultHeaders()."X-Race-2");
+        assertEq(last % 2 == 0 ? "UTF-8" : "ISO-8859-1", hc.getEncoding());
+        assertEq(60000 + (last % 5) * 1000, hc.getTimeout());
+        assertEq(60000 + (last % 5) * 1000, hc.getConnectTimeout());
+        assertEq(2 + (last % 3), hc.getMaxRedirects());
+        assertEq(1024 * 1024 + last, hc.getMaxResponseBodySize());
+        assertEq(last % 2 == 0 ? "1.1" : "1.0", hc.getHTTPVersion());
+        assertTrue(hc.getNoDelay());
+        assertEq(last % 2 == 0, hc.getErrorPassthru());
+        assertEq(last % 2 == 0, hc.getRedirectPassthru());
+        assertEq(last % 2 == 0, hc.getEncodingPassthru());
+        assertEq(last % 2 == 0, hc.getPreEncodedUrls());
+        assertEq("/c" + last, hc2.getConnectionPath());
+        assertEq("/d" + last, hc2.getDefaultPath());
+    }
+
+    h2StreamIdRaceTest() {
+        HTTPClient hc({"url": url});
+        list<auto> errors;
+        Mutex lock();
+        Counter ready(1);
+        Counter start(1);
+        Counter done(2);
+        Counter midpoint(1);
+        bool changes_done = False;
+        bool mid_open = False;
+        int reads = 0;
+
+        code add_error = sub (string err) {
+            lock.lock();
+            on_exit lock.unlock();
+            errors += err;
+        };
+
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+                    int sid = hc.getHttp2StreamId();
+                    if (sid != 0) {
+                        add_error(sprintf("unexpected stream id: %d", sid));
+                    }
+                    lock.lock();
+                    ++reads;
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("h2 reader: %s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                ready.waitForZero();
+                start.dec();
+                for (int i = 0; i < Changes; ++i) {
+                    if (i == Changes / 2) {
+                        lock.lock();
+                        mid_open = True;
+                        lock.unlock();
+                        if (midpoint.waitForZero(60s)) {
+                            add_error("h2 reader did not complete a round at midpoint");
+                        }
+                    }
+                    hc.disconnect();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("h2 writer: %s: %s", ex.err, ex.desc));
+            }
+            lock.lock();
+            changes_done = True;
+            lock.unlock();
+        }();
+
+        done.waitForZero();
+        assertEq(0, errors.size(), sprintf("errors: %y", errors));
+        assertTrue(reads >= 2, sprintf("reads: %d", reads));
+        assertEq(0, hc.getHttp2StreamId());
+    }
+
+    #! Runs one raw-TCP keep-alive server scenario verifying that a request started before
+    #! setTimeout()/setConnectTimeout()/setMaxResponseBodySize() uses its own stale manager on a
+    #! follow-up getConnMgr() call (redirect, 401 Digest authentication, or multi-hop repeat) and
+    #! does not retire the client's newer manager (qore#9664 M2)
+    private int runStaleOptionScenario(string opt_name, string kind) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen(16);
+        int port = listener.getSocketInfo().port;
+
+        Mutex sm();
+        int conn_count = 0;
+        bool stop = False;
+        bool first_seen = False;
+        Counter first_arrived(1);
+        Counter release_first(1);
+        Counter accept_done(1);
+        list<Counter> conn_counters = ();
+
+        # Accept loop: spawns one handler thread per accepted TCP connection
+        background sub () {
+            on_exit accept_done.dec();
+            while (True) {
+                sm.lock();
+                bool done_flag = stop;
+                sm.unlock();
+                if (done_flag) {
+                    break;
+                }
+                if (!listener.isDataAvailable(50ms)) {
+                    continue;
+                }
+                Socket cs;
+                try {
+                    cs = listener.accept(1s);
+                } catch () {
+                    continue;
+                }
+                Counter cc(1);
+                sm.lock();
+                ++conn_count;
+                conn_counters += cc;
+                sm.unlock();
+
+                background sub (Socket s, Counter c) {
+                    on_exit {
+                        try {
+                            s.close();
+                        } catch () {
+                        }
+                        c.dec();
+                    }
+                    while (True) {
+                        if (!s.isDataAvailable(100ms)) {
+                            sm.lock();
+                            bool d = stop;
+                            sm.unlock();
+                            if (d) {
+                                break;
+                            }
+                            continue;
+                        }
+                        hash<auto> h;
+                        try {
+                            h = s.readHTTPHeader(5s);
+                        } catch () {
+                            break;
+                        }
+                        string path = h.path ?? "";
+                        if (path == "/first") {
+                            sm.lock();
+                            bool is_first = !first_seen;
+                            first_seen = True;
+                            sm.unlock();
+                            if (is_first) {
+                                first_arrived.dec();
+                                release_first.waitForZero(10s);
+                            }
+                            if (kind == "redirect") {
+                                s.send("HTTP/1.1 302 Found\r\nLocation: /second\r\nContent-Length: 0\r\n"
+                                    "Connection: keep-alive\r\n\r\n");
+                            } else if (kind == "repeat") {
+                                s.send("HTTP/1.1 302 Found\r\nLocation: /hop2\r\nContent-Length: 0\r\n"
+                                    "Connection: keep-alive\r\n\r\n");
+                            } else if (kind == "auth") {
+                                if (h.authorization && h.authorization =~ /^Digest /i) {
+                                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                                } else {
+                                    s.send("HTTP/1.1 401 Unauthorized\r\n"
+                                        "WWW-Authenticate: Digest realm=\"test\", nonce=\"n12345\", qop=\"auth\"\r\n"
+                                        "Content-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+                                }
+                            }
+                        } else if (path == "/hop2") {
+                            s.send("HTTP/1.1 302 Found\r\nLocation: /second\r\nContent-Length: 0\r\n"
+                                "Connection: keep-alive\r\n\r\n");
+                        } else {
+                            s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                        }
+                    }
+                }(cs, cc);
+            }
+        }();
+
+        on_exit {
+            sm.lock();
+            stop = True;
+            sm.unlock();
+            try {
+                listener.close();
+            } catch () {
+            }
+            accept_done.waitForZero(5s);
+            sm.lock();
+            list<Counter> cs_copy = conn_counters;
+            sm.unlock();
+            foreach Counter c in (cs_copy) {
+                c.waitForZero(5s);
+            }
+        }
+
+        string client_url = kind == "auth"
+            ? sprintf("http://user:pass@127.0.0.1:%d", port)
+            : sprintf("http://127.0.0.1:%d", port);
+        HTTPClient hc({
+            "url": client_url,
+            "timeout": 30000,
+            "connect_timeout": 30000,
+            "max_response_body_size": 2 * 1024 * 1024,
+        });
+
+        Counter first_done(1);
+        *string first_err;
+        *string first_body;
+        background sub () {
+            on_exit first_done.dec();
+            try {
+                first_body = hc.get("/first");
+            } catch (hash<ExceptionInfo> ex) {
+                first_err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }();
+
+        # Wait until /first is held at the server (connection 1 established on initial conn_mgr M0)
+        assertEq(0, first_arrived.waitForZero(10s), sprintf("%s/%s: /first arrived", opt_name, kind));
+
+        # Mutate the option while /first is in flight
+        if (opt_name == "timeout") {
+            hc.setTimeout(45000);
+        } else if (opt_name == "connect_timeout") {
+            hc.setConnectTimeout(45000);
+        } else if (opt_name == "max_response_body_size") {
+            hc.setMaxResponseBodySize(4 * 1024 * 1024);
+        }
+
+        # /x1 creates the newer conn_mgr M1 (connection 2)
+        assertEq("ok", hc.get("/x1"), sprintf("%s/%s: /x1 ok", opt_name, kind));
+
+        # Release /first so it follows redirect / 401 Digest auth / multi-hop repeat and calls getConnMgr() again
+        release_first.dec();
+        assertEq(0, first_done.waitForZero(10s), sprintf("%s/%s: /first finished", opt_name, kind));
+        assertEq(NOTHING, first_err, sprintf("%s/%s: /first error: %y", opt_name, kind, first_err));
+        assertEq("ok", first_body, sprintf("%s/%s: /first body", opt_name, kind));
+
+        # /x2 and /x3 must reuse M1 without opening a 4th connection
+        assertEq("ok", hc.get("/x2"), sprintf("%s/%s: /x2 ok", opt_name, kind));
+        assertEq("ok", hc.get("/x3"), sprintf("%s/%s: /x3 ok", opt_name, kind));
+        hc.disconnect();
+
+        sm.lock();
+        int total = conn_count;
+        sm.unlock();
+        return total;
+    }
+
+    staleOptionConnMgrTest() {
+        # Control: no option changed -> /first uses conn 1, /x1 uses conn 2, /first redirect reuses conn 1, /x2+/x3 reuse conn 2
+        assertEq(2, runStaleOptionScenario("none", "redirect"), "none/redirect: 2 connections");
+
+        # Each option that getConnMgr() compares from ClientUrlSnapshot must raise settings_gen so that
+        # an older in-flight request gets its own stale manager (conn 3) and does not retire M1 (so /x2 and /x3
+        # reuse conn 2 -> 3 total connections, never 4)
+        foreach string opt_name in (("timeout", "connect_timeout", "max_response_body_size")) {
+            foreach string kind in (("redirect", "auth", "repeat")) {
+                int conns = runStaleOptionScenario(opt_name, kind);
+                assertEq(3, conns, sprintf("%s/%s: stale request uses own manager, /x2+/x3 reuse M1 (got %d conns)",
+                    opt_name, kind, conns));
+            }
+        }
+    }
+}

@@ -304,6 +304,12 @@ layout changes, and a module built with the previous headers does not use it.  A
 module built with the macro loads into an earlier 2.4 library (modules are opened with lazy binding) and fails with a
 symbol lookup error at its first call.
 
+`QoreHttpClientObject::getDefaultPathString()` and `QoreHttpClientObject::getConnectionPathString()`
+(`qore/QoreHttpClientObject.h`) add two nonvirtual exported member functions under API 2.4 (#9664): thread-safe
+owned-copy counterparts to `getDefaultPath()` and `getConnectionPath()` taken under the client's lock.  The layout of
+`QoreHttpClientObject` and all existing methods are unchanged, and a module built with the previous headers does not
+use them.  The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
