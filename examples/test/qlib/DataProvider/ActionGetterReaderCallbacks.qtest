@@ -526,7 +526,14 @@ hash<auto> sub check_options(string app) {
                 getter + ": the worker published the options");
         }
 
-        # an output type whose callback failed: the reader gets the retained failure, and the callback is not called
+        # an output type whose callback failed: the reader gets the retained failure, and the callback is not called;
+        # its retry is due a second after its failure for a reader that may not publish what it builds: the catalog's
+        # clock stands still, so that the reader gets the retained failure however long the run takes
+%ifdef QoreDebug
+        int now_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return now_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
         foreach string getter in (FailedOutputTypeGetters) {
             string app = registerOutputTypeFixture(True);
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
