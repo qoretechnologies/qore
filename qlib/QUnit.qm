@@ -221,6 +221,9 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 
 
     @section qunit_v0_5_2 Version 0.5.2
+    - A test case that passes before @ref QUnit::Test::tearDown() "tearDown()" raises an exception now
+      reports only the error. A failed or skipped case keeps its result and reports the cleanup error
+      separately in plain output and in the JUnit <tt>system-err</tt> element (qore#9711).
     - @ref QUnit::Test::main() "Test::main()" caps its return value at 255 so that 256 failed cases cannot give a
       successful exit status
     - @ref QUnit::Test::getEnv() "Test::getEnv()" gives no values of the host's environment, the \c QUNIT_* options
@@ -755,6 +758,9 @@ public class TestCase {
     private:internal {
         #! when the test case started to run, for the time of its result
         *date m_start;
+
+        #! A cleanup exception secondary to the test case's own exception
+        *string m_cleanup_error;
     }
 
     #! creates the TestCase object from the given arguments
@@ -773,21 +779,42 @@ public class TestCase {
     #! runs the TestCase
     run(QUnit::Test test) {
         m_start = now_us();
-        # Attempt to run the test function
+        m_cleanup_error = NOTHING;
+        *hash<ExceptionInfo> cleanup;
         try {
             setupThread();
             on_exit restoreThread();
-            # User code setup
             test.setUp();
-            # User code cleanup
-            on_exit test.tearDown();
-            # Main test routine
+            # Register cleanup only after setup succeeds. Save its exception separately so it cannot
+            # replace a failure or skip, and wait for cleanup before reporting success (qore#9711).
+            on_exit {
+                try {
+                    test.tearDown();
+                } catch (hash<ExceptionInfo> ex) {
+                    cleanup = ex;
+                }
+            }
             call_function_args(m_code, m_args);
-            # Test success
-            test.addTestResult(self, TestReporter::TEST_SUCCESS);
         } catch (hash<ExceptionInfo> e) {
+            if (cleanup) {
+                m_cleanup_error = sprintf("tearDown() for %s raised %s: %s at %s", m_name, cleanup.err,
+                    cleanup.desc, get_ex_pos(cleanup));
+            }
             checkException(test, e);
+            return;
         }
+        if (cleanup) {
+            checkException(test, cleanup);
+        } else {
+            test.addTestResult(self, TestReporter::TEST_SUCCESS);
+        }
+    }
+
+    #! Returns a secondary cleanup error, if any
+    /** @since %QUnit 0.5.2
+    */
+    *string getCleanupError() {
+        return m_cleanup_error;
     }
 
     static list<auto> getStackList(list stack, bool ok = False) {
@@ -1287,6 +1314,9 @@ public class TestReporter {
         if (testcase.result == TEST_SKIPPED && testcase.detail.val())
             printf(" (%s)", testcase.detail);
         print("\n");
+        if (testcase.cleanup) {
+            printf("%s\n", testcase.cleanup);
+        }
         # the report line of a skipped test case gives the reason; where it was skipped is shown only on request
         if (testcase.result != TEST_SUCCESS
                 && (testcase.result != TEST_SKIPPED
@@ -1345,6 +1375,9 @@ public class TestReporter {
                     testcase.skipped = elem;
                     break;
                 }
+            }
+            if (result.cleanup) {
+                testcase."system-err" = TestReporter::xmlText(result.cleanup);
             }
             testcases += testcase;
         }
@@ -1434,6 +1467,9 @@ public class TestReporter {
         hash<auto> testcase = ("testcase": tc, "result": success, "error": error, "pos": pos, "detail": detail,
             "err": err, "time": tc.getElapsedSeconds());
 
+        if (*string cleanup = tc.getCleanupError()) {
+            testcase.cleanup = cleanup;
+        }
         printTestReport(testcase);
 
         push m_results, testcase;
