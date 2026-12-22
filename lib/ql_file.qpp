@@ -579,10 +579,10 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
    }
    else {
       // try to open the file with write permissions
-      if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return false;
       }
-      int rc = open(path->getBuffer(), O_WRONLY);
+      int rc = open(npath->getBuffer(), O_WRONLY);
       if (rc == -1)
          return false;
       close(rc);
