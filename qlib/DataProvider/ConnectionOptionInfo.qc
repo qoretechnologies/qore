@@ -50,7 +50,11 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
     */
     string type;
 
-    #! Do environment variable substitution on the value?
+    #! Do environment variable substitution on the value via @ref Util::substitute_env_vars()?
+    /** When @ref True, @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache" expands \c $VAR,
+        \c ${VAR}, and <tt>\$(VAR)</tt> references in the option value; an undefined variable becomes an empty string,
+        and \c $ has no escape syntax
+    */
     bool subst_env_vars = False;
 
     #! Modifier for the "file-as-string" type; can a freeform location option be returned?
