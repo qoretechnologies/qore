@@ -14222,6 +14222,25 @@ static constexpr int TLS_IO_READY = INT_MAX;
 
 __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xsink, const char* mname,
         SslAction action, size_t& real_io, size_t* awaiting_drain) {
+    // Staged ciphertext goes out first, also while another TLS operation must be retried: the drain writes finished
+    // records to the transport and calls no SSL I/O function, so it does not come between a failed operation and its
+    // retry. If the write waited for the read here, two peers that each read a record whose rest the other peer has
+    // staged would both wait for input for ever (qore#9719). A read (or peek) that waits for output needs the drain
+    // as well: OpenSSL writes to the staging BIO, which has no room until its ciphertext has reached the transport.
+    if (awaiting_drain || retry_events == SOCK_POLLOUT) {
+        auto* wire = wireTls();
+        if (wire->staged) {
+            int rc = wire->drainStaged(xsink);
+            if (rc) {
+                return rc;
+            }
+        }
+        if (awaiting_drain && *awaiting_drain) {
+            real_io = *awaiting_drain;
+            *awaiting_drain = 0;
+            return 0;
+        }
+    }
     // SSL_get_error(3): retry an unfinished write before another TLS operation. A speculative
     // read that simply wants input must leave an idle client free to send its next request.
     if (retry_events && action != retry_action) {
@@ -14239,20 +14258,6 @@ __attribute__((noinline)) int SSLSocketHelper::resumePendingIo(ExceptionSink* xs
                 xsink->raiseException("SOCKET-CLOSED", "the peer closed the connection during the TLS readiness probe");
                 return QSE_SSL_ERR;
             }
-            return 0;
-        }
-    }
-    if (awaiting_drain && (*awaiting_drain || staged || outer)) {
-        auto* wire = wireTls();
-        if (wire->staged) {
-            int rc = wire->drainStaged(xsink);
-            if (rc) {
-                return rc;
-            }
-        }
-        if (*awaiting_drain) {
-            real_io = *awaiting_drain;
-            *awaiting_drain = 0;
             return 0;
         }
     }

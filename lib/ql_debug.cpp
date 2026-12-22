@@ -30860,15 +30860,37 @@ class DLLLOCAL TlsDuplexPollTest {
         int write_wait = 0;
         unsigned reads = 0;
         unsigned writes = 0;
+        //! the bytes that the transport has given and taken since the gate was installed
+        size_t in = 0;
+        size_t out = 0;
+        //! a write of more bytes than are left finds the send buffer full, as does every later write
+        size_t write_budget = SIZE_MAX;
     };
 
-    static long beforeIo(BIO* bio, int op, const char*, size_t, int, long, int ret, size_t*) {
+    static long beforeIo(BIO* bio, int op, const char*, size_t len, int, long, int ret, size_t* processed) {
+        if (op == (BIO_CB_READ | BIO_CB_RETURN) || op == (BIO_CB_WRITE | BIO_CB_RETURN)) {
+            if (ret > 0 && processed) {
+                Gate& gate = *reinterpret_cast<Gate*>(BIO_get_callback_arg(bio));
+                if (op == (BIO_CB_READ | BIO_CB_RETURN)) {
+                    gate.in += *processed;
+                } else {
+                    gate.out += *processed;
+                    if (gate.write_budget != SIZE_MAX) {
+                        gate.write_budget -= *processed;
+                    }
+                }
+            }
+            return ret;
+        }
         if (op != BIO_CB_READ && op != BIO_CB_WRITE) {
             return ret;
         }
         Gate& gate = *reinterpret_cast<Gate*>(BIO_get_callback_arg(bio));
         bool read = op == BIO_CB_READ;
         ++(read ? gate.reads : gate.writes);
+        if (!read && len > gate.write_budget) {
+            gate.write_wait = SOCK_POLLOUT;
+        }
         int wait = read ? gate.read_wait : gate.write_wait;
         if (!wait) {
             return ret;
@@ -30881,6 +30903,634 @@ class DLLLOCAL TlsDuplexPollTest {
         }
         errno = EAGAIN;
         return -1;
+    }
+
+    //! The number of bytes of a TLS record that a full transport still takes in these tests
+    /** More than the header of the record (5 bytes), so that the peer has begun to read the record itself
+    */
+    static constexpr size_t PartialRecord = 10;
+
+    //! Whose transport takes data again first, when both peers have sent only a part of a record
+    enum class Order { Together, ClientFirst, ServerFirst };
+
+    //! A Qore socket with a TLS connection on the loopback interface, whose transport the test controls (qore#9719)
+    struct End {
+        ExceptionSink* xsink;
+        const char* name;
+        ReferenceHolder<QoreObject> obj;
+        QoreSocketObject* sock = nullptr;
+        qore_socket_private* priv = nullptr;
+        BIO* transport = nullptr;
+        Gate gate;
+        size_t draining = 0;
+        size_t io = 0;
+        char out = 'a';
+        char in[16 * 1024];
+
+        End(ExceptionSink* xsink, const char* name) : xsink(xsink), name(name), obj(xsink) {
+        }
+
+        End(const End&) = delete;
+        End& operator=(const End&) = delete;
+
+        ~End() {
+            if (transport) {
+                BIO_set_callback_ex(transport, nullptr);
+                BIO_set_callback_arg(transport, nullptr);
+                BIO_free(transport);
+            }
+            if (sock) {
+                sock->close();
+            }
+        }
+
+        //! Takes over the reference to \a s
+        void adopt(QoreSocketObject* s) {
+            obj = new QoreObject(QC_SOCKET, getProgram(), s);
+            sock = s;
+            priv = qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket);
+            s->setNoDelay(1);
+        }
+
+        SSLSocketHelper* tls() const {
+            return priv->ssl.load();
+        }
+
+        //! The TLS connection on the socket itself
+        SSLSocketHelper* wire() const {
+            return tls()->wireTls();
+        }
+
+        bool staged() const {
+            return wire()->staged != nullptr;
+        }
+
+        //! Puts the gate on the transport of the TLS connection; the connection must have no data in flight
+        void watch() {
+            transport = SSL_get_rbio(wire()->ssl);
+            BIO_up_ref(transport);
+            BIO_set_callback_arg(transport, reinterpret_cast<char*>(&gate));
+            BIO_set_callback_ex(transport, beforeIo);
+        }
+
+        int read(SslAction action = READ, size_t size = 1) {
+            io = 0;
+            qore_socket_private::IoUseHelper use(*priv);
+            OptionalNonBlockingHelper nonblock(*priv, true, xsink);
+            return use.getSsl()->doNonBlockingIo(xsink, "read", in, size, action, io);
+        }
+
+        int write(const void* data, size_t size) {
+            io = 0;
+            qore_socket_private::IoUseHelper use(*priv);
+            OptionalNonBlockingHelper nonblock(*priv, true, xsink);
+            return use.getSsl()->sendNonBlocking(xsink, "write", const_cast<void*>(data), size, io, draining);
+        }
+
+        int write() {
+            return write(&out, 1);
+        }
+
+        //! Sends the first bytes of the staged ciphertext, as a transport does that has room for no more
+        bool sendPartialRecord() {
+            char* data = nullptr;
+            int size = BIO_nread(wire()->staged->network, &data, PartialRecord);
+            if (size != static_cast<int>(PartialRecord)
+                    || ::send(priv->sock, data, size, 0) != static_cast<ssize_t>(PartialRecord)) {
+                return false;
+            }
+            gate.out += PartialRecord;
+            return true;
+        }
+
+        //! Reads until \a size bytes have arrived; false if the connection stalls
+        bool readAll(size_t size) {
+            size_t got = 0;
+            while (got < size) {
+                int rc = read(READ, size - got);
+                if (*xsink || rc < 0 || (!rc && !io)) {
+                    return false;
+                }
+                got += io;
+                if (rc && !wait(*this, rc)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+
+    //! Waits for what the ends wait for; false if nothing comes: the connection is stalled
+    /** The loopback interface delivers what was sent without any further action, so the time limit is reached only
+        when neither end has sent anything that the other one waits for.  The transport of a closed gate is not
+        waited for: its socket is writable.
+    */
+    static bool wait(const End& a, int a_events, const End* b = nullptr, int b_events = 0) {
+        struct pollfd fds[2] = {};
+        int count = 0;
+        auto add = [&](const End& end, int events) {
+            fds[count].fd = end.priv->sock;
+            fds[count].events = ((events & SOCK_POLLIN) ? POLLIN : 0)
+                | ((events & SOCK_POLLOUT) && !end.gate.write_wait ? POLLOUT : 0);
+            ++count;
+        };
+        add(a, a_events);
+        if (b) {
+            add(*b, b_events);
+        }
+        int rc;
+        do {
+            rc = ::poll(fds, count, 5000);
+        } while (rc < 0 && errno == EINTR);
+        return rc > 0;
+    }
+
+    //! Connects two Qore sockets with TLS on 127.0.0.1; false if that fails or if another TLS version is negotiated
+    /** Every record of the handshake has been read by its receiver, including the session tickets of the server
+        @param version the TLS version to negotiate, or 0 for the newest one that both ends allow
+    */
+    static bool connect(End& client, End& server, int version = 0) {
+        ExceptionSink* xsink = client.xsink;
+        int port;
+        {
+            QoreSocketObject* l = new QoreSocketObject;
+            ReferenceHolder<QoreObject> listener(new QoreObject(QC_SOCKET, getProgram(), l), xsink);
+            if (l->bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, xsink) || *xsink || l->listen(1)) {
+                return false;
+            }
+            port = l->getPort();
+            client.adopt(new QoreSocketObject);
+            // the certificate is not verified: the tests are not about peer verification (qore#8721)
+            client.sock->setSslVerifyMode(SSL_VERIFY_NONE);
+            if (client.sock->connectINET("127.0.0.1", port, 5000, xsink) || *xsink) {
+                return false;
+            }
+            QoreSocketObject* accepted = l->accept(5000, xsink);
+            if (!accepted) {
+                return false;
+            }
+            server.adopt(accepted);
+        }
+        EVP_PKEY* key = ut_tls_make_key();
+        X509* cert = key ? ut_tls_make_cert(key) : nullptr;
+        if (!cert) {
+            EVP_PKEY_free(key);
+            return false;
+        }
+        server.sock->setCertificateAndPrivateKey(new QoreSSLCertificate(cert), new QoreSSLPrivateKey(key));
+        client.sock->setNoDelay(1);
+        {
+            std::unique_ptr<AbstractPollState> connecting(client.sock->startSslConnect(xsink));
+            std::unique_ptr<AbstractPollState> accepting(*xsink ? nullptr : server.sock->startSslAccept(xsink));
+            if (*xsink || !connecting || !accepting) {
+                return false;
+            }
+            // the client has sent nothing yet
+            if (version && SSL_set_max_proto_version(client.tls()->ssl, version) != 1) {
+                return false;
+            }
+            int client_events = SOCK_POLLOUT;
+            int server_events = SOCK_POLLIN;
+            while (true) {
+                if (client_events) {
+                    client_events = connecting->continuePoll(xsink);
+                }
+                if (server_events && !*xsink) {
+                    server_events = accepting->continuePoll(xsink);
+                }
+                if (*xsink) {
+                    return false;
+                }
+                if (!client_events && !server_events) {
+                    break;
+                }
+                if (!wait(client, client_events, &server, server_events)) {
+                    return false;
+                }
+            }
+        }
+        if (version && (SSL_version(client.tls()->ssl) != version || SSL_version(server.tls()->ssl) != version)) {
+            return false;
+        }
+        if (server.write() || !client.readAll(1) || client.write() || !server.readAll(1)) {
+            return false;
+        }
+        client.watch();
+        server.watch();
+        return true;
+    }
+
+    //! The TLS version for the names of the checks
+    static const char* versionName(int version) {
+        return version == TLS1_2_VERSION ? "TLS 1.2, " : "";
+    }
+
+    //! Both ends have sent only a part of a record that the other end is reading
+    static bool crossRecords(End& a, End& b) {
+        for (End* end : {&a, &b}) {
+            end->gate.write_wait = SOCK_POLLOUT;
+            if (end->write() != SOCK_POLLOUT || end->io || end->draining != 1 || !end->staged()
+                    || !end->sendPartialRecord()) {
+                return false;
+            }
+        }
+        for (End* end : {&a, &b}) {
+            if (!wait(*end, SOCK_POLLIN) || end->read() != SOCK_POLLIN || end->io || !end->tls()->mustRetryRead()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //! Two peers that each hold the rest of the record that the other peer is reading (qore#9719)
+    /** Each end sends its rest while its own read has to be retried, whichever transport takes data first
+    */
+    static void runCrossedRecords(UnitTestCounters& c, Order order, int version) {
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        if (!connect(client, server, version) || !crossRecords(client, server) || xsink) {
+            UT_ASSERT(c, false, version == TLS1_2_VERSION
+                ? "TLS 1.2, crossed TLS records: both ends read a part of a record and stage the rest of theirs"
+                : "crossed TLS records: both ends read a part of a record and stage the rest of theirs");
+            xsink.clear();
+            return;
+        }
+        End& first = order == Order::ServerFirst ? server : client;
+        End& second = order == Order::ServerFirst ? client : server;
+        std::string what = std::string(versionName(version)) + "crossed TLS records, " + first.name + " first: ";
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+
+        check(first.write() == SOCK_POLLOUT && !first.io && first.draining == 1 && first.staged()
+            && first.tls()->mustRetryRead(),
+            "a write with staged ciphertext waits for output, not for the read that must be retried");
+        first.gate.write_wait = 0;
+        if (!check(!first.write() && first.io == 1 && !first.draining && !first.staged()
+                && first.tls()->mustRetryRead(),
+                "the rest of the record is sent while the read must still be retried")) {
+            xsink.clear();
+            return;
+        }
+        // SSL_get_error(3): no other TLS operation before the retry of the read
+        unsigned writes = first.gate.writes;
+        check(first.write() == SOCK_POLLIN && !first.io && !first.draining && !first.staged()
+            && writes == first.gate.writes && first.tls()->mustRetryRead(),
+            "a new write waits for the retry of the read and makes no record");
+        check(second.readAll(1) && !second.tls()->mustRetryRead() && second.staged(),
+            "the other end reads the whole record while its own output is still blocked");
+        second.gate.write_wait = 0;
+        check(!second.write() && second.io == 1 && !second.draining && !second.staged(),
+            "the other end sends the rest of its record");
+        check(first.readAll(1) && !first.tls()->mustRetryRead(), "the read that waited gets its record");
+        check(!first.write() && first.io == 1 && second.readAll(1), "the write that waited for the read is made");
+        check(first.gate.in == second.gate.out && second.gate.in == first.gate.out && !xsink,
+            "every byte arrives exactly once");
+        xsink.clear();
+    }
+
+    //! A read and a peek for which OpenSSL has to write first send the staged ciphertext themselves (qore#9719)
+    /** The staging BIO has no room for what OpenSSL writes until its ciphertext has reached the transport
+    */
+    static void runReadWaitsForOutput(UnitTestCounters& c, int version) {
+        for (SslAction action : {READ, PEEK}) {
+            ExceptionSink xsink;
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            std::string what = std::string(versionName(version)) + get_action_method(action)
+                + " that waits for output: ";
+            auto check = [&](bool ok, const char* msg) {
+                UT_ASSERT(c, ok, (what + msg).c_str());
+                return ok;
+            };
+            if (!check(connect(client, server, version) && !xsink, "the sockets are connected")) {
+                xsink.clear();
+                continue;
+            }
+            client.gate.write_wait = SOCK_POLLOUT;
+            client.gate.read_wait = SOCK_POLLOUT;
+            check(client.write() == SOCK_POLLOUT && client.draining == 1 && client.staged(), "a record is staged");
+            check(client.read(action) == SOCK_POLLOUT && !client.io, "the operation waits for output");
+            unsigned reads = client.gate.reads;
+            check(client.read(action) == SOCK_POLLOUT && !client.io && client.staged()
+                && reads == client.gate.reads, "the operation is not retried while the staged record blocks it");
+            client.gate.write_wait = 0;
+            client.gate.read_wait = 0;
+            check(client.read(action) == SOCK_POLLIN && !client.io && !client.staged(),
+                "the retry sends the staged record and then waits for input");
+            check(client.draining == 1 && server.readAll(1), "the peer has the record before its writer runs again");
+            size_t out = client.gate.out;
+            check(!client.write() && client.io == 1 && !client.draining && out == client.gate.out && !xsink,
+                "the writer gets the acknowledgement of the record once and sends nothing again");
+            xsink.clear();
+        }
+    }
+
+    //! The transport fails for staged ciphertext while a read must be retried (qore#9719)
+    static void runFailedDrain(UnitTestCounters& c, int version) {
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        std::string what = std::string(versionName(version)) + "failed drain: ";
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+        if (!check(connect(client, server, version) && crossRecords(client, server) && !xsink,
+                "both ends read a part of a record and stage the rest of theirs")) {
+            xsink.clear();
+            return;
+        }
+        client.gate.write_wait = 0;
+        client.wire()->dbg_fail_next_drain = true;
+        int rc = client.write();
+        check(rc < 0 && !client.io && xsink, "the write fails although a read must be retried");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            check(!strcmp(err->c_str(), "SOCKET-SSL-ERROR"), "the error is SOCKET-SSL-ERROR");
+            xsink.clear();
+        }
+#if QORE_TLS_READ_AFTER_WRITE_FAILURE
+        server.gate.write_wait = 0;
+        check(server.write() == SOCK_POLLIN || server.io == 1, "the peer sends its rest");
+        check(client.readAll(1) && !xsink, "what the peer sent can still be read");
+#endif
+        xsink.clear();
+    }
+
+    //! The same crossed records on a TLS connection that another TLS connection carries (qore#9719)
+    /** As for a connection through a tunnel of an HTTPS proxy: the read that must be retried is one of the inner
+        connection, and the ciphertext is staged by the outer one.  The peer of the inner connection is made with
+        OpenSSL directly, and the test carries its records over the outer connection of the server.
+    */
+    static void runLayered(UnitTestCounters& c) {
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, msg);
+            return ok;
+        };
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(ut_tls_make_key(), EVP_PKEY_free);
+        std::unique_ptr<X509, decltype(&X509_free)> cert(key ? ut_tls_make_cert(key.get()) : nullptr, X509_free);
+        if (!check(ctx && cert && SSL_CTX_use_certificate(ctx.get(), cert.get()) == 1
+                && SSL_CTX_use_PrivateKey(ctx.get(), key.get()) == 1 && connect(client, server) && !xsink,
+                "layered TLS: the outer connection is made")) {
+            xsink.clear();
+            return;
+        }
+        SSL_CTX_set_num_tickets(ctx.get(), 0);
+        std::unique_ptr<SSL, decltype(&SSL_free)> inner(SSL_new(ctx.get()), SSL_free);
+        BIO* from_client = BIO_new(BIO_s_mem());
+        BIO* to_client = BIO_new(BIO_s_mem());
+        BIO_set_mem_eof_return(from_client, -1);
+        SSL_set_bio(inner.get(), from_client, to_client);
+
+        // carries the records of the inner server over the outer connection; false if the connection stalls or fails
+        auto carry = [&]() -> bool {
+            char* data;
+            long size = BIO_get_mem_data(to_client, &data);
+            size_t sent = 0;
+            while (sent < static_cast<size_t>(size)) {
+                int rc = server.write(data + sent, size - sent);
+                if (xsink || rc < 0) {
+                    return false;
+                }
+                sent += server.io;
+                if (rc && !wait(server, rc)) {
+                    return false;
+                }
+            }
+            (void)BIO_reset(to_client);
+            return true;
+        };
+        {
+            std::unique_ptr<AbstractPollState> connecting(qore_socket_ops(
+                my_socket_priv::getPriv(*client.sock)->socket).startLayeredSslConnect(&xsink));
+            bool accepted = false;
+            int client_events = SOCK_POLLOUT;
+            bool ok = connecting && !xsink;
+            while (ok) {
+                if (client_events) {
+                    client_events = connecting->continuePoll(&xsink);
+                }
+                int server_events = server.read(READ, sizeof server.in);
+                if (xsink || server_events < 0) {
+                    ok = false;
+                    break;
+                }
+                if (server.io) {
+                    BIO_write(from_client, server.in, static_cast<int>(server.io));
+                }
+                if (!accepted) {
+                    accepted = SSL_accept(inner.get()) == 1;
+                    ERR_clear_error();
+                    ok = carry();
+                }
+                if (accepted && !client_events) {
+                    break;
+                }
+                if (ok && !server.io) {
+                    ok = wait(client, client_events, &server, SOCK_POLLIN);
+                }
+            }
+            if (!check(ok && client.tls()->isLayered() && client.wire() != client.tls(),
+                    "layered TLS: the inner connection is made")) {
+                xsink.clear();
+                return;
+            }
+        }
+
+        // the client has read the first bytes of an inner record, and the rest is staged by the server
+        size_t written = 0;
+        SSL_write_ex(inner.get(), "z", 1, &written);
+        char* record;
+        long size = BIO_get_mem_data(to_client, &record);
+        bool ok = written == 1 && size > static_cast<long>(PartialRecord) && !server.write(record, PartialRecord)
+            && server.io == PartialRecord;
+        server.gate.write_wait = SOCK_POLLOUT;
+        const char* rest = record + PartialRecord;
+        size_t rest_size = size - PartialRecord;
+        ok = ok && server.write(rest, rest_size) == SOCK_POLLOUT && server.draining == rest_size && server.staged()
+            && server.sendPartialRecord();
+        // the client has staged an outer record, of which the server has read the first bytes
+        client.gate.write_wait = SOCK_POLLOUT;
+        ok = ok && client.write() == SOCK_POLLOUT && client.draining == 1 && client.staged()
+            && client.sendPartialRecord();
+        ok = ok && wait(client, SOCK_POLLIN) && client.read() == SOCK_POLLIN && client.tls()->mustRetryRead();
+        ok = ok && wait(server, SOCK_POLLIN) && server.read(READ, sizeof server.in) == SOCK_POLLIN
+            && server.tls()->mustRetryRead();
+        if (!check(ok && !xsink, "layered TLS: both ends read a part of a record and stage the rest of theirs")) {
+            xsink.clear();
+            return;
+        }
+
+        check(client.write() == SOCK_POLLOUT && !client.io && client.staged(),
+            "layered TLS: a write with staged ciphertext waits for output");
+        client.gate.write_wait = 0;
+        if (!check(!client.write() && client.io == 1 && !client.draining && !client.staged()
+                && client.tls()->mustRetryRead(),
+                "layered TLS: the rest of the outer record is sent while the inner read must be retried")) {
+            xsink.clear();
+            return;
+        }
+        check(client.write() == SOCK_POLLIN && !client.io && !client.draining && client.tls()->mustRetryRead(),
+            "layered TLS: a new write waits for the retry of the inner read");
+        ok = wait(server, SOCK_POLLIN) && !server.read(READ, sizeof server.in) && server.io;
+        if (ok) {
+            BIO_write(from_client, server.in, static_cast<int>(server.io));
+        }
+        char got = 0;
+        size_t got_size = 0;
+        check(ok && SSL_read_ex(inner.get(), &got, 1, &got_size) == 1 && got == client.out,
+            "layered TLS: the inner server gets the byte of the client");
+        server.gate.write_wait = 0;
+        check(!server.write(rest, rest_size) && server.io == rest_size && !server.staged(),
+            "layered TLS: the server sends the rest of its record");
+        check(client.readAll(1) && client.in[0] == 'z' && !client.tls()->mustRetryRead() && !xsink,
+            "layered TLS: the client gets the byte of the inner server");
+        xsink.clear();
+        ERR_clear_error();
+    }
+
+    //! An HTTP/2 upload whose client waits for a WINDOW_UPDATE frame of which it has received only a part (qore#9719)
+    /** The client has used the whole window of its stream, and the last of its records is staged with a part sent.
+        The server has read all of the others, reads that part, and has staged its WINDOW_UPDATE with a part sent.
+        Before the fix, each end waited for input only, and the request stalled until it timed out.
+    */
+    static void runHttp2Upload(UnitTestCounters& c, Order order, int version) {
+        // the window of a stream of a Qore server
+        static constexpr size_t Window = 1024 * 1024;
+        std::string what = std::string(versionName(version)) + "HTTP/2 upload with crossed TLS records, "
+            + (order == Order::Together ? "both transports free: " : order == Order::ClientFirst
+                ? "client's transport free first: " : "server's transport free first: ");
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (what + msg).c_str());
+            return ok;
+        };
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        if (!check(connect(client, server, version) && !xsink, "the sockets are connected")) {
+            xsink.clear();
+            return;
+        }
+
+        client.sock->ref();
+        SocketHttp2ClientMultiplexPollOperation* cop = new SocketHttp2ClientMultiplexPollOperation(&xsink,
+            client.sock);
+        ReferenceHolder<QoreObject> cop_obj(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), cop), &xsink);
+        cop->setSelf(*cop_obj);
+        qore_poll_op_set_member(*cop_obj, "sock", client.obj->refSelf(), &xsink);
+        server.sock->ref();
+        SocketHttp2ServerPollOperation* sop = new SocketHttp2ServerPollOperation(&xsink, server.sock);
+        ReferenceHolder<QoreObject> sop_obj(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), sop), &xsink);
+        sop->setSelf(*sop_obj);
+        qore_poll_op_set_member(*sop_obj, "sock", server.obj->refSelf(), &xsink);
+        ON_BLOCK_EXIT([&]() {
+            ExceptionSink xs;
+            cop->abort(&xs);
+            sop->abort(&xs);
+            xs.clear();
+        });
+
+        // the events that a pass of the operation waits for
+        auto pass = [&](SocketPollOperationBase& op) -> int {
+            ReferenceHolder<QoreHashNode> info(op.continuePoll(&xsink), &xsink);
+            return info ? static_cast<int>(info->getKeyValue("events").getAsBigInt()) : 0;
+        };
+        // runs both ends until done() is true; false if both wait and nothing comes
+        auto drive = [&](auto done) -> bool {
+            while (!done()) {
+                int client_events = pass(*cop);
+                int server_events = xsink ? 0 : pass(*sop);
+                if (xsink) {
+                    return false;
+                }
+                if (!done() && !wait(client, client_events, &server, server_events)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto all_read = [&]() {
+            return server.gate.in == client.gate.out && client.gate.in == server.gate.out;
+        };
+
+        Http2SessionPtr ch2 = client.priv->h2_session.get();
+        Http2SessionPtr sh2 = server.priv->h2_session.get();
+        if (!check(!xsink && ch2 && sh2, "the sessions are made")) {
+            xsink.clear();
+            return;
+        }
+        // the answer to a frame is made by the read, after the write of the same pass: the pass asks for another one
+        int events = pass(*sop);
+        check(!xsink && (events & SOCK_POLLIN) && wait(client, SOCK_POLLIN), "the server sends its SETTINGS");
+        events = pass(*cop);
+        check(!xsink && cop->isRemoteSettingsReceived() && (events & SOCK_POLLOUT) && ch2->wantWrite(),
+            "the pass that reads the SETTINGS asks for output for the acknowledgement");
+        if (!check(drive([&]() {
+                    return all_read() && !ch2->wantWrite() && !ch2->hasPendingData() && !sh2->wantWrite()
+                        && !sh2->hasPendingData();
+                }), "the connection is idle after the exchange of the settings")) {
+            xsink.clear();
+            return;
+        }
+
+        std::string body(3 * Window, 'x');
+        strcase_str_map_t headers;
+        headers[":authority"] = "127.0.0.1";
+        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        server.gate.write_wait = SOCK_POLLOUT;
+        // the last record of the window (16 KiB) is not sent any more
+        client.gate.write_budget = Window - 8 * 1024;
+        bool ok = stream_id > 0 && drive([&]() {
+            return client.gate.write_wait && client.staged() && server.staged() && server.gate.in == client.gate.out;
+        });
+        ok = ok && client.sendPartialRecord() && server.sendPartialRecord() && drive([&]() {
+            return client.tls()->mustRetryRead() && server.tls()->mustRetryRead() && all_read();
+        });
+        std::string state = ch2->describeStream(stream_id);
+        // the state that the error of the failed request reported (qore#7826)
+        ok = ok && state.find(", remote 0; connection window: ") != std::string::npos;
+        if (!check(ok && !xsink, "the client has used the window, and both ends hold a part of a record")) {
+            printf("  client: %s\n  server: %s\n", state.c_str(), sh2->describeStream(stream_id).c_str());
+            xsink.clear();
+            return;
+        }
+
+        auto open = [](End& end) {
+            end.gate.write_budget = SIZE_MAX;
+            end.gate.write_wait = 0;
+        };
+        if (order != Order::Together) {
+            End& first = order == Order::ClientFirst ? client : server;
+            End& second = order == Order::ClientFirst ? server : client;
+            open(first);
+            check(drive([&]() { return !second.tls()->mustRetryRead(); }),
+                "the end whose transport is free sends the rest of its record");
+            open(second);
+        } else {
+            open(client);
+            open(server);
+        }
+        bool complete = drive([&]() { return sop->goalReached(); });
+        if (!check(complete && !xsink, "the upload does not stall")) {
+            printf("  client: %s\n  server: %s\n", ch2->describeStream(stream_id).c_str(),
+                sh2->describeStream(stream_id).c_str());
+            xsink.clear();
+            return;
+        }
+        ValueHolder request(sop->getOutput(), &xsink);
+        const QoreHashNode* h = request->getType() == NT_HASH ? request->get<const QoreHashNode>() : nullptr;
+        QoreValue received = h ? h->getKeyValue("body") : QoreValue();
+        check(received.getType() == NT_BINARY && received.get<const BinaryNode>()->size() == body.size()
+            && !memcmp(received.get<const BinaryNode>()->getPtr(), body.data(), body.size()),
+            "the server has the whole body");
+        xsink.clear();
     }
 
 public:
@@ -30969,6 +31619,23 @@ public:
         UT_ASSERT_EQ(c, 3, peer.received, "peer receives exactly the acknowledged bytes before abort");
         UT_ASSERT_EQ(c, UtTlsPeer::NO_CLOSE_NOTIFY, peer.result.load(),
             "close discards the undrained record without a premature close_notify");
+
+        std::vector<int> versions = {0};
+        // the options of the library can require TLS 1.3
+        if (!(qore_library_options & QLO_MINIMUM_TLS_13)) {
+            versions.push_back(TLS1_2_VERSION);
+        }
+        for (int version : versions) {
+            for (Order order : {Order::ClientFirst, Order::ServerFirst}) {
+                runCrossedRecords(c, order, version);
+            }
+            runReadWaitsForOutput(c, version);
+            runFailedDrain(c, version);
+            for (Order order : {Order::Together, Order::ClientFirst, Order::ServerFirst}) {
+                runHttp2Upload(c, order, version);
+            }
+        }
+        runLayered(c);
     }
 };
 #endif
