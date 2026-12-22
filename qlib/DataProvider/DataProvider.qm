@@ -2363,6 +2363,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c PARSE-ERROR in an option string for all calling code, instead of being evaluated or read (or raising
       \c PERMISSION-DENIED for restricted code) (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
       9695</a>)
+    - the options of a factory string (@ref DataProvider::DataProvider::getFactoryObjectFromString()
+      "DataProvider::getFactoryObjectFromString()" and
+      @ref DataProvider::DataProvider::getFactoryObjectFromStringUseEnv() "getFactoryObjectFromStringUseEnv()") are
+      read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression and a
+      placeholder that reads a file or a URL raise \c PROVIDER-ERROR, and the error of an option string that cannot
+      be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30
     - fixed @ref DataProvider::DpqlSerializer "DpqlSerializer" and @ref DataProvider::DpqlTokenizer "DpqlTokenizer"

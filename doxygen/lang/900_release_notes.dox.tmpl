@@ -430,6 +430,11 @@
     app action option string with one raises \c PARSE-ERROR, for all callers; pass such values as hashes from code
     or call @ref Util::parse_to_qore_value() on trusted text (see @ref dpql_syntax; issue 9695).
 
+    @par DataProvider Factory Strings Hold Literal Options Only
+    The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
+    \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from
+    elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
+
     @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
     On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
     its calls of its own exported functions are direct calls: a function of \c libqore that another object defines

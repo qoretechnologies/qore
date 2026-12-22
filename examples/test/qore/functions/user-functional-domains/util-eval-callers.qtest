@@ -53,7 +53,7 @@ direct=PERMISSION-DENIED:EMBEDDED_LOGIC
 direct.hash=PERMISSION-DENIED:EMBEDDED_LOGIC
 call_function=PERMISSION-DENIED:EMBEDDED_LOGIC
 yaml=PERMISSION-DENIED:EMBEDDED_LOGIC
-dataprovider.factory=PERMISSION-DENIED:EMBEDDED_LOGIC
+dataprovider.factory=PROVIDER-ERROR: the option string of data provider factory string \"q6954nofactory\" cannot be parsed: %EVAL= is not accepted
 dpql=DPQL-PARSE-ERROR: DPQL parse error at line 1, column 1: A hash holds only literal values and inline data: %EVAL= is not accepted. Write the text in quotes to use it as a value.
 lent.creator_headers={X-Q6954: \"creator\"}
 str=\"%EVAL=1+2\"

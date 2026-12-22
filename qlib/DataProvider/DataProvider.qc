@@ -1018,14 +1018,20 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
     #! Returns a data provider object from the given factory string
     /** Factory options are given as string-formatted hash in curly brackets and child data providers are separated by
-        forward slashes
+        forward slashes; the options are read with
+        @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
+        data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
+        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere)
 
         @par Example:
         @code{.py}
 DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
-        @throw PROVIDER-ERROR the given provider factory or child provider is unknown
+        @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
+        parsed or has a form that is not a literal value (the error never gives the option string)
+
+        @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
     */
     static AbstractDataProvider getFactoryObjectFromString(string name) {
         hash<FactoryInfo> info = DataProvider::getFactoryInfoFromString(name);
@@ -1036,14 +1042,20 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
 
     #! Returns a data provider object from the given factory string using environment variables to find the factory
     /** Factory options are given as string-formatted hash in curly brackets and child data providers are separated by
-        forward slashes
+        forward slashes; the options are read with
+        @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
+        data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
+        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere)
 
         @par Example:
         @code{.py}
 DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasource=oracle:user/password@db}/my_table");
         @endcode
 
-        @throw PROVIDER-ERROR the given provider factory or child provider is unknown
+        @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
+        parsed or has a form that is not a literal value (the error never gives the option string)
+
+        @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
     */
 
 
@@ -1086,7 +1098,19 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         auto options;
         if (opts) {
             name = replace(name, "{" + opts + "}", "");
-            options = parse_to_qore_value(opts);
+            # literal values and inline data only: a factory string runs no %EVAL= and reads no file or URL of a
+            # placeholder; the error never gives the option string, which can hold credentials (qore#9695)
+            try {
+                options = parse_to_qore_literal_value(opts);
+            } catch (hash<ExceptionInfo> ex) {
+                *string form;
+                if (ex.err == "PARSE-ERROR") {
+                    form = (ex.desc =~ x/^(.+ is not accepted): the text is read as literal values only/)[0]
+                        ?? (ex.desc =~ x/^(the text has lists or hashes nested more than [0-9]+ levels deep)$/)[0];
+                }
+                throw "PROVIDER-ERROR", sprintf("the option string of data provider factory string %y cannot be "
+                    "parsed%s", name, exists form ? ": " + form : "");
+            }
             if (exists options && options.typeCode() != NT_HASH) {
                 throw "PROVIDER-ERROR", sprintf("option string in %y does not parse to type \"hash\"; got "
                     "type %y instead", name, options.type());

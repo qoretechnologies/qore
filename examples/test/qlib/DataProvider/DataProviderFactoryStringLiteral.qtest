@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+
+%enable-all-warnings
+
+%exec-class DataProviderFactoryStringLiteralTest
+
+#! The options of a factory string are read as literal values only (qore#9695)
+/** DataProvider::getFactoryObjectFromString() and getFactoryObjectFromStringUseEnv() read the options of a factory
+    string with Util::parse_to_qore_literal_value(): an expression (%EVAL=) and a placeholder that reads a file or a URL
+    raise PROVIDER-ERROR before the factory is looked up, and the error never gives the option string.  A factory of
+    a name that does not exist tells an option string that was read (the error of the unknown factory) from one that
+    was refused.
+*/
+public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-dp-factory-literal-");
+        string path;
+
+        const Factory = "qore-test-9695-nofactory";
+        const Secret = "s3cr3t-9695-value";
+    }
+
+    constructor() : Test("DataProviderFactoryStringLiteralTest", "1.0") {
+        path = tmp.path + "/value.txt";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("file-value-marker");
+        f.close();
+
+        addTestCase("forms that are not literal values are refused", \refusedTest());
+        addTestCase("literal values and inline data are read", \acceptedTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        hash<string, string> refused = {
+            "{a=(%EVAL=1+2)}": "%EVAL= is not accepted",
+            "{password=" + Secret + ", a=(%EVAL=1)}": "%EVAL= is not accepted",
+            "{a={b=(%EVAL=1)}}": "%EVAL= is not accepted",
+            "{a=$<" + path + ">}": "$<...> is not accepted",
+            "{password=" + Secret + ", a=$json<" + path + ">}": "$json<...> is not accepted",
+            "{a=(1, $bin<" + path + ">)}": "$bin<...> is not accepted",
+            "{a=$unknown<x>}": "$unknown<...> is not accepted",
+            # the braces are not a level: the factory string gives the text between them
+            "{a=" + strmul("(", 101) + "1" + strmul(")", 101) + "}": "nested more than 100 levels deep",
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + i.key + "/child");
+                assertEq("PROVIDER-ERROR", ex.err, i.key);
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: ",
+                    Factory + "/child"), ex.desc.substr(0, ex.desc.find(": ") + 2), i.key);
+                assertNeq(-1, ex.desc.find(i.value), i.key);
+                string shown = sprintf("%y %y", ex.desc, ex.arg);
+                assertEq(-1, shown.find(Secret), i.key);
+                assertEq(-1, shown.find(path), i.key);
+                assertEq(-1, shown.find("file-value-marker"), i.key);
+            }
+        }
+        # a parse error that is not a refused form gives no option text either
+        hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+            Factory + "{password=" + Secret + ", a=\"unterminated}");
+        assertEq("PROVIDER-ERROR", ex.err);
+        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
+        assertEq(-1, sprintf("%y", ex).find(Secret));
+    }
+
+    acceptedTest() {
+        list<string> accepted = (
+            "{a=1, b=two, c=(1, 2), d={e=f}}",
+            "{a=\"%EVAL=1+2\", b='$<" + path + ">'}",
+            "{a=$hexdata<0a0b>, b=$base64data<Cgs=>}",
+        );
+        foreach string opts in (accepted) {
+            hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(), Factory + opts);
+            # the options were read: the factory is looked up, and it does not exist
+            assertEq("PROVIDER-ERROR", ex.err, opts);
+            assertRegex("^data provider factory \"" + Factory + "\".* is unknown", ex.desc, opts);
+        }
+    }
+
+    private hash<ExceptionInfo> catchError(code get, string name) {
+        try {
+            get(name);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("%y: no exception", name));
+        throw "UNREACHABLE";
+    }
+}
