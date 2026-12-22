@@ -38,6 +38,11 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         return 'raised: ' + ex1.desc;
     }
 }
+
+# calls the given code of the host
+string sub relay(code c, object value, hash<ExceptionInfo> ex) {
+    return c(value, ex);
+}
 ";
     }
 
@@ -105,6 +110,12 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         t.setSandboxManager(trusted);
         t.parse(RestrictedSource, "trusted-sandboxed");
         assertEq("returned", t.callFunction("explain", value, Refusal), "a trusted sandbox");
+        # negative: nor is code that acts for a sandboxed caller, such as the host's code that the sandboxed code calls
+        code host_explain = string sub (object v, hash<ExceptionInfo> e) {
+            return explain(v, e);
+        };
+        assertEq("returned", s.callFunction("relay", host_explain, value, Refusal), "the host's code for it");
+        assertRegex("^raised: ", host_explain(value, Refusal), "the host's code for itself");
     }
 
     #! returns "returned" or "raised: " and the description
