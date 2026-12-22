@@ -383,6 +383,8 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         hash<string, bool> mime_types;
         hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         auto req_body = req.body ?? req.formData;
+        # Validation converts dates and bytes in place. getRequestBody needs the original typed values.
+        auto original_body = req_body;
         op.validateRequest(True, pio, \uri_info, \req_body, \hdr, \mime_types, disable_request_type_check);
 
         # make the call — restDoRawRequest skips the client-side validator's
@@ -391,7 +393,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         # above; the response is still validated via buildResponse's parseResponse
         hash<RestClient::RestResponseInfo> info;
         try {
-            *data body = op.getRequestBody(pio, req_body, \hdr, disable_request_type_check);
+            *data body = op.getRequestBody(pio, original_body, \hdr, disable_request_type_check);
 
             # ensure we specify JSON for the response if possible
             if (!hdr.Accept && op.produces{MimeTypeJson}) {

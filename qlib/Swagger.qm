@@ -37,7 +37,7 @@
 %endtry
 
 %requires(reexport) Mime >= 1.9
-%requires(reexport) Util >= 1.3
+%requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.6
 %requires(reexport) FileLocationHandler
@@ -149,8 +149,12 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_13 Swagger v2.13
     - Clients and servers now use the declared \c collectionFormat for array parameters in
       <tt>application/x-www-form-urlencoded</tt> and <tt>multipart/form-data</tt> request bodies (qore#9681).
-      Multipart arrays with \c multi use a separate part for each item. Arrays of files are invalid in Swagger 2.0.
-      An empty field represents an empty array.
+      Clients send the declared default of an omitted form array. An explicit empty array overrides the default.
+      A single empty field represents an empty array, so it cannot also represent one empty string.
+      Servers preserve empty items in longer lists and split after URL decoding, so <tt>%2C</tt> separates CSV
+      items. Clients reject an item containing its separator. Use \c multi to send one field or part per item.
+      Nested arrays use the format of each level. Operations with file or object array items raise an error
+      on use, allowing other operations in the schema to load.
 
     @section swagger_2_12 Swagger v2.12
     - @ref Swagger::SwaggerSchema::getType() "Array types" now apply the same types, formats and constraints
@@ -2006,34 +2010,50 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return processRequestIntern(method, path, body, headers, content_types, compact_serialization);
     }
 
-    #! MIME has already validated the pairs. Split the raw values before decoding so %2C stays data.
+    #! Split each array level after URL decoding. Preserve trailing empty items and repeated keys.
+    private list<auto> decodeFormList(string name, object param, list<string> fields, string path, string method) {
+        list<auto!> values = ();
+        if (fields.size() == 1 && fields[0] == "") {
+            return values;
+        }
+        *string sep = form_array_separator(param);
+        foreach string field in (fields) {
+            foreach string text in (sep && field != "" ? field.split(sep, False, True) : (field,)) {
+                auto item = param.items;
+                if (item.type == "array") {
+                    push values, decodeFormList(name, item, (text,), path, method);
+                } else if (item.type == "boolean") {
+                    *bool v = parse_boolean_strict(text);
+                    if (!exists v) {
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid boolean in form field %y", name);
+                    }
+                    push values, v;
+                } else if (item.type == "number" || item.type == "integer") {
+                    if (item.type == "number" && text !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Invalid number in form field %y", name);
+                    }
+                    push values, RestSchemaValidator::AbstractParameterObject::convertQueryArg(item.type, item.format,
+                        NOTHING, path, method, name, text);
+                } else {
+                    push values, text;
+                }
+            }
+        }
+        return values;
+    }
+
+    #! MIME has already validated the pairs. Retain even empty values for repeated array fields.
     private decodeFormArrays(OperationObject op, string path, string method, string encoded,
             reference<hash<auto>> body) {
-        hash<auto> arrays;
+        hash<auto> arrays = {};
         foreach string pair in (encoded.split("&")) {
             int pos = pair.find("=");
             string name = decode_url(pair.substr(0, pos));
             auto param = op.formData{name};
-            if (param.type != "array") {
-                continue;
-            }
-            string raw = pair.substr(pos + 1);
-            if (!exists arrays{name}) {
-                arrays{name} = ();
-            }
-            if (raw == "" || param.collectionFormat == "multi") {
-                arrays{name} += decode_url(raw);
-            } else {
-                if (param.collectionFormat == "ssv") {
-                    raw =~ s/\+| /%20/g;
-                } else if (param.collectionFormat == "tsv") {
-                    raw =~ s/\t/%09/g;
-                } else if (param.collectionFormat == "pipes") {
-                    raw =~ s/%7c|\|/%7C/gi;
-                }
-                foreach string part in (raw.split(param.getCollectionSeparator(name))) {
-                    arrays{name} += decode_url(part);
-                }
+            if (param.type == "array") {
+                string raw = pair.substr(pos + 1);
+                raw =~ s/\+/ /g;
+                push arrays{name}, decode_url(raw);
             }
         }
         setFormArrays(op, path, method, arrays, \body);
@@ -2042,36 +2062,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     private setFormArrays(OperationObject op, string path, string method, hash<auto> arrays,
             reference<hash<auto>> body) {
         foreach hash<auto> field in (arrays.pairIterator()) {
-            auto param = op.formData{field.key};
-            # A single empty field represents an empty list. Keep empty items among repeated fields.
-            if (field.value.size() == 1 && field.value[0] == "") {
-                body{field.key} = ();
-                continue;
-            }
-            body{field.key} = param.items.type == "string" ? field.value
-                : RestSchemaValidator::AbstractParameterObject::convertQueryArg("array", NOTHING, param.items,
-                    path, method, field.key, field.value);
+            body{field.key} = decodeFormList(field.key, op.formData{field.key}, field.value, path, method);
         }
     }
 
     #! Read repeated fields in wire order. A scalar field still takes the last part of that name.
     private hash<auto> decodeMultipart(OperationObject op, string path, string method, string ct, data payload) {
         hash<auto> body = {};
-        hash<auto> arrays;
+        hash<auto> arrays = {};
         foreach hash<FormDataMessageInfo> part in (MultiPartFormDataMessage::parseMessageParts(ct, payload)) {
             auto param = op.formData{part.name};
-            if (param.type != "array") {
-                body{part.name} = part.body;
-                continue;
-            }
-            if (!exists arrays{part.name}) {
-                arrays{part.name} = ();
-            }
-            string text = part.body.toString();
-            if (param.collectionFormat == "multi" || text == "") {
-                arrays{part.name} += text;
+            if (param.type == "array") {
+                push arrays{part.name}, part.body.toString();
             } else {
-                arrays{part.name} += text.split(decode_url(param.getCollectionSeparator(part.name)));
+                body{part.name} = part.body;
             }
         }
         setFormArrays(op, path, method, arrays, \body);
@@ -3333,9 +3337,46 @@ public class PathItemObject inherits ParameterGroup, RestSchemaValidator::Abstra
     }
 }
 
-#! Format a validated form item as text before applying the media type's escaping rules.
-string sub form_item_text(auto item) {
-    return item.typeCode() == NT_BOOLEAN ? (item ? "true" : "false") : item.toString();
+#! The separator in decoded form data. A repeated field has no separator.
+*string sub form_separator(*string format) {
+    switch (format) {
+        case "multi": return NOTHING;
+        case "ssv": return " ";
+        case "tsv": return "\t";
+        case "pipes": return "|";
+    }
+    return ",";
+}
+
+#! A referenced definition can have ordinary SchemaObject items with the default CSV format.
+*string sub form_array_separator(object param) {
+    return param instanceof TypedParameter || param instanceof ParameterItemsSchemaObject
+        ? form_separator(param.collectionFormat) : ",";
+}
+
+#! Format one array level. Join nested values before escaping the complete form field.
+list<string> sub form_array_fields(string name, object param, list<auto> items) {
+    *string sep = form_array_separator(param);
+    list<string> values = ();
+    foreach auto item in (items) {
+        string text;
+        if (item.typeCode() == NT_LIST && param.items.type == "array") {
+            text = form_array_fields(name, param.items, item)[0];
+        } else if (item.typeCode() == NT_LIST || item.typeCode() == NT_HASH) {
+            throw "SERIALIZATION-ERROR", sprintf("Unsupported structured item in form field %y", name);
+        } else {
+            text = item.typeCode() == NT_BOOLEAN ? (item ? "true" : "false") : item.toString();
+        }
+        if (!text.isEncodingValid()) {
+            throw "INVALID-ENCODING", sprintf("Invalid text encoding in form field %y", name);
+        }
+        if (sep && text.contains(sep)) {
+            throw "SERIALIZATION-ERROR", sprintf("Form field %y contains its separator; use collectionFormat multi",
+                name);
+        }
+        values += text;
+    }
+    return sep ? (join(sep, values),) : values;
 }
 
 #! Array parts are text fields. Keep the existing filename policy for scalar fields in each client.
@@ -3345,16 +3386,12 @@ hash<MessageInfo> sub encode_multipart_form(OperationObject op, hash<auto> body,
     foreach hash<auto> field in (body.pairIterator()) {
         auto param = op.formData{field.key};
         if (param.type == "array" && field.value.typeCode() == NT_LIST) {
-            list<string> values = map form_item_text($1), field.value;
+            list<string> values = form_array_fields(field.key, param, field.value);
             if (!values) {
                 message.addPart("", field.key, hdr);
-            } else if (param.collectionFormat == "multi") {
-                foreach string value in (values) {
-                    message.addRepeatedPart(value, field.key, hdr);
-                }
-            } else {
-                string sep = decode_url(param.getCollectionSeparator(field.key));
-                message.addPart(join(sep, values), field.key, hdr);
+            }
+            foreach string value in (values) {
+                message.addRepeatedPart(value, field.key, hdr);
             }
         } else {
             message.addPart(<FormDataMessageInfo>{
@@ -3378,11 +3415,17 @@ string sub encode_form_body(OperationObject op, hash<auto> body) {
             continue;
         }
         string name = encode_url(field.key, True);
-        list<string> parts = ();
-        foreach auto item in (field.value) {
-            parts += encode_url(form_item_text(item), True);
+        list<string> values = form_array_fields(field.key, param, field.value);
+        if (!values) {
+            pairs += name + "=";
         }
-        pairs += name + "=" + join(param.getCollectionSeparator(name), parts);
+        foreach string value in (values) {
+            string encoded = encode_url(value, True);
+            if (param.collectionFormat != "multi") {
+                encoded =~ s/%2C/,/gi;
+            }
+            pairs += name + "=" + encoded;
+        }
     }
     return join("&", pairs);
 }
@@ -3660,13 +3703,23 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
     private checkForm(bool serialize, reference<auto> body) {
         hash<auto!> fields = body.typeCode() == NT_HASH ? body : {};
         foreach hash<auto> field in (formData.pairIterator()) {
+            auto param = field.value;
+            # Walk inline items only. Referenced schema definitions may be recursive.
+            while (param.type == "array" && param.items instanceof ParameterItemsSchemaObject
+                    && param.items.type == "array") {
+                param = param.items;
+            }
+            if (param.type == "array" && inlist(param.items.type, ("file", "object"))) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Form field %y cannot contain %s items",
+                    field.key, param.items.type);
+            }
             if (fields{field.key}.typeCode() == NT_LIST) {
                 list<auto!> values = fields{field.key};
                 fields{field.key} = values;
             }
             field.value.check(serialize, True, path, method, "formData." + field.key, \fields{field.key});
         }
-        if (exists body || fields) {
+        if (body.typeCode() == NT_HASH || (!exists body && fields)) {
             body = fields;
         }
     }
@@ -4396,10 +4449,6 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             if (exists oh.items) {
                 items = ParameterItemsSchemaObject::newSchemaObject("items", oh.items ?? {"type": "object"}, swagger,
                     oh."in");
-                if (inLoc == "formData" && items.type == "file") {
-                    throw "INVALID-FIELD-VALUE", sprintf("Swagger 2.0 form parameter %y cannot be an array of files",
-                        name);
-                }
             }
             if (optional_field(objType, oh, "collectionFormat", NT_STRING, \collectionFormat)) {
                 if (!ParameterCollectionFormats{collectionFormat})
@@ -4438,13 +4487,8 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         @since Swagger 2.13
     */
     string getCollectionSeparator(string encoded_name) {
-        switch (collectionFormat) {
-            case "multi": return "&" + encoded_name + "=";
-            case "ssv": return "%20";
-            case "tsv": return "%09";
-            case "pipes": return "%7C";
-        }
-        return ",";
+        *string sep = form_separator(collectionFormat);
+        return sep ? (sep == "," ? sep : encode_url(sep, True)) : "&" + encoded_name + "=";
     }
 
     #! validates the value against the schema definition
@@ -5044,6 +5088,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @param require_items require items for arrays
         @param location the location of the schema in its document, if known; see
         @ref RestSchemaValidator::AbstractRestSchemaObject::getSchemaIdentity() "getSchemaIdentity()"
+        @param form_items preserve the collection format of each nested form array
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
@@ -5052,7 +5097,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
     private constructor(string name, hash<auto> oh, SwaggerSchema swagger, *string hash_str, *bool require_items,
-            *string location)
+            *string location, bool form_items = False)
             : ObjectBase(oh), SchemaBase("Schema", oh) {
         self.name = name;
         self.swagger := swagger;
@@ -5074,8 +5119,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             on_error rethrow $1.err, sprintf("%s (while processing schema %s)", $1.desc, name);
             if (type == "array" && (require_items || exists oh.items)) {
-                items = newSchemaObject("items", oh.items ?? {"type": "object"}, swagger, NOTHING,
-                    AbstractRestSchemaObject::childSchemaIdentity(location, "items"));
+                # Each level of a Swagger form array may have its own collectionFormat.
+                if (form_items) {
+                    items = ParameterItemsSchemaObject::newSchemaObject("items", oh.items ?? {"type": "object"},
+                        swagger, "formData");
+                } else {
+                    items = newSchemaObject("items", oh.items ?? {"type": "object"}, swagger, NOTHING,
+                        AbstractRestSchemaObject::childSchemaIdentity(location, "items"));
+                }
             }
 
             if (oh.hasKey("default")) {
@@ -5655,7 +5706,8 @@ public class ParameterItemsSchemaObject inherits SchemaObject {
         @throws INVALID-REFERENCE cannot resolve reference; unknown attributes in description
         @throws REQUIRED-FIELD-MISSING required field is missing
      */
-    private constructor(string name, hash<auto> oh, SwaggerSchema swagger, *string inLoc) : SchemaObject(name, oh, swagger) {
+    private constructor(string name, hash<auto> oh, SwaggerSchema swagger, *string inLoc)
+            : SchemaObject(name, oh, swagger, NOTHING, NOTHING, NOTHING, inLoc == "formData") {
         if (optional_field("Parameter Items Schema", oh, "collectionFormat", NT_STRING, \collectionFormat)) {
             if (!CollectionFormats{collectionFormat})
                 throw "INVALID-FIELD-VALUE",
