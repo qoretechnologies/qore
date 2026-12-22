@@ -570,7 +570,11 @@ DataFrame::constructor(list<auto> records) {
 
 //! Creates a DataFrame from a hash of column lists
 /** @param columns a hash where keys are column names and values are lists
-    of column values; all lists must have the same length
+    of column values or dense \c buffer<T> columns; all columns must have the same length
+
+    Restricted code (sandboxed, or acting for sandboxed code) keeps a \c buffer<T> column without a copy only when
+    nothing else can reach the buffer (ex: it is created in the call); a buffer that a variable, a container or
+    another object also holds is copied, so the DataFrame never writes into storage that another principal holds.
 
     @throw DATAFRAME-ERROR if column lengths are inconsistent
 */
@@ -658,7 +662,20 @@ list<auto> DataFrame::getColumn(string name) [flags=RET_VALUE_ONLY] {
     represented as a dense buffer
 */
 auto DataFrame::getColumnBuffer(string name) [flags=RET_VALUE_ONLY] {
-    return df->getColumnBuffer(dataFrameStdString(name), xsink);
+    bool is_shared_storage = false;
+    ReferenceHolder<QoreBufferNode> buf(df->getColumnBuffer(dataFrameStdString(name), xsink, &is_shared_storage), xsink);
+    if (*xsink || !buf) {
+        return QoreValue();
+    }
+    if (is_shared_storage) {
+        // Register this DataFrame QoreObject on the buffer's storage root and return a detached copy to
+        // restricted callers when this DataFrame or the backing storage is shared (qore#9576)
+        buf->registerSharedOwner(self);
+        if ((qore_object_is_shared(self) || buf->hasSharedOwner()) && !qore_caller_creates_shared_objects()) {
+            return buf->copy(xsink);
+        }
+    }
+    return buf.release();
 }
 
 //! Returns a row as a hash
@@ -1235,7 +1252,8 @@ auto DataFrame::toColumnarResult() [flags=RET_VALUE_ONLY] {
 /** This method preserves dense \c buffer<T> columns stored in native
     ColumnarResult objects, so SQL-to-DataFrame flows can avoid materializing
     primitive and string columns as lists. ColumnarResult-compatible objects are still
-    accepted through their \c toColumnHash() method.
+    accepted through their \c toColumnHash() method.  Restricted code (sandboxed, or acting for sandboxed code) gets a
+    copy of every \c buffer<T> column, as the ColumnarResult holds the buffers.
 
     @param result a \c Qore::SQL::ColumnarResult object
     @return a new DataFrame
@@ -1327,6 +1345,9 @@ string DataFrame::toString(int max_rows = 10) [flags=RET_VALUE_ONLY] {
     @throw DATAFRAME-COLUMN-ERROR if column already exists or row count mismatch
 */
 nothing DataFrame::addColumn(string name, list<auto> data) {
+    if (qore_check_shared_object_change(self, "add a column to DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->addColumn(*self, dataFrameStdString(name), data, xsink);
 }
 
@@ -1335,6 +1356,9 @@ nothing DataFrame::addColumn(string name, list<auto> data) {
     @throw DATAFRAME-COLUMN-ERROR if column not found
 */
 nothing DataFrame::dropColumn(string name) {
+    if (qore_check_shared_object_change(self, "drop a column from DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->dropColumn(*self, dataFrameStdString(name), xsink);
 }
 
@@ -1344,6 +1368,9 @@ nothing DataFrame::dropColumn(string name) {
     @throw DATAFRAME-COLUMN-ERROR if old column not found or new name already exists
 */
 nothing DataFrame::renameColumn(string old_name, string new_name) {
+    if (qore_check_shared_object_change(self, "rename a column in DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->renameColumn(dataFrameStdString(old_name), dataFrameStdString(new_name), xsink);
 }
 

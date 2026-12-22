@@ -142,6 +142,9 @@ lof.fit(data_records);
     @throw ML-LOF-ERROR if fitting fails
 */
 nothing LOF::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit LOF", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -162,6 +165,9 @@ lof.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)));
     @throw ML-DATA-ERROR if the matrix is empty or malformed
 */
 nothing LOF::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit LOF", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

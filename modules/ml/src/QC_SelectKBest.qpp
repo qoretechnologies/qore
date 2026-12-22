@@ -84,6 +84,9 @@ SelectKBest::copy() {
     @param target list of target values (class labels for f_classif)
 */
 nothing SelectKBest::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit SelectKBest", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);
@@ -117,6 +120,9 @@ list<auto> SelectKBest::transformMatrix(list<list<float>> matrix) {
     @return list of row lists with only selected features
 */
 list<auto> SelectKBest::fitTransformMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit SelectKBest", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);

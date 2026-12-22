@@ -92,6 +92,9 @@ scaler.fit(training_data);
     @throw ML-DATA-ERROR data format errors
 */
 nothing StandardScaler::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit StandardScaler", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -108,6 +111,9 @@ nothing StandardScaler::fit(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing StandardScaler::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit StandardScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -274,6 +280,9 @@ list<list<float>> StandardScaler::inverseTransformMatrix(list<list<float>> matri
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<auto>> StandardScaler::fitTransform(list<auto> data) {
+    if (qore_check_shared_object_change(self, "fit StandardScaler", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -305,6 +314,9 @@ list<hash<auto>> StandardScaler::fitTransform(list<auto> data) {
     @throw ML-DATA-ERROR data format errors
 */
 list<list<float>> StandardScaler::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit StandardScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -347,6 +359,9 @@ DataFrame::DataFrame scaled({
     @throw ML-DATA-ERROR data format errors
 */
 list<auto> StandardScaler::fitTransformMatrixColumns(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit StandardScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

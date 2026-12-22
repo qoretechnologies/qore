@@ -15359,7 +15359,12 @@ list<auto> l = table.getAlignSql(table2);
                 if (!t.indexes.hasKey(ix.name)
                     && t.indexes
                     && (*AbstractIndex other = t.indexes.findEqual(ix))
-                    && !indexes.hasKey(other.name)) {
+                    && !indexes.hasKey(other.name)
+                    # where keys have indexes of their own that are not ordinary indexes, the name of a key that the
+                    # table has or takes in the alignment is the name of the key's index: another index is not renamed
+                    # to it (qore#9636)
+                    && !(keysHaveUnlistedIndexesImpl()
+                        && tableKeyTakesNameUnlocked(t, other.name, opt, preserved_checks))) {
                     # rename index; one that the database cannot rename is the template's index under its name in
                     # the database
                     if (ix.supportsRename()) {
@@ -15582,8 +15587,12 @@ list<auto> l = table.getAlignSql(table2);
                 *string pk_index = t.primaryKey.getIndex();
                 if (pk_index && t.indexes.hasKey(pk_index))
                     t.indexes{pk_index}.setSupportingConstraint();
-                if (constraintsLinkedToIndexesImpl() && indexes.hasKey(t.primaryKey.getName()))
+                # the key is added with the table's index of its name where that index is the key's declared index
+                # (qore#9636); else it is added with an index of its own
+                if (constraintsLinkedToIndexesImpl() && indexes.hasKey(t.primaryKey.getName())
+                    && !primaryKeyTakesTableIndexUnlocked(t, opt)) {
                     t.primaryKey.clearIndex();
+                }
             }
         } else if (!primaryKey.empty()) {
             l += getDropReferencingForeignConstraintsSqlUnlocked(primaryKey.keys(), opt);
@@ -15636,6 +15645,11 @@ list<auto> l = table.getAlignSql(table2);
             # check for indexes in the template that are not present or different in the current table
             foreach AbstractIndex ix in (t.indexes.iterator()) {
                 if (!indexes.hasKey(ix.name)) {
+                    if (keyIndexMatchesUnlocked(t, ix)) {
+                        # the index of a key that the table keeps (qore#9636)
+                        AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "index", ix.name, name);
+                        continue;
+                    }
                     # add index to table
                     l += AbstractDatabase::doCallback(opt, ix.getCreateSql(getSqlName(), opt),
                         AbstractDatabase::AC_Add, "index", ix.name, name);
@@ -17424,7 +17438,9 @@ on_exit printf("SQL> %s\n", sql);
         if (!manual && !indexes)
             indexes @= getIndexesImpl();
 
-        if (!primaryKey.empty())
+        # a key loaded from a database whose keys have indexes of their own that it does not list as indexes has no
+        # other index (qore#9636)
+        if (!primaryKey.empty() && !keysHaveUnlistedIndexesImpl())
             primaryKey.findMatchingIndex(indexes);
 
         inDb = True;
@@ -17531,12 +17547,16 @@ on_exit printf("SQL> %s\n", sql);
             indexes @= getIndexesImpl();
         }
 
-        foreach AbstractConstraint c in (constraints.iterator()) {
-            if (!(c instanceof AbstractUniqueConstraint)) {
-                continue;
+        # a key loaded from a database whose keys have indexes of their own that it does not list as indexes has no
+        # other index (qore#9636)
+        if (!keysHaveUnlistedIndexesImpl()) {
+            foreach AbstractConstraint c in (constraints.iterator()) {
+                if (!(c instanceof AbstractUniqueConstraint)) {
+                    continue;
+                }
+                AbstractUniqueConstraint uk = cast<AbstractUniqueConstraint>(c);
+                uk.findMatchingIndex(indexes);
             }
-            AbstractUniqueConstraint uk = cast<AbstractUniqueConstraint>(c);
-            uk.findMatchingIndex(indexes);
         }
 
         inDb = True;
@@ -17692,6 +17712,137 @@ on_exit printf("SQL> %s\n", sql);
         @since SqlUtil 3.0.0
     */
     private bool partitionUniqueKeysRequireAllColumnsImpl() {
+        return False;
+    }
+
+    #! Returns @ref True "True" if the declared index \a ix is the index of a key that the table keeps
+    /** A database that gives a primary key or a unique constraint an index of the key's name that is not an ordinary
+        index of the table (PostgreSQL: see @ref indexIsKeyIndexImpl()) has the declared index of a template that also
+        declares the key with the index's name and columns (ex: a unique index and the unique constraint that uses it,
+        created with <tt>add constraint X unique using index X</tt>) when the table has that key as well: then the
+        index is neither created nor renamed, as the key has it (qore#9636).
+
+        The table's key has the template's name already (the keys are renamed before the indexes are created), but for
+        a primary key, which is renamed after them; the columns of both keys are the index's columns in their order,
+        so the alignment keeps the key and so its index.
+
+        @since SqlUtil 3.20.0
+    */
+    private:internal bool keyIndexMatchesUnlocked(AbstractTable t, AbstractIndex ix) {
+        if (!keysHaveUnlistedIndexesImpl() || !indexIsKeyIndexImpl(ix)) {
+            return False;
+        }
+        list<string> cols = ix.columns.keys();
+        if (!t.primaryKey.empty() && t.primaryKey.getName() == ix.name) {
+            # the table's primary key is renamed to the template's name in place, if its name is another
+            return t.primaryKey.keys() == cols && !primaryKey.empty() && primaryKey.keys() == cols;
+        }
+        *AbstractConstraint tc = t.constraints && t.constraints.hasKey(ix.name) ? t.constraints{ix.name} : NOTHING;
+        *AbstractConstraint c = constraints && constraints.hasKey(ix.name) ? constraints{ix.name} : NOTHING;
+        return tc instanceof AbstractUniqueConstraint && c instanceof AbstractUniqueConstraint
+            && cast<AbstractUniqueConstraint>(tc).keys() == cols && cast<AbstractUniqueConstraint>(c).keys() == cols;
+    }
+
+    #! Returns @ref True "True" if the template's primary key, which the table lacks, is added with the table's index of its name
+    /** where keys have indexes of their own that are not ordinary indexes, the template's primary key has the
+        declared index of its name as its index, with its columns in their order and the form of a key's index, and
+        the table's index of that name is aligned to it, or, when the indexes are not aligned, has the form of a key's
+        index with the key's columns in their order
+
+        @since SqlUtil 3.20.0
+    */
+    private:internal bool primaryKeyTakesTableIndexUnlocked(AbstractTable t, *hash<auto> opt) {
+        string name = t.primaryKey.getName();
+        if (!keysHaveUnlistedIndexesImpl() || t.primaryKey.getIndex() != name || !t.indexes
+            || !t.indexes.hasKey(name)) {
+            return False;
+        }
+        AbstractIndex ix = t.indexes{name};
+        if (!indexIsKeyIndexImpl(ix) || ix.columns.keys() != t.primaryKey.keys()) {
+            return False;
+        }
+        # the table's index is aligned to the declared one before the key is added, unless the indexes are omitted
+        if (opt.omit.indexes) {
+            AbstractIndex live = indexes{name};
+            return indexIsKeyIndexImpl(live) && live.columns.keys() == t.primaryKey.keys();
+        }
+        return True;
+    }
+
+    #! Returns @ref True "True" if a primary key or unique constraint of the table has \a name or takes it in the alignment with the template \a t and the options \a opt
+    /** as the renames of getAlignSql() do after the indexes are renamed: \c constraint_map (but for the preserved
+        check constraints \a preserved_checks), the automatic renames of unique constraints and the rename of a
+        primary key with the template's primary key's columns
+
+        @since SqlUtil 3.20.0
+    */
+    private:internal bool tableKeyTakesNameUnlocked(AbstractTable t, string name, *hash<auto> opt,
+            *hash<string, bool> preserved_checks) {
+        # the table's primary key with the template's primary key's columns is renamed to its name
+        if (!t.primaryKey.empty() && t.primaryKey.getName() == name && !primaryKey.empty()
+            && primaryKey.keys() == t.primaryKey.keys()) {
+            return True;
+        }
+        if (!primaryKey.empty() && (primaryKey.getName() == name || opt.constraint_map{primaryKey.getName()} == name)) {
+            return True;
+        }
+        if (!constraints) {
+            return False;
+        }
+        # the names of the table's unique constraints after the renames
+        hash<string, AbstractUniqueConstraint> uks = {};
+        foreach AbstractConstraint c in (constraints.iterator()) {
+            if (c instanceof AbstractUniqueConstraint) {
+                uks{c.getName()} = cast<AbstractUniqueConstraint>(c);
+            }
+        }
+        if (uks{name}) {
+            return True;
+        }
+        HashIterator i(opt.constraint_map);
+        while (i.next()) {
+            string key = i.getKey();
+            if (uks{key} && !(foreignConstraints && foreignConstraints.hasKey(key)) && !preserved_checks{key}
+                && !preserved_checks{i.getValue()}) {
+                AbstractUniqueConstraint uk = remove uks{key};
+                uks{i.getValue()} = uk;
+            }
+        }
+        if (t.constraints) {
+            foreach string key in (keys uks) {
+                AbstractUniqueConstraint uk = uks{key};
+                *AbstractUniqueConstraint other;
+                if (!t.constraints.hasKey(key) && (other = t.constraints.findEqualUniqueConstraint(uk))
+                    && !uks.hasKey(other.getName())) {
+                    remove uks{key};
+                    uks{other.getName()} = uk;
+                }
+            }
+        }
+        return exists uks{name};
+    }
+
+    #! Returns @ref True "True" if the declared index \a ix has the form of the index that the database gives a primary key or unique constraint of the index's name, which it does not describe as an ordinary index of the table
+    /** Called while the table lock is held.  The default implementation returns @ref False "False": the database
+        describes the index of a key as an index of the table, or has no index of a key apart from the key.
+
+        @param ix a declared index of the template
+
+        @return @ref True "True" if a key of the name of \a ix on its columns has \a ix as its index
+
+        @since SqlUtil 3.20.0
+    */
+    private bool indexIsKeyIndexImpl(AbstractIndex ix) {
+        return False;
+    }
+
+    #! Returns @ref True "True" if the database gives each primary key and unique constraint an index of its own that it does not describe as an ordinary index of the table
+    /** Then a key read from the database is not matched with another index of the table that has its columns.  The
+        default implementation returns @ref False "False".
+
+        @since SqlUtil 3.20.0
+    */
+    private bool keysHaveUnlistedIndexesImpl() {
         return False;
     }
 

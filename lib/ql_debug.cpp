@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreBufferNodePrivate.h"
 #include <qore/QoreEmbedding.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
@@ -35064,6 +35065,13 @@ static QoreValue f_dbg_http_idle_entries(const QoreListNode* params, RuntimeConf
     return qore_dbg_http_idle_entries();
 }
 
+//! Returns the number of live QoreObject owners registered on the buffer's canonical storage root (qore#9574, qore#9576)
+static QoreValue f_dbg_buffer_shared_owner_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreBufferNode* buf = get_param_value(params, 0).get<const QoreBufferNode>();
+    return buf ? (int64)qore_buffer_node_private::view(buf).dbgSharedOwnerCount() : (int64)0;
+}
+
 //! Debug-only: waits until HTTP/1 connections started their keep-alive idle time after a response at least the given
 //! number of times (see dbg_http_idle_entries()); False if the wait timed out (qore#7855)
 static QoreValue f_dbg_http_wait_idle_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -63126,6 +63134,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "offset");
     qns.addBuiltinVariant("dbg_http_idle_entries", f_dbg_http_idle_entries,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_buffer_shared_owner_count", f_dbg_buffer_shared_owner_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bufferTypeInfo, QORE_PARAM_NO_ARG, "buf");
     qns.addBuiltinVariant("dbg_http_wait_idle_entries", f_dbg_http_wait_idle_entries,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",

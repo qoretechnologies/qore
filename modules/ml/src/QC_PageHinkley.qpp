@@ -113,6 +113,9 @@ PageHinkley::copy() {
     @throw ML-PAGEHINKLEY-ERROR the value is not a finite number; the detector is unchanged
 */
 bool PageHinkley::add(float value) {
+    if (qore_check_shared_object_change(self, "add an observation to PageHinkley", xsink)) {
+        return false;
+    }
     // an observation that is not a finite number would make the mean and the sums not a number (qore#7852)
     if (!std::isfinite(value)) {
         xsink->raiseException("ML-PAGEHINKLEY-ERROR", "an observation must be a finite number; got %g", value);
@@ -147,5 +150,8 @@ int PageHinkley::getTotal() [flags=CONSTANT] {
     to start monitoring the new model's performance.
 */
 nothing PageHinkley::reset() {
+    if (qore_check_shared_object_change(self, "reset PageHinkley", xsink)) {
+        return QoreValue();
+    }
     ph->reset();
 }

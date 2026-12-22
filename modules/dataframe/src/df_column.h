@@ -568,6 +568,18 @@ DLLLOCAL std::shared_ptr<ColumnData> buildColumnData(const QoreListNode* values,
 DLLLOCAL std::shared_ptr<ColumnData> buildColumnDataAuto(const QoreListNode* values,
     ExceptionSink* xsink);
 
+//! Gives the buffer that a column built from a caller's buffer may keep without a copy (qore#9576)
+/** A restricted caller (see qore_caller_creates_shared_objects()) keeps the buffer only when nothing but the caller's
+    reference can reach it; otherwise \a holder gets a private copy and \a values points to it.  Unrestricted callers
+    keep the buffer.  \a held_by_source is true when the container that the caller got the buffer from (a ColumnarResult, a
+    hash that something else also holds) holds it, as the buffer's reference count then does not show the other
+    holder.  Call it only for a buffer that the caller supplied, not for the buffers that the module made.
+
+    @return 0 on success, -1 if the copy raised an exception
+*/
+DLLLOCAL int privateColumnBuffer(const QoreBufferNode*& values, ReferenceHolder<QoreBufferNode>& holder,
+    bool held_by_source, ExceptionSink* xsink);
+
 //! Build a ColumnData from a typed Qore buffer
 DLLLOCAL std::shared_ptr<ColumnData> buildColumnDataFromBuffer(const QoreBufferNode* values,
     ExceptionSink* xsink);

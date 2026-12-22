@@ -63,6 +63,9 @@ void QoreLoggerEvent::init(ExceptionSink* xsink) {
 }
 
 void QoreLoggerEvent::del() {
+#ifdef DEBUG
+    qore_logger_dbg_del_arrived(QLSH_EVENT);
+#endif
     // the start time is released when the module is deleted, while the types still exist; its holder is never
     // destroyed (qore#8833)
     SimpleRefHolder<DateTimeNode> st;
@@ -70,6 +73,9 @@ void QoreLoggerEvent::del() {
         AutoLocker al(m);
         st = startTime.release();
     }
+#ifdef DEBUG
+    qore_logger_dbg_del_finished(QLSH_EVENT);
+#endif
 
     qore_unregister_fork_handler(m_fork_reg);
     m_fork_reg = nullptr;
@@ -229,12 +235,21 @@ DateTimeNode* QoreLoggerEvent::getTimeStamp() const {
     @see @ref getStartTime()
 */
 DateTimeNode* QoreLoggerEvent::getRelativeTime(ExceptionSink* xsink) const {
-    AutoLocker al(m);
-    // the start time is passed as a date, not as the pointer that its holder's operator*() gives: a pointer converts
-    // to a DateTime through DateTime(bool), as a relative date of zero, and the timestamp itself was returned
-    const DateTimeNode* start = *startTime;
+    SimpleRefHolder<DateTimeNode> start;
+    {
+        AutoLocker al(m);
+#ifdef DEBUG
+        qore_logger_dbg_hold_read(QLSH_EVENT);
+#endif
+        if (startTime) {
+            start = startTime->refSelf();
+        }
+    }
+    if (!start) {
+        return DateTimeNode::makeRelative(0, 0, 0, 0, 0, 0, 0);
+    }
     // a difference out of range raises INVALID-DATE (qore#6103)
-    return timeStamp->subtractBy(*start, xsink);
+    return timeStamp->subtractBy(**start, xsink);
 }
 
 //! Returns throwable info, if any
@@ -263,13 +278,17 @@ QoreStringNode* QoreLoggerEvent::getMessage(ExceptionSink* xsink) const {
 //! Returns the time when the application/logger started to calculate relative time
 DateTimeNode* QoreLoggerEvent::getStartTime() {
     AutoLocker al(m);
+    if (!startTime) {
+        return DateTimeNode::makeAbsolute(nullptr, 0, 0);
+    }
     return startTime->refSelf();
 }
 
 //! Sets the starting time for relative time
 void QoreLoggerEvent::setStartTime(const DateTimeNode* time) {
+    assert(time);
     AutoLocker al(m);
-    startTime = time->refSelf();;
+    startTime = time->refSelf();
 }
 
 void QoreLoggerEvent::renderMessageLocked(ExceptionSink* xsink) const {

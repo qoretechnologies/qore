@@ -166,6 +166,9 @@ knn.fit(training_data, "species");
     a 64-bit integer
 */
 nothing KNN::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit KNN", xsink)) {
+        return QoreValue();
+    }
     // Extract field names from first record, excluding target
     if (!data || data->empty()) {
         xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
@@ -248,6 +251,9 @@ knn.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)), (0, 1, 0));
     a 64-bit integer
 */
 nothing KNN::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit KNN", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

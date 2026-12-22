@@ -704,6 +704,33 @@ struct HeldQoreValue {
     QoreValue value;
 };
 
+//! Holds the in-place write pins of the output buffers of one run and releases them in every exit path (qore#9576)
+class StorageWritePins {
+public:
+    DLLLOCAL StorageWritePins() = default;
+    StorageWritePins(const StorageWritePins&) = delete;
+    StorageWritePins& operator=(const StorageWritePins&) = delete;
+
+    DLLLOCAL ~StorageWritePins() {
+        for (const QoreBufferNode* b : pinned) {
+            b->endStorageWrite();
+        }
+    }
+
+    //! Pins the storage of \a b; returns -1 if another object holds it
+    DLLLOCAL int pin(const QoreBufferNode* b) {
+        pinned.reserve(pinned.size() + 1);
+        if (b->beginStorageWrite()) {
+            return -1;
+        }
+        pinned.push_back(b);
+        return 0;
+    }
+
+private:
+    std::vector<const QoreBufferNode*> pinned;
+};
+
 struct OnnxBoundOrtValue {
     DLLLOCAL OnnxBoundOrtValue() : value(nullptr) {
     }
@@ -727,6 +754,8 @@ struct OnnxBoundOrtValue {
     std::vector<int64_t> shape;
     std::vector<std::unique_ptr<HeldQoreValue>> value_refs;
     QoreTensor* tensor_ref = nullptr;
+    //! True when this output tensor was bound by a restricted caller (must be re-checked at run() time; qore#9576)
+    bool bound_by_restricted = false;
 
     std::unique_ptr<std::vector<float>> floats;
     std::unique_ptr<std::vector<double>> doubles;
@@ -4638,6 +4667,7 @@ void QoreOnnxIoBinding::bindOutputTensorUnlocked(const char* name, const QoreObj
     if (*xsink) {
         return;
     }
+    bound->bound_by_restricted = !qore_caller_creates_shared_objects();
     try {
         binding->BindOutput(name, bound->value);
     } catch (const Ort::Exception& e) {
@@ -4693,6 +4723,25 @@ QoreHashNode* QoreOnnxIoBinding::run(const QoreObject* options_obj, bool return_
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "cannot run ONNX binding without bound outputs");
         return nullptr;
+    }
+
+    // Re-check the output tensors that a restricted caller bound, whoever runs the binding (closes bind -> share ->
+    // run TOCTOU; qore#9576), and pin their storage for the run: a buffer that another object holds is refused, and no
+    // reference to the buffer is handed out until the run ends
+    StorageWritePins storage_pins;
+    for (const auto& out : bound_outputs) {
+        if (out && out->bound_by_restricted && out->tensor_ref) {
+            if (out->tensor_ref->isSharedOrBackedByShared(nullptr)) {
+                xsink->raiseException("SHARED-OBJECT-ERROR",
+                    "cannot write ONNX output into a shared Tensor or a Tensor backed by shared storage");
+                return nullptr;
+            }
+            if (storage_pins.pin(out->tensor_ref->getBuffer())) {
+                xsink->raiseException("SHARED-OBJECT-ERROR",
+                    "cannot write ONNX output into a Tensor whose buffer another object holds");
+                return nullptr;
+            }
+        }
     }
 
     ReferenceHolder<QoreOnnxRunOptions> options_holder(xsink);

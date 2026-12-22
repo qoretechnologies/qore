@@ -2,7 +2,9 @@
 
 ## Syntax Highlighting
 
-Sublime Text 4 needs a TextMate plist and a file association. Open **Preferences → Browse Packages** to find the Packages directory. From the root of [qore-vscode](https://github.com/qoretechnologies/qore-vscode), run the following command with your Packages path.
+Sublime Text 4 needs a TextMate plist and a file association. Open **Preferences → Browse Packages** to find the Packages directory. The grammar goes in `Packages/User/Qore/`. Sublime reads syntax settings only at the top level of a package, so the file associations go in `Packages/User/qore.sublime-settings`.
+
+From the root of [qore-vscode](https://github.com/qoretechnologies/qore-vscode), replace `/path/to/Packages` with that directory and run the command below. It replaces both files. If you already have custom settings, merge the extensions into your existing file instead of overwriting it.
 
 ```bash
 python3 - "/path/to/Packages/User/Qore" <<'PYTHON'
@@ -16,7 +18,7 @@ out.mkdir(parents=True, exist_ok=True)
 grammar = json.loads(Path("syntaxes/qore.tmLanguage.json").read_text(encoding="utf-8"))
 (out / "qore.tmLanguage").write_bytes(plistlib.dumps(grammar))
 extensions = "q qm qr qtest qc ql qsd qfd qwf qjob qclass qconst qconn qsm qstep qmc".split()
-(out / "qore.sublime-settings").write_text(json.dumps({"extensions": extensions}), encoding="utf-8")
+(out.parent / "qore.sublime-settings").write_text(json.dumps({"extensions": extensions}), encoding="utf-8")
 PYTHON
 ```
 

@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+%no-child-restrictions
+
+%exec-class LoggerPostModuleDeleteTest
+
+#! Verifies that logger_bin objects and static accessors fail safely after logger_module_delete() (qore#9070)
+public class LoggerPostModuleDeleteTest inherits QUnit::Test {
+    constructor() : Test("Logger post-module-delete safety", "1.0", \ARGV) {
+        addTestCase("objects survive owning child Program deletion", \realProgramDeleteTest());
+        addTestCase("concurrent access during module delete, Program teardown, and post-delete safety", \postDeleteTest());
+        set_return_value(main());
+    }
+
+    realProgramDeleteTest() {
+        # Create logger objects inside a child Program, return them, delete the child Program for real,
+        # and verify every returned object stays valid and usable (works in both Release and Debug builds).
+        *Program p = new Program(PO_NEW_STYLE);
+        p.parse("
+%modern
+%requires Logger
+hash<auto> sub makeObjects() {
+    Logger l('child-pgm-logger', LoggerLevel::getLevelAll());
+    RestrictedLogger rl(l);
+    LoggerLevel lvl(LoggerLevel::INFO, 'CHILD_INFO');
+    LoggerEvent ev(l, lvl, 'msg %s', ('ok',));
+    LoggerLayoutPattern lay('%h|%r|%m%n');
+    return {'logger': l, 'restricted': rl, 'level': lvl, 'event': ev, 'layout': lay};
+}
+", "child-logger-pgm");
+        hash<auto> objs = p.callFunction("makeObjects");
+        # Destroy the owning child Program while holding references to the logger objects
+        delete p;
+
+        string expected_nl = PlatformOS == "Windows" ? "\r\n" : "\n";
+        assertEq(True, objs.logger.isInfoEnabled());
+        objs.logger.info("after child Program delete");
+        assertEq(True, objs.restricted.isInfoEnabled());
+        objs.restricted.info("restricted after child Program delete");
+        assertEq(True, objs.event.getRelativeTime() >= 0s);
+        string formatted = objs.layout.format(objs.event);
+        assertTrue(formatted.find("|msg ok" + expected_nl) >= 0);
+        assertEq(expected_nl, LoggerLayoutPattern::getLineDelimiter());
+    }
+
+    postDeleteTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+
+        # Create objects before module statics are deleted (both in this Program and in a child Program)
+        Logger logger("post-delete", LoggerLevel::getLevelAll());
+        RestrictedLogger rlogger(logger);
+        LoggerLevel custom_level(LoggerLevel::INFO, "CUSTOM_INFO");
+        LoggerEvent event(logger, custom_level, "hello %s", ("world",));
+        LoggerLayoutPattern layout_h("%h");
+        LoggerLayoutPattern layout_n("%n");
+        LoggerLayoutPattern layout_r("%r");
+        LoggerLayoutPattern layout_all("%h|%r|%m%n");
+
+        *Program child = new Program(PO_NEW_STYLE);
+        child.parse("
+%modern
+%requires Logger
+hash<auto> sub makeObjects() {
+    Logger l('race-logger', LoggerLevel::getLevelAll());
+    RestrictedLogger rl(l);
+    LoggerLevel lvl(LoggerLevel::INFO, 'RACE_INFO');
+    LoggerEvent ev(l, lvl, 'race %d', (1,));
+    LoggerLayoutPattern lay('%h|%r|%m%n');
+    return {'logger': l, 'restricted': rl, 'level': lvl, 'event': ev, 'layout': lay};
+}
+", "race-child-pgm");
+        hash<auto> child_objs = child.callFunction("makeObjects");
+
+        # Sanity-check pre-delete values and exercise int/string level lookups (getLoggerLevel(int|string))
+        # on both Logger and RestrictedLogger so missing ref() / leaked ref() is caught
+        assertEq(True, LoggerEvent::getStartTime() > 1970-01-01Z);
+        assertEq(True, layout_h.format(event).size() > 0);
+        string expected_nl = PlatformOS == "Windows" ? "\r\n" : "\n";
+        assertEq(expected_nl, layout_n.format(event));
+        assertEq(expected_nl, LoggerLayoutPattern::getLineDelimiter());
+        assertEq(True, logger.isInfoEnabled());
+        assertEq(True, logger.isEnabledFor(LoggerLevel::INFO));
+        assertEq(True, logger.isEnabledFor("INFO"));
+        logger.log(LoggerLevel::INFO, "pre-delete int %d", 1);
+        logger.log("INFO", "pre-delete str %s", "ok");
+        logger.logArgs(LoggerLevel::INFO, "pre-delete args %d", (2,));
+        logger.logArgs("INFO", "pre-delete args %s", ("ok",));
+        logger.logPreformatted(LoggerLevel::INFO, "pre-delete preformatted int");
+        logger.logPreformatted("INFO", "pre-delete preformatted str");
+        assertEq(True, rlogger.isInfoEnabled());
+        assertEq(True, rlogger.isEnabledFor(LoggerLevel::INFO));
+        assertEq(True, rlogger.isEnabledFor("INFO"));
+        rlogger.log(LoggerLevel::INFO, "pre-delete rl int %d", 1);
+        rlogger.log("INFO", "pre-delete rl str %s", "ok");
+        rlogger.logArgs(LoggerLevel::INFO, "pre-delete rl args %d", (2,));
+        rlogger.logArgs("INFO", "pre-delete rl args %s", ("ok",));
+        rlogger.logPreformatted(LoggerLevel::INFO, "pre-delete rl preformatted int");
+        rlogger.logPreformatted("INFO", "pre-delete rl preformatted str");
+
+        # Deterministic lock-pinning interleaving: park a reader inside each static-read lock
+        # (QoreLoggerLevel::getRefStaticLevel, QoreLoggerEvent::getRelativeTime, QoreLoggerLayoutPattern::getHostName),
+        # then run dbg_logger_delete_statics() and assert each del() blocks on its lock until its reader is released.
+        call_function("Qore::Logger::dbg_logger_static_hold_arm", "level");
+        call_function("Qore::Logger::dbg_logger_static_hold_arm", "event");
+        call_function("Qore::Logger::dbg_logger_static_hold_arm", "layout");
+        on_exit {
+            call_function("Qore::Logger::dbg_logger_static_hold_release", "level");
+            call_function("Qore::Logger::dbg_logger_static_hold_release", "event");
+            call_function("Qore::Logger::dbg_logger_static_hold_release", "layout");
+        }
+
+        Counter readers_done(3);
+        Counter del_done(1);
+        *hash<ExceptionInfo> level_ex;
+        *hash<ExceptionInfo> event_ex;
+        *hash<ExceptionInfo> layout_ex;
+        *hash<ExceptionInfo> del_ex;
+        *date held_rel;
+        *string held_host;
+
+        background sub () {
+            on_exit readers_done.dec();
+            try {
+                child_objs.restricted.info("held level read");
+            } catch (hash<ExceptionInfo> ex) {
+                level_ex = ex;
+            }
+        }();
+        background sub () {
+            on_exit readers_done.dec();
+            try {
+                held_rel = child_objs.event.getRelativeTime();
+            } catch (hash<ExceptionInfo> ex) {
+                event_ex = ex;
+            }
+        }();
+        background sub () {
+            on_exit readers_done.dec();
+            try {
+                held_host = layout_h.format(child_objs.event);
+            } catch (hash<ExceptionInfo> ex) {
+                layout_ex = ex;
+            }
+        }();
+
+        # Wait deterministically until all 3 readers are parked inside their locks
+        call_function("Qore::Logger::dbg_logger_static_hold_wait_parked", "level");
+        call_function("Qore::Logger::dbg_logger_static_hold_wait_parked", "event");
+        call_function("Qore::Logger::dbg_logger_static_hold_wait_parked", "layout");
+
+        # Start module-static deletion in a background thread
+        background sub () {
+            on_exit del_done.dec();
+            try {
+                call_function("Qore::Logger::dbg_logger_delete_statics");
+            } catch (hash<ExceptionInfo> ex) {
+                del_ex = ex;
+            }
+        }();
+
+        # 1. QoreLoggerLevel::del() must block on its write lock while the level reader holds the read lock
+        bool level_del_blocked = call_function("Qore::Logger::dbg_logger_static_hold_wait_del_blocked", "level", 50);
+        call_function("Qore::Logger::dbg_logger_static_hold_release", "level");
+        assertTrue(level_del_blocked, "QoreLoggerLevel::del() must wait for active getRefStaticLevel() read lock");
+
+        # 2. QoreLoggerEvent::del() must block on its mutex while getRelativeTime() holds it
+        bool event_del_blocked = call_function("Qore::Logger::dbg_logger_static_hold_wait_del_blocked", "event", 50);
+        call_function("Qore::Logger::dbg_logger_static_hold_release", "event");
+        assertTrue(event_del_blocked, "QoreLoggerEvent::del() must wait for active getRelativeTime() lock");
+
+        # 3. QoreLoggerLayoutPattern::del() must block on its mutex while getHostName() holds it
+        bool layout_del_blocked = call_function("Qore::Logger::dbg_logger_static_hold_wait_del_blocked", "layout", 50);
+        call_function("Qore::Logger::dbg_logger_static_hold_release", "layout");
+        assertTrue(layout_del_blocked, "QoreLoggerLayoutPattern::del() must wait for active getHostName() lock");
+
+        readers_done.waitForZero();
+        del_done.waitForZero();
+
+        # Destroy the owning child Program after module statics are deleted
+        delete child;
+
+        assertNothing(level_ex, sprintf("level reader raised unexpected exception: %y", level_ex));
+        assertNothing(event_ex, sprintf("event reader raised unexpected exception: %y", event_ex));
+        assertNothing(layout_ex, sprintf("layout reader raised unexpected exception: %y", layout_ex));
+        assertNothing(del_ex, sprintf("deleter raised unexpected exception: %y", del_ex));
+        assertTrue(held_rel >= 0s);
+        assertTrue(held_host.size() > 0);
+        assertEq(False, child_objs.logger.isInfoEnabled());
+        assertEq(False, child_objs.restricted.isInfoEnabled());
+        assertEq(0s, child_objs.event.getRelativeTime());
+
+        # 1. Start-time getters (QoreLoggerEvent::startTime is null)
+        date start = LoggerEvent::getStartTime();
+        assertEq(1970-01-01Z, start);
+
+        date rel = event.getRelativeTime();
+        assertEq(0s, rel);
+
+        # 2. %h, %n, %r pattern fields and LoggerLayoutPattern::getLineDelimiter()
+        assertEq("", layout_h.format(event));
+        assertEq(expected_nl, layout_n.format(event));
+        assertEq(expected_nl, LoggerLayoutPattern::getLineDelimiter());
+        string r_val = layout_r.format(event);
+        assertEq(True, r_val.size() > 0 && r_val.toInt() > 0);
+        assertEq("|" + r_val + "|hello world" + expected_nl, layout_all.format(event));
+
+        # 3. Level maps cleared by QoreLoggerLevel::del()
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevel(), LoggerLevel::INFO);
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevel(), "INFO");
+        assertEq(custom_level, LoggerLevel::getLevel(LoggerLevel::INFO, custom_level));
+        assertEq(custom_level, LoggerLevel::getLevel("INFO", custom_level));
+        assertNothing(LoggerLevel::getNextLowerLevel(LoggerLevel::INFO));
+        assertNothing(LoggerLevel::getNextHigherLevel(LoggerLevel::INFO));
+
+        # 4. Level singleton getters after QoreLoggerLevel::del()
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelOff());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelFatal());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelError());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelWarn());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelInfo());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelDetail());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelDebug());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelTrace());
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelAll());
+
+        # 5. Logger level-shorthand methods using QoreLoggerLevel::LoggerLevel* statics
+        assertEq(False, logger.isTraceEnabled());
+        assertEq(False, logger.isDebugEnabled());
+        assertEq(False, logger.isDetailEnabled());
+        assertEq(False, logger.isInfoEnabled());
+        assertEq(False, logger.isWarnEnabled());
+        assertEq(False, logger.isErrorEnabled());
+        assertEq(False, logger.isFatalEnabled());
+        logger.trace("after delete");
+        logger.debug("after delete");
+        logger.detail("after delete");
+        logger.info("after delete");
+        logger.warn("after delete");
+        logger.error("after delete");
+        logger.fatal("after delete");
+        logger.assertLog(False, "after delete");
+        logger.traceVar("x", 1);
+        logger.debugVar("x", 1);
+
+        # 5b. RestrictedLogger level-shorthand and int/string lookup methods after QoreLoggerLevel::del()
+        assertEq(False, rlogger.isTraceEnabled());
+        assertEq(False, rlogger.isDebugEnabled());
+        assertEq(False, rlogger.isDetailEnabled());
+        assertEq(False, rlogger.isInfoEnabled());
+        assertEq(False, rlogger.isWarnEnabled());
+        assertEq(False, rlogger.isErrorEnabled());
+        assertEq(False, rlogger.isFatalEnabled());
+        rlogger.trace("after delete");
+        rlogger.debug("after delete");
+        rlogger.detail("after delete");
+        rlogger.info("after delete");
+        rlogger.warn("after delete");
+        rlogger.error("after delete");
+        rlogger.fatal("after delete");
+        rlogger.assertLog(False, "after delete");
+        rlogger.traceVar("x", 1);
+        rlogger.debugVar("x", 1);
+        assertThrows("LOGGER-ERROR", \rlogger.log(), (LoggerLevel::INFO, "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.log(), ("INFO", "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.logArgs(), (LoggerLevel::INFO, "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.logArgs(), ("INFO", "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.logPreformatted(), (LoggerLevel::INFO, "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.logPreformatted(), ("INFO", "after delete"));
+        assertThrows("LOGGER-ERROR", \rlogger.isEnabledFor(), LoggerLevel::INFO);
+        assertThrows("LOGGER-ERROR", \rlogger.isEnabledFor(), "INFO");
+
+        # 6. setStartTime() after delete still works and is released cleanly at exit
+        date custom_start = 2020-01-01Z;
+        LoggerEvent::setStartTime(custom_start);
+        assertEq(custom_start, LoggerEvent::getStartTime());
+        assertEq(True, event.getRelativeTime() > 0s);
+    }
+}

@@ -69,6 +69,11 @@ public:
         return qore_buffer_node_private(n_b);
     }
 
+    //! Returns true if a reference to \a root or to one of its live views is not declared by a module holder
+    /** The caller holds the lock of the storage-sharing table in lib/QoreBufferNode.cpp (qore#9576)
+    */
+    DLLLOCAL static bool foreignHolderLocked(const QoreBufferNode* root);
+
     //! for the operations that are const members of the buffer node
     DLLLOCAL explicit qore_buffer_node_private(const QoreBufferNode* n_b) : b(const_cast<QoreBufferNode*>(n_b)) {
     }
@@ -95,6 +100,12 @@ public:
     DLLLOCAL bool isUniqueForMutation() const {
         return isUniqueForMutationImpl(b);
     }
+
+#ifdef DEBUG
+    //! Returns the number of live QoreObject owners registered on this buffer's storage root (tests, qore#9574,
+    //! qore#9576)
+    DLLLOCAL size_t dbgSharedOwnerCount() const;
+#endif
 
     DLLLOCAL static QoreBufferNode* wrapExternalStorageImpl(QoreBufferElementType element_type,
         bool nullable_elements, size_t offset, size_t length, const void* data, const uint8_t* validity,

@@ -493,11 +493,11 @@ Logger::log(LoggerLevel[QoreLoggerLevel] level, string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::log(int level, string message, ...) {
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, level), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    l->log(xsink, lvl, message, args, 2);
+    l->log(xsink, *lvl, message, args, 2);
 }
 
 //! Logs a message using the provided logging level
@@ -512,11 +512,11 @@ Logger::log(string level, string message, ...) {
     if (*xsink) {
         return QoreValue();
     }
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, *lstr);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, *lstr), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    l->log(xsink, lvl, message, args, 2);
+    l->log(xsink, *lvl, message, args, 2);
 }
 
 //! Logs a message using the provided logging level and a single argument for any format string arguments
@@ -540,11 +540,11 @@ Logger::logArgs(LoggerLevel[QoreLoggerLevel] level, string message, *softlist<au
     @param margs any format string arguments to the log message
 */
 Logger::logArgs(int level, string message, *softlist<auto> margs) {
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, level), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    l->log(xsink, lvl, message, margs, 0);
+    l->log(xsink, *lvl, message, margs, 0);
 }
 
 //! Logs a message using the provided logging level and a single argument for any format string arguments.
@@ -560,11 +560,11 @@ Logger::logArgs(string level, string message, *softlist<auto> margs) {
     if (*xsink) {
         return QoreValue();
     }
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, *lstr);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, *lstr), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    l->log(xsink, lvl, message, margs, 0);
+    l->log(xsink, *lvl, message, margs, 0);
 }
 
 //! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
@@ -594,11 +594,11 @@ Logger::logPreformatted(LoggerLevel[QoreLoggerLevel] level, string message) {
     @since Qore 3.0
 */
 Logger::logPreformatted(int level, string message) {
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, level), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    logger_log_preformatted(l, lvl, message, xsink);
+    logger_log_preformatted(l, *lvl, message, xsink);
 }
 
 //! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
@@ -617,11 +617,11 @@ Logger::logPreformatted(string level, string message) {
     if (*xsink) {
         return QoreValue();
     }
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, *lstr);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, *lstr), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    logger_log_preformatted(l, lvl, message, xsink);
+    logger_log_preformatted(l, *lvl, message, xsink);
 }
 
 //! Logs an already prepared logging event object.
@@ -640,7 +640,8 @@ Logger::logEvent(LoggerEvent[QoreLoggerEvent] event) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::trace(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelTrace, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelTrace), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the DEBUG level
@@ -651,7 +652,8 @@ Logger::trace(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::debug(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelDebug, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDebug), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the DETAIL level
@@ -662,7 +664,8 @@ Logger::debug(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::detail(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelDetail, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDetail), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the INFO level
@@ -673,7 +676,8 @@ Logger::detail(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::info(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelInfo, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelInfo), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the WARN level
@@ -684,7 +688,8 @@ Logger::info(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::warn(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelWarn, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelWarn), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the ERROR level
@@ -695,7 +700,8 @@ Logger::warn(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::error(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelError, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelError), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Logs a message object with the FATAL level
@@ -706,7 +712,8 @@ Logger::error(string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 Logger::fatal(string message, ...) {
-    l->log(xsink, QoreLoggerLevel::LoggerLevelFatal, message, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelFatal), xsink);
+    l->log(xsink, *lvl, message, args, 1);
 }
 
 //! Performs logging of assertions
@@ -723,7 +730,8 @@ Logger::fatal(string message, ...) {
 */
 Logger::assertLog(bool assertion, string message, ...) {
     if (!assertion) {
-        l->log(xsink, QoreLoggerLevel::LoggerLevelError, message, args, 2);
+        ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelError), xsink);
+        l->log(xsink, *lvl, message, args, 2);
     }
 }
 
@@ -737,7 +745,8 @@ Logger::assertLog(bool assertion, string message, ...) {
 Logger::traceVar(string var_name, auto value) {
     value = value;
     QoreStringNodeHolder msg(new QoreStringNodeMaker("%s: %%y", var_name->c_str()));
-    l->log(xsink, QoreLoggerLevel::LoggerLevelTrace, *msg, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelTrace), xsink);
+    l->log(xsink, *lvl, *msg, args, 1);
 }
 
 //! Logs the variable name and value using DEBUG level
@@ -750,7 +759,8 @@ Logger::traceVar(string var_name, auto value) {
 Logger::debugVar(string var_name, auto value) {
     value = value;
     QoreStringNodeHolder msg(new QoreStringNodeMaker("%s: %%y", var_name->c_str()));
-    l->log(xsink, QoreLoggerLevel::LoggerLevelDebug, *msg, args, 1);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDebug), xsink);
+    l->log(xsink, *lvl, *msg, args, 1);
 }
 
 //! Checks whether this Logger is enabled for a given Level passed as parameter.
@@ -766,11 +776,11 @@ bool Logger::isEnabledFor(LoggerLevel[QoreLoggerLevel] level) {
     @param level the log level to check
 */
 bool Logger::isEnabledFor(int level) {
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, level), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    return l->isEnabledFor(xsink, lvl);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for a given Level passed as parameter.
@@ -782,60 +792,67 @@ bool Logger::isEnabledFor(string level) {
     if (*xsink) {
         return QoreValue();
     }
-    const QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getLoggerLevel(xsink, *lstr), xsink);
     if (*xsink) {
         return QoreValue();
     }
-    return l->isEnabledFor(xsink, lvl);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the TRACE Level.
 /**
 */
 bool Logger::isTraceEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelTrace);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelTrace), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the DEBUG Level.
 /**
 */
 bool Logger::isDebugEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelDebug);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDebug), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the DETAIL Level.
 /**
 */
 bool Logger::isDetailEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelDetail);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDetail), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the INFO Level.
 /**
 */
 bool Logger::isInfoEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelInfo);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelInfo), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the WARN Level.
 /**
 */
 bool Logger::isWarnEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelWarn);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelWarn), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the ERROR Level.
 /**
 */
 bool Logger::isErrorEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelError);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelError), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Checks whether this Logger is enabled for the FATAL Level.
 /**
 */
 bool Logger::isFatalEnabled() {
-    return l->isEnabledFor(xsink, QoreLoggerLevel::LoggerLevelFatal);
+    ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelFatal), xsink);
+    return l->isEnabledFor(xsink, *lvl);
 }
 
 //! Returns the call location where the log function was called from

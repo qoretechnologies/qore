@@ -103,7 +103,8 @@ public:
     DLLLOCAL QoreListNode* getColumn(const std::string& name, ExceptionSink* xsink) const;
 
     //! Get a column's values as a dense Qore buffer
-    DLLLOCAL QoreBufferNode* getColumnBuffer(const std::string& name, ExceptionSink* xsink) const;
+    DLLLOCAL QoreBufferNode* getColumnBuffer(const std::string& name, ExceptionSink* xsink,
+        bool* is_shared_storage = nullptr) const;
 
     //! Get a row as a hash
     DLLLOCAL QoreHashNode* getRow(int64_t index, ExceptionSink* xsink) const;
@@ -316,6 +317,8 @@ private:
     bool attached = false;
     //! The number of columns whose values the DataFrame reports while attached
     size_t scan_columns = 0;
+    //! Weak (tRef) QoreObject owner registered on dense column buffers' storage roots (qore#9576)
+    const QoreObject* owner_obj = nullptr;
 
     //! Get column index by name, or raise exception
     DLLLOCAL int getColIdx(const std::string& name, ExceptionSink* xsink) const;

@@ -177,6 +177,8 @@ public class DpqlTest inherits QUnit::Test {
             \regexSlashParseRoundTripTests());
         addTestCase("hand-built regex ASTs with slashes round-trip through DpqlSerializer",
             \regexSlashAstRoundTripTests());
+        addTestCase("identifier comparisons with list/parenthesized RHS and singleton lists round-trip",
+            \wordComparisonListSerializeTests());
 
         # Return for compatibility with test harnesses that check the return value.
         set_return_value(main());
@@ -10618,5 +10620,138 @@ public class DpqlTest inherits QUnit::Test {
             assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, reparsed),
                 c.label + ": eval nomatch");
         }
+    }
+
+    wordComparisonListSerializeTests() {
+        hash<DataProviderFieldReference> x_ref = <DataProviderFieldReference>{"field": "x"};
+        hash<DataProviderFieldReference> tags_ref = <DataProviderFieldReference>{"field": "tags"};
+
+        list<hash<auto>> cases = (
+            {
+                "label": "containsAny multi-item list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_CONTAINS_ANY, "args": (tags_ref, ("a", "b"))},
+                "expected": "containsAny(@tags, (a,b))",
+            },
+            {
+                "label": "containsAny singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_CONTAINS_ANY, "args": (tags_ref, ("a",))},
+                "expected": "containsAny(@tags, (a,))",
+            },
+            {
+                "label": "containsAny quoted items with spaces/punctuation",
+                "ast": <DataProviderExpression>{"exp": DP_OP_CONTAINS_ANY, "args": (tags_ref, ("a b", "c,d"))},
+                "expected": 'containsAny(@tags, ("a b","c,d"))',
+            },
+            {
+                "label": "listContainsAny multi-item list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_LIST_CONTAINS_ANY, "args": (tags_ref, ("a", "b"))},
+                "expected": "listContainsAny(@tags, (a,b))",
+            },
+            {
+                "label": "listContainsAny singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_LIST_CONTAINS_ANY, "args": (tags_ref, ("a",))},
+                "expected": "listContainsAny(@tags, (a,))",
+            },
+            {
+                "label": "findIn singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_FIND_IN, "args": (x_ref, ("a",))},
+                "expected": "findIn(@x, (a,))",
+            },
+            {
+                "label": "findIn multi-item list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_FIND_IN, "args": (x_ref, ("a", "b"))},
+                "expected": "findIn(@x, (a,b))",
+            },
+            {
+                "label": "findIn nested singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_FIND_IN, "args": (x_ref, (("a",),))},
+                "expected": "findIn(@x, ((a,),))",
+            },
+            {
+                "label": "listContains singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_LIST_CONTAINS, "args": (x_ref, ("a",))},
+                "expected": "listContains(@x, (a,))",
+            },
+            {
+                "label": "listContains multi-item list",
+                "ast": <DataProviderExpression>{"exp": DP_OP_LIST_CONTAINS, "args": (x_ref, ("a", "b"))},
+                "expected": "listContains(@x, (a,b))",
+            },
+            {
+                "label": "symbol equality with singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (x_ref, ("a",))},
+                "expected": "@x == (a,)",
+            },
+            {
+                "label": "symbol equality with hash containing nested singleton list",
+                "ast": <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (x_ref, {"k": ("a",)})},
+                "expected": "@x == {k=(a,)}",
+            },
+            {
+                "label": "identifier comparison with parenthesized expression RHS",
+                "ast": <DataProviderExpression>{
+                    "exp": DP_OP_CONTAINS_ANY,
+                    "args": (
+                        x_ref,
+                        <DataProviderExpression>{
+                            "exp": DP_OP_OR,
+                            "args": (
+                                <DataProviderFieldReference>{"field": "a"},
+                                <DataProviderFieldReference>{"field": "b"},
+                            ),
+                        },
+                    ),
+                },
+                "expected": "containsAny(@x, @a || @b)",
+            },
+            {
+                "label": "negated identifier comparison with list RHS",
+                "ast": <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_NOT,
+                    "args": (
+                        <DataProviderExpression>{"exp": DP_OP_CONTAINS_ANY, "args": (tags_ref, ("a", "b"))},
+                    ),
+                },
+                "expected": "!(containsAny(@tags, (a,b)))",
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            string serialized = DataProvider::serializeDpqlExpression(c.ast);
+            assertEq(c.expected, serialized, c.label + ": serialized");
+            hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+            assertEq(c.ast, reparsed, c.label + ": reparsed AST");
+            assertEq(serialized, DataProvider::serializeDpqlExpression(reparsed),
+                c.label + ": fixed point");
+        }
+
+        # Sweep all generic Comparison operators with >= 2 declared args using singleton and two-item lists
+        hash<string, bool> skip_ops = {
+            DP_SEARCH_OP_BETWEEN: True,
+            DP_SEARCH_OP_IN: True,
+            DP_OP_NOT_IN: True,
+            DP_SEARCH_OP_REGEX: True,
+            DP_OP_REGEX_MATCH: True,
+            DP_OP_REGEX_NMATCH: True,
+            DP_OP_ABSOLUTE_EQ: True,
+            DP_OP_ABSOLUTE_NE: True,
+        };
+        int swept = 0;
+        foreach hash<auto> i in (DataProviderGenericExpressions.pairIterator()) {
+            string op = i.key;
+            hash<DataProviderExpressionInfo> info = i.value;
+            if (skip_ops{op} || info.type != DET_Operator || !inlist("Comparison", info.groups)
+                    || info.args.size() < 2) {
+                continue;
+            }
+            foreach list<auto> rhs in ((("a",), ("a", "b"))) {
+                hash<DataProviderExpression> ast = <DataProviderExpression>{"exp": op, "args": (x_ref, rhs)};
+                string serialized = DataProvider::serializeDpqlExpression(ast);
+                hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized);
+                assertEq(ast, reparsed, sprintf("sweep %s %y -> %y", op, rhs, serialized));
+                ++swept;
+            }
+        }
+        assertTrue(swept >= 20, sprintf("swept %d generic comparison list cases", swept));
     }
 }

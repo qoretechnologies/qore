@@ -169,6 +169,9 @@ ElasticNet::copy() {
     @throw ML-ELASTICNET-ERROR if fitting fails
 */
 nothing ElasticNet::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit ElasticNet", xsink)) {
+        return QoreValue();
+    }
     if (!data || data->empty()) {
         xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
         return QoreValue();
@@ -242,6 +245,9 @@ nothing ElasticNet::fit(list<hash<auto>> data, string target_field) {
     @throw ML-ELASTICNET-ERROR if fitting fails
 */
 nothing ElasticNet::fitMatrix(list<list<float>> X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit ElasticNet", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(X, xsink);
     if (*xsink) {
         return QoreValue();
@@ -395,6 +401,9 @@ list<float> ElasticNet::getFeatureStds() [flags=RET_VALUE_ONLY] {
     @throw ML-DATA-ERROR if the target vector is malformed
 */
 nothing ElasticNet::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit ElasticNet", xsink)) {
+        return QoreValue();
+    }
     VectorXd target = qoreListToVector(y, xsink);
     if (*xsink) {
         return QoreValue();

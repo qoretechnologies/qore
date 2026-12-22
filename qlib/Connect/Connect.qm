@@ -310,11 +310,14 @@ ConnectClient client("https://example.com:8080", NOTHING,
     for the client: a client that keeps one stream busy is not dropped because each of its streams takes only a share
     of the connection.  A listener rate of 0 means no rate.
 
-    A send hands the data to the stream's buffer; on HTTP/3, a send waits only while the stream's send buffer is full,
-    and checks the connection's rate itself while it waits (see ConnectHelper::sendQuicStreamData()).  Data handed to
-    the stream at least one check interval (the window divided by 16) before, and not yet taken by the client (on
-    HTTP/2, by its flow control; on HTTP/3, acknowledged by it), waits for the client; data in flight for less time
-    does not, and a stream whose data has all been taken is never charged.  The stream is checked every check interval
+    A send hands the data to the stream's buffer; on HTTP/2 and HTTP/3, a send waits only while the stream's send
+    buffer is full, bounded by the handler's \c send_timeout (see ConnectHandler::setSendTimeout()) and the
+    connection's minimum rate checked while it waits (see ConnectHelper::sendHttp2StreamData() and
+    ConnectHelper::sendQuicStreamData()).  Setting \c send_timeout to 0 on a listener with \c stream_send_min_rate 0
+    allows a blocked send to wait indefinitely if the client stops granting flow-control credit or acknowledging data.
+    Data handed to the stream at least one check interval (the window divided by 16) before, and not yet taken by the
+    client (on HTTP/2, by its flow control; on HTTP/3, acknowledged by it), waits for the client; data in flight for
+    less time does not, and a stream whose data has all been taken is never charged.  The stream is checked every check interval
     while it has data in flight, also after the handler has returned, so that the end of a response that the client
     does not take is bounded as well.  A client found below the rate has the stream reset (HTTP/2: \c RST_STREAM with
     \c CANCEL) or cancelled (HTTP/3), and the next send on the stream raises \c STREAM-SEND-TIMEOUT.

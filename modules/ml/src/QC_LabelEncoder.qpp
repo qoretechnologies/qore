@@ -48,6 +48,9 @@ LabelEncoder::copy() {
 /** @param values list of string or integer category values
 */
 nothing LabelEncoder::fit(list<auto> values) {
+    if (qore_check_shared_object_change(self, "fit LabelEncoder", xsink)) {
+        return QoreValue();
+    }
     le->fit(values, xsink);
 }
 
@@ -72,6 +75,9 @@ list<auto> LabelEncoder::inverseTransform(list<auto> labels) {
     @return list of integer labels
 */
 list<int> LabelEncoder::fitTransform(list<auto> values) {
+    if (qore_check_shared_object_change(self, "fit LabelEncoder", xsink)) {
+        return QoreValue();
+    }
     return le->fitTransform(values, xsink);
 }
 

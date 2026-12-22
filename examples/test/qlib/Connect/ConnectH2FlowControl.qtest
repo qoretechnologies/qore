@@ -76,9 +76,14 @@ class ConnectRawClient inherits RawHttp2TestClient::RawHttp2Client {
             io_timeout);
         return stream_id;
     }
+    #! Sends a RST_STREAM frame for \a stream_id with \a error_code (default 8 = CANCEL)
+    sendRstStream(int stream_id, int error_code = 8) {
+        sock.send(RawHttp2Client::frame(RawHttp2TestClient::FrameRstStream, 0, stream_id,
+            RawHttp2Client::u32(error_code)), io_timeout);
+    }
 }
 
-#! records the result of each request
+#! records the result or unhandled exception of each request
 class RecordingConnectHandler inherits Connect::ConnectHandler {
     public {
         Queue results();
@@ -89,9 +94,14 @@ class RecordingConnectHandler inherits Connect::ConnectHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
-        hash<HttpResponseInfo> rv = Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
-        results.push(rv);
-        return rv;
+        try {
+            hash<HttpResponseInfo> rv = Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+            results.push({"rv": rv});
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"err": ex.err, "desc": ex.desc});
+            rethrow;
+        }
     }
 }
 
@@ -109,6 +119,7 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
         string payload;
 
         Queue started();
+        Queue buffer_full();
         Queue outcomes();
     }
 
@@ -120,6 +131,8 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
             \windowUpdatesDeliverAllTest());
         addTestCase("small window without WINDOW_UPDATE and no min rate is bounded by send_timeout",
             \stalledSendTimeoutTest());
+        addTestCase("client RST_STREAM while handler waits returns reply_sent without rethrowing",
+            \clientResetWhileBlockedTest());
         set_return_value(main());
     }
 
@@ -165,6 +178,7 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
 
     setUp() {
         started.clear();
+        buffer_full.clear();
         outcomes.clear();
         rate_handler.results.clear();
         timeout_handler.results.clear();
@@ -204,8 +218,9 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
         assertRegex("^HTTP/2 stream " + stream_id + ": the peer took less than the minimum rate of " + ListenerRate
             + " bytes/s on its connection", outcome.desc);
 
-        hash<auto> rv = rate_handler.results.get(30s);
-        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+        hash<auto> rec = rate_handler.results.get(30s);
+        assertNothing(rec.err, "handleRequest() does not rethrow: " + (rec.desc ?? ""));
+        assertTrue(rec.rv.reply_sent ?? False, "handler reports reply_sent");
     }
 
     #! Client sets SETTINGS_INITIAL_WINDOW_SIZE = 1024 and sends WINDOW_UPDATE as it reads each frame:
@@ -227,8 +242,9 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
         assertEq("COMPLETED", outcome.err, "all writes succeeded: " + outcome.desc);
         assertEq(MessageCount, outcome.sent, "exact number of messages sent");
 
-        hash<auto> rv = timeout_handler.results.get(30s);
-        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+        hash<auto> rec = timeout_handler.results.get(30s);
+        assertNothing(rec.err, "handleRequest() does not rethrow: " + (rec.desc ?? ""));
+        assertTrue(rec.rv.reply_sent ?? False, "handler reports reply_sent");
     }
 
     #! Client sets SETTINGS_INITIAL_WINDOW_SIZE = 1024 and sends no WINDOW_UPDATE on a listener with no min rate:
@@ -252,8 +268,39 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
         assertRegex("^HTTP/2 stream " + stream_id + ": the send buffer did not drain within " + StallTimeoutMs
             + " ms and the peer took no data meanwhile", outcome.desc);
 
-        hash<auto> rv = timeout_handler.results.get(30s);
-        assertTrue(rv.reply_sent ?? False, "handler reports reply_sent");
+        hash<auto> rec = timeout_handler.results.get(30s);
+        assertNothing(rec.err, "handleRequest() does not rethrow: " + (rec.desc ?? ""));
+        assertTrue(rec.rv.reply_sent ?? False, "handler reports reply_sent");
+    }
+
+    #! Client sends RST_STREAM(CANCEL) after the handler fills the 1 MiB stream buffer and enters the drain wait:
+    #! the handler exits promptly with HTTP2-STREAM-RESET, and ConnectHandler::handleRequest() classifies it as a
+    #! stream failure (isStreamFailure()) and returns reply_sent without rethrowing (qore#9504)
+    clientResetWhileBlockedTest() {
+        # use a long send_timeout (15 s) with no rate limit so the handler stays blocked until RST_STREAM wakes it
+        timeout_handler.setSendTimeout(15s);
+        on_exit timeout_handler.setSendTimeout(StallTimeout);
+
+        ConnectRawClient c(timeout_port, SmallWindow);
+        c.credit_data = False;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Bulk", request());
+        started.get(30s);
+        # wait until the handler has queued ~1 MiB (128 x 8 KiB) so the next write hits the flow-control wait
+        buffer_full.get(30s);
+        int reset_us = clock_get_monotonic_us();
+        c.sendRstStream(stream_id, 8);
+
+        hash<auto> outcome = outcomes.get(30s);
+        int wake_ms = (clock_get_monotonic_us() - reset_us) / 1000;
+        assertEq("HTTP2-STREAM-RESET", outcome.err, "handler fails with HTTP2-STREAM-RESET: " + outcome.desc);
+        assertLt(MessageCount, outcome.sent, "handler stopped before sending all messages");
+        assertLt(10000, wake_ms, "RST_STREAM woke the blocked handler well before the 15 s send_timeout");
+
+        hash<auto> rec = timeout_handler.results.get(30s);
+        assertNothing(rec.err, "handleRequest() classifies HTTP2-STREAM-RESET via isStreamFailure() without rethrowing: "
+            + (rec.desc ?? ""));
+        assertTrue(rec.rv.reply_sent ?? False, "handler reports reply_sent");
     }
 
     private runBulk(Connect::ConnectServerStream stream) {
@@ -263,6 +310,9 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
             for (int i = 0; i < MessageCount; ++i) {
                 stream.write({"seq": i, "data": payload});
                 ++sent;
+                if (sent == 128) {
+                    buffer_full.push(True);
+                }
             }
             outcomes.push({"err": "COMPLETED", "desc": "", "sent": sent});
         } catch (hash<ExceptionInfo> ex) {

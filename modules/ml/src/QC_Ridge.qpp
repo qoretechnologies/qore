@@ -122,6 +122,9 @@ Ridge::copy() {
     @throw ML-RIDGE-ERROR if fitting fails
 */
 nothing Ridge::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit Ridge", xsink)) {
+        return QoreValue();
+    }
     if (!data || data->empty()) {
         xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
         return QoreValue();
@@ -201,6 +204,9 @@ nothing Ridge::fit(list<hash<auto>> data, string target_field) {
     @throw ML-RIDGE-ERROR if fitting fails
 */
 nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit Ridge", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(X, xsink);
     if (*xsink) {
         return QoreValue();
@@ -227,6 +233,9 @@ nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Ridge::update(list<hash<auto>> data, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update Ridge", xsink)) {
+        return QoreValue();
+    }
     // the records are mapped with the field names and the target of the fit that they update, under one
     // lock (qore#7895)
     QoreMLModel::StateLock lk(*ridge);
@@ -248,6 +257,9 @@ nothing Ridge::update(list<hash<auto>> data, float learning_rate) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Ridge::updateMatrix(list<list<float>> matrix, list<float> target, float learning_rate) {
+    if (qore_check_shared_object_change(self, "update Ridge", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -385,6 +397,9 @@ list<float> Ridge::getFeatureStds() [flags=RET_VALUE_ONLY] {
     @throw ML-DATA-ERROR if the target vector is malformed
 */
 nothing Ridge::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) {
+    if (qore_check_shared_object_change(self, "fit Ridge", xsink)) {
+        return QoreValue();
+    }
     VectorXd target = qoreListToVector(y, xsink);
     if (*xsink) {
         return QoreValue();

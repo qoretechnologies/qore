@@ -557,7 +557,7 @@ public class ConnectHelper {
     }
 
     #! Resets an HTTP/2 stream; ignores errors if the stream or session is already gone
-    private static resetHttp2Stream(Socket s, int stream_id) {
+    private:internal static resetHttp2Stream(Socket s, int stream_id) {
         try {
             s.resetHttp2Stream(stream_id);
         } catch (hash<ExceptionInfo> ex) {
@@ -566,7 +566,7 @@ public class ConnectHelper {
     }
 
     #! Returns the deciding minimum rate for an HTTP/2 connection: the connection's, else \a min_rate
-    private static int getHttp2DecidingRate(Socket s, int min_rate) {
+    private:internal static int getHttp2DecidingRate(Socket s, int min_rate) {
         try {
             int rate = s.getHttp2SendMinRate();
             if (rate > 0) {
@@ -579,7 +579,7 @@ public class ConnectHelper {
     }
 
     #! Returns the check interval of the HTTP/2 connection's minimum rate in milliseconds, or -1 if none or gone
-    private static int getHttp2ConnectionCheckInterval(Socket s) {
+    private:internal static int getHttp2ConnectionCheckInterval(Socket s) {
         try {
             return s.getHttp2SendRateCheckInterval();
         } catch (hash<ExceptionInfo> ex) {
@@ -1168,11 +1168,14 @@ class ConnectStreamRateSender {
     }
 }
 
-#! Sends a Connect server's data on an HTTP/2 stream, bounded by the minimum send rate (qoretechnologies/qore#7280)
-/** A send hands the data to the stream's buffer in the HTTP/2 session and never waits for the client
-    (@ref Qore::Socket::sendHttp2StreamData() "Socket::sendHttp2StreamData()"); the client's progress is the data that
-    its flow control has taken (@ref Qore::Socket::getHttp2StreamTakenBytes() "Socket::getHttp2StreamTakenBytes()"),
-    and a client below the rate has its stream reset (see ConnectStreamRateSender)
+#! Sends a Connect server's data on an HTTP/2 stream, bounded by the minimum send rate (qoretechnologies/qore#7280, qoretechnologies/qore#9504)
+/** A send hands the data to the stream's buffer in the HTTP/2 session
+    (@ref Qore::Socket::sendHttp2StreamData() "Socket::sendHttp2StreamData()") and, when the stream's send buffer is
+    full, waits for the client's flow-control window (see ConnectHelper::sendHttp2StreamData()), bounded by the
+    handler's \c send_timeout and the listener's minimum send rate (\c stream_send_min_rate); the client's progress is
+    the data that its flow control has taken
+    (@ref Qore::Socket::getHttp2StreamTakenBytes() "Socket::getHttp2StreamTakenBytes()"), and a client below the rate
+    has its stream reset (see ConnectStreamRateSender)
 */
 class ConnectHttp2StreamSender inherits ConnectStreamRateSender {
     private:internal {

@@ -62,6 +62,8 @@ QoreLoggerLevel::llsmap_t& QoreLoggerLevel::llsmap = logger_level_llsmap_storage
 static QoreNeverDestroyed<vector_map_t<int64, QoreLoggerLevel*>> logger_level_llimap_storage;
 QoreLoggerLevel::llimap_t& QoreLoggerLevel::llimap = logger_level_llimap_storage.value;
 
+static QoreNeverDestroyed<QoreRWLock> logger_level_lock_storage;
+
 //! Gets level code value
 int64 QoreLoggerLevel::getValue() const {
     return levelCode;
@@ -96,9 +98,12 @@ bool QoreLoggerLevel::isEqual(const QoreLoggerLevel* other) const {
     @throw LOGGER-ERROR if defaultLevel is nothing and level not found
 */
 QoreObject* QoreLoggerLevel::getLevel(ExceptionSink* xsink, int64 level, const QoreObject* default_level) {
-    limap_t::const_iterator i = limap.find(level);
-    if (i != limap.end()) {
-        return i->second->objectRefSelf();
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        limap_t::const_iterator i = limap.find(level);
+        if (i != limap.end()) {
+            return i->second->objectRefSelf();
+        }
     }
     if (default_level) {
         return default_level->objectRefSelf();
@@ -122,9 +127,12 @@ QoreObject* QoreLoggerLevel::getLevel(ExceptionSink* xsink, const QoreStringNode
     if (*xsink) {
         return nullptr;
     }
-    lsmap_t::const_iterator i = lsmap.find(l->c_str());
-    if (i != lsmap.end()) {
-        return i->second->objectRefSelf();
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        lsmap_t::const_iterator i = lsmap.find(l->c_str());
+        if (i != lsmap.end()) {
+            return i->second->objectRefSelf();
+        }
     }
     if (default_level) {
         return default_level->objectRefSelf();
@@ -135,10 +143,14 @@ QoreObject* QoreLoggerLevel::getLevel(ExceptionSink* xsink, const QoreStringNode
 }
 
 //! Converts the input argument to a level
-const QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, int64 level) {
-    llimap_t::const_iterator i = llimap.find(level);
-    if (i != llimap.end()) {
-        return i->second;
+QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, int64 level) {
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        llimap_t::const_iterator i = llimap.find(level);
+        if (i != llimap.end()) {
+            i->second->ref();
+            return i->second;
+        }
     }
     xsink->raiseException("LOGGER-ERROR", new QoreStringNodeMaker("Cannot get valid level for integer level code "
         "%lld", level));
@@ -146,18 +158,34 @@ const QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, int
 }
 
 //! Converts the input argument to a level.
-const QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, const QoreStringNode* level_str) {
+QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, const QoreStringNode* level_str) {
     TempEncodingHelper l(level_str, QCS_DEFAULT, xsink);
     if (*xsink) {
         return nullptr;
     }
-    llsmap_t::const_iterator i = llsmap.find(l->c_str());
-    if (i != llsmap.end()) {
-        return i->second;
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        llsmap_t::const_iterator i = llsmap.find(l->c_str());
+        if (i != llsmap.end()) {
+            i->second->ref();
+            return i->second;
+        }
     }
     xsink->raiseException("LOGGER-ERROR", new QoreStringNodeMaker("Cannot get valid level for level \"%s\"",
         l->c_str()));
     return nullptr;
+}
+
+QoreLoggerLevel* QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel* const& static_lvl) {
+    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+#ifdef DEBUG
+    qore_logger_dbg_hold_read(QLSH_LEVEL);
+#endif
+    if (!static_lvl) {
+        return nullptr;
+    }
+    static_lvl->ref();
+    return static_lvl;
 }
 
 //! Returns closest lower logger level
@@ -168,6 +196,7 @@ const QoreLoggerLevel* QoreLoggerLevel::getLoggerLevel(ExceptionSink* xsink, con
     @throw LOGGER-ERROR if level not found
 */
 QoreObject* QoreLoggerLevel::getNextLowerLevel(int64 level) {
+    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
     limap_t::const_iterator i = limap.find(level);
     if (i != limap.begin()) {
         --i;
@@ -184,6 +213,7 @@ QoreObject* QoreLoggerLevel::getNextLowerLevel(int64 level) {
     @throw LOGGER-ERROR if level not found
 */
 QoreObject* QoreLoggerLevel::getNextHigherLevel(int64 level) {
+    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
     limap_t::const_iterator i = limap.find(level);
     if (i != limap.end()) {
         ++i;
@@ -194,49 +224,58 @@ QoreObject* QoreLoggerLevel::getNextHigherLevel(int64 level) {
     return nullptr;
 }
 
+static QoreObject* getLevelOrThrow(QoreObject* const& level, ExceptionSink* xsink) {
+    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+    if (!level) {
+        xsink->raiseException("LOGGER-ERROR", "logger module has been shut down");
+        return nullptr;
+    }
+    return level->objectRefSelf();
+}
+
 //! Returns an OFF Level
-QoreObject* QoreLoggerLevel::getLevelOff() {
-    return LevelOff->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelOff(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelOff, xsink);
 }
 
 //! Returns a FATAL Level
-QoreObject* QoreLoggerLevel::getLevelFatal() {
-    return LevelFatal->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelFatal(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelFatal, xsink);
 }
 
 //! Returns an ERROR Level
-QoreObject* QoreLoggerLevel::getLevelError() {
-    return LevelError->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelError(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelError, xsink);
 }
 
 //! Returns a WARN Level
-QoreObject* QoreLoggerLevel::getLevelWarn() {
-    return LevelWarn->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelWarn(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelWarn, xsink);
 }
 
 //! Returns an INFO Level
-QoreObject* QoreLoggerLevel::getLevelInfo() {
-    return LevelInfo->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelInfo(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelInfo, xsink);
 }
 
 //! Returns a DETAIL Level
-QoreObject* QoreLoggerLevel::getLevelDetail() {
-    return LevelDetail->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelDetail(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelDetail, xsink);
 }
 
 //! Returns a DEBUG Level
-QoreObject* QoreLoggerLevel::getLevelDebug() {
-    return LevelDebug->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelDebug(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelDebug, xsink);
 }
 
 //! Returns a TRACE Level
-QoreObject* QoreLoggerLevel::getLevelTrace() {
-    return LevelTrace->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelTrace(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelTrace, xsink);
 }
 
 //! Returns an ALL Level
-QoreObject* QoreLoggerLevel::getLevelAll() {
-    return LevelAll->objectRefSelf();
+QoreObject* QoreLoggerLevel::getLevelAll(ExceptionSink* xsink) {
+    return getLevelOrThrow(LevelAll, xsink);
 }
 
 void QoreLoggerLevel::init() {
@@ -310,55 +349,43 @@ void QoreLoggerLevel::init() {
 }
 
 void QoreLoggerLevel::del() {
-    if (LevelAll) {
-        LevelAll->deref(nullptr);
-        LevelAll = nullptr;
-    }
-    if (LevelTrace) {
-        LevelTrace->deref(nullptr);
-        LevelTrace = nullptr;
-    }
-    if (LevelDebug) {
-        LevelDebug->deref(nullptr);
-        LevelDebug = nullptr;
-    }
-    if (LevelDetail) {
-        LevelDetail->deref(nullptr);
-        LevelDetail = nullptr;
-    }
-    if (LevelInfo) {
-        LevelInfo->deref(nullptr);
-        LevelInfo = nullptr;
-    }
-    if (LevelWarn) {
-        LevelWarn->deref(nullptr);
-        LevelWarn = nullptr;
-    }
-    if (LevelError) {
-        LevelError->deref(nullptr);
-        LevelError = nullptr;
-    }
-    if (LevelFatal) {
-        LevelFatal->deref(nullptr);
-        LevelFatal = nullptr;
-    }
-    if (LevelOff) {
-        LevelOff->deref(nullptr);
-        LevelOff = nullptr;
-    }
+#ifdef DEBUG
+    qore_logger_dbg_del_arrived(QLSH_LEVEL);
+#endif
+    QoreObject* to_deref[9];
+    {
+        QoreAutoRWWriteLocker al(logger_level_lock_storage.value);
+        to_deref[0] = LevelAll; LevelAll = nullptr;
+        to_deref[1] = LevelTrace; LevelTrace = nullptr;
+        to_deref[2] = LevelDebug; LevelDebug = nullptr;
+        to_deref[3] = LevelDetail; LevelDetail = nullptr;
+        to_deref[4] = LevelInfo; LevelInfo = nullptr;
+        to_deref[5] = LevelWarn; LevelWarn = nullptr;
+        to_deref[6] = LevelError; LevelError = nullptr;
+        to_deref[7] = LevelFatal; LevelFatal = nullptr;
+        to_deref[8] = LevelOff; LevelOff = nullptr;
 
-    lsmap.clear();
-    limap.clear();
-    llsmap.clear();
-    llimap.clear();
+        lsmap.clear();
+        limap.clear();
+        llsmap.clear();
+        llimap.clear();
 
-    LoggerLevelAll = nullptr;
-    LoggerLevelTrace = nullptr;
-    LoggerLevelDebug = nullptr;
-    LoggerLevelDetail = nullptr;
-    LoggerLevelInfo = nullptr;
-    LoggerLevelWarn = nullptr;
-    LoggerLevelError = nullptr;
-    LoggerLevelFatal = nullptr;
-    LoggerLevelOff = nullptr;
+        LoggerLevelAll = nullptr;
+        LoggerLevelTrace = nullptr;
+        LoggerLevelDebug = nullptr;
+        LoggerLevelDetail = nullptr;
+        LoggerLevelInfo = nullptr;
+        LoggerLevelWarn = nullptr;
+        LoggerLevelError = nullptr;
+        LoggerLevelFatal = nullptr;
+        LoggerLevelOff = nullptr;
+    }
+    for (QoreObject* o : to_deref) {
+        if (o) {
+            o->deref(nullptr);
+        }
+    }
+#ifdef DEBUG
+    qore_logger_dbg_del_finished(QLSH_LEVEL);
+#endif
 }

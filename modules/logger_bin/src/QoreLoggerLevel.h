@@ -33,6 +33,7 @@
 #define _QORE_MODULE_LOGGER_LOGGERLEVEL_H
 
 #include "qore/vector_map"
+#include <qore/QoreRWLock.h>
 
 #include <string>
 #include <climits>
@@ -111,11 +112,14 @@ public:
     DLLLOCAL static QoreObject* getLevel(ExceptionSink* xsink, const QoreStringNode* level_str,
             const QoreObject* default_level);
 
-    //! Converts the input argument to a level
-    DLLLOCAL static const QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, int64 level);
+    //! Converts the input argument to a level (returns a referenced QoreLoggerLevel*)
+    DLLLOCAL static QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, int64 level);
 
-    //! Converts the input argument to a level
-    DLLLOCAL static const QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, const QoreStringNode* level_str);
+    //! Converts the input argument to a level (returns a referenced QoreLoggerLevel*)
+    DLLLOCAL static QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, const QoreStringNode* level_str);
+
+    //! Safely acquires a reference to a static LoggerLevel* under the module RW lock (qore#9070)
+    DLLLOCAL static QoreLoggerLevel* getRefStaticLevel(QoreLoggerLevel* const& static_lvl);
 
     //! Returns closest lower logger level
     DLLLOCAL static QoreObject* getNextLowerLevel(int64 level);
@@ -124,31 +128,31 @@ public:
     DLLLOCAL static QoreObject* getNextHigherLevel(int64 level);
 
     //! Returns an OFF Level
-    static QoreObject* getLevelOff();
+    DLLLOCAL static QoreObject* getLevelOff(ExceptionSink* xsink);
 
     //! Returns a FATAL Level
-    static QoreObject* getLevelFatal();
+    DLLLOCAL static QoreObject* getLevelFatal(ExceptionSink* xsink);
 
     //! Returns an ERROR Level
-    static QoreObject* getLevelError();
+    DLLLOCAL static QoreObject* getLevelError(ExceptionSink* xsink);
 
     //! Returns a WARN Level
-    static QoreObject* getLevelWarn();
+    DLLLOCAL static QoreObject* getLevelWarn(ExceptionSink* xsink);
 
     //! Returns an INFO Level
-    static QoreObject* getLevelInfo();
+    DLLLOCAL static QoreObject* getLevelInfo(ExceptionSink* xsink);
 
     //! Returns a DETAIL Level
-    static QoreObject* getLevelDetail();
+    DLLLOCAL static QoreObject* getLevelDetail(ExceptionSink* xsink);
 
     //! Returns a DEBUG Level
-    static QoreObject* getLevelDebug();
+    DLLLOCAL static QoreObject* getLevelDebug(ExceptionSink* xsink);
 
     //! Returns a TRACE Level
-    static QoreObject* getLevelTrace();
+    DLLLOCAL static QoreObject* getLevelTrace(ExceptionSink* xsink);
 
     //! Returns an ALL Level
-    static QoreObject* getLevelAll();
+    DLLLOCAL static QoreObject* getLevelAll(ExceptionSink* xsink);
 
     //! Iniitalize static variables
     DLLLOCAL static void init();

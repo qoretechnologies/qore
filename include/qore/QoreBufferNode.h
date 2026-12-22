@@ -700,6 +700,74 @@ public:
      */
     DLLEXPORT QoreBufferNode* sliceRange(size_t start, size_t stop, ExceptionSink* xsink) const;
 
+    //! Registers a weak (tRef) QoreObject owner on this buffer's storage root so aliases sharing the same
+    //! underlying buffer storage observe when any owning object is shared (qore#9576)
+    DLLEXPORT void registerSharedOwner(const QoreObject* obj) const;
+
+    //! Unregisters a previously registered QoreObject owner from this buffer's storage root, latching shared
+    //! state if the object is shared (qore#9576)
+    DLLEXPORT void unregisterSharedOwner(const QoreObject* obj) const;
+
+    //! Returns true if any live or previously-unregistered QoreObject owner of this buffer's storage root
+    //! is shared (qore#9576)
+    DLLEXPORT bool hasSharedOwner() const;
+
+    //! Returns true if nothing but the caller's own reference can reach this buffer's storage (qore#9576)
+    /** True when this node is referenced exactly once (by the caller, ex: a temporary that a call argument holds) and,
+        for a view, its storage root is referenced only by this view: no variable, container, shared object or other
+        view holds it or can hand out a reference to it.  A caller that needs to write into a buffer in place, or to
+        keep it as its own storage, without a copy, must not do so with code that must not write into storage that
+        another principal holds unless this returns true; it gives false for a buffer with external or device
+        storage, which the caller cannot show to be its own.
+
+        @note the answer is only meaningful while the caller holds the only reference it counted: the reference count
+        is read without a lock, so a node that is reachable from another thread can change between the call and the use
+    */
+    DLLEXPORT bool isHeldOnlyByCaller() const;
+
+    //! Records that a module-internal holder (ex: a Tensor) owns one reference to this node (qore#9576)
+    /** The holder must already own the reference it declares.  Call before the holder releases the reference with
+        removeModuleHolder().  hasForeignHolder() and beginStorageWrite() compare the reference count with these
+        declarations to tell references of the module's own objects from references that reached other code.
+
+        The declaration is kept outside of the object (qore#9576), so the layout of the class does not change.  A
+        declaration that no reference of the node can back (more declarations than references that are not the
+        references of the node's own views) is refused, so that code that calls this for a reference it does not own
+        cannot hide a reference that other code holds.
+    */
+    DLLEXPORT void addModuleHolder() const;
+
+    //! Removes a declaration made with addModuleHolder(); call before the holder releases its reference (qore#9576)
+    DLLEXPORT void removeModuleHolder() const;
+
+    //! Returns true if code other than the declared module holders references this buffer's storage (qore#9576)
+    /** Compares, under the lock of the storage root, the reference counts of the root and of every live view of it
+        with their declared module holders: any variable, container, shared object or other holder that obtained a
+        reference to the root or to any of its views (ex: through Tensor::getBuffer()) makes this true, whichever node
+        this is called on.  The answer is stable only while no thread can obtain another reference: use
+        beginStorageWrite() to hold it.
+    */
+    DLLEXPORT bool hasForeignHolder() const;
+
+    //! Begins an in-place write into this buffer's storage (qore#9576)
+    /** Atomically (under the lock of the storage root) checks hasForeignHolder() and, if nothing foreign holds the
+        storage, pins it so that refUnlessStorageWrite() hands out no reference until endStorageWrite() is called.
+
+        @return 0 if the write may proceed (call endStorageWrite() afterwards), -1 if a foreign holder exists
+    */
+    DLLEXPORT int beginStorageWrite() const;
+
+    //! Ends a write begun with a successful beginStorageWrite() (qore#9576)
+    DLLEXPORT void endStorageWrite() const;
+
+    //! Returns this node with a new reference unless an in-place write is active on its storage (qore#9576)
+    /** Takes the reference under the lock of the storage root, so a reference is either counted before
+        beginStorageWrite() or refused.
+
+        @return a new reference, or nullptr if a write is active (the caller then copies the buffer)
+    */
+    DLLEXPORT QoreBufferNode* refUnlessStorageWrite() const;
+
 protected:
     //! @copydoc AbstractQoreNode::~AbstractQoreNode()
     DLLEXPORT virtual ~QoreBufferNode();
@@ -731,7 +799,6 @@ private:
     QoreBufferNode* view_parent = nullptr;
     size_t view_offset = 0;
     mutable std::atomic_int view_ref_count{0};
-
     DLLLOCAL QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t length);
     DLLLOCAL QoreBufferNode(QoreBufferElementType element_type, bool nullable_elements, size_t length,
         const void* data, const uint8_t* validity, std::shared_ptr<const void> owner, int64_t null_count,

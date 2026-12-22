@@ -444,8 +444,15 @@ public class DpqlSerializer {
             throw "DPQL-SERIALIZE-ERROR", sprintf("operator %y takes 2 arguments; the expression has %d",
                 symbol, args.size());
         }
-        return serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0)) + " " + symbol + " "
-            + serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
+        string lhs = serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0));
+        string rhs = serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
+        # An identifier comparison operator followed by '(' (e.g. a structured list literal "(a,b)" / "(a,)" or a
+        # parenthesized expression) is not tokenized as a list literal after a word; emit call syntax so it parses
+        # back to the same expression
+        if (symbol =~ /^[\p{L}_]/ && rhs =~ /^\(/) {
+            return serializeFunctionCall(op, args);
+        }
+        return lhs + " " + symbol + " " + rhs;
     }
 
     #! Serializes an arithmetic operator with correct precedence
@@ -1254,6 +1261,10 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         list<string> items = ();
         foreach auto item in (value) {
             items += serializeStructuredValue(item);
+        }
+        # A 1-element list needs a trailing comma so parse_to_qore_value() reads it back as a list, not a scalar
+        if (items.size() == 1) {
+            return "(" + items[0] + ",)";
         }
         return "(" + items.join(",") + ")";
     }
