@@ -178,8 +178,10 @@ class HttpConnectionTlsClientOptionsTest inherits QUnit::Test {
                         # the server's refusal with its certificate-required alert (TLS alert 116): the error of the
                         # connection (HTTPCLIENT-CONNECT-ERROR), also when the server ends the session after the
                         # stream of the request was reserved (qore#9137), or the error of the session's end as it is
-                        # when the request was submitted before the I/O thread found the end (qore#7011)
-                        assertRegex("^(HTTPCLIENT-CONNECT-ERROR: connection closed: )?HTTP3-PEER-CLOSE: "
+                        # when the request was submitted before the I/O thread found the end (qore#7011); the error of
+                        # the connection starts with "connection closed: " only if the connection became ready before
+                        # it closed, and the server can end the session before the client sees it as ready
+                        assertRegex("^(HTTPCLIENT-CONNECT-ERROR: (connection closed: )?)?HTTP3-PEER-CLOSE: "
                             + ".*TLS alert 116: certificate required", ex.err + ": " + ex.desc, msg);
                     } else {
                         # the server's refusal with its certificate-required alert, or, when the request is written
