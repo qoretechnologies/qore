@@ -153,7 +153,7 @@ public:
     DLLEXPORT const char* getDefaultPath() const;
 
     //! returns a copy of the default path, or nullptr if none is set, taken under the client's lock
-    /** @since %Qore 3.0.1
+    /** @since %Qore 3.0
     */
     DLLEXPORT QoreStringNode* getDefaultPathString() const;
 
@@ -167,7 +167,7 @@ public:
 
     //! returns a copy of the current connection path (or default path if none is set), or nullptr if none is set,
     //! taken under the client's lock
-    /** @since %Qore 3.0.1
+    /** @since %Qore 3.0
     */
     DLLEXPORT QoreStringNode* getConnectionPathString() const;
 

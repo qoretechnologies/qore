@@ -83,6 +83,7 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
 
         addTestCase("requests and getters racing option setters", \optionsRaceTest());
         addTestCase("getHttp2StreamId() racing disconnect()", \h2StreamIdRaceTest());
+        addTestCase("stale option snapshots do not retire newer conn_mgr (M2)", \staleOptionConnMgrTest());
         set_return_value(main());
     }
 
@@ -118,20 +119,23 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
             errors += err;
         };
 
-        # Thread 0: sync get()
+        # Thread 0: sync get() and post() with string body (exercises getRequestHeaders() encoding path, S1)
         background sub () {
             on_exit done.dec();
             bool signaled = False;
             bool mid_signaled = False;
+            int iter = 0;
             try {
                 while (True) {
                     lock.lock();
                     bool was_open = mid_open;
                     lock.unlock();
                     try {
-                        string body = hc.get("/ok");
+                        string body = (iter++ % 2 == 0)
+                            ? hc.get("/ok")
+                            : hc.post("/ok", "hello", {"Content-Type": "text/plain"});
                         if (body != "ok") {
-                            add_error(sprintf("get(/ok) unexpected body: %y", body));
+                            add_error(sprintf("get/post(/ok) unexpected body: %y", body));
                         } else {
                             lock.lock();
                             ++ok;
@@ -521,5 +525,196 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
         assertEq(0, errors.size(), sprintf("errors: %y", errors));
         assertTrue(reads >= 2, sprintf("reads: %d", reads));
         assertEq(0, hc.getHttp2StreamId());
+    }
+
+    #! Runs one raw-TCP keep-alive server scenario verifying that a request started before
+    #! setTimeout()/setConnectTimeout()/setMaxResponseBodySize() uses its own stale manager on a
+    #! follow-up getConnMgr() call (redirect, 401 Digest authentication, or multi-hop repeat) and
+    #! does not retire the client's newer manager (qore#9664 M2)
+    private int runStaleOptionScenario(string opt_name, string kind) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen(16);
+        int port = listener.getSocketInfo().port;
+
+        Mutex sm();
+        int conn_count = 0;
+        bool stop = False;
+        bool first_seen = False;
+        Counter first_arrived(1);
+        Counter release_first(1);
+        Counter accept_done(1);
+        list<Counter> conn_counters = ();
+
+        # Accept loop: spawns one handler thread per accepted TCP connection
+        background sub () {
+            on_exit accept_done.dec();
+            while (True) {
+                sm.lock();
+                bool done_flag = stop;
+                sm.unlock();
+                if (done_flag) {
+                    break;
+                }
+                if (!listener.isDataAvailable(50ms)) {
+                    continue;
+                }
+                Socket cs;
+                try {
+                    cs = listener.accept(1s);
+                } catch () {
+                    continue;
+                }
+                Counter cc(1);
+                sm.lock();
+                ++conn_count;
+                conn_counters += cc;
+                sm.unlock();
+
+                background sub (Socket s, Counter c) {
+                    on_exit {
+                        try {
+                            s.close();
+                        } catch () {
+                        }
+                        c.dec();
+                    }
+                    while (True) {
+                        if (!s.isDataAvailable(100ms)) {
+                            sm.lock();
+                            bool d = stop;
+                            sm.unlock();
+                            if (d) {
+                                break;
+                            }
+                            continue;
+                        }
+                        hash<auto> h;
+                        try {
+                            h = s.readHTTPHeader(5s);
+                        } catch () {
+                            break;
+                        }
+                        string path = h.path ?? "";
+                        if (path == "/first") {
+                            sm.lock();
+                            bool is_first = !first_seen;
+                            first_seen = True;
+                            sm.unlock();
+                            if (is_first) {
+                                first_arrived.dec();
+                                release_first.waitForZero(10s);
+                            }
+                            if (kind == "redirect") {
+                                s.send("HTTP/1.1 302 Found\r\nLocation: /second\r\nContent-Length: 0\r\n"
+                                    "Connection: keep-alive\r\n\r\n");
+                            } else if (kind == "repeat") {
+                                s.send("HTTP/1.1 302 Found\r\nLocation: /hop2\r\nContent-Length: 0\r\n"
+                                    "Connection: keep-alive\r\n\r\n");
+                            } else if (kind == "auth") {
+                                if (h.authorization && h.authorization =~ /^Digest /i) {
+                                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                                } else {
+                                    s.send("HTTP/1.1 401 Unauthorized\r\n"
+                                        "WWW-Authenticate: Digest realm=\"test\", nonce=\"n12345\", qop=\"auth\"\r\n"
+                                        "Content-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+                                }
+                            }
+                        } else if (path == "/hop2") {
+                            s.send("HTTP/1.1 302 Found\r\nLocation: /second\r\nContent-Length: 0\r\n"
+                                "Connection: keep-alive\r\n\r\n");
+                        } else {
+                            s.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                        }
+                    }
+                }(cs, cc);
+            }
+        }();
+
+        on_exit {
+            sm.lock();
+            stop = True;
+            sm.unlock();
+            try {
+                listener.close();
+            } catch () {
+            }
+            accept_done.waitForZero(5s);
+            sm.lock();
+            list<Counter> cs_copy = conn_counters;
+            sm.unlock();
+            foreach Counter c in (cs_copy) {
+                c.waitForZero(5s);
+            }
+        }
+
+        string client_url = kind == "auth"
+            ? sprintf("http://user:pass@127.0.0.1:%d", port)
+            : sprintf("http://127.0.0.1:%d", port);
+        HTTPClient hc({
+            "url": client_url,
+            "timeout": 30000,
+            "connect_timeout": 30000,
+            "max_response_body_size": 2 * 1024 * 1024,
+        });
+
+        Counter first_done(1);
+        *string first_err;
+        *string first_body;
+        background sub () {
+            on_exit first_done.dec();
+            try {
+                first_body = hc.get("/first");
+            } catch (hash<ExceptionInfo> ex) {
+                first_err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }();
+
+        # Wait until /first is held at the server (connection 1 established on initial conn_mgr M0)
+        assertEq(0, first_arrived.waitForZero(10s), sprintf("%s/%s: /first arrived", opt_name, kind));
+
+        # Mutate the option while /first is in flight
+        if (opt_name == "timeout") {
+            hc.setTimeout(45000);
+        } else if (opt_name == "connect_timeout") {
+            hc.setConnectTimeout(45000);
+        } else if (opt_name == "max_response_body_size") {
+            hc.setMaxResponseBodySize(4 * 1024 * 1024);
+        }
+
+        # /x1 creates the newer conn_mgr M1 (connection 2)
+        assertEq("ok", hc.get("/x1"), sprintf("%s/%s: /x1 ok", opt_name, kind));
+
+        # Release /first so it follows redirect / 401 Digest auth / multi-hop repeat and calls getConnMgr() again
+        release_first.dec();
+        assertEq(0, first_done.waitForZero(10s), sprintf("%s/%s: /first finished", opt_name, kind));
+        assertEq(NOTHING, first_err, sprintf("%s/%s: /first error: %y", opt_name, kind, first_err));
+        assertEq("ok", first_body, sprintf("%s/%s: /first body", opt_name, kind));
+
+        # /x2 and /x3 must reuse M1 without opening a 4th connection
+        assertEq("ok", hc.get("/x2"), sprintf("%s/%s: /x2 ok", opt_name, kind));
+        assertEq("ok", hc.get("/x3"), sprintf("%s/%s: /x3 ok", opt_name, kind));
+        hc.disconnect();
+
+        sm.lock();
+        int total = conn_count;
+        sm.unlock();
+        return total;
+    }
+
+    staleOptionConnMgrTest() {
+        # Control: no option changed -> /first uses conn 1, /x1 uses conn 2, /first redirect reuses conn 1, /x2+/x3 reuse conn 2
+        assertEq(2, runStaleOptionScenario("none", "redirect"), "none/redirect: 2 connections");
+
+        # Each option that getConnMgr() compares from ClientUrlSnapshot must raise settings_gen so that
+        # an older in-flight request gets its own stale manager (conn 3) and does not retire M1 (so /x2 and /x3
+        # reuse conn 2 -> 3 total connections, never 4)
+        foreach string opt_name in (("timeout", "connect_timeout", "max_response_body_size")) {
+            foreach string kind in (("redirect", "auth", "repeat")) {
+                int conns = runStaleOptionScenario(opt_name, kind);
+                assertEq(3, conns, sprintf("%s/%s: stale request uses own manager, /x2+/x3 reuse M1 (got %d conns)",
+                    opt_name, kind, conns));
+            }
+        }
     }
 }
