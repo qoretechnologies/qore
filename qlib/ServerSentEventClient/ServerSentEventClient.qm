@@ -178,11 +178,13 @@ sse.observersReady();
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_8 Version 1.8
-    - the event thread of a client has released the client when \c disconnect() returns, so the client is destroyed in
-      the caller's thread as soon as the caller releases the last reference; the event thread could destroy it later
+    - the event thread of a client, and the reconnect thread of a
+      @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient", have released the client when
+      \c disconnect() returns, so the client is destroyed in the caller's thread as soon as the caller releases the last
+      reference; one of these threads could destroy it later
       (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
     - \c disconnect() and the destructor of a client no longer wait forever for an event thread that was cancelled or
-      whose last call of the client raised an exception
+      whose last call of the client raised an exception; \c isOpen() returns @ref False then
       (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
     - the \c setAsyncApiValidator() and
       \c clearAsyncApiValidator() methods of the clients

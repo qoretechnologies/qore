@@ -7,9 +7,11 @@
 # (qore#9683): the caller of disconnect() releases the last reference then, so the client is destroyed at once, in the
 # caller's thread.  A test hook (dbgSetThreadEndHook()) holds the event thread after it has reported its end, so that
 # the order is checked without a race.  The end is reported on every exit path: after an error in the thread's last
-# call of the client, when the thread is cancelled, and when the thread itself releases the last reference.
+# call of the client, when the thread is cancelled, and when the thread itself releases the last reference.  The same
+# applies to the reconnect thread of ServerSentEventClient.
 
 %modern
+%allow-weak-references
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires reflection
@@ -74,6 +76,8 @@ class QueueObserver inherits Observer {
         Queue q();
         #! called for each data event in the thread that raises it
         *code<nothing()> on_data;
+        #! called for each closed event in the thread that raises it
+        *code<nothing()> on_closed;
     }
 
     update(string event_id, hash<auto> data_) {
@@ -81,6 +85,9 @@ class QueueObserver inherits Observer {
             on_data();
         }
         q.push({"id": event_id, "tid": gettid()});
+        if (event_id == EVENT_SSE_CLOSED && on_closed) {
+            on_closed();
+        }
     }
 }
 
@@ -111,20 +118,56 @@ class ThrowingLogger inherits Logger {
     }
 }
 
-#! holds the event thread in its last call of the client, which has already decided to end
+#! holds the thread that logs the first message that matches; by default the event thread in its last call of the
+#! client, which has already decided to end
 class GateLogger inherits Logger {
     public {
         Counter entered(1);
         Counter gate(1);
     }
 
-    constructor() : Logger("client", LoggerLevel::getLevelAll()) {
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern = "terminating") : Logger("client", LoggerLevel::getLevelAll()) {
+        self.pattern = pattern;
     }
 
     private handle(string message) {
-        if (message =~ /terminating/ && entered.getCount()) {
+        if (regex(message, pattern) && entered.getCount()) {
             entered.dec();
             gate.waitForZero(HangGuard);
+        }
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+}
+
+#! calls code once in the thread that logs the first message that matches
+class CallLogger inherits Logger {
+    public {
+        *code<nothing()> action;
+    }
+
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern) : Logger("client", LoggerLevel::getLevelAll()) {
+        self.pattern = pattern;
+    }
+
+    private handle(string message) {
+        if (action && regex(message, pattern)) {
+            code<nothing()> c = remove action;
+            c();
         }
     }
 
@@ -183,6 +226,14 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         addTestCase("disconnect() waits while the ending event thread holds the client", \holdingTest());
         addTestCase("the end is reported after an error in the last call of the client", \errorTest());
         addTestCase("the end is reported by a cancelled event thread", \cancelTest());
+        addTestCase("the client is closed after its event thread was cancelled", \cancelClosedTest());
+        addTestCase("the client is closed after its closed event raised an exception", \closedErrorTest());
+        addTestCase("disconnect() waits while the reconnect thread holds the client", \reconnectHoldingTest());
+        addTestCase("disconnect() returns if the reconnect thread cannot be started", \reconnectStartErrorTest());
+        addTestCase("disconnect() in the code that starts the reconnect thread", \reconnectStartDisconnectTest());
+        addTestCase("disconnect() in the reconnect thread", \reconnectSelfDisconnectTest());
+        addTestCase("a reconnect thread that does not run yet", \reconnectNotRunningTest());
+        addTestCase("a thread with the TID of a cancelled event thread is not taken for it", \reusedTidTest());
         addTestCase("the record of an ended thread does not apply to a new thread with its TID", \staleRecordTest());
         addTestCase("a restricted context cannot set the hook", \hookAccessTest());
         set_return_value(main());
@@ -482,6 +533,337 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             }
             ServerSentEventClientThreadReleaseTest::waitData(observer);
             assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() of the next connection returns");
+        }
+    }
+
+    #! ends the event thread with \a stop, and checks that the client is closed without a call of disconnect()
+    private endedThreadTest(string kind, QueueObserver observer, bool reconnect,
+            code<nothing(HeldInputStream, int)> stop) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        Queue ended();
+        ServerSentEventClientThreadReleaseTest::setHook(kind, sub () { ended.push(gettid()); });
+        on_exit ServerSentEventClientThreadReleaseTest::setHook(kind);
+
+        Queue destroyed();
+        object client = makeClient(kind, destroyed);
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        on_exit if (stream.end.getCount()) {
+            stream.end.dec();
+        }
+        int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+        assertTrue(client.isOpen(), kind + ": the client is open");
+        stop(stream, tid);
+        assertEq(tid, ended.get(HangGuard), kind + ": the event thread has ended");
+        if (reconnect) {
+            assertFalse(client.reconnect(), kind + ": there is no thread that can reconnect");
+        }
+        assertFalse(client.isOpen(), kind + ": the client is closed");
+        remove observer.on_closed;
+
+        client.connect();
+        HeldInputStream stream2 = handler.streams.get(HangGuard);
+        on_exit if (stream2.end.getCount()) {
+            stream2.end.dec();
+        }
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        assertTrue(client.isOpen(), kind + ": the client is open again");
+        assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+        assertFalse(client.isOpen(), kind + ": the client is closed again");
+    }
+
+    cancelClosedTest() {
+        foreach string kind in (Kinds) {
+            foreach bool reconnect in (False, True) {
+                endedThreadTest(kind, new QueueObserver(), reconnect, sub (HeldInputStream stream, int tid) {
+                    cancel_thread(tid, "test");
+                });
+            }
+        }
+    }
+
+    closedErrorTest() {
+        foreach string kind in (Kinds) {
+            QueueObserver observer();
+            observer.on_closed = sub () { throw "TEST-OBSERVER-ERROR", "the observer refuses the event"; };
+            endedThreadTest(kind, observer, False, sub (HeldInputStream stream, int tid) {
+                stream.end.dec();
+            });
+        }
+    }
+
+    reconnectHoldingTest() {
+        Queue destroyed();
+        QueueObserver observer();
+        # the reconnect thread is held in a call of the client
+        GateLogger logger("^Reconnect to ");
+        object client = makeClient("ServerSentEventClient", destroyed, {"logger": logger, "reconnect": True});
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        assertEq(0, logger.entered.waitForZero(HangGuard), "the reconnect thread is running");
+
+        Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
+        Mutex m = cast<NormalMember>(cls.getMember("m")).getValue(client);
+        Condition cond = cast<NormalMember>(cls.getMember("tid_cond")).getValue(client);
+        Queue done();
+        # the thread never holds a reference of its own, also not as an argument, which would live until it ends: the
+        # owner's is the last one
+        object weak := client;
+        background sub () {
+            try {
+                weak.disconnect();
+                done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        # until disconnect() waits for the reconnect thread, or returns without waiting
+        date limit = now_us() + milliseconds(HangGuard);
+        while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+            thread_yield();
+        }
+        assertEq(0, done.size(), "disconnect() has not returned");
+        assertEq(1, cond.wait_count(m), "disconnect() waits for the reconnect thread");
+        logger.gate.dec();
+        assertEq("returned", done.get(HangGuard), "disconnect() returns once the reconnect thread released the client");
+        # returns at once: nothing is left to wait for
+        client.disconnect();
+        assertEq(0, destroyed.size(), "the client exists while its owner holds it");
+        remove client;
+        assertEq(1, destroyed.size(), "the owner's reference was the last one");
+        assertEq(gettid(), destroyed.get(HangGuard), "the client is destroyed in the owner's thread");
+        assertEq(0, handler.streams.size(), "no reconnect was made");
+    }
+
+    reconnectStartErrorTest() {
+        Queue destroyed();
+        QueueObserver observer();
+        Counter refused(1);
+        int starts = 0;
+        object client = makeClient("ServerSentEventClient", destroyed, {
+            "reconnect": True,
+            # the calls are made one after the other: by connect(), and by the event thread that it started
+            "start_thread": int sub (code<nothing()> fn) {
+                if (++starts == 2) {
+                    refused.dec();
+                    throw "TEST-START-ERROR", "no thread is started";
+                }
+                return background sub () {
+                    try {
+                        fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the event thread ends with the error of the start of the reconnect thread
+                        observer.q.push({"id": ex.err, "tid": gettid()});
+                    }
+                }();
+            },
+        });
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        assertEq(0, refused.waitForZero(HangGuard), "the start of the reconnect thread is refused");
+        assertReturns(sub () { client.disconnect(); }, "disconnect() returns");
+        string id;
+        while ((id = observer.q.get(HangGuard).id) == EVENT_SSE_CLOSED) {
+        }
+        assertEq("TEST-START-ERROR", id, "the event thread ended with the error");
+    }
+
+    #! connects the client again in another thread, and returns when it is connected
+    /** the calling thread is then a thread of a run that the client has replaced
+    */
+    private static connectAgain(object client) {
+        Queue done();
+        background sub () {
+            try {
+                client.connect();
+                done.push("connected");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        string rv = done.get(HangGuard);
+        if (rv != "connected") {
+            throw "TEST-CONNECT-ERROR", rv;
+        }
+    }
+
+    #! ends the stream; the client's thread then calls disconnect(), which must return: checks that it does
+    private checkSelfDisconnect(object client, QueueObserver observer, Queue result, bool replaced) {
+        string label = replaced ? "replaced run: " : "current run: ";
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        string rv;
+        try {
+            rv = result.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        assertEq("returned", rv, label + "disconnect() does not wait for its own thread");
+        assertReturns(sub () { client.disconnect(); }, label + "disconnect() by the owner returns");
+        assertFalse(client.isOpen(), label + "the client is closed");
+        assertEq(replaced ? 1 : 0, handler.streams.size(), label + "no reconnect was made");
+        while (handler.streams.size()) {
+            handler.streams.get().end.dec();
+        }
+    }
+
+    reconnectStartDisconnectTest() {
+        foreach bool replaced in (False, True) {
+            Queue destroyed();
+            QueueObserver observer();
+            Queue result();
+            int starts = 0;
+            *object client;
+            client = makeClient("ServerSentEventClient", destroyed, {
+                "reconnect": True,
+                "start_thread": int sub (code<nothing()> fn) {
+                    if (++starts == 2) {
+                        try {
+                            if (replaced) {
+                                ServerSentEventClientThreadReleaseTest::connectAgain(client);
+                            }
+                            client.disconnect();
+                            result.push("returned");
+                        } catch (hash<ExceptionInfo> ex) {
+                            result.push(ex.err + ": " + ex.desc);
+                        }
+                    }
+                    return background fn();
+                },
+            });
+            client.registerObserver(observer);
+            client.connect();
+            checkSelfDisconnect(client, observer, result, replaced);
+        }
+    }
+
+    reconnectSelfDisconnectTest() {
+        foreach bool replaced in (False, True) {
+            Queue destroyed();
+            QueueObserver observer();
+            Queue result();
+            CallLogger logger("^Reconnect to ");
+            object client = makeClient("ServerSentEventClient", destroyed, {"logger": logger, "reconnect": True});
+            logger.action = sub () {
+                try {
+                    if (replaced) {
+                        ServerSentEventClientThreadReleaseTest::connectAgain(client);
+                    }
+                    client.disconnect();
+                    result.push("returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err + ": " + ex.desc);
+                }
+            };
+            client.registerObserver(observer);
+            client.connect();
+            checkSelfDisconnect(client, observer, result, replaced);
+        }
+    }
+
+    reconnectNotRunningTest() {
+        # the event thread that started the reconnect thread has ended, and the reconnect thread does not run yet: its
+        # record does not have the TID of the event thread, which a thread that calls disconnect() can have
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        string kind = "ServerSentEventClient";
+        Queue ended();
+        ServerSentEventClientThreadReleaseTest::setHook(kind, sub () { ended.push(gettid()); });
+        on_exit ServerSentEventClientThreadReleaseTest::setHook(kind);
+
+        Queue destroyed();
+        QueueObserver observer();
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        int starts = 0;
+        object client = makeClient(kind, destroyed, {
+            "reconnect": True,
+            "start_thread": int sub (code<nothing()> fn) {
+                bool hold = ++starts == 2;
+                return background sub () {
+                    if (hold) {
+                        gate.waitForZero(HangGuard);
+                    }
+                    fn();
+                }();
+            },
+        });
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        assertEq(tid, ended.get(HangGuard), "the event thread has ended");
+        Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
+        auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
+        assertEq((0,), thread_end.reconnecting.values(), "the reconnect thread is recorded without a TID");
+        gate.dec();
+        assertReturns(sub () { client.disconnect(); }, "disconnect() returns");
+        assertEq({}, thread_end.reconnecting ?? {}, "no record is left");
+        while (handler.streams.size()) {
+            handler.streams.get().end.dec();
+        }
+    }
+
+    reusedTidTest() {
+        # TIDs are reused in an order that a test cannot control: the ended thread's TID is replaced with that of this
+        # thread in the client and in the record of the end
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        string kind = "ServerSentEventClient";
+        Queue ended();
+        ServerSentEventClientThreadReleaseTest::setHook(kind, sub () { ended.push(gettid()); });
+        on_exit ServerSentEventClientThreadReleaseTest::setHook(kind);
+        Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
+        NormalMember tid_member = cast<NormalMember>(cls.getMember("tid"));
+
+        foreach string op in ("connect", "disconnect") {
+            Queue destroyed();
+            QueueObserver observer();
+            object client = makeClient(kind, destroyed);
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            on_exit if (stream.end.getCount()) {
+                stream.end.dec();
+            }
+            int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+            cancel_thread(tid, "test");
+            assertEq(tid, ended.get(HangGuard), op + ": the event thread has ended");
+
+            auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
+            assertTrue(thread_end.takeEnded(tid), op + ": the end is recorded");
+            thread_end.ended{gettid()} = True;
+            tid_member.setValue(client, gettid());
+
+            call_object_method(client, op);
+            if (op == "connect") {
+                HeldInputStream stream2 = handler.streams.get(HangGuard);
+                on_exit if (stream2.end.getCount()) {
+                    stream2.end.dec();
+                }
+                ServerSentEventClientThreadReleaseTest::waitData(observer);
+                assertTrue(client.isOpen(), op + ": the client is open");
+                client.disconnect();
+                assertNeq(gettid(), ended.get(HangGuard), op + ": the new event thread has ended");
+            } else {
+                assertNothing(tid_member.getValue(client) ?: NOTHING, op + ": the client has no event thread");
+            }
+            assertFalse(client.isOpen(), op + ": the client is closed");
         }
     }
 
