@@ -17,7 +17,7 @@
 class TimeExamplesTest inherits QUnit::Test {
     constructor() : Test("Time examples", "1.0", \ARGV) {
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
-            addTestCase("examples under UTC and Europe/Prague in " + mode, \examples(), (mode,));
+            addTestCase("examples in four time zones in " + mode, \examples(), (mode,));
         }
         set_return_value(main());
     }
@@ -30,15 +30,29 @@ class TimeExamplesTest inherits QUnit::Test {
         # A thread override alone does not change the process zone used by soft date-to-integer conversions.
         list<auto> expected = (1726733382, 1726733382, 1234567890, (1987-05-23T00:00:00Z).getEpochSeconds(),
             (1987-05-23T07:45:30Z).getEpochSeconds(), (2024-01-01T22:04:05Z).getEpochSeconds());
-        foreach string zone in (("UTC", "Europe/Prague")) {
+        int t = 1726733382;
+        hash<auto> rows = {
+            "Object": {"t": t}, "Nested": {"o": {"t": t}},
+            "Records": ({"t": t},), "Extra": {"k": t},
+            "Both": {"t": t, "u": t + 1}, "Ref": {"t": t},
+        };
+        hash<string, string> hours = {"UTC": "08", "Europe/Prague": "10", "America/New_York": "04",
+            "Asia/Kolkata": "13"};
+        foreach string zone in (keys hours) {
             string cmd = sprintf("TZ=%s %s --exec-mode=%s %s", zone, shellQuote(TestInterpreter::qore_interpreter()),
                 mode, shellQuote(get_script_dir() + DirSep + "TimeExamples.q"));
             hash<auto> r = ExecModeHarness::run_command(cmd);
             assertEq(0, r.rc, r.stderr);
             assertEq("", r.stderr);
             hash<auto> data = parse_json(r.stdout);
-            assertEq(zone == "UTC" ? "08" : "10", data.hour, zone);
+            assertEq(hours{zone}, data.hour, zone);
             assertEq((expected, expected), data.examples, zone);
+            assertEq((rows, rows), data.nested, zone);
+            assertEq((t, t + 1), data.array, zone + " array");
+            assertEq(((t, t + 1),), data.matrix, zone + " nested arrays");
+            assertEq(t, data.one, zone + " oneOf");
+            assertEq(t, data.any, zone + " anyOf");
+            assertEq(t, data.parameter, zone + " Swagger parameter");
         }
     }
 }

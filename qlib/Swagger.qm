@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -145,6 +145,10 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_10 Swagger v2.10
+    - @ref Swagger::TypedParameter::getExampleValue() "Examples of integer parameters" with the \c unix-time
+      format give epoch seconds in every time zone (qore#9665)
 
     @section swagger_2_9 Swagger v2.9
     - @ref Swagger::SwaggerLoader "SwaggerLoader" expands an unset file reference variable to an empty string
@@ -4275,6 +4279,9 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         if (exists value) {
             try {
                 SchemaBase::check(False, True, type, format, items, "/", "GET", fname ?? name, \value);
+                if (type == "integer" && format == "unix-time" && value.typeCode() == NT_DATE) {
+                    return value.getEpochSeconds();
+                }
                 return value;
             } catch (hash<ExceptionInfo> ex) {
                 # A parameter without a usable example can still describe a valid request.
