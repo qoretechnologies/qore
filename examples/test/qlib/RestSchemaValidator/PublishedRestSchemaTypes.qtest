@@ -57,6 +57,50 @@ class TestSwaggerRequestDataProvider inherits SwaggerRequestDataProvider {
     }
 }
 
+class TestRestSchemaTableDataProvider inherits RestSchemaTableDataProvider {
+    constructor(RestSchemaActionSet action_set, hash<RestSchemaRecordTableInfo> table,
+            *AbstractRestClient rest, *RestSchemaHostRouter router)
+            : RestSchemaTableDataProvider(action_set, table, rest, router) {
+    }
+
+    *hash<string, AbstractDataField> getCachedRecordType() {
+        return record_type;
+    }
+}
+
+class TestObserver inherits DataProvider::Observer {
+    public {
+        int calls = 0;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        ++calls;
+    }
+}
+
+class StandaloneSchemaObject inherits RestSchemaValidator::AbstractRestSchemaObject {
+    constructor(string n) {
+        name = n;
+        type = "object";
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+    }
+
+    *RestSchemaValidator::AbstractSchemaObject getItems() {
+        return NOTHING;
+    }
+
+    *hash<string, RestSchemaValidator::AbstractSchemaObject> getProperties() {
+        return NOTHING;
+    }
+
+    AbstractDataProviderType getSchemaType(string path, string typestr, *string format,
+            *RestSchemaValidator::AbstractSchemaObject arrayItems, bool required) {
+        return AbstractDataProviderType::get(required ? "string" : "*string");
+    }
+}
+
 #! Tests the #8245 rest-schema-types frozen-on-publish migration across RestSchemaValidator, OpenApi3DataProvider,
 #! RestSchemaDataProvider, SwaggerDataProvider, AsyncApiDataProvider, RestSchemaTableDataProvider, and
 #! RestSchemaActionOperation (qore#6947, qore#8245).
@@ -108,6 +152,16 @@ hash<auto> sub copy_obj(object o) {
     });
 }
 
+hash<auto> sub copy_and_return(object o) {
+    return run_op(auto sub () {
+        return o.copy();
+    });
+}
+
+code sub make_closure() {
+    return string sub () { return 'tenant'; };
+}
+
 hash<auto> sub serialize_obj(Serializable o) {
     return run_op(auto sub () {
         Serializable::serialize(o);
@@ -125,6 +179,9 @@ hash<auto> sub call_fn(code fn) {
         Program restricted_pgm;
         Program isolated_pgm;
         Program governed_pgm;
+        Program trusted_governed_pgm;
+        static Program s1_restricted_pgm;
+        hash<auto> n2_obs = {};
     }
 
     constructor() : Test("PublishedRestSchemaTypesTest", "1.0") {
@@ -134,6 +191,11 @@ hash<auto> sub call_fn(code fn) {
         iso_sm.setIsolationDomain("tenant-a");
         isolated_pgm = makeTenantProgram(PO_DEFAULT, iso_sm);
         governed_pgm = makeTenantProgram(PO_DEFAULT, new SandboxManager());
+        SandboxManager trusted_sm();
+        trusted_sm.setFilesystemDefaultPolicy(True);
+        trusted_sm.setNetworkDefaultPolicy(True);
+        trusted_sm.setUncontrolledApiPolicy(True);
+        trusted_governed_pgm = makeTenantProgram(PO_DEFAULT, trusted_sm);
 
         addTestCase("published schema lazy type builds publish cached types and isolate sandboxed builds",
             \publishedSchemaLazyTypeBuildTest());
@@ -149,6 +211,16 @@ hash<auto> sub call_fn(code fn) {
             \asyncApiOperationProviderTest());
         addTestCase("RestSchemaTableDataProvider and RestSchemaActionOperation publish lazy cached types",
             \restSchemaActionsProviderTest());
+        addTestCase("copy() on shared providers returns unshared copies that rebuild caches",
+            \sharedProviderCopyTest());
+        addTestCase("batch path defers schema-cached writes until batch commit and leaves nothing cached on refusal",
+            \batchPathDeferredPublicationTest());
+        addTestCase("governed host code and trusted deferred init skip published cache writes",
+            \governedHostCodeAndTrustedDeferredInitTest());
+        addTestCase("standalone shared AbstractRestSchemaObject::replaceType() freezes mandatory and or-nothing variants",
+            \standaloneSharedReplaceTypeFreezeTest());
+        addTestCase("runLockedTypeBuild() rolls back cache writes and rethrows when publication fails",
+            \publicationFailureRollbackTest());
         set_return_value(main());
     }
 
@@ -627,5 +699,710 @@ hash<auto> sub call_fn(code fn) {
         assertFieldMapFrozenAndPublished(rec, True, "published RestSchemaTableDataProvider record_type");
         assertTrue(tdp.getRecordType().extra_tag === rec.extra_tag,
             "host cached record_type on table provider");
+    }
+
+    private sharedProviderCopyTest() {
+        # Verify copy() on all 5 shared providers resets guarded caches, returns an unshared copy,
+        # allows sandboxed callers to copy a shared provider (qore#7667), and rebuilds caches cleanly.
+
+        # 1. OpenApi3RequestDataProvider
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            OpenApi3::PathItemObject pio = schema.paths.match("/things");
+            OpenApi3::OperationObject op = pio.getOperation("post", "/things");
+            OpenApi3RequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+            AbstractDataProviderType orig_req = dp.getRequestType();
+            AbstractDataProviderType orig_resp = dp.getResponseType();
+            hash<string, AbstractDataField> orig_rec = dp.getRecordType();
+            SandboxManager::shareObject(dp);
+            assertTrue(SandboxManager::isSharedObject(dp), "OpenApi3RequestDataProvider premise: shared");
+
+            # Host copy is unshared, resets request/response caches, eagerly re-derives record_type, and rebuilds
+            OpenApi3RequestDataProvider hcp = dp.copy();
+            assertFalse(SandboxManager::isSharedObject(hcp), "OpenApi3 host copy is unshared");
+            assertNothing(hcp.request_type, "OpenApi3 host copy cleared request_type");
+            assertNothing(hcp.response_type, "OpenApi3 host copy cleared response_type");
+            assertTrue(hcp.hasRecord(), "OpenApi3 host copy preserves hasRecord()");
+            AbstractDataProviderType new_req = hcp.getRequestType();
+            AbstractDataProviderType new_resp = hcp.getResponseType();
+            hash<string, AbstractDataField> new_rec = hcp.getRecordType();
+            assertTrue(new_req !== orig_req, "OpenApi3 host copy rebuilt request_type");
+            assertTrue(new_resp !== orig_resp, "OpenApi3 host copy rebuilt response_type");
+            assertEq(keys orig_rec, keys new_rec, "OpenApi3 host copy rebuilt record_type");
+            assertTrue(hcp.getRequestType() === new_req, "OpenApi3 host copy cached rebuilt request_type");
+            assertTypeFrozenAndPublished(new_req, True, "OpenApi3 host copy req");
+
+            # Restricted sandboxed copy succeeds, is unshared, clears all caches, and rebuilds private types
+            hash<auto> r_cp = restricted_pgm.callFunction("copy_and_return", dp);
+            assertTrue(r_cp.ok, sprintf("OpenApi3 restricted copy succeeded (%y)", r_cp));
+            OpenApi3RequestDataProvider scp = r_cp.val;
+            assertFalse(SandboxManager::isSharedObject(scp), "OpenApi3 restricted copy is unshared");
+            assertNothing(scp.request_type, "OpenApi3 restricted copy cleared request_type");
+            assertNothing(scp.response_type, "OpenApi3 restricted copy cleared response_type");
+            assertNothing(scp.record_type, "OpenApi3 restricted copy cleared record_type");
+            hash<auto> s_req = restricted_pgm.callFunction("call_fn", auto sub () { return scp.getRequestType(); });
+            assertTrue(s_req.ok, "OpenApi3 restricted copy rebuilt request_type");
+            assertTrue(s_req.val !== orig_req, "OpenApi3 restricted copy built distinct request_type");
+        }
+
+        # 2. RestSchemaRequestDataProvider
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            OpenApi3::PathItemObject pio = schema.paths.match("/things");
+            OpenApi3::OperationObject op = pio.getOperation("post", "/things");
+            TestRestSchemaRequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+            AbstractDataProviderType orig_req = dp.getRequestType();
+            AbstractDataProviderType orig_resp = dp.getResponseType();
+            hash<string, AbstractDataField> orig_rec = dp.callGetRecordTypeImpl();
+            SandboxManager::shareObject(dp);
+            assertTrue(SandboxManager::isSharedObject(dp), "RestSchemaRequestDataProvider premise: shared");
+
+            TestRestSchemaRequestDataProvider hcp = dp.copy();
+            assertFalse(SandboxManager::isSharedObject(hcp), "RestSchema host copy is unshared");
+            assertNothing(hcp.request_type, "RestSchema host copy cleared request_type");
+            assertNothing(hcp.response_type, "RestSchema host copy cleared response_type");
+            assertNothing(hcp.record_type, "RestSchema host copy cleared record_type");
+            AbstractDataProviderType new_req = hcp.getRequestType();
+            AbstractDataProviderType new_resp = hcp.getResponseType();
+            hash<string, AbstractDataField> new_rec = hcp.callGetRecordTypeImpl();
+            assertTrue(new_req !== orig_req, "RestSchema host copy rebuilt request_type");
+            assertTrue(new_resp !== orig_resp, "RestSchema host copy rebuilt response_type");
+            assertEq(keys orig_rec, keys new_rec, "RestSchema host copy rebuilt record_type");
+            assertTrue(hcp.getRequestType() === new_req, "RestSchema host copy cached rebuilt request_type");
+            assertTypeFrozenAndPublished(new_req, True, "RestSchema host copy req");
+
+            hash<auto> r_cp = restricted_pgm.callFunction("copy_and_return", dp);
+            assertTrue(r_cp.ok, sprintf("RestSchema restricted copy succeeded (%y)", r_cp));
+            TestRestSchemaRequestDataProvider scp = r_cp.val;
+            assertFalse(SandboxManager::isSharedObject(scp), "RestSchema restricted copy is unshared");
+            assertNothing(scp.request_type, "RestSchema restricted copy cleared request_type");
+            assertNothing(scp.response_type, "RestSchema restricted copy cleared response_type");
+            assertNothing(scp.record_type, "RestSchema restricted copy cleared record_type");
+            hash<auto> s_req = restricted_pgm.callFunction("call_fn", auto sub () { return scp.getRequestType(); });
+            assertTrue(s_req.ok, "RestSchema restricted copy rebuilt request_type");
+            assertTrue(s_req.val !== orig_req, "RestSchema restricted copy built distinct request_type");
+        }
+
+        # 3. SwaggerRequestDataProvider
+        {
+            SwaggerSchema schema = SwaggerLoader::fromString(swaggerSource(), True);
+            DataProvider::freezePublishedObjects(schema);
+            Swagger::PathItemObject pio = schema.paths.match("/things");
+            Swagger::OperationObject op = pio.getOperation("post", "/things");
+            TestSwaggerRequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+            AbstractDataProviderType orig_req = dp.getRequestType();
+            AbstractDataProviderType orig_resp = dp.getResponseType();
+            hash<string, AbstractDataField> orig_rec = dp.callGetRecordTypeImpl();
+            SandboxManager::shareObject(dp);
+            assertTrue(SandboxManager::isSharedObject(dp), "SwaggerRequestDataProvider premise: shared");
+
+            TestSwaggerRequestDataProvider hcp = dp.copy();
+            assertFalse(SandboxManager::isSharedObject(hcp), "Swagger host copy is unshared");
+            assertNothing(hcp.request_type, "Swagger host copy cleared request_type");
+            assertNothing(hcp.response_type, "Swagger host copy cleared response_type");
+            assertNothing(hcp.record_type, "Swagger host copy cleared record_type");
+            AbstractDataProviderType new_req = hcp.getRequestType();
+            AbstractDataProviderType new_resp = hcp.getResponseType();
+            hash<string, AbstractDataField> new_rec = hcp.callGetRecordTypeImpl();
+            assertTrue(new_req !== orig_req, "Swagger host copy rebuilt request_type");
+            assertTrue(new_resp !== orig_resp, "Swagger host copy rebuilt response_type");
+            assertEq(keys orig_rec, keys new_rec, "Swagger host copy rebuilt record_type");
+            assertTrue(hcp.getRequestType() === new_req, "Swagger host copy cached rebuilt request_type");
+            assertTypeFrozenAndPublished(new_req, True, "Swagger host copy req");
+
+            hash<auto> r_cp = restricted_pgm.callFunction("copy_and_return", dp);
+            assertTrue(r_cp.ok, sprintf("Swagger restricted copy succeeded (%y)", r_cp));
+            TestSwaggerRequestDataProvider scp = r_cp.val;
+            assertFalse(SandboxManager::isSharedObject(scp), "Swagger restricted copy is unshared");
+            assertNothing(scp.request_type, "Swagger restricted copy cleared request_type");
+            assertNothing(scp.response_type, "Swagger restricted copy cleared response_type");
+            assertNothing(scp.record_type, "Swagger restricted copy cleared record_type");
+            hash<auto> s_req = restricted_pgm.callFunction("call_fn", auto sub () { return scp.getRequestType(); });
+            assertTrue(s_req.ok, "Swagger restricted copy rebuilt request_type");
+            assertTrue(s_req.val !== orig_req, "Swagger restricted copy built distinct request_type");
+        }
+
+        # 4. AsyncApiOperationDataProvider
+        {
+            AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(asyncApiSource());
+            SandboxManager::freezePublishedObjects(schema, ("AsyncApi::AsyncApi3Schema",));
+            AsyncApi::ChannelObject ch = schema.getChannel("events");
+            AsyncApi::OperationObject op = schema.getOperation("sendThing");
+            AsyncApiOperationDataProvider dp(schema, NOTHING, "events", ch, "sendThing", op);
+            TestObserver obs();
+            dp.registerObserver(obs);
+            AbstractDataProviderType orig_mt = dp.getRequestType();
+            SandboxManager::shareObject(dp);
+            assertTrue(SandboxManager::isSharedObject(dp), "AsyncApiOperationDataProvider premise: shared");
+
+            AsyncApiOperationDataProvider hcp = dp.copy();
+            assertFalse(SandboxManager::isSharedObject(hcp), "AsyncApi host copy is unshared");
+            assertNothing(hcp.message_type, "AsyncApi host copy cleared message_type");
+            hcp.notifyObservers("test", {});
+            assertEq(0, obs.calls, "AsyncApi host copy cleared inherited observer_map");
+            AbstractDataProviderType new_mt = hcp.getRequestType();
+            assertTrue(new_mt !== orig_mt, "AsyncApi host copy rebuilt message_type");
+            assertTrue(hcp.getRequestType() === new_mt, "AsyncApi host copy cached rebuilt message_type");
+            assertTypeFrozenAndPublished(new_mt, True, "AsyncApi host copy message_type");
+
+            hash<auto> r_cp = restricted_pgm.callFunction("copy_and_return", dp);
+            assertTrue(r_cp.ok, sprintf("AsyncApi restricted copy succeeded (%y)", r_cp));
+            AsyncApiOperationDataProvider scp = r_cp.val;
+            assertFalse(SandboxManager::isSharedObject(scp), "AsyncApi restricted copy is unshared");
+            assertNothing(scp.message_type, "AsyncApi restricted copy cleared message_type");
+            scp.notifyObservers("test", {});
+            assertEq(0, obs.calls, "AsyncApi restricted copy cleared inherited observer_map");
+            hash<auto> s_mt = restricted_pgm.callFunction("call_fn", auto sub () { return scp.getRequestType(); });
+            assertTrue(s_mt.ok, "AsyncApi restricted copy rebuilt message_type");
+            assertTrue(s_mt.val !== orig_mt, "AsyncApi restricted copy built distinct message_type");
+        }
+
+        # 5. RestSchemaTableDataProvider
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            list<hash<RestSchemaActionInfo>> manifest = (
+                <RestSchemaActionInfo>{
+                    "action": "list_things",
+                    "display_name": "List Things",
+                    "short_desc": "List things",
+                    "desc": "List things",
+                    "method": "GET",
+                    "path": "/things",
+                },
+            );
+            RestSchemaActionSet aset(schema, manifest, NOTHING, NOTHING, NOTHING,
+                RestSchemaActionSet::LazyResponseTypes);
+            DataProvider::freezePublishedObjects(aset);
+            hash<RestSchemaRecordTableInfo> decl = <RestSchemaRecordTableInfo>{
+                "name": "things",
+                "display_name": "Things",
+                "short_desc": "Things table",
+                "desc": "Things table",
+                "list_action": "list_things",
+                "records_path": "items",
+                "id_field": "id",
+                "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            };
+            TestRestSchemaTableDataProvider tdp(aset, decl);
+            hash<string, AbstractDataField> orig_rec = tdp.getRecordType();
+            assertTrue(exists tdp.getCachedRecordType(), "RestSchemaTableDataProvider premise: cached");
+            SandboxManager::shareObject(tdp);
+            assertTrue(SandboxManager::isSharedObject(tdp), "RestSchemaTableDataProvider premise: shared");
+
+            TestRestSchemaTableDataProvider hcp = tdp.copy();
+            assertFalse(SandboxManager::isSharedObject(hcp), "RestSchemaTable host copy is unshared");
+            assertNothing(hcp.getCachedRecordType(), "RestSchemaTable host copy cleared record_type");
+            hash<string, AbstractDataField> new_rec = hcp.getRecordType();
+            assertTrue(exists hcp.getCachedRecordType(), "RestSchemaTable host copy cached rebuilt record_type");
+            assertEq(keys orig_rec, keys new_rec, "RestSchemaTable host copy rebuilt record_type");
+            assertFieldMapFrozenAndPublished(new_rec, True, "RestSchemaTable host copy record_type");
+
+            hash<auto> r_cp = restricted_pgm.callFunction("copy_and_return", tdp);
+            assertTrue(r_cp.ok, sprintf("RestSchemaTable restricted copy succeeded (%y)", r_cp));
+            TestRestSchemaTableDataProvider scp = r_cp.val;
+            assertFalse(SandboxManager::isSharedObject(scp), "RestSchemaTable restricted copy is unshared");
+            assertNothing(scp.getCachedRecordType(), "RestSchemaTable restricted copy cleared record_type");
+            hash<auto> s_rec = restricted_pgm.callFunction("call_fn", auto sub () { return scp.getRecordType(); });
+            assertTrue(s_rec.ok, "RestSchemaTable restricted copy rebuilt record_type");
+            assertEq(keys orig_rec, keys s_rec.val, "RestSchemaTable restricted copy returned record fields");
+        }
+    }
+
+    private batchPathDeferredPublicationTest() {
+        # S1: when runLockedTypeBuild() runs inside a DataProviderActionCatalog output-type publication batch,
+        # it follows DataProvider::deferPublishedObject()'s contract: it undoes its temporary build writes before
+        # releasing type_build_lock (never exposing unregistered types during the callback), leaves nothing cached
+        # if the batch is refused, and replays the already-published types into the schema's cache in the commit
+        # closure only when the batch publication succeeds (preserving batched single-walk publication).
+        s1_restricted_pgm = restricted_pgm;
+        on_exit {
+            remove s1_restricted_pgm;
+            n2_obs = {};
+        }
+
+        # Case 1: refused batch (Action 2 returns an unpublishable type) -> commit never runs, cache stays empty
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            AbstractRestSchemaObject so = schema.components.schemas.Thing;
+            assertNothing(so.getCachedDataType(True), "S1 refused premise: Thing uncached");
+
+            string app_name = "PubRestSchemaTypesBatchS1RefusedTest";
+            n2_obs = {};
+
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": app_name,
+                "short_desc": "S1 batch refused test app",
+                "desc": "S1 batch refused test app",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "scheme": NOTHING,
+                "dynamic": True,
+            });
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app_name);
+
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "good_schema_action",
+                "display_name": "Good Schema Action",
+                "short_desc": "Builds lazy schema type",
+                "desc": "Builds lazy schema type",
+                "action_code": DPAT_API,
+                "path": "/good",
+                "get_output_type": AbstractDataProviderType sub () {
+                    DataProvider::registerPublicationBatchCleanup(sub () {
+                        n2_obs.cleanup_ran = (n2_obs.cleanup_ran ?? 0) + 1;
+                    });
+                    AbstractDataProviderType t = schema.getTypeForReference("Thing");
+                    n2_obs.cached_during_cb = so.getCachedDataType(True);
+                    return t;
+                },
+            });
+            # Second action in the same app forces publishAppBatch() to be refused so no batch commit runs
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "bad_refused_action",
+                "display_name": "Bad Refused Action",
+                "short_desc": "Returns unpublishable type",
+                "desc": "Returns unpublishable type",
+                "action_code": DPAT_API,
+                "path": "/bad",
+                "get_output_type": AbstractDataProviderType sub () {
+                    HashDataType bad("S1RefusedType");
+                    bad.addField(new QoreDataField("cb", "cb", AutoType,
+                        PublishedRestSchemaTypesTest::makeS1BadClosure()));
+                    return bad;
+                },
+            });
+
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", sub () {
+                DataProviderActionCatalog::getActions(app_name);
+            });
+
+            assertNothing(n2_obs.cached_during_cb,
+                "S1 refused: schema cache is empty during callback before batch publication");
+            assertEq(1, n2_obs.cleanup_ran,
+                "S1 refused: batch cleanup ran exactly once deterministically on exit");
+            assertNothing(so.getCachedDataType(True),
+                "S1 refused: no unregistered type left cached after refused batch");
+
+            # Subsequent direct host call builds, publishes, and caches cleanly
+            AbstractDataProviderType direct = schema.getTypeForReference("Thing");
+            assertTrue(so.getCachedDataType(True) === direct, "S1 refused follow-up: direct host build cached");
+            assertTypeFrozenAndPublished(direct, True, "S1 refused follow-up");
+        }
+
+        # Case 2: successful batch -> cache is empty during callback, actions reuse staged type,
+        # and after batch commit the schema cache holds the published type
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            AbstractRestSchemaObject so = schema.components.schemas.Thing;
+            assertNothing(so.getCachedDataType(True), "S1 ok premise: Thing uncached");
+
+            string app_name = "PubRestSchemaTypesBatchS1OkTest";
+            n2_obs = {};
+
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": app_name,
+                "short_desc": "S1 batch ok test app",
+                "desc": "S1 batch ok test app",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "scheme": NOTHING,
+                "dynamic": True,
+            });
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app_name);
+
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "good_schema_action_1",
+                "display_name": "Good Schema Action 1",
+                "short_desc": "Builds lazy schema type 1",
+                "desc": "Builds lazy schema type 1",
+                "action_code": DPAT_API,
+                "path": "/good1",
+                "get_output_type": AbstractDataProviderType sub () {
+                    AbstractDataProviderType t = schema.getTypeForReference("Thing");
+                    n2_obs.cached_during_cb = so.getCachedDataType(True);
+                    return t;
+                },
+            });
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "good_schema_action_2",
+                "display_name": "Good Schema Action 2",
+                "short_desc": "Reuses staged Thing type",
+                "desc": "Reuses staged Thing type",
+                "action_code": DPAT_API,
+                "path": "/good2",
+                "get_output_type": AbstractDataProviderType sub () {
+                    return schema.getTypeForReference("Thing");
+                },
+            });
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "good_schema_action_3",
+                "display_name": "Good Schema Action 3",
+                "short_desc": "Builds optional Thing type",
+                "desc": "Builds optional Thing type",
+                "action_code": DPAT_API,
+                "path": "/good3",
+                "get_output_type": AbstractDataProviderType sub () {
+                    return schema.getTypeForReference("Thing", False);
+                },
+            });
+
+            *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app_name);
+            assertEq(3, acts.size(), "S1 ok: all 3 actions resolved in batch");
+            assertNothing(n2_obs.cached_during_cb,
+                "S1 ok: schema cache is empty during callback before batch publication");
+            *AbstractDataProviderType after_req = so.getCachedDataType(True);
+            *AbstractDataProviderType after_opt = so.getCachedDataType(False);
+            assertTrue(exists after_req, "S1 ok: mandatory type committed to schema cache after batch succeeded");
+            assertTrue(exists after_opt, "S1 ok: optional type committed to schema cache after batch succeeded");
+            assertTrue(acts[0].output_type === acts[1].output_type,
+                "S1 ok: later action in same batch reused staged Thing type");
+            assertTrue(acts[0].output_type === after_req,
+                "S1 ok: committed schema cache matches published action output type");
+            assertTypeFrozenAndPublished(after_req, True, "S1 ok committed mandatory type");
+            assertTypeFrozenAndPublished(after_opt, True, "S1 ok committed optional type");
+        }
+
+        # Case 3: a callback that throws after staging must reset the batch stage so a subsequent action
+        # in the same batch builds, attaches its own schema owner + commit, and commits cleanly
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            AbstractRestSchemaObject so = schema.components.schemas.Thing;
+            assertNothing(so.getCachedDataType(True), "S1 throw premise: Thing uncached");
+
+            string app_name = "PubRestSchemaTypesBatchS1ThrowTest";
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": app_name,
+                "short_desc": "S1 batch throw test app",
+                "desc": "S1 batch throw test app",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "scheme": NOTHING,
+                "dynamic": True,
+            });
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app_name);
+
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "throwing_action",
+                "display_name": "Throwing Action",
+                "short_desc": "Stages Thing then throws",
+                "desc": "Stages Thing then throws",
+                "action_code": DPAT_API,
+                "path": "/throw",
+                "get_output_type": AbstractDataProviderType sub () {
+                    schema.getTypeForReference("Thing");
+                    throw "TEST-CALLBACK-ERROR", "simulated failure after staging";
+                },
+            });
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "clean_action",
+                "display_name": "Clean Action",
+                "short_desc": "Builds Thing cleanly after failed sibling",
+                "desc": "Builds Thing cleanly after failed sibling",
+                "action_code": DPAT_API,
+                "path": "/clean",
+                "get_output_type": AbstractDataProviderType sub () {
+                    return schema.getTypeForReference("Thing");
+                },
+            });
+
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", sub () {
+                DataProviderActionCatalog::getActions(app_name);
+            });
+            *AbstractDataProviderType committed = so.getCachedDataType(True);
+            assertTrue(exists committed,
+                "S1 throw: clean sibling built and committed Thing after throwing action reset stage");
+            assertTypeFrozenAndPublished(committed, True, "S1 throw clean sibling committed type");
+        }
+
+        # Case 4: Swagger x-nullable: true keeps distinct mandatory (:Y) and optional (:N) variants in a batch
+        {
+            string sw_nullable_json = make_json({
+                "swagger": "2.0",
+                "info": {"title": "nullable-test", "version": "1"},
+                "host": "localhost",
+                "basePath": "/api",
+                "paths": {},
+                "definitions": {
+                    "NullableThing": {
+                        "type": "object",
+                        "x-nullable": True,
+                        "properties": {"id": {"type": "string"}},
+                    },
+                },
+            });
+            SwaggerSchema sw = SwaggerLoader::fromString(sw_nullable_json, True);
+            DataProvider::freezePublishedObjects(sw);
+            string app_name = "PubRestSchemaTypesBatchS1SwNullableTest";
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": app_name,
+                "short_desc": "S1 Swagger x-nullable test",
+                "desc": "S1 Swagger x-nullable test",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "scheme": NOTHING,
+                "dynamic": True,
+            });
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app_name);
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "opt_action",
+                "display_name": "Optional Action",
+                "short_desc": "Builds optional variant first",
+                "desc": "Builds optional variant first",
+                "action_code": DPAT_API,
+                "path": "/opt",
+                "get_output_type": AbstractDataProviderType sub () {
+                    return sw.getTypeForReference("NullableThing", False);
+                },
+            });
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app_name,
+                "action": "req_action",
+                "display_name": "Required Action",
+                "short_desc": "Builds mandatory variant second",
+                "desc": "Builds mandatory variant second",
+                "action_code": DPAT_API,
+                "path": "/req",
+                "get_output_type": AbstractDataProviderType sub () {
+                    return sw.getTypeForReference("NullableThing", True);
+                },
+            });
+            *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app_name);
+            assertEq(2, acts.size(), "S1 Swagger x-nullable: both actions resolved");
+            assertTrue(acts[0].output_type.isOrNothingType(), "S1 Swagger x-nullable: opt_action is or-nothing");
+            assertFalse(acts[1].output_type.isOrNothingType(), "S1 Swagger x-nullable: req_action stays mandatory");
+            assertTrue(acts[0].output_type !== acts[1].output_type,
+                "S1 Swagger x-nullable: mandatory variant did not collide with staged optional variant");
+        }
+    }
+
+    private static code makeS1BadClosure() {
+        return s1_restricted_pgm.callFunction("make_closure");
+    }
+
+    private governedHostCodeAndTrustedDeferredInitTest() {
+        # Part A (N1): a governed thread running host code via SandboxManager::callGoverned() runs a private build
+        # on a published schema and does not populate its cache.
+        {
+            OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+            DataProvider::freezePublishedObjects(schema);
+            AbstractRestSchemaObject so = schema.components.schemas.Thing;
+            assertNothing(so.getCachedDataType(True), "N1 premise: Thing uncached");
+
+            AbstractDataProviderType t = SandboxManager::callGoverned(AbstractDataProviderType sub () {
+                return schema.getTypeForReference("Thing");
+            }, trusted_governed_pgm);
+            assertFalse(SandboxManager::isRegisteredObject(t), "N1: governed host build not registered");
+            assertNothing(so.getCachedDataType(True), "N1: governed host build did not populate published cache");
+        }
+
+        # Part B (N2a-e): inside a trusted deferred initialization (where DataProvider::mayRegisterShared() is True),
+        # host code running under a governing sandbox (SandboxManager::isSandboxed() is True) must skip caching on
+        # all 5 providers over published schemas/action sets instead of failing publication or caching sandboxed types.
+        OpenApi3Schema oa3_schema = OpenApi3Loader::fromString(openApi3Source(), True);
+        DataProvider::freezePublishedObjects(oa3_schema);
+        OpenApi3::PathItemObject oa3_pio = oa3_schema.paths.match("/things");
+        OpenApi3::OperationObject oa3_op = oa3_pio.getOperation("post", "/things");
+        OpenApi3RequestDataProvider oa3_dp(oa3_schema, NOTHING, "/things", oa3_pio, oa3_op);
+
+        RestSchemaRequestDataProvider rs_dp(oa3_schema, NOTHING, "/things", oa3_pio, oa3_op);
+
+        SwaggerSchema sw_schema = SwaggerLoader::fromString(swaggerSource(), True);
+        DataProvider::freezePublishedObjects(sw_schema);
+        Swagger::PathItemObject sw_pio = sw_schema.paths.match("/things");
+        Swagger::OperationObject sw_op = sw_pio.getOperation("post", "/things");
+        SwaggerRequestDataProvider sw_dp(sw_schema, NOTHING, "/things", sw_pio, sw_op);
+
+        AsyncApi::AsyncApi3Schema aa_schema = AsyncApi::AsyncApi3Loader::fromString(asyncApiSource());
+        SandboxManager::freezePublishedObjects(aa_schema, ("AsyncApi::AsyncApi3Schema",));
+        AsyncApi::ChannelObject aa_ch = aa_schema.getChannel("events");
+        AsyncApi::OperationObject aa_op = aa_schema.getOperation("sendThing");
+        AsyncApiOperationDataProvider aa_dp(aa_schema, NOTHING, "events", aa_ch, "sendThing", aa_op);
+
+        list<hash<RestSchemaActionInfo>> manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list_things",
+                "display_name": "List Things",
+                "short_desc": "List things",
+                "desc": "List things",
+                "method": "GET",
+                "path": "/things",
+            },
+        );
+        RestSchemaActionSet aset(oa3_schema, manifest, NOTHING, NOTHING, NOTHING,
+            RestSchemaActionSet::LazyResponseTypes);
+        DataProvider::freezePublishedObjects(aset);
+
+        string app_name = "PubRestSchemaTypesN2Test";
+        n2_obs = {};
+        on_exit {
+            DataProviderActionCatalog::deregisterDynamicApp(app_name);
+            n2_obs = {};
+        }
+        DataProviderActionCatalog::registerPendingApp(app_name, sub () {
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app_name,
+                "display_name": app_name,
+                "short_desc": "N2 test app",
+                "desc": "N2 test app",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": MimeTypeSvg,
+                "scheme": NOTHING,
+                "dynamic": True,
+            });
+            # Construct tbl_dp and extra_tag here so registerPendingApp()'s closure publication did not
+            # already publish extra_tag before callGoverned() runs.
+            hash<RestSchemaRecordTableInfo> decl = <RestSchemaRecordTableInfo>{
+                "name": "things",
+                "display_name": "Things",
+                "short_desc": "Things table",
+                "desc": "Things table",
+                "list_action": "list_things",
+                "records_path": "items",
+                "id_field": "id",
+                "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+                "extra_columns": {
+                    "extra_tag": new QoreDataField("extra_tag", "Extra tag column", StringOrNothingType),
+                },
+            };
+            RestSchemaTableDataProvider tbl_dp(aset, decl);
+            n2_obs.tbl_dp = tbl_dp;
+            SandboxManager::callGoverned(sub () {
+                n2_obs.may_reg = DataProvider::mayRegisterShared();
+                n2_obs.is_sb = SandboxManager::isSandboxed();
+                n2_obs.oa3 = oa3_dp.getRequestType();
+                n2_obs.rs = rs_dp.getRequestType();
+                n2_obs.sw = sw_dp.getRequestType();
+                n2_obs.aa = aa_dp.getRequestType();
+                n2_obs.tbl = tbl_dp.getRecordType();
+            }, trusted_governed_pgm);
+            n2_obs.ran = True;
+        });
+
+        *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp(app_name);
+        assertTrue(exists app, "N2: pending app registered cleanly");
+        assertTrue(n2_obs.ran, "N2: trusted deferred initializer ran without error");
+        assertTrue(n2_obs.may_reg, "N2 premise: DataProvider::mayRegisterShared() was True inside trusted deferred init");
+        assertTrue(n2_obs.is_sb, "N2 premise: SandboxManager::isSandboxed() was True under callGoverned()");
+
+        assertNothing(oa3_dp.request_type, "N2a: OpenApi3RequestDataProvider skipped caching under governed deferred init");
+        assertFalse(SandboxManager::isRegisteredObject(n2_obs.oa3), "N2a: OpenApi3 returned unregistered type");
+        assertNothing(rs_dp.request_type, "N2b: RestSchemaRequestDataProvider skipped caching under governed deferred init");
+        assertFalse(SandboxManager::isRegisteredObject(n2_obs.rs), "N2b: RestSchema returned unregistered type");
+        assertNothing(sw_dp.request_type, "N2c: SwaggerRequestDataProvider skipped caching under governed deferred init");
+        assertFalse(SandboxManager::isRegisteredObject(n2_obs.sw), "N2c: Swagger returned unregistered type");
+        assertNothing(aa_dp.message_type, "N2d: AsyncApiOperationDataProvider skipped caching under governed deferred init");
+        assertFalse(SandboxManager::isRegisteredObject(n2_obs.aa), "N2d: AsyncApi returned unregistered type");
+        assertFalse(SandboxManager::isRegisteredObject(n2_obs.tbl.extra_tag),
+            "N2e: RestSchemaTableDataProvider did not publish extra_tag under governed deferred init");
+        assertFalse(SandboxManager::isSharedObject(n2_obs.tbl.extra_tag),
+            "N2e: RestSchemaTableDataProvider did not freeze/cache extra_tag under governed deferred init");
+
+        # Subsequent unsandboxed host calls populate and publish all 5 caches normally
+        assertTypeFrozenAndPublished(oa3_dp.getRequestType(), True, "N2a host follow-up");
+        assertTypeFrozenAndPublished(rs_dp.getRequestType(), True, "N2b host follow-up");
+        assertTypeFrozenAndPublished(sw_dp.getRequestType(), True, "N2c host follow-up");
+        assertTypeFrozenAndPublished(aa_dp.getRequestType(), True, "N2d host follow-up");
+        assertFieldMapFrozenAndPublished(n2_obs.tbl_dp.getRecordType(), True, "N2e host follow-up");
+    }
+
+    private standaloneSharedReplaceTypeFreezeTest() {
+        # N3: standalone shared AbstractRestSchemaObject::replaceType() (!schema && shared_object) freezes all 4
+        # sites: mandatory/or-nothing replacement types for both cached dataType and orNothingDataType.
+        StandaloneSchemaObject so("StandaloneThing");
+        assertNothing(so.getTypeBuildSchema(), "N3 premise: standalone schema object has no owning schema");
+
+        # Populate both mandatory and or-nothing cached types
+        AbstractDataProviderType orig_req = so.getDataType(True);
+        AbstractDataProviderType orig_opt = so.getDataType(False);
+        assertTrue(exists orig_req && exists orig_opt, "N3 premise: both variants cached");
+
+        # Sites 3 & 4: mandatory replacement type (!t.isOrNothingType())
+        HashDataType repl_mandatory("ReplacedMandatory");
+        repl_mandatory.addField(new QoreDataField("a", "field a", StringType));
+        assertFalse(repl_mandatory.isOrNothingType(), "N3 premise: repl_mandatory is mandatory");
+        assertFalse(SandboxManager::isSharedObject(repl_mandatory), "N3 premise: repl_mandatory starts unfrozen");
+        so.replaceType(repl_mandatory);
+        assertTrue(so.getCachedDataType(True) === repl_mandatory, "N3 site 3: mandatory replacement cached");
+        assertTrue(so.getCachedDataType(False).getFields().hasKey("a"), "N3 site 4: optional variant derived from repl_mandatory");
+        assertTypeFrozenAndPublished(so.getCachedDataType(True), False,
+            "N3 site 3: standalone replaceType(mandatory) froze dataType");
+        assertTypeFrozenAndPublished(so.getCachedDataType(False), False,
+            "N3 site 4: standalone replaceType(mandatory) froze orNothingDataType");
+
+        # Sites 1 & 2: or-nothing replacement type (t.isOrNothingType())
+        HashDataType repl_opt(AutoHashOrNothingType, "ReplacedOrNothing");
+        repl_opt.addField(new QoreDataField("b", "field b", StringType));
+        assertTrue(repl_opt.isOrNothingType(), "N3 premise: repl_opt is or-nothing");
+        assertFalse(SandboxManager::isSharedObject(repl_opt), "N3 premise: repl_opt starts unfrozen");
+        so.replaceType(repl_opt);
+        assertTrue(so.getCachedDataType(True).getFields().hasKey("b"), "N3 site 1: mandatory variant derived from repl_opt");
+        assertTrue(so.getCachedDataType(False) === repl_opt, "N3 site 2: or-nothing replacement cached");
+        assertTypeFrozenAndPublished(so.getCachedDataType(True), False,
+            "N3 site 1: standalone replaceType(orNothing) froze dataType");
+        assertTypeFrozenAndPublished(so.getCachedDataType(False), False,
+            "N3 site 2: standalone replaceType(orNothing) froze orNothingDataType");
+    }
+
+    private publicationFailureRollbackTest() {
+        # N4 & N5: if DataProvider::freezePublishedObjects(to_publish) fails after build() cached types on a
+        # published schema, runLockedTypeBuild() must undo all cache writes (type_build_undo must not be cleared
+        # before publication, and the outer catch must call undoTypeBuildWrites(0)) and rethrow.
+        OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+        DataProvider::freezePublishedObjects(schema);
+        AbstractRestSchemaObject so = schema.components.schemas.Thing;
+        assertNothing(so.getCachedDataType(True), "N4/N5 premise: Thing uncached");
+
+        code tenant_cb = restricted_pgm.callFunction("make_closure");
+        HashDataType bad_type("UnpublishableCachedType");
+        bad_type.addField(new QoreDataField("cb", "unpublishable callback default", AutoType, tenant_cb));
+
+        string err;
+        try {
+            schema.runTypeBuild(AbstractDataProviderType sub () {
+                AbstractDataProviderType t = so.getDataType(True);
+                schema.recordTypeBuildCache(bad_type);
+                return t;
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", err,
+            "N4/N5: failed publication in runLockedTypeBuild() rethrew DATA-PROVIDER-REGISTRATION-DENIED");
+        assertNothing(so.getCachedDataType(True),
+            "N4/N5: failed publication rolled back cached Thing dataType");
+        assertNothing(schema.getBuiltDataType(so, True),
+            "N4/N5: getBuiltDataType() returns NOTHING after publication rollback");
+
+        # Subsequent clean host build succeeds and caches published type
+        AbstractDataProviderType clean = schema.getTypeForReference("Thing");
+        assertTrue(so.getCachedDataType(True) === clean, "N4/N5: subsequent clean build populated cache");
+        assertTypeFrozenAndPublished(clean, True, "N4/N5: subsequent clean build published");
     }
 }

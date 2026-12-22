@@ -79,6 +79,17 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         }
     }
 
+    #! Copies the object without its cached request, response, or record types
+    /** A copy of a shared provider is an ordinary unshared object (qore#7667); resetting the guarded caches
+        ensures the copy rebuilds its own caches rather than keeping shared state.
+    */
+    copy() {
+        remove request_type;
+        remove response_type;
+        remove response_headers;
+        remove record_type;
+    }
+
     #! Returns the data provider name
     string getName() {
         return op.method.upr();

@@ -129,6 +129,15 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         RestSchemaTableDataProvider::check(action_set, table);
     }
 
+    #! Copies the object without its cached record type and with a new mutex
+    /** A copy of a shared provider is an ordinary unshared object (qore#7667); resetting the guarded cache
+        ensures the copy rebuilds its own cache rather than keeping shared state.
+    */
+    copy() {
+        remove record_type;
+        record_type_lock = new Mutex();
+    }
+
     #! Validates a table declaration against the action set it is built on
     /** Called from the constructor, and from an application's test suite through
         @ref RestSchemaActions::RestSchemaTablesDataProvider "RestSchemaTablesDataProvider", so that a table

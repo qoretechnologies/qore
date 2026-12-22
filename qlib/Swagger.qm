@@ -1545,6 +1545,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             bool had_outer = exists typemap && typemap.hasKey(id);
             recordTypeBuildUndo({
                 "restore": getTypeUndoRestore(),
+                "apply": getTypeApply(),
+                "val": rv,
+                "stage_kind": "typemap",
+                "stage_key": id + ":" + key,
                 "id": id,
                 "key": key,
                 "prev": typemap{id}{key},
@@ -1560,6 +1564,24 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     #! Returns the code that restores a record of getType(); it binds no variable of a caller
     private:internal code getTypeUndoRestore() {
         return sub (hash<auto> record) { undoCachedType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getType(); it binds no variable of a caller
+    private:internal code getTypeApply() {
+        return sub (hash<auto> record) { applyCachedType(record); };
+    }
+
+    #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyCachedType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !exists record.val
+                || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (!typemap{record.id}{record.key}) {
+                typemap{record.id}{record.key} = record.val;
+            }
+        });
     }
 
     #! Restores an entry of the type cache in the failure path of the type build that made the record (qore#6843)
@@ -1623,7 +1645,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
-        return typemap{id}{required ? "Y" : "N"};
+        string k = required ? "Y" : "N";
+        return typemap{id}{k} ?? (isTypeBuildActive() ? getStagedBatchValue("typemap", id + ":" + k) : NOTHING);
     }
 
     #! Returns the data type corresponding to the values

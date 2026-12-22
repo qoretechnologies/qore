@@ -285,6 +285,8 @@ helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
 unchecked never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::checkStaticInit data-provider-static-init  # runs the registered initializers for any caller (lazy initialization)
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::clearTemplateCallbacks data-provider-template-callbacks
 gate - qlib/DataProvider/DataProvider.qc DataProvider::deferPublishedObject
+gate - qlib/DataProvider/DataProvider.qc DataProvider::getPublicationBatchId
+gate - qlib/DataProvider/DataProvider.qc DataProvider::registerPublicationBatchCleanup
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deferStaticInitialization data-provider-static-init
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
 gate - qlib/DataProvider/DataProvider.qc DataProvider::envModulesLive
@@ -672,6 +674,7 @@ entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc Ollama
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
 entry never-handed-out+code qlib/OpenAiDataProvider/OpenAiDataProvider.qc OpenAiDataProvider::registerChild
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
+entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::copy rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types

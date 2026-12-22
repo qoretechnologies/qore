@@ -2415,7 +2415,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
-        return typemap{id}{required ? "Y" : "N"};
+        string k = required ? "Y" : "N";
+        return typemap{id}{k} ?? (isTypeBuildActive() ? getStagedBatchValue("typemap", id + ":" + k) : NOTHING);
     }
 
     #! Caches a type, recording the write in the type build in progress
@@ -2424,6 +2425,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             bool had_outer = exists typemap && typemap.hasKey(id);
             recordTypeBuildUndo({
                 "restore": getTypeUndoRestore(),
+                "apply": getTypeApply(),
+                "val": t,
+                "stage_kind": "typemap",
+                "stage_key": id + ":" + key,
                 "id": id,
                 "key": key,
                 "prev": typemap{id}{key},
@@ -2440,6 +2445,24 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     #! Returns the code that restores a record of setCachedType(); it binds no variable of a caller
     private:internal code getTypeUndoRestore() {
         return sub (hash<auto> record) { undoCachedType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of setCachedType(); it binds no variable of a caller
+    private:internal code getTypeApply() {
+        return sub (hash<auto> record) { applyCachedType(record); };
+    }
+
+    #! Commits an entry of the type cache after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyCachedType(hash<auto> record) {
+        if (!isCommittingTypeBuild(record.build) || !exists record.val
+                || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (!typemap{record.id}{record.key}) {
+                typemap{record.id}{record.key} = record.val;
+            }
+        });
     }
 
     #! Restores an entry of the type cache in the failure path of the type build that made the record (qore#6843)
@@ -7215,6 +7238,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return getDataType(True, rest);
         }
         if (!alternativeDataType) {
+            if (schema && schema.isTypeBuildActive()) {
+                if (*AbstractDataProviderType staged = schema.getStagedBatchValue("alt",
+                        get_object_unique_hash(self))) {
+                    return staged;
+                }
+            }
             checkCacheWrite();
             AbstractDataProviderType t = getLiveDocument().getType("/", type, format, items, !nullable, True)
                 .copyWithConstraints(getConstraintInfo());
@@ -7224,6 +7253,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 schema.recordTypeBuildCache(t);
                 schema.recordTypeBuildUndo({
                     "restore": getAlternativeUndoRestore(),
+                    "apply": getAlternativeApply(),
+                    "val": t,
+                    "stage_kind": "alt",
+                    "stage_key": get_object_unique_hash(self),
                     "prev": alternativeDataType,
                 });
             }
@@ -7242,6 +7275,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Returns the code that restores a record of getAlternativeDataType(); it binds no variable of a caller
     private:internal code getAlternativeUndoRestore() {
         return sub (hash<auto> record) { undoAlternativeDataType(record); };
+    }
+
+    #! Returns the code that commits a deferred record of getAlternativeDataType(); it binds no variable of a caller
+    private:internal code getAlternativeApply() {
+        return sub (hash<auto> record) { applyAlternativeDataType(record); };
+    }
+
+    #! Commits the alternative type after the enclosing publication batch succeeded (qore#6947, qore#8245)
+    private:internal applyAlternativeDataType(hash<auto> record) {
+        *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
+        if (!schema || !schema.isCommittingTypeBuild(record.build)
+                || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
+            return;
+        }
+        bool opaque = holdCacheEntryOpaquely(schema);
+        update_shared_cache(self, sub () {
+            if (!alternativeDataType) {
+                if (opaque) {
+                    alternativeDataType @= record.val;
+                } else {
+                    alternativeDataType = record.val;
+                }
+            }
+        });
     }
 
     #! Restores the alternative type in the failure path of the type build that made the record (qore#6843)

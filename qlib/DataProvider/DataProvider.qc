@@ -26,6 +26,9 @@
 public namespace DataProvider {
 #! Thread-local deferred publication batch collector used by DataProviderActionCatalog::resolveOutputTypes()
 thread_local *list<hash<auto>> _dp_pub_batch;
+thread_local *int _dp_pub_batch_id;
+thread_local *int _dp_pub_batch_seq;
+thread_local *list<code> _dp_pub_batch_cleanups;
 #! Thread-local count of the schema locks that the thread holds; see PublishedSchemaObject::runWithSchemaLock()
 thread_local *int _dp_schema_locks;
 #! Thread-local registration scope; see DataProvider::runRegistrationScope()
@@ -1397,6 +1400,42 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
             return True;
         }
         return False;
+    }
+
+    #! Returns the thread-local identifier of the active output-type publication batch, or 0 if none is active
+    /** Scoped to the current thread's output-type callback loop; used by schema modules to reuse deferred
+        builds across actions of the same batch without exposing unregistered types in shared schema caches
+        (qore#6947, qore#8245).
+
+        @param owner optional shared schema object; if given and the active batch already holds a deferred entry
+        owned by a different object, returns 0
+
+        @since DataProvider 3.27
+    */
+    static int getPublicationBatchId(*PublishedSchemaObject owner) {
+        if (!exists _dp_pub_batch || SandboxManager::isSandboxed()) {
+            return 0;
+        }
+        if (exists owner) {
+            foreach hash<auto> d in (_dp_pub_batch) {
+                if (exists d.owner && d.owner != owner) {
+                    return 0;
+                }
+            }
+        }
+        return _dp_pub_batch_id ?? 0;
+    }
+
+    #! Registers a thread-local cleanup callback to run when the active publication batch ends or resets
+    /** Called by schema modules that maintain thread-local batch staging state so staged objects are
+        deterministically released on every exit, app switch, or callback failure (qore#6947, qore#8245).
+
+        @since DataProvider 3.27
+    */
+    static registerPublicationBatchCleanup(code cleanup) {
+        if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
+            push _dp_pub_batch_cleanups, cleanup;
+        }
     }
 
     #! Returns @ref True if the calling thread holds a lock recorded by PublishedSchemaObject::runWithSchemaLock()

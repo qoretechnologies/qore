@@ -7718,25 +7718,45 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # schema object (in a type build of a REST schema): the batch takes the locks of the objects that own its
             # deferred values
             bool use_pub_batch = !SandboxManager::isSandboxed() && !DataProvider::holdsSchemaLock();
-            *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
-            on_exit _dp_pub_batch = prev_pub_batch;
-            remove _dp_pub_batch;
             list<hash<auto>> results = ();
-            foreach hash<auto> item in (pending) {
-                if (use_pub_batch) {
-                    _dp_pub_batch = ();
+            {
+                *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
+                *int prev_pub_batch_id = _dp_pub_batch_id;
+                *list<code> prev_pub_cleanups = _dp_pub_batch_cleanups;
+                on_exit {
+                    DataProviderActionCatalog::runPublicationBatchCleanups();
+                    _dp_pub_batch = prev_pub_batch;
+                    _dp_pub_batch_id = prev_pub_batch_id;
+                    _dp_pub_batch_cleanups = prev_pub_cleanups;
                 }
-                try {
-                    item.output_type = item.get_output_type();
-                    if (use_pub_batch && _dp_pub_batch) {
-                        item.deferred_pub = _dp_pub_batch;
+                remove _dp_pub_batch;
+                remove _dp_pub_batch_cleanups;
+                _dp_pub_batch_id = use_pub_batch ? (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1) : 0;
+                *string batch_app;
+                foreach hash<auto> item in (pending) {
+                    if (use_pub_batch) {
+                        if (exists batch_app && batch_app != item.app) {
+                            DataProviderActionCatalog::runPublicationBatchCleanups();
+                            _dp_pub_batch_id = (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1);
+                        }
+                        batch_app = item.app;
+                        _dp_pub_batch = ();
                     }
-                } catch (hash<ExceptionInfo> ex) {
-                    item.ex = ex;
+                    try {
+                        item.output_type = item.get_output_type();
+                        if (use_pub_batch && _dp_pub_batch) {
+                            item.deferred_pub = _dp_pub_batch;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        item.ex = ex;
+                        if (use_pub_batch) {
+                            DataProviderActionCatalog::runPublicationBatchCleanups();
+                            _dp_pub_batch_id = (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1);
+                        }
+                    }
+                    results += item;
                 }
-                results += item;
             }
-            _dp_pub_batch = prev_pub_batch;
 
             # Group successful output-type results by app so shared schema graphs are published once per app rather than
             # re-walked once per action (qore#6947); see publishAppBatch()
@@ -8118,6 +8138,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 %endif
+
+    #! Runs and clears all thread-local publication batch cleanup callbacks registered for the current batch
+    private:internal static runPublicationBatchCleanups() {
+        *list<code> cleanups = remove _dp_pub_batch_cleanups;
+        foreach code c in (cleanups) {
+            try {
+                c();
+            } catch () {
+            }
+        }
+    }
 
     #! Runs a group of an app batch with its owner's lock, then delivers its changes and releases its kept values
     /** The group's section (see publishBatchGroup()) leaves them to this function, which runs them after

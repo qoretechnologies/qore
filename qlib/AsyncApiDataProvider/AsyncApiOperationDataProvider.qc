@@ -110,6 +110,16 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         self.op = op;
     }
 
+    #! Copies the object without its cached message type, active transport subscription, or registered observers
+    /** A copy of a shared provider is an ordinary unshared object (qore#7667); resetting the guarded cache
+        and observer state ensures the copy rebuilds its own cache rather than keeping shared state.
+    */
+    copy() {
+        remove message_type;
+        remove subscription;
+        remove observer_map;
+    }
+
     #! Returns the data provider name
     string getName() {
         return operation_id;

@@ -448,6 +448,15 @@ public namespace RestSchemaValidator {
     #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
     thread_local *list<hash<auto>> rest_schema_views;
 
+    #! Thread-local staging cache for deferred type builds in an active catalog publication batch
+    /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
+        cleared deterministically via @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
+        "registerPublicationBatchCleanup()" whenever the batch ends, switches apps, or resets after a failed callback,
+        and never visible to other threads (qore#6947, qore#8245).
+    */
+    thread_local *int _rsv_batch_stage_id;
+    thread_local *hash<string, hash<auto>> _rsv_batch_stage;
+
     #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
     /** A schema object or a schema that trusted code created is shared by every Program of the process (see
         AbstractObjectBase::markShared()), so it can only be changed by sandboxed code, or code that acts for it, in an
@@ -2341,7 +2350,12 @@ public namespace RestSchemaValidator {
             if (schema && !schema.isTypeBuildActive()) {
                 return schema.getBuiltDataType(self, required);
             }
-            return required ? dataType : orNothingDataType;
+            if (*AbstractDataProviderType rv = required ? dataType : orNothingDataType) {
+                return rv;
+            }
+            if (schema) {
+                return schema.getStagedBatchValue("type", get_object_unique_hash(self) + ":" + (required ? "Y" : "N"));
+            }
         }
 
         #! Returns the request body defaults that a REST client gives for the fields of this schema's type
@@ -2681,8 +2695,8 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         private:internal recordCacheUndo(AbstractRestSchemaValidator schema, string kind, *string key, *string rstr,
-                auto prev, bool had_key, bool had_outer, bool had_cache = True) {
-            schema.recordTypeBuildUndo({
+                auto prev, bool had_key, bool had_outer, bool had_cache = True, auto val = NOTHING) {
+            hash<auto> rec = {
                 "restore": getCacheUndoRestore(),
                 "kind": kind,
                 "key": key,
@@ -2691,12 +2705,75 @@ public namespace RestSchemaValidator {
                 "had_key": had_key,
                 "had_outer": had_outer,
                 "had_cache": had_cache,
-            });
+            };
+            if (exists val) {
+                rec.apply = getCacheApply();
+                rec.val = val;
+                rec.stage_kind = kind;
+                rec.stage_key = kind == "type"
+                    ? get_object_unique_hash(self) + ":" + key
+                    : get_object_unique_hash(self) + ":" + key + ":" + rstr;
+            }
+            schema.recordTypeBuildUndo(rec);
         }
 
         #! Returns the code that restores a record of recordCacheUndo(); it binds no variable of a caller
         private:internal code getCacheUndoRestore() {
             return sub (hash<auto> record) { undoCacheEntry(record); };
+        }
+
+        #! Returns the code that commits a deferred cache write after batch publication; it binds no caller variable
+        private:internal code getCacheApply() {
+            return sub (hash<auto> record) { applyCacheEntry(record); };
+        }
+
+        #! Commits a previously undone cache entry after the enclosing publication batch succeeded (qore#6947, qore#8245)
+        private:internal applyCacheEntry(hash<auto> record) {
+            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
+            if (!schema || !schema.isCommittingTypeBuild(record.build)
+                    || !exists record.val || !SandboxManager::isRegisteredObject(record.val)) {
+                return;
+            }
+            bool opaque = holdCacheEntryOpaquely(schema);
+            update_shared_cache(self, sub () {
+                switch (record.kind) {
+                    case "type":
+                        if (record.key == "Y") {
+                            if (!dataType) {
+                                if (opaque) {
+                                    dataType @= record.val;
+                                } else {
+                                    dataType = record.val;
+                                }
+                            }
+                        } else if (!orNothingDataType) {
+                            if (opaque) {
+                                orNothingDataType @= record.val;
+                            } else {
+                                orNothingDataType = record.val;
+                            }
+                        }
+                        break;
+                    case "use":
+                        if (!usemap{record.key}{record.rstr}) {
+                            if (opaque) {
+                                usemap{record.key}{record.rstr} @= record.val;
+                            } else {
+                                usemap{record.key}{record.rstr} = record.val;
+                            }
+                        }
+                        break;
+                    case "field":
+                        if (!fieldmap{record.key}{record.rstr}) {
+                            if (opaque) {
+                                fieldmap{record.key}{record.rstr} @= record.val;
+                            } else {
+                                fieldmap{record.key}{record.rstr} = record.val;
+                            }
+                        }
+                        break;
+                }
+            });
         }
 
         #! Restores a cache entry from a record of recordCacheUndo()
@@ -2780,7 +2857,7 @@ public namespace RestSchemaValidator {
                 opaque = holdCacheEntryOpaquely(schema);
                 schema.recordTypeBuildCache(t);
                 recordCacheUndo(schema, "type", required ? "Y" : "N", NOTHING, required ? dataType : orNothingDataType,
-                    True, True);
+                    True, True, True, t);
             }
             # the type built from this schema object
             update_shared_cache(self, sub () {
@@ -2923,7 +3000,7 @@ public namespace RestSchemaValidator {
                 bool had_outer = exists cache && cache.hasKey(key);
                 recordCacheUndo(schema, use ? "use" : "field", key, rstr, cache{key}{rstr},
                     had_outer && cache{key}.typeCode() == NT_HASH && cache{key}.hasKey(rstr), had_outer,
-                    exists cache);
+                    exists cache, field);
             }
             # the field built from this schema object
             update_shared_cache(self, sub () {
@@ -3441,7 +3518,14 @@ public namespace RestSchemaValidator {
             # a variant that is not cached is built from the schema by getFieldIntern() and never derived from the
             # other one: a derived field is not the field the schema gives, so a field would depend on which
             # variant was built first
-            return use ? usemap{cache_key}{key} : fieldmap{cache_key}{key};
+            if (*AbstractDataField rv = use ? usemap{cache_key}{key} : fieldmap{cache_key}{key}) {
+                return rv;
+            }
+            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
+            if (schema && schema.isTypeBuildActive()) {
+                return schema.getStagedBatchValue(use ? "use" : "field",
+                    get_object_unique_hash(self) + ":" + cache_key + ":" + key);
+            }
         }
 
         #! Returns a canonical or per-use field that a type build cached, or @ref nothing
@@ -3987,6 +4071,18 @@ public namespace RestSchemaValidator {
 
             #! The types and fields that the type build in progress cached; see recordTypeBuildCache()
             transient list<object> type_build_cached = ();
+
+            #! True while commitDeferredTypeBuildWrites() is replaying published cache writes
+            transient bool type_build_committing;
+
+            #! The build ID whose deferred writes are currently being committed
+            transient int type_build_commit_id = 0;
+
+            #! True while runLockedTypeBuild() is actively running a type build on the calling thread
+            transient bool in_type_build;
+
+            #! True if the active type build hit a value staged earlier in the same catalog publication batch
+            transient bool type_build_stage_hit;
         }
 
         #! Creates the object without a logger
@@ -4014,6 +4110,10 @@ public namespace RestSchemaValidator {
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
+            type_build_committing = False;
+            type_build_commit_id = 0;
+            in_type_build = False;
+            type_build_stage_hit = False;
             AbstractObjectBase::markShared(self);
         }
 
@@ -4028,6 +4128,10 @@ public namespace RestSchemaValidator {
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
+            type_build_committing = False;
+            type_build_commit_id = 0;
+            in_type_build = False;
+            type_build_stage_hit = False;
             self += members;
             AbstractObjectBase::markShared(self);
         }
@@ -4281,14 +4385,23 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # needed to resolve recursive types during the build, and are undone before releasing the build lock
             # (qore#6947, qore#8245).
             bool published = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self);
-            bool private_build = published
-                && (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isSandboxed());
+            bool private_build = published && !SandboxManager::isProcessWideRegistrationAllowed();
+            syncBatchStage();
             list<object> to_publish = ();
+            list<auto> deferred_writes = ();
+            int build_id = 0;
+            bool stage_hit = False;
             auto rv;
             try {
                 # the state of the build in progress is a cache of the schema
                 rv = update_shared_cache(self, auto sub () {
                     ++type_build_id;
+                    in_type_build = True;
+                    type_build_stage_hit = False;
+                    on_exit {
+                        in_type_build = False;
+                        type_build_stage_hit = False;
+                    }
                     on_exit type_build_cached = ();
                     # run first, while the lock is held; see stopOpaqueTypeCaches()
                     on_exit if (release_opaque_type_caches) {
@@ -4325,29 +4438,128 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     if (tenant) {
                         undoTypeBuildWrites(0);
                     }
-                    if (!to_publish) {
+                    if (to_publish) {
+                        deferred_writes = type_build_undo;
+                        build_id = type_build_id;
+                    } else {
                         type_build_undo = ();
                     }
+                    stage_hit = type_build_stage_hit;
                     return built;
                 });
                 # publish the newly cached types and fields outside self's update scope while still holding
-                # type_build_lock so no other thread can observe unpublished types and self is not locked by an active
-                # update scope during the walk (qore#6947, qore#8245); when running inside a DataProviderActionCatalog
-                # output-type publication batch for this schema, join the batch so all actions of the app publish in
-                # one walk under this schema's type build lock
+                # type_build_lock so no other thread can observe unpublished types and self is not locked by an
+                # active update scope during the walk (qore#6947, qore#8245).  When running inside a
+                # DataProviderActionCatalog output-type publication batch for this schema, join the batch so all
+                # actions of the app publish in one walk under this schema's type build lock, and undo the
+                # temporary build writes now per DataProvider::deferPublishedObject()'s contract so no thread
+                # observes unregistered cached types before commit and a refused/stopped/dropped batch leaves
+                # nothing cached unregistered.
                 if (to_publish) {
-                    if (!DataProvider::deferPublishedObject(to_publish, sub () {}, self)) {
+                    if (DataProvider::deferPublishedObject(to_publish, sub () {
+                            commitDeferredTypeBuildWrites(deferred_writes, build_id);
+                        }, self)) {
+                        stageDeferredWrites(deferred_writes);
+                        undoTypeBuildWrites(0);
+                    } else {
                         DataProvider::freezePublishedObjects(to_publish);
+                        update_shared_cache(self, sub () {
+                            type_build_undo = ();
+                        });
                     }
-                    update_shared_cache(self, sub () {
-                        type_build_undo = ();
-                    });
+                } else if (published && stage_hit) {
+                    # Reused types staged earlier in the current catalog publication batch: attach self as
+                    # the batch owner so this action stays in self's owner group and is walked under self's
+                    # type_build_lock in the same pass (qore#6947, qore#8245).  If the batch is bound to a
+                    # different owner, publish rv immediately while type_build_lock is held.
+                    if (!DataProvider::deferPublishedObject((), sub () {}, self) && exists rv) {
+                        DataProvider::freezePublishedObjects(rv);
+                    }
                 }
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 undoTypeBuildWrites(0);
                 rethrow;
             }
+        }
+
+        #! Resets the thread-local batch stage when the active catalog publication batch ID changes or ends
+        private:internal static syncBatchStage() {
+            int bid = DataProvider::getPublicationBatchId();
+            if (bid != (_rsv_batch_stage_id ?? 0)) {
+                _rsv_batch_stage_id = 0;
+                remove _rsv_batch_stage;
+            }
+        }
+
+        #! Saves deferred cache writes in the thread-local batch stage for reuse by later actions in the same batch
+        private:internal stageDeferredWrites(list<auto> writes) {
+            int bid = DataProvider::getPublicationBatchId(self);
+            if (!bid) {
+                return;
+            }
+            if (bid != (_rsv_batch_stage_id ?? 0)) {
+                _rsv_batch_stage_id = bid;
+                remove _rsv_batch_stage;
+                DataProvider::registerPublicationBatchCleanup(sub () {
+                    _rsv_batch_stage_id = 0;
+                    remove _rsv_batch_stage;
+                });
+            }
+            string skey = get_object_unique_hash(self);
+            foreach auto w in (writes) {
+                if (w.typeCode() != NT_HASH || !exists w.stage_kind || !exists w.stage_key || !exists w.val) {
+                    continue;
+                }
+                if (!exists _rsv_batch_stage{skey}{w.stage_kind}{w.stage_key}) {
+                    _rsv_batch_stage{skey}{w.stage_kind}{w.stage_key} = w.val;
+                }
+            }
+        }
+
+        #! Returns a value staged earlier in the current thread's active publication batch, or @ref nothing
+        /** Consulted only while this schema's type build lock is held on the calling thread during the same
+            catalog output-type batch, so concurrent threads and callers outside a type build never observe
+            unregistered types (qore#6947, qore#8245).
+        */
+        auto getStagedBatchValue(string kind, string key) {
+            if (!in_type_build || !type_build_lock.lockOwner() || !_rsv_batch_stage_id) {
+                return;
+            }
+            int bid = DataProvider::getPublicationBatchId(self);
+            if (bid != _rsv_batch_stage_id) {
+                if (DataProvider::getPublicationBatchId() != _rsv_batch_stage_id) {
+                    _rsv_batch_stage_id = 0;
+                    remove _rsv_batch_stage;
+                }
+                return;
+            }
+            auto rv = _rsv_batch_stage{get_object_unique_hash(self)}{kind}{key};
+            if (exists rv) {
+                type_build_stage_hit = True;
+            }
+            return rv;
+        }
+
+        #! Replays deferred cache writes after a catalog publication batch succeeded; type_build_lock must be held
+        private:internal commitDeferredTypeBuildWrites(list<auto> writes, int build_id) {
+            syncBatchStage();
+            if (!type_build_lock.lockOwner()) {
+                return;
+            }
+            update_shared_cache(self, sub () {
+                type_build_committing = True;
+                type_build_commit_id = build_id;
+                on_exit {
+                    type_build_committing = False;
+                    type_build_commit_id = 0;
+                }
+                foreach auto w in (writes) {
+                    if (w.typeCode() == NT_HASH && w.apply) {
+                        w.apply(w);
+                    }
+                }
+            });
         }
 
         #! Undoes the writes of the type build in progress recorded after the first \a mark records, the latest first
@@ -4716,6 +4928,9 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             # the restore code of a record of a shared schema's build is code of a trusted library class, which
             # sandboxed code cannot obtain: the classes give it out from private:internal methods only (qore#6843)
             SandboxManager::checkSharedObjectCallback(self, record.restore, "record a write of a type build");
+            if (exists record.apply) {
+                SandboxManager::checkSharedObjectCallback(self, record.apply, "record a write of a type build");
+            }
             if (type_build_lock.lockOwner()) {
                 # a record of its own, whatever the type of the hash given
                 hash<auto> entry = {};
@@ -4734,6 +4949,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         */
         bool isUndoingTypeBuild(int build) {
             return type_build_lock.lockOwner() && type_build_undoing && build == type_build_id;
+        }
+
+        #! Returns @ref True if the calling thread is committing the deferred writes of the given type build
+        bool isCommittingTypeBuild(int build) {
+            return type_build_lock.lockOwner() && type_build_committing && build == type_build_commit_id;
         }
 
         #! Records a type or field that the type build of this schema in progress on the calling thread caches

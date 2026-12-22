@@ -331,6 +331,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                                             response_conv = built.conv;
                                             remove response_schema;
                                             response_pending = False;
+                                        } else if (response_type !== built.type
+                                                && SandboxManager::isRegisteredObject(built.type)) {
+                                            # Another thread resolved this operation directly while the catalog's
+                                            # batch was publishing built.type; align the operation's cached type
+                                            # with the published type the catalog just stored (qore#6947).
+                                            built.type.freeze();
+                                            response_type = built.type;
+                                            response_conv = built.conv;
                                         }
                                     });
                                 }, schema)) {
