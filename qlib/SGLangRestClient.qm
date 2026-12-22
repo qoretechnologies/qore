@@ -38,7 +38,7 @@
 %requires QoreRagTypes
 
 module SGLangRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling SGLang REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -122,6 +122,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section SGLangRestClientRelnotes Release Notes
+
+    @subsection SGLangRestClientv1_2 SGLangRestClient v1.2
+    - fixed @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" of a \c SGLangRestClientIo client,
+      which raised an exception for the missing \c model option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection SGLangRestClientv1_1 SGLangRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -422,6 +427,17 @@ public class SGLangRestClientIo inherits RestClientIo::RestClientIo, SGLangRestC
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(SGLangRestClientBase::getOptions(opts), shared_mgr) {
         initModel(opts);
+    }
+
+    #! Creates the copy of this client for copyWithUrl(), with the options of this class
+    /** The option \c model of this class is not among the options that the parent class keeps
+
+        @param opts the options of the copy
+
+        @return the copy
+    */
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return RestClientIo::copySelf(opts + {"model": getModel()});
     }
 }
 

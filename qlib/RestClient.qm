@@ -362,7 +362,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       client with the base path that the other client gives it
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of a client and of a connection now raise
-      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object (see
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object, or host code that it
+      calls; host code calls @ref Qore::SandboxManager::transferObjectToCaller()
+      "SandboxManager::transferObjectToCaller()" for an object that it creates before it calls them (see
       @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - a copy of a client for another URL has the token signer of the client, so that its token requests are signed
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)

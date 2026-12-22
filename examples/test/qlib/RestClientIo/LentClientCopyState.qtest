@@ -1,0 +1,360 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+%requires OpenApi3DataProvider
+%requires EasyPostRestClient
+%requires MewsRestClient
+%requires SGLangRestClient
+%requires Cin7CoreRestClient
+%requires UnleashedRestClient
+
+%exec-class LentClientCopyStateTest
+
+#! A copy of a client with another validator has the current state of the client (qore#9686)
+
+const SwaggerSource = '{"swagger":"2.0","info":{"title":"t","version":"1"},"basePath":"/api",'
+    '"produces":["application/json"],"paths":{"/x":{"get":{"operationId":"x","responses":{"200":'
+    '{"description":"ok","schema":{"type":"object"}}}}}}}';
+
+const OpenApi3Source = '{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"x",'
+    '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"type":"object"}}}}}}}}}';
+
+const BorrowerCode = "%modern
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+%requires OpenApi3DataProvider
+%requires RestSchemaValidator
+%requires RestClientIo
+
+auto sub request(string cls, object rest, string schema) {
+    object dp = create_object(cls, {'schema': schema, 'restclient': rest});
+    return dp.getChildProvider('x').getChildProvider('GET').doRequest({});
+}
+
+class Reader inherits RestClientIo::RestClientIo {
+    constructor(string url) : RestClientIo({'url': url, 'skip_login': True}) {
+    }
+
+    auto read(object other, string member) {
+        return other{member};
+    }
+}
+
+object sub copyOf(object rest) {
+    return rest.copyWithValidator(new RestSchemaValidator::NullRestSchemaValidator());
+}
+
+string sub readMember(string url, object rest, string member) {
+    try {
+        Reader r(url);
+        r.read(rest, member);
+        return 'read';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! The members that the methods of the client change; a list of its own, so that the test sees one that the copy misses
+const StateMembers = (
+    "logger", "request_timeout_override", "allow_any_response", "connection_path", "body_encoding", "basic_auth_user",
+    "basic_auth_pass", "headers", "ds", "sct", "seh", "token_type_val", "token_val", "token_timestamp",
+    "refresh_token", "oauth2_token_expiry", "oauth2_token_expiry_hint", "oauth2_grant_type", "oauth2_client_id",
+    "oauth2_client_secret", "oauth2_client_assertion_type", "oauth2_client_assertion",
+    "oauth2_client_assertion_provider", "oauth2_token_url", "oauth2_alt_token_url", "oauth2_scopes",
+    "oauth2_scope_separator_char", "oauth2_auth_args", "oauth2_token_args", "oauth2_auth_url", "oauth2_redirect_url",
+    "oauth2_auto_refresh", "oauth2_token_use_basic_auth", "oauth2_token_auth_secret_only", "username", "password",
+    "update_options",
+);
+
+#! A client whose state the test can compare
+class StateClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    #! Returns the state of the client
+    hash<auto> getState() {
+        return self{StateMembers} + {
+            # internal to the parent class
+            "refresh_due": requiresRefresh(),
+            "auth": exists basic_auth,
+            "sensitive": sort(keys sensitive_headers),
+            "connect_timeout": getConnectTimeout(),
+        };
+    }
+}
+
+class TestLogger inherits Logger::Logger {
+    constructor() : Logger("test", Logger::LoggerLevel::getLevelInfo()) {
+    }
+}
+
+#! Records the credentials of each request
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<auto> seen = ();
+        Mutex m();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push seen, {"path": hdr.path, "key": hdr."x-api-key", "auth": hdr.authorization};
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200, "body": "{}", "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(m);
+        on_exit seen = ();
+        return seen;
+    }
+}
+
+public class LentClientCopyStateTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        string url;
+
+        #! The methods that change the client and are not in a case of stateTest(), with the reason
+        const OtherMethods = {
+            "setValidator": "the copy has the given validator",
+            "setValidatorFor": "the copy has the given validator",
+            "setAltTokenSigner": "LentClientSignedCopies.qtest",
+            "clearAltTokenSigner": "LentClientSignedCopies.qtest",
+            "setAltTokenSignerFor": "LentClientSignedCopies.qtest",
+            "setUrlPathMask": "RestClientIoUrlPathMaskOrders.qtest",
+            "setFirstConnectionCallback": "a callback of the connection manager, which the clients share",
+            "addClientCookies": "returns headers",
+            "addClientCookiesFor": "returns headers",
+        };
+    }
+
+    constructor() : QUnit::Test("LentClientCopyStateTest", "1.0", \ARGV) {
+        addTestCase("state of each method", \stateTest());
+        addTestCase("cleared state", \clearedStateTest());
+        addTestCase("each method has a case", \coverageTest());
+        addTestCase("clients do not change each other", \independentTest());
+        addTestCase("data providers of a borrower", \providerTest());
+        addTestCase("hidden state", \hiddenStateTest());
+        addTestCase("clients of services", \serviceClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("rec", handler);
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private static NullRestSchemaValidator validator() {
+        return new NullRestSchemaValidator();
+    }
+
+    private StateClient client() {
+        return new StateClient({"url": url, "skip_login": True, "headers": {"X-Option": "1"}});
+    }
+
+    #! The arguments of each method that changes the client: a value that the constructor does not give it
+    private hash<auto> getCases() {
+        code cb = nothing sub (hash<auto> h) {};
+        return {
+            "setLogger": (new TestLogger(),),
+            "setTimeout": (1234,),
+            "setConnectTimeout": (2345,),
+            "setAllowAnyResponse": (True,),
+            "setContentEncoding": ("gzip",),
+            "setConnectionPath": ("/base",),
+            "setEncoding": ("ISO-8859-1",),
+            "setUserPassword": ("u", "p"),
+            "addSensitiveHeaders": ("X-Secret",),
+            "setSerialization": ("yaml",),
+            "setSendEncoding": ("gzip",),
+            "addDefaultHeaders": ({"X-Later": "1"},),
+            "replaceDefaultHeaders": ({"X-Only": "1"},),
+            "setToken": ("Custom", "t", "r", now_us() + 10s),
+            "setOAuth2Options": ({
+                "oauth2_client_id": "id", "oauth2_client_secret": "s", "oauth2_scopes": ("a", "b"),
+                "oauth2_token_url": "http://127.0.0.1:1/token", "username": "u", "password": "p",
+                "oauth2_token_args": {"a": "1"}, "oauth2_grant_type": "password",
+                "oauth2_client_assertion_type": "urn:x", "oauth2_client_assertion": "a",
+                "oauth2_client_assertion_provider": string sub () { return "a"; },
+                "oauth2_alt_token_url": "http://127.0.0.1:1/alt", "oauth2_scope_separator_char": ",",
+                "oauth2_auth_args": {"b": "1"}, "oauth2_auth_url": "http://127.0.0.1:1/auth",
+                "oauth2_redirect_url": "http://127.0.0.1:1/redirect", "oauth2_auto_refresh": False,
+                "oauth2_token_use_basic_auth": True, "oauth2_token_auth_secret_only": True,
+                "oauth2_token_expiry_hint": 77,
+            },),
+            "setUpdateOptionsCode": (cb,),
+        };
+    }
+
+    stateTest() {
+        foreach hash<auto> c in (getCases().pairIterator()) {
+            StateClient rest = client();
+            hash<auto> before = rest.getState();
+            call_object_method_args(rest, c.key, c.value);
+            hash<auto> state = rest.getState();
+            assertNeq(before, state, c.key + " changes the client");
+            if (c.key == "setOAuth2Options") {
+                foreach string member in (keys c.value[0]) {
+                    assertNeq(before{member}, state{member}, member);
+                }
+            }
+            NullRestSchemaValidator v = validator();
+            StateClient copy = cast<StateClient>(rest.copyWithValidator(v));
+            assertEq(state, copy.getState(), c.key);
+            assertTrue(copy.getValidator() === v, c.key);
+            assertEq(state, rest.getState(), c.key + " leaves the client as it was");
+        }
+    }
+
+    clearedStateTest() {
+        StateClient rest({"url": url + "/path", "skip_login": True, "username": "u", "password": "p"});
+        assertEq("/path", rest.getConnectionPath());
+        rest.clearConnectionPath();
+        rest.clearUserPassword();
+        StateClient copy = cast<StateClient>(rest.copyWithValidator(validator()));
+        assertNothing(copy.getConnectionPath());
+        assertEq(rest.getState(), copy.getState());
+        assertFalse(copy.getState().auth);
+    }
+
+    coverageTest() {
+        string src = File::readTextFile(get_script_dir() + "/../../../../qlib/RestClientIo.qm");
+        int start = src.find("    public class RestClientIo ");
+        int end = src.find("\n    }\n", start);
+        assertGt(0, start);
+        assertGt(start, end);
+        hash<auto> known = getCases() + OtherMethods + {
+            "clearConnectionPath": True, "clearUserPassword": True,
+        };
+        int count = 0;
+        foreach string line in (src.substr(start, end - start).split("\n")) {
+            # the public methods of the class, which have an indentation of 8 characters
+            if (line !~ /^ {8}\w/ || line =~ /^ *(private|static|public static)/) {
+                continue;
+            }
+            *list<*string> m = (line =~ x/^ {8}(?:[\w:<>*, ]+ )?((?:set|add|clear|replace)[A-Z]\w*)\(/);
+            if (m) {
+                ++count;
+                assertTrue(exists known{m[0]}, m[0] + "() has a case or a reason");
+            }
+        }
+        assertGe(20, count);
+    }
+
+    independentTest() {
+        StateClient rest = client();
+        rest.setUserPassword("u", "p");
+        StateClient copy = cast<StateClient>(rest.copyWithValidator(validator()));
+        hash<auto> state = rest.getState();
+        copy.addDefaultHeaders({"X-Copy": "1"});
+        copy.clearUserPassword();
+        copy.setConnectionPath("/copy");
+        assertEq(state, rest.getState());
+        rest.addDefaultHeaders({"X-Original": "1"});
+        assertFalse(copy.getDefaultHeaders().hasKey("X-Original"));
+    }
+
+    private Program borrower() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("borrower");
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! The copy hides what the lent client hides
+    hiddenStateTest() {
+        Program p = borrower();
+        RestClientIo::RestClientIo rest({"url": url, "skip_login": True});
+        rest.setUserPassword("u", "p");
+        rest.setOAuth2Options({"oauth2_client_secret": "s"});
+        object copy = p.callFunction("copyOf", rest);
+        assertEq("s", copy.getOAuth2Options().oauth2_client_secret);
+        # a class of the host's Program, which the borrower cannot construct
+        assertThrows("REST-COPY-ERROR", "StateClient.*REFLECTION-ACCESS-ERROR", \p.callFunction(),
+            ("copyOf", client()));
+        foreach string member in ("basic_auth_pass", "oauth2_client_secret", "headers", "update_options", "logger") {
+            string err = p.callFunction("readMember", url, rest, member);
+            assertNeq("read", err, member);
+            assertEq(err, p.callFunction("readMember", url, copy, member), member);
+        }
+    }
+
+    providerTest() {
+        Program p = borrower();
+        foreach hash<auto> i in ({
+            "SwaggerDataProvider::SwaggerDataProvider": SwaggerSource,
+            "RestSchemaDataProvider::RestSchemaDataProvider": SwaggerSource,
+            "OpenApi3DataProvider::OpenApi3DataProvider": OpenApi3Source,
+        }.pairIterator()) {
+            RestClientIo::RestClientIo rest({"url": url, "skip_login": True});
+            rest.addDefaultHeaders({"X-Api-Key": "k"});
+            rest.setUserPassword("u", "p");
+            handler.take();
+            p.callFunction("request", i.key, rest, i.value);
+            list<auto> seen = handler.take();
+            assertEq(1, seen.size(), i.key);
+            assertEq("k", seen[0].key, i.key);
+            assertEq("Basic " + make_base64_string("u:p"), seen[0].auth, i.key);
+            # the lent client has no validator of the borrower
+            assertTrue(rest.getValidator() instanceof NullRestSchemaValidator, i.key);
+        }
+    }
+
+    #! The clients that need options that the parent class does not keep
+    serviceClientTest() {
+        foreach hash<auto> i in ({
+            "EasyPostRestClient::EasyPostRestClientIo": {"apikey": "k"},
+            "MewsRestClient::MewsRestClientIo": {
+                "client_token": "c", "access_token": "a", "client": "n", "validator": validator(),
+            },
+            "SGLangRestClient::SGLangRestClientIo": {"model": "m", "apikey": "k"},
+            "Cin7CoreRestClient::Cin7CoreRestClientIo": {"account_id": "a", "apikey": "k"},
+            "UnleashedRestClient::UnleashedRestClientIo": {"api_id": "i", "apikey": "k"},
+        }.pairIterator()) {
+            object rest = create_object(i.key, {"url": url, "skip_login": True} + i.value);
+            NullRestSchemaValidator v = validator();
+            foreach object copy in (rest.copyWithUrl(url), rest.copyWithValidator(v)) {
+                assertEq(rest.className(), copy.className(), i.key);
+                assertEq(rest.getDefaultHeaders(), copy.getDefaultHeaders(), i.key);
+                # a copy of the copy has the options as well
+                assertEq(rest.className(), copy.copyWithUrl(url).className(), i.key);
+                if (rest instanceof MewsRestClient::MewsRestClientIo) {
+                    assertEq({"ClientToken": "c", "AccessToken": "a", "Client": "n"},
+                        copy.preprocessRequestBody(NOTHING), i.key);
+                }
+                if (rest instanceof SGLangRestClient::SGLangRestClientIo) {
+                    assertEq("m", copy.getModel(), i.key);
+                }
+            }
+        }
+    }
+}

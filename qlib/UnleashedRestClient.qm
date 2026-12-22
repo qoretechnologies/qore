@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module UnleashedRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Unleashed Software REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -87,6 +87,11 @@ printf("Customers: %Y\n", result.body);
     @endcode
 
     @section unleashedrestclientrelnotes Release Notes
+
+    @subsection unleashedrestclientv1_2 UnleashedRestClient v1.2
+    - fixed @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" of a \c UnleashedRestClientIo client,
+      which raised an exception for the missing \c api_id and \c apikey options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection unleashedrestclientv1_1 UnleashedRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -506,6 +511,17 @@ public class UnleashedRestClientIo inherits RestClientIo::RestClientIo, Unleashe
         # Store credentials for signature computation
         api_id = opts.api_id;
         apikey = opts.apikey;
+    }
+
+    #! Creates the copy of this client for copyWithUrl(), with the options of this class
+    /** The options \c api_id and \c apikey of this class are not among the options that the parent class keeps
+
+        @param opts the options of the copy
+
+        @return the copy
+    */
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return RestClientIo::copySelf(opts + {"api_id": api_id, "apikey": apikey});
     }
 
     #! Prepares a request and signs it with HMAC-SHA256 authentication

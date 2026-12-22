@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module EasyPostRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling EasyPost REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -87,6 +87,11 @@ printf("Addresses: %Y\n", result.body);
     @endcode
 
     @section easypostrestclientrelnotes Release Notes
+
+    @subsection easypostrestclientv1_2 EasyPostRestClient v1.2
+    - fixed @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" of a \c EasyPostRestClientIo client,
+      which raised an exception for the missing \c apikey option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection easypostrestclientv1_1 EasyPostRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -412,12 +417,29 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
 
 #! EasyPost REST client for non-blocking I/O
 public class EasyPostRestClientIo inherits RestClientIo::RestClientIo, EasyPostRestClientBase {
+    private:internal {
+        #! The API key
+        string apikey;
+    }
+
     #! Creates the object with the given options
     /** @param opts constructor options
         @param shared_mgr optional shared connection manager
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(EasyPostRestClientBase::getOptions(opts), shared_mgr) {
+        apikey = opts.apikey;
+    }
+
+    #! Creates the copy of this client for copyWithUrl(), with the options of this class
+    /** The option \c apikey of this class is not among the options that the parent class keeps
+
+        @param opts the options of the copy
+
+        @return the copy
+    */
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return RestClientIo::copySelf(opts + {"apikey": apikey});
     }
 }
 }
