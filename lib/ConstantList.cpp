@@ -1242,6 +1242,12 @@ cnemap_t::iterator ConstantList::parseAdd(const QoreProgramLocation* loc, const 
         return cnemap.end();
     }
 
+    ConstantEntry* ce = parseCreateEntry(loc, name, value, typeInfo, pub, access, parseTypeInfo);
+    return cnemap.append(cnemap_t::value_type(ce->getName(), ce));
+}
+
+ConstantEntry* ConstantList::parseCreateEntry(const QoreProgramLocation* loc, const char* name, QoreValue value,
+        const QoreTypeInfo* typeInfo, bool pub, ClassAccess access, QoreParseTypeInfo* parseTypeInfo) {
     // when an explicit declared type is deferred (parseTypeInfo set), do not infer the type from the value here;
     // keep typeInfo null and let ConstantEntry::parseInit() resolve parseTypeInfo when hashdecls/classes are committed
     const QoreTypeInfo* ti = parseTypeInfo
@@ -1253,7 +1259,7 @@ cnemap_t::iterator ConstantList::parseAdd(const QoreProgramLocation* loc, const 
     if (parsingExternalStubDeclarations()) {
         ce->makeExternalStubDeclaration();
     }
-    return cnemap.append(cnemap_t::value_type(ce->getName(), ce));
+    return ce;
 }
 
 cnemap_t::iterator ConstantList::add(const char* name, QoreValue value, const QoreTypeInfo* typeInfo,
