@@ -662,12 +662,14 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
         }
 
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(stop_reason, tool_calls);
+
         return <QoreLlmUtils::ChatResponse>{
             "id": body.id,
             "model": body.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": text,
-            "tool_calls": tool_calls,
+            "tool_calls": resolved.tool_calls,
             "usage": body.usage ?? {},
             "raw": body,
         };

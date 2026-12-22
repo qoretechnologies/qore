@@ -2341,14 +2341,9 @@ public hash<QoreLlmUtils::ChatResponse> sub parseChatResponse(hash<auto> body, *
     string mapped_stop = (!cand.finishReason.val() && body.promptFeedback.blockReason.val())
         ? "content_filter"
         : GeminiBodyShape::mapFinishReason(cand.finishReason);
-    if (tool_calls) {
-        if (mapped_stop == "end_turn") {
-            mapped_stop = "tool_use";
-        } else if (mapped_stop != "tool_use") {
-            # Never expose tool calls when the response was truncated, filtered, malformed, or unknown (qore#9675)
-            tool_calls = NOTHING;
-        }
-    }
+    hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(mapped_stop, tool_calls);
+    mapped_stop = resolved.stop_reason ?? "end_turn";
+    tool_calls = resolved.tool_calls;
 
     return <QoreLlmUtils::ChatResponse>{
         "id": body.responseId ?? body.id,
@@ -3078,8 +3073,9 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         }
         *string finish_reason = raw.candidates[0].finishReason;
         if (finish_reason.val()) {
-            state.finish_reason = state.tool_calls
-                ? "tool_calls" : GeminiBodyShape::finishReasonToOpenAi(finish_reason);
+            # Map the wire reason directly; AbstractLlmProvider::resolveTerminalToolCalls() decides tool-call
+            # promotion vs suppression at stream finalization regardless of frame layout (qore#9675)
+            state.finish_reason = GeminiBodyShape::finishReasonToOpenAi(finish_reason);
         } else if (raw.promptFeedback.blockReason.val()) {
             # the prompt was blocked, so no candidate was generated
             state.finish_reason = "content_filter";

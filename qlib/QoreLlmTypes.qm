@@ -1543,6 +1543,65 @@ public class AbstractLlmProvider {
         return getRequestMaxOutputTokens(opts);
     }
 
+    #! Returns True if \a stop_reason is an explicit normal-end reason (\c "end_turn" or \c "stop")
+    /** Used to gate forced-tool synthesis so only an explicit normal end (never an omitted, truncated,
+        filtered, malformed, or unrecognized reason) may be synthesized into a tool call (qore#9675).
+
+        @param stop_reason the stop or finish reason to check, or @ref nothing if omitted
+        @return True only for \c "end_turn" or \c "stop"
+
+        @since QoreLlmTypes 1.2
+    */
+    static bool isNormalEndStopReason(*string stop_reason) {
+        return stop_reason == "end_turn" || stop_reason == "stop";
+    }
+
+    #! Applies the single terminal stop-reason and tool-call rule across all providers, collectors, and facades
+    /** A reported terminal reason other than a normal end (\c "end_turn" / \c "stop") or a tool request
+        (\c "tool_use" / \c "tool_calls") always wins, regardless of frame layout, and suppresses structured
+        tool calls so no caller is offered a call to run (the raw wire evidence remains in \c raw; qore#9675).
+
+        When a normal end is reported alongside tool calls, the stop reason is promoted to a tool request
+        (\c "tool_use" for neutral vocabulary, \c "tool_calls" for OpenAI vocabulary).
+
+        @param stop_reason the mapped terminal reason (neutral or OpenAI vocabulary), or @ref nothing if omitted
+        @param tool_calls the parsed or accumulated tool calls, or @ref nothing
+        @param openai_vocab True to return OpenAI vocabulary (\c "tool_calls"); False (default) for neutral
+            vocabulary (\c "tool_use")
+        @return a hash with keys:
+        - \c stop_reason (\c *string): the resolved stop or finish reason
+        - \c tool_calls (\c *list<auto>): the tool calls to expose, or @ref nothing when suppressed by a
+          non-normal terminal reason
+
+        @since QoreLlmTypes 1.2
+    */
+    static hash<auto> resolveTerminalToolCalls(*string stop_reason, *list<auto> tool_calls,
+            bool openai_vocab = False) {
+        bool has_calls = exists tool_calls && !tool_calls.empty();
+        if (!stop_reason.val()) {
+            return {
+                "stop_reason": has_calls ? (openai_vocab ? "tool_calls" : "tool_use") : NOTHING,
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        if (stop_reason == "end_turn" || stop_reason == "stop") {
+            return {
+                "stop_reason": has_calls ? (openai_vocab ? "tool_calls" : "tool_use") : stop_reason,
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        if (stop_reason == "tool_use" || stop_reason == "tool_calls") {
+            return {
+                "stop_reason": openai_vocab ? "tool_calls" : "tool_use",
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        return {
+            "stop_reason": stop_reason,
+            "tool_calls": NOTHING,
+        };
+    }
+
     #! Reads the arguments of a tool call that a provider returned, as JSON text or as a hash
     /** Arguments given as text that is not a JSON object are returned in the \c _raw key, so the call and the
         response that has it stay visible, as the arguments of a streamed call are: a model can write broken JSON in

@@ -547,11 +547,7 @@ backend.chatStream(history,
         string stop_reason = CallbackLlmProvider::mapFinishReason(choice.finish_reason);
 
         *list<hash<ChatToolCall>> parsed_tool_calls;
-        # A terminal output limit or content filter can leave even the first
-        # argument object unfinished.  Preserve status, usage and raw evidence
-        # without exposing any calls from this incomplete response for execution.
-        if (msg.tool_calls && stop_reason != "max_tokens"
-                && choice.finish_reason != "content_filter") {
+        if (msg.tool_calls) {
             parsed_tool_calls = ();
             foreach hash<auto> tc in (msg.tool_calls) {
                 push parsed_tool_calls, <ChatToolCall>{
@@ -566,14 +562,15 @@ backend.chatStream(history,
                 };
             }
         }
+        hash<auto> resolved = resolveTerminalToolCalls(stop_reason, parsed_tool_calls);
 
         return <ChatResponse>{
             "id": resp.id,
             "model": resp.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": msg.content,
             "reasoning_blocks": msg.reasoning_blocks,
-            "tool_calls": parsed_tool_calls,
+            "tool_calls": resolved.tool_calls,
             "usage": resp.usage ?? {},
             "raw": resp,
             "provider_diagnostics": resp.provider_diagnostics,

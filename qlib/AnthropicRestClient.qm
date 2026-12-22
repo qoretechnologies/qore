@@ -820,12 +820,15 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
         }
 
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(
+            AnthropicLlmProvider::mapStopReason(resp.body.stop_reason), parsed_tool_calls);
+
         return <QoreLlmUtils::ChatResponse>{
             "id": resp.body.id,
             "model": resp.body.model,
-            "stop_reason": AnthropicLlmProvider::mapStopReason(resp.body.stop_reason),
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": text_content,
-            "tool_calls": parsed_tool_calls,
+            "tool_calls": resolved.tool_calls,
             "reasoning_blocks": reasoning_blocks,
             "usage": resp.body.usage ?? {},
             "raw": resp.body,
@@ -1330,7 +1333,6 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     private static string stopReasonToOpenAi(string stop_reason) {
         switch (stop_reason) {
             case "end_turn":
-            case "stop_sequence":
                 return "stop";
             case "tool_use":
                 return "tool_calls";

@@ -2048,9 +2048,10 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         if (message.refusal.val() && (!finish.val() || finish == "stop")) {
             finish = "content_filter";
         }
-        if (calls && finish != "content_filter") {
-            message.tool_calls = calls;
-            if (finish == "stop") { finish = "tool_calls"; }
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(finish, calls, True);
+        finish = resolved.stop_reason;
+        if (resolved.tool_calls) {
+            message.tool_calls = resolved.tool_calls;
         }
         if (reasoning) { message.reasoning_blocks = reasoning; }
         hash<auto> usage = response.usage ?? {};
@@ -2679,12 +2680,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             : OpenAiLlmProvider::mapFinishReason(choice.finish_reason);
 
         *list<hash<QoreLlmUtils::ChatToolCall>> parsed_tool_calls;
-        # A terminal output limit or content filter can leave even the first
-        # argument object unfinished.  Preserve status, usage and raw evidence
-        # without exposing any calls from this incomplete response for execution.
-        if (msg.tool_calls && stop_reason != "max_tokens"
-                && stop_reason != "content_filter"
-                && choice.finish_reason != "content_filter") {
+        if (msg.tool_calls) {
             parsed_tool_calls = ();
             foreach hash<auto> tc in (msg.tool_calls) {
                 push parsed_tool_calls, <QoreLlmUtils::ChatToolCall>{
@@ -2696,14 +2692,16 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 };
             }
         }
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(
+            stop_reason, parsed_tool_calls);
 
         *string content_text = openAiContentText(msg.content);
         return <QoreLlmUtils::ChatResponse>{
             "id": response_data.id,
             "model": response_data.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": content_text.val() ? content_text : (has_refusal ? msg.refusal : NOTHING),
-            "tool_calls": parsed_tool_calls,
+            "tool_calls": resolved.tool_calls,
             "usage": response_data.usage ?? {},
             "raw": response_data,
             "reasoning_blocks": msg.reasoning_blocks,

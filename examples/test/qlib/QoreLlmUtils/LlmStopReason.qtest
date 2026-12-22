@@ -44,10 +44,12 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
         *string refusal_text;
         bool gemini_fn_call = False;
         *string custom_content;
+        bool split_frames = False;
     }
 
     setNext(*string reason, bool omit = False, bool prompt_block = False, bool tool_block = False,
-            bool cut = False, *string refusal = NOTHING, bool fn_call = False, *string content = NOTHING) {
+            bool cut = False, *string refusal = NOTHING, bool fn_call = False, *string content = NOTHING,
+            bool split = False) {
         AutoLock al(m);
         next_reason = reason;
         omit_reason = omit;
@@ -57,6 +59,7 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
         refusal_text = refusal;
         gemini_fn_call = fn_call;
         custom_content = content;
+        split_frames = split;
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -68,6 +71,7 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
         *string refusal;
         bool fn_call;
         *string custom_text;
+        bool split;
         {
             AutoLock al(m);
             reason = next_reason;
@@ -78,6 +82,7 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
             refusal = refusal_text;
             fn_call = gemini_fn_call;
             custom_text = custom_content;
+            split = split_frames;
         }
         hash<auto> parsed = body.val() ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : {};
         string path = hdr.path ?? "";
@@ -92,9 +97,19 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
                 list<hash<auto>> events = (
                     {"type": "message_start", "message": {"id": "msg_sr", "model": parsed.model,
                         "role": "assistant", "content": (), "usage": {"input_tokens": 5, "output_tokens": 1}}},
-                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hello"}},
                 );
+                if (tool_block) {
+                    push events, {"type": "content_block_start", "index": 0,
+                        "content_block": {"type": "tool_use", "id": "toolu_1",
+                            "name": parsed.tool_choice.name ?? "lookup", "input": {}}};
+                    push events, {"type": "content_block_delta", "index": 0,
+                        "delta": {"type": "input_json_delta", "partial_json": "{\"q\":\"x\"}"}};
+                } else {
+                    push events, {"type": "content_block_start", "index": 0,
+                        "content_block": {"type": "text", "text": ""}};
+                    push events, {"type": "content_block_delta", "index": 0,
+                        "delta": {"type": "text_delta", "text": "hello"}};
+                }
                 if (!cut) {
                     push events, {"type": "content_block_stop", "index": 0};
                     push events, {"type": "message_delta", "delta": delta, "usage": {"output_tokens": 2}};
@@ -125,10 +140,24 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
         if (path =~ /\/converse-stream(\?|$)/) {
             binary stream_data = AwsEventStreamEncoder::encode(
                 {":message-type": "event", ":event-type": "messageStart"},
-                binary(make_json({"role": "assistant"})))
-                + AwsEventStreamEncoder::encode(
+                binary(make_json({"role": "assistant"})));
+            if (tool_block) {
+                stream_data += AwsEventStreamEncoder::encode(
+                    {":message-type": "event", ":event-type": "contentBlockStart"},
+                    binary(make_json({"contentBlockIndex": 0,
+                        "start": {"toolUse": {"toolUseId": "tu_1", "name": "lookup"}}})));
+                stream_data += AwsEventStreamEncoder::encode(
+                    {":message-type": "event", ":event-type": "contentBlockDelta"},
+                    binary(make_json({"contentBlockIndex": 0,
+                        "delta": {"toolUse": {"input": "{\"q\":\"x\"}"}}})));
+                stream_data += AwsEventStreamEncoder::encode(
+                    {":message-type": "event", ":event-type": "contentBlockStop"},
+                    binary(make_json({"contentBlockIndex": 0})));
+            } else {
+                stream_data += AwsEventStreamEncoder::encode(
                     {":message-type": "event", ":event-type": "contentBlockDelta"},
                     binary(make_json({"contentBlockIndex": 0, "delta": {"text": "hello"}})));
+            }
             hash<auto!> stop_ev = {};
             if (!omit && reason.val()) {
                 stop_ev.stopReason = reason;
@@ -160,8 +189,31 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
 
         # 4. Gemini (:streamGenerateContent and :generateContent)
         if (path =~ /:streamGenerateContent/) {
+            if (fn_call && split) {
+                hash<auto!> chunk1 = {
+                    "candidates": ({
+                        "content": {"role": "model",
+                            "parts": ({"functionCall": {"name": "lookup", "args": {"q": "x"}}},)},
+                    },),
+                };
+                hash<auto!> cand2 = {
+                    "content": {"role": "model", "parts": ()},
+                };
+                if (!omit && reason.val()) {
+                    cand2.finishReason = reason;
+                }
+                hash<auto!> chunk2 = {
+                    "candidates": (cand2,),
+                    "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7},
+                };
+                string sse = sprintf("data: %s\n\ndata: %s\n\n", make_json(chunk1), make_json(chunk2));
+                return makeResponse(200, sse, {"Content-Type": "text/event-stream"});
+            }
+            list<hash<auto>> parts = fn_call
+                ? ({"functionCall": {"name": "lookup", "args": {"q": "x"}}},)
+                : ({"text": "hello"},);
             hash<auto!> cand = {
-                "content": {"role": "model", "parts": ({"text": "hello"},)},
+                "content": {"role": "model", "parts": parts},
             };
             if (!omit && reason.val()) {
                 cand.finishReason = reason;
@@ -201,9 +253,17 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
 
         # 5. Cohere v2 (/chat or /v2/chat)
         if (path =~ /\/chat(\?|$)/) {
+            hash<auto!> msg = {"role": "assistant", "content": ({"type": "text", "text": "hello"},)};
+            if (tool_block) {
+                msg.tool_calls = ({
+                    "id": "co_tc_1",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"},
+                },);
+            }
             hash<auto!> resp = {
                 "id": "cohere_sr",
-                "message": {"role": "assistant", "content": ({"type": "text", "text": "hello"},)},
+                "message": msg,
                 "usage": {"tokens": {"input_tokens": 5, "output_tokens": 2}},
             };
             if (!omit && reason.val()) {
@@ -217,24 +277,38 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
             list<hash<auto>> content_parts = refusal.val()
                 ? ({"type": "refusal", "refusal": refusal},)
                 : ({"type": "output_text", "text": custom_text ?? "hello"},);
+            list<hash<auto>> output_items = tool_block
+                ? ({"type": "function_call", "call_id": "call_r1", "name": "lookup",
+                    "arguments": "{\"q\":\"x\"}", "status": "completed"},)
+                : ({"type": "message", "role": "assistant", "status": "completed",
+                    "content": content_parts},);
+            string resp_status = "completed";
+            *hash<auto> incomplete_details;
+            if (!omit && (reason == "max_output_tokens" || reason == "content_filter")) {
+                resp_status = "incomplete";
+                incomplete_details = {"reason": reason};
+            }
             hash<auto!> resp_obj = {
                 "id": "resp_sr",
                 "model": parsed.model ?? "gpt-4o",
-                "status": "completed",
-                "output": ({"type": "message", "role": "assistant", "status": "completed",
-                    "content": content_parts},),
+                "status": resp_status,
+                "output": output_items,
                 "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
             };
+            if (incomplete_details) {
+                resp_obj.incomplete_details = incomplete_details;
+            }
             if (parsed.stream) {
                 list<hash<auto>> evs = (
                     {"type": "response.created", "response": {"id": "resp_sr", "model": parsed.model ?? "gpt-4o"}},
                 );
                 if (refusal.val()) {
                     push evs, {"type": "response.refusal.delta", "delta": refusal};
-                } else {
+                } else if (!tool_block) {
                     push evs, {"type": "response.output_text.delta", "delta": custom_text ?? "hello"};
                 }
-                push evs, {"type": "response.completed", "response": resp_obj};
+                push evs, {"type": resp_status == "incomplete" ? "response.incomplete" : "response.completed",
+                    "response": resp_obj};
                 string sse = foldl $1 + $2, (map sprintf("event: %s\ndata: %s\n\n", $1.type, make_json($1)), evs);
                 return makeResponse(200, sse, {"Content-Type": "text/event-stream"});
             }
@@ -243,8 +317,39 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
 
         # 6. OpenAI-compatible (/v1/chat/completions)
         if (parsed.stream) {
+            if (tool_block && !split) {
+                # Single-frame tool call + terminal finish_reason
+                hash<auto!> c_one = {
+                    "id": "oai_sr",
+                    "object": "chat.completion.chunk",
+                    "model": parsed.model ?? "gpt-4o",
+                    "choices": ({
+                        "index": 0,
+                        "delta": {
+                            "role": "assistant",
+                            "tool_calls": ({
+                                "index": 0,
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"},
+                            },),
+                        },
+                        "finish_reason": (!omit && reason.val()) ? reason : NOTHING,
+                    },),
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+                };
+                string sse = sprintf("data: %s\n\ndata: [DONE]\n\n", make_json(c_one));
+                return makeResponse(200, sse, {"Content-Type": "text/event-stream"});
+            }
             hash<auto!> d1 = {"role": "assistant"};
-            if (refusal.val()) {
+            if (tool_block) {
+                d1.tool_calls = ({
+                    "index": 0,
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"},
+                },);
+            } else if (refusal.val()) {
                 d1.refusal = refusal;
             } else {
                 d1.content = custom_text ?? "hello";
@@ -266,7 +371,14 @@ class StopReasonMockHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, sse, {"Content-Type": "text/event-stream"});
         }
         hash<auto!> msg_obj = {"role": "assistant"};
-        if (refusal.val()) {
+        if (tool_block) {
+            msg_obj.content = NOTHING;
+            msg_obj.tool_calls = ({
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"},
+            },);
+        } else if (refusal.val()) {
             msg_obj.content = NOTHING;
             msg_obj.refusal = refusal;
         } else {
@@ -305,6 +417,7 @@ class LlmStopReasonTest inherits QUnit::Test {
         addTestCase("Gemini stop_reason across complete, chat, and streams", \geminiStopReasonTest());
         addTestCase("Cohere and Callback stop_reason across complete, chat, and streams", \cohereAndCallbackTest());
         addTestCase("fu1: H1-H3, M1-M4, M6 (mutants & async), L4-L5", \fu1RegressionAndAsyncTest());
+        addTestCase("fu2: unified terminal stop-reason matrix across all providers", \unifiedTerminalToolCallMatrixTest());
         set_return_value(main());
     }
 
@@ -352,9 +465,7 @@ class LlmStopReasonTest inherits QUnit::Test {
 
             assertEq(exp_norm, llm.complete("sys", "hi").stop_reason, "anthropic complete: " + raw_reason);
             assertEq(exp_norm, llm.chat(msgs).stop_reason, "anthropic chat: " + raw_reason);
-            # chatStreamCollect maps stop_sequence -> "stop" -> "end_turn"; all other reasons preserve exp_norm
-            string exp_stream_norm = raw_reason == "stop_sequence" ? "end_turn" : exp_norm;
-            assertEq(exp_stream_norm, llm.chatStreamCollect(msgs).stop_reason,
+            assertEq(exp_norm, llm.chatStreamCollect(msgs).stop_reason,
                 "anthropic chatStreamCollect: " + raw_reason);
             hash<auto> facade = llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)}, ignore);
             assertEq(exp_oai, facade.choices[0].finish_reason, "anthropic chatCompletionsStream: " + raw_reason);
@@ -443,8 +554,7 @@ class LlmStopReasonTest inherits QUnit::Test {
 
             assertEq(exp_norm, llm.complete("sys", "hi").stop_reason, "bedrock complete: " + raw_reason);
             assertEq(exp_norm, llm.chat(msgs).stop_reason, "bedrock chat: " + raw_reason);
-            string exp_stream_norm = raw_reason == "stop_sequence" ? "end_turn" : exp_norm;
-            assertEq(exp_stream_norm, llm.chatStreamCollect(msgs).stop_reason,
+            assertEq(exp_norm, llm.chatStreamCollect(msgs).stop_reason,
                 "bedrock chatStreamCollect: " + raw_reason);
             hash<auto> facade = llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)}, ignore);
             assertEq(exp_oai, facade.choices[0].finish_reason, "bedrock chatCompletionsStream: " + raw_reason);
@@ -791,5 +901,324 @@ class LlmStopReasonTest inherits QUnit::Test {
         hash<auto> end_ev = (select tel_events, $1.type == "end")[0];
         assertEq("max_tokens", end_ev.stop_reason, "L4 complete telemetry end event has stop_reason");
         assertEq("max_tokens", end_ev.response.stop_reason, "L4 completionResponseSummary has stop_reason");
+    }
+
+    #! Table-driven matrix over ALL providers x (one frame, separate frames, not streamed, collector, facade, sync,
+    #! async) x (each non-normal reason, none, normal, tool use) with positive controls (qore#9675 fu2)
+    unifiedTerminalToolCallMatrixTest() {
+        list<hash<ChatMessage>> msgs = (<ChatMessage>{"role": "user", "content": "hi"},);
+        hash<auto> oai_req = {"messages": ({"role": "user", "content": "hi"},)};
+        code<nothing(hash<auto>)> ignore = sub (hash<auto> chunk) {};
+        LlmThreadPoolExecutor exec(2);
+        on_exit exec.shutdown();
+
+        # 1. Gemini: non-streaming, single-frame stream, separate-frame stream, collector, facade, sync, async
+        LlmBackend gem(<LlmBackendConfig>{
+            "mode": "gemini",
+            "url": url,
+            "model": "gemini-2.5-flash",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "MAX_TOKENS", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "SAFETY", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "MALFORMED_FUNCTION_CALL", "norm": "MALFORMED_FUNCTION_CALL", "oai": "MALFORMED_FUNCTION_CALL", "calls": 0},
+            {"wire": "RECITATION", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "CUSTOM_GEMINI_REASON", "norm": "CUSTOM_GEMINI_REASON", "oai": "CUSTOM_GEMINI_REASON", "calls": 0},
+            {"wire": "STOP", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "gemini/" + row.wire;
+            # Not streamed: sync chat, sync facade, async chat
+            handler.setNext(row.wire, False, False, False, False, NOTHING, True, NOTHING, False);
+            hash<ChatResponse> g_chat = gem.chat(msgs);
+            assertEq(row.norm, g_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, g_chat.tool_calls.size(), tag + " chat tool_calls");
+            assertTrue(g_chat.raw.candidates[0].content.parts[0].functionCall.name == "lookup", tag + " chat raw kept");
+
+            hash<auto> g_fac = gem.chatCompletions(oai_req);
+            assertEq(row.oai, g_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, g_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+
+            hash<ChatResponse> g_async = gem.chatAsync(msgs, NOTHING, NOTHING,
+                <LlmAsyncCallOptions>{"executor": exec}).get();
+            assertEq(row.norm, g_async.stop_reason, tag + " chatAsync stop_reason");
+            assertEq(row.calls, g_async.tool_calls.size(), tag + " chatAsync tool_calls");
+
+            # Streamed: one frame AND separate frames x (collector, facade, async collector)
+            foreach bool split in ((False, True)) {
+                string stag = tag + (split ? "/split" : "/one-frame");
+                handler.setNext(row.wire, False, False, False, False, NOTHING, True, NOTHING, split);
+                hash<ChatResponse> g_col = gem.chatStreamCollect(msgs);
+                assertEq(row.norm, g_col.stop_reason, stag + " collector stop_reason");
+                assertEq(row.calls, g_col.tool_calls.size(), stag + " collector tool_calls");
+                assertTrue(exists g_col.raw, stag + " collector raw kept");
+
+                hash<auto> g_sfac = gem.chatCompletionsStream(oai_req, ignore);
+                assertEq(row.oai, g_sfac.choices[0].finish_reason, stag + " stream facade finish_reason");
+                assertEq(row.calls, g_sfac.choices[0].message.tool_calls.size(), stag + " stream facade tool_calls");
+
+                hash<auto> g_asfac = gem.chatCompletionsStreamAsync(oai_req, ignore,
+                    <LlmAsyncCallOptions>{"executor": exec}).get();
+                assertEq(row.oai, g_asfac.choices[0].finish_reason, stag + " chatCompletionsStreamAsync finish_reason");
+                assertEq(row.calls, g_asfac.choices[0].message.tool_calls.size(),
+                    stag + " chatCompletionsStreamAsync tool_calls");
+            }
+        }
+
+        # 2. Bedrock Converse + ConverseStream: non-streaming, collector, facade, sync, async
+        LlmBackend bedrock(<LlmBackendConfig>{
+            "mode": "bedrock",
+            "url": url,
+            "model": "amazon.nova-pro-v1:0",
+            "provider_options": {
+                "aws_keyid": "test-ak",
+                "aws_secret": "test-sk",
+                "aws_region": "us-east-1",
+            },
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "max_tokens", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "malformed_tool_use", "norm": "malformed_tool_use", "oai": "malformed_tool_use", "calls": 0},
+            {"wire": "content_filtered", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "stop_sequence", "norm": "stop_sequence", "oai": "stop", "calls": 0},
+            {"wire": "CUSTOM_BEDROCK", "norm": "CUSTOM_BEDROCK", "oai": "CUSTOM_BEDROCK", "calls": 0},
+            {"wire": "tool_use", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+            {"wire": "end_turn", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "bedrock/" + row.wire;
+            handler.setNext(row.wire, False, False, True);
+            hash<ChatResponse> b_chat = bedrock.chat(msgs);
+            assertEq(row.norm, b_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, b_chat.tool_calls.size(), tag + " chat tool_calls");
+            assertTrue(exists b_chat.raw.output, tag + " chat raw kept");
+
+            hash<auto> b_fac = bedrock.chatCompletions(oai_req);
+            assertEq(row.oai, b_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, b_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+
+            hash<ChatResponse> b_col = bedrock.chatStreamCollect(msgs);
+            assertEq(row.norm, b_col.stop_reason, tag + " stream collector stop_reason");
+            assertEq(row.calls, b_col.tool_calls.size(), tag + " stream collector tool_calls");
+
+            hash<auto> b_sfac = bedrock.chatCompletionsStream(oai_req, ignore);
+            assertEq(row.oai, b_sfac.choices[0].finish_reason, tag + " stream facade finish_reason");
+            assertEq(row.calls, b_sfac.choices[0].message.tool_calls.size(), tag + " stream facade tool_calls");
+
+            hash<ChatResponse> b_async = bedrock.chatAsync(msgs, NOTHING, NOTHING,
+                <LlmAsyncCallOptions>{"executor": exec}).get();
+            assertEq(row.norm, b_async.stop_reason, tag + " chatAsync stop_reason");
+            assertEq(row.calls, b_async.tool_calls.size(), tag + " chatAsync tool_calls");
+
+            hash<auto> b_asfac = bedrock.chatCompletionsStreamAsync(oai_req, ignore,
+                <LlmAsyncCallOptions>{"executor": exec}).get();
+            assertEq(row.oai, b_asfac.choices[0].finish_reason, tag + " chatCompletionsStreamAsync finish_reason");
+            assertEq(row.calls, b_asfac.choices[0].message.tool_calls.size(),
+                tag + " chatCompletionsStreamAsync tool_calls");
+        }
+
+        # 3. Anthropic: non-streaming + streaming, collector, facade, sync, async
+        LlmBackend anth(<LlmBackendConfig>{
+            "mode": "anthropic",
+            "url": url,
+            "model": "claude-sonnet-4-20250514",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "max_tokens", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "refusal", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "pause_turn", "norm": "pause_turn", "oai": "pause_turn", "calls": 0},
+            {"wire": "stop_sequence", "norm": "stop_sequence", "oai": "stop", "calls": 0},
+            {"wire": "custom_anth_reason", "norm": "custom_anth_reason", "oai": "custom_anth_reason", "calls": 0},
+            {"wire": "tool_use", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+            {"wire": "end_turn", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "anthropic/" + row.wire;
+            handler.setNext(row.wire, False, False, True);
+            hash<ChatResponse> a_chat = anth.chat(msgs);
+            assertEq(row.norm, a_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, a_chat.tool_calls.size(), tag + " chat tool_calls");
+            assertTrue(a_chat.raw.content[0].type == "tool_use", tag + " chat raw kept");
+
+            hash<auto> a_fac = anth.chatCompletions(oai_req);
+            assertEq(row.oai, a_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, a_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+
+            hash<ChatResponse> a_col = anth.chatStreamCollect(msgs);
+            assertEq(row.norm, a_col.stop_reason, tag + " stream collector stop_reason");
+            assertEq(row.calls, a_col.tool_calls.size(), tag + " stream collector tool_calls");
+
+            hash<auto> a_sfac = anth.chatCompletionsStream(oai_req, ignore);
+            assertEq(row.oai, a_sfac.choices[0].finish_reason, tag + " stream facade finish_reason");
+            assertEq(row.calls, a_sfac.choices[0].message.tool_calls.size(), tag + " stream facade tool_calls");
+
+            hash<ChatResponse> a_async = anth.chatAsync(msgs, NOTHING, NOTHING,
+                <LlmAsyncCallOptions>{"executor": exec}).get();
+            assertEq(row.norm, a_async.stop_reason, tag + " chatAsync stop_reason");
+            assertEq(row.calls, a_async.tool_calls.size(), tag + " chatAsync tool_calls");
+        }
+
+        # 4. OpenAI Chat: non-streaming, single-frame stream, split-frame stream, collector, facade, sync, async
+        LlmBackend oai(<LlmBackendConfig>{
+            "mode": "http",
+            "url": url,
+            "model": "gpt-4o",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "length", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "model_length", "norm": "max_tokens", "oai": "length", "stream_oai": "model_length", "calls": 0},
+            {"wire": "content_filter", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "pause_turn", "norm": "pause_turn", "oai": "pause_turn", "calls": 0},
+            {"wire": "custom_oai_reason", "norm": "custom_oai_reason", "oai": "custom_oai_reason", "calls": 0},
+            {"wire": "tool_calls", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+            {"wire": "stop", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "openai/" + row.wire;
+            handler.setNext(row.wire, False, False, True);
+            hash<ChatResponse> o_chat = oai.chat(msgs);
+            assertEq(row.norm, o_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, o_chat.tool_calls.size(), tag + " chat tool_calls");
+            assertTrue(exists o_chat.raw.choices[0].message.tool_calls, tag + " chat raw kept");
+
+            hash<auto> o_fac = oai.chatCompletions(oai_req);
+            assertEq(row.oai, o_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, o_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+
+            foreach bool split in ((False, True)) {
+                string stag = tag + (split ? "/split" : "/one-frame");
+                handler.setNext(row.wire, False, False, True, False, NOTHING, False, NOTHING, split);
+                hash<ChatResponse> o_col = oai.chatStreamCollect(msgs);
+                assertEq(row.norm, o_col.stop_reason, stag + " collector stop_reason");
+                assertEq(row.calls, o_col.tool_calls.size(), stag + " collector tool_calls");
+
+                hash<auto> o_sfac = oai.chatCompletionsStream(oai_req, ignore);
+                assertEq(row.stream_oai ?? row.oai, o_sfac.choices[0].finish_reason,
+                    stag + " stream facade finish_reason");
+                assertEq(row.calls, o_sfac.choices[0].message.tool_calls.size(), stag + " stream facade tool_calls");
+            }
+        }
+
+        # 5. OpenAI Responses API: incomplete max_output_tokens / content_filter with function_call vs completed positive
+        LlmBackend oai_resp(<LlmBackendConfig>{
+            "mode": "http",
+            "url": url,
+            "model": "gpt-4o",
+            "api_key": "test-key",
+            "provider_options": {"openai_api": "responses"},
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "max_output_tokens", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "content_filter", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "completed", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "responses/" + row.wire;
+            handler.setNext(row.wire, False, False, True);
+            hash<ChatResponse> r_chat = oai_resp.chat(msgs);
+            assertEq(row.norm, r_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, r_chat.tool_calls.size(), tag + " chat tool_calls");
+            hash<auto> r_fac = oai_resp.chatCompletions(oai_req);
+            assertEq(row.oai, r_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, r_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+        }
+
+        # 6. Cohere: omitted reason stays absent on facade; non-normal reason drops tool calls; positive controls keep
+        LlmBackend cohere(<LlmBackendConfig>{
+            "mode": "cohere",
+            "url": url,
+            "model": "command-r-plus",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+        handler.setNext(NOTHING, True, False, False);
+        hash<auto> co_missing = cohere.chatCompletions(oai_req);
+        assertEq(NOTHING, co_missing.choices[0].finish_reason, "cohere/omitted facade finish_reason stays NOTHING");
+        foreach hash<auto> row in ((
+            {"wire": "MAX_TOKENS", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "STOP_SEQUENCE", "norm": "stop_sequence", "oai": "stop", "calls": 0},
+            {"wire": "ERROR_TOXIC", "norm": "ERROR_TOXIC", "oai": "ERROR_TOXIC", "calls": 0},
+            {"wire": "TOOL_CALL", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+            {"wire": "COMPLETE", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "cohere/" + row.wire;
+            handler.setNext(row.wire, False, False, True);
+            hash<ChatResponse> c_chat = cohere.chat(msgs);
+            assertEq(row.norm, c_chat.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, c_chat.tool_calls.size(), tag + " chat tool_calls");
+            assertTrue(exists c_chat.raw.message.tool_calls, tag + " chat raw kept");
+            hash<auto> c_fac = cohere.chatCompletions(oai_req);
+            assertEq(row.oai, c_fac.choices[0].finish_reason, tag + " facade finish_reason");
+            assertEq(row.calls, c_fac.choices[0].message.tool_calls.size(), tag + " facade tool_calls");
+        }
+
+        # 7. Callback provider: non-streaming + streaming x non-normal + positive controls + omitted
+        *string cb_reason;
+        bool cb_with_tool = True;
+        LlmBackend cb(<LlmBackendConfig>{
+            "mode": "callback",
+            "model": "cb-model",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
+                hash<auto!> msg = {"role": "assistant", "content": cb_with_tool ? NOTHING : "hello"};
+                if (cb_with_tool) {
+                    msg.tool_calls = ({
+                        "id": "cb_tc_1",
+                        "type": "function",
+                        "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"},
+                    },);
+                }
+                hash<auto!> ch = {"index": 0, "message": msg};
+                if (cb_reason.val()) {
+                    ch.finish_reason = cb_reason;
+                }
+                return {"id": "cb_1", "model": "cb-model", "choices": (ch,), "usage": {}};
+            },
+            "max_retries": 0,
+        });
+        foreach hash<auto> row in ((
+            {"wire": "length", "norm": "max_tokens", "oai": "length", "calls": 0},
+            {"wire": "content_filter", "norm": "content_filter", "oai": "content_filter", "calls": 0},
+            {"wire": "pause_turn", "norm": "pause_turn", "oai": "pause_turn", "calls": 0},
+            {"wire": "custom_cb", "norm": "custom_cb", "oai": "custom_cb", "calls": 0},
+            {"wire": "tool_calls", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+            {"wire": "stop", "norm": "tool_use", "oai": "tool_calls", "calls": 1},
+        )) {
+            string tag = "callback/" + row.wire;
+            cb_reason = row.wire;
+            cb_with_tool = True;
+            hash<ChatResponse> cb_c = cb.chat(msgs);
+            assertEq(row.norm, cb_c.stop_reason, tag + " chat stop_reason");
+            assertEq(row.calls, cb_c.tool_calls.size(), tag + " chat tool_calls");
+            hash<ChatResponse> cb_sc = cb.chatStreamCollect(msgs);
+            assertEq(row.norm, cb_sc.stop_reason, tag + " stream collector stop_reason");
+            assertEq(row.calls, cb_sc.tool_calls.size(), tag + " stream collector tool_calls");
+            hash<auto> cb_sf = cb.chatCompletionsStream(oai_req, ignore);
+            assertEq(row.oai, cb_sf.choices[0].finish_reason, tag + " stream facade finish_reason");
+            assertEq(row.calls, cb_sf.choices[0].message.tool_calls.size(), tag + " stream facade tool_calls");
+        }
+
+        # 8. Forced-tool synthesis: omitted reason stays absent & does NOT synthesize; explicit "stop" DOES synthesize
+        hash<auto> forced_req = {
+            "messages": ({"role": "user", "content": "hi"},),
+            "tools": ({"type": "function", "function": {"name": "emit",
+                "parameters": {"type": "object", "properties": {"x": {"type": "integer"}}}}},),
+            "tool_choice": {"type": "function", "function": {"name": "emit"}},
+        };
+        handler.setNext(NOTHING, True, False, False, False, NOTHING, False, "{\"x\": 1}");
+        hash<auto> forced_omitted = oai.chatCompletions(forced_req);
+        assertEq(NOTHING, forced_omitted.choices[0].finish_reason,
+            "forced tool with omitted finish_reason stays NOTHING");
+        assertNothing(forced_omitted.choices[0].message.tool_calls,
+            "forced tool with omitted finish_reason does not synthesize call");
+
+        handler.setNext("stop", False, False, False, False, NOTHING, False, "{\"x\": 1}");
+        hash<auto> forced_ok = oai.chatCompletions(forced_req);
+        assertEq("tool_calls", forced_ok.choices[0].finish_reason,
+            "forced tool with explicit normal end 'stop' synthesizes tool_calls (positive control)");
+        assertEq(1, forced_ok.choices[0].message.tool_calls.size(),
+            "forced tool positive control synthesizes 1 call");
     }
 }

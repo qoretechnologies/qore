@@ -2139,12 +2139,12 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         hash<auto!> message;
         message.role = "assistant";
         message.content = response.content;
+        *list<hash<auto>> tool_calls;
         if (response.tool_calls) {
-            list<hash<auto>> tool_calls = ();
+            tool_calls = ();
             foreach hash<ChatToolCall> tc in (response.tool_calls) {
                 push tool_calls, chatToolCallToOpenAi(tc, tools);
             }
-            message.tool_calls = tool_calls;
         }
         # emit provider reasoning blocks on the assistant message so a
         # caller that replays this turn through the OpenAI-shaped facade
@@ -2157,6 +2157,12 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         *string open_ai_finish = responseHasProviderStopReason(response)
             ? genericStopReasonToOpenAi(response.stop_reason)
             : NOTHING;
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            open_ai_finish, tool_calls, True);
+        open_ai_finish = resolved.stop_reason;
+        if (resolved.tool_calls) {
+            message.tool_calls = resolved.tool_calls;
+        }
         hash<auto!> rv = {
             "object": "chat.completion",
             "choices": ({
@@ -2317,11 +2323,10 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             return response;
         }
         hash<auto> choice = cast<hash>(choices[0]);
-        # Parseable text does not make an interrupted, filtered, paused, or
-        # unrecognized response complete.  A forced tool turns only a normal
-        # end into "tool_calls" (qore#9675).
-        if (choice.finish_reason.val() && choice.finish_reason != "stop"
-                && choice.finish_reason != "end_turn") {
+        # Parseable text does not make an omitted, interrupted, filtered, paused,
+        # or unrecognized response complete.  Only an explicit normal end may be
+        # synthesized into "tool_calls" (qore#9675).
+        if (!AbstractLlmProvider::isNormalEndStopReason(choice.finish_reason)) {
             return response;
         }
         if (choice.message.typeCode() != NT_HASH) {
@@ -2727,6 +2732,10 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                     && raw.candidates[0].typeCode() == NT_HASH && raw.candidates[0].finishReason.val())
                 || (raw.promptFeedback.typeCode() == NT_HASH && raw.promptFeedback.blockReason.val());
         }
+        # Cohere v2 native chat response shape
+        if (raw.message.typeCode() == NT_HASH) {
+            return raw.finish_reason.val();
+        }
         if (raw.hasKey("stop_reason")) {
             return raw.stop_reason.val();
         }
@@ -2783,11 +2792,14 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
         list<hash<auto>> streamed = provider.getOpenAiToolCallDeltas(\state,
             event.raw);
-        # the finish reason of a response that requests tool calls is "tool_calls", whether the provider
-        # reported the calls with the finish reason or in earlier events, and whatever it called the reason
-        if (event.done && state.tool_calls
-                && (!state.finish_reason.val() || state.finish_reason == "stop")) {
-            state.finish_reason = "tool_calls";
+        if (event.done) {
+            hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+                state.finish_reason, state.tool_calls, True);
+            state.finish_reason = resolved.stop_reason;
+            state.tool_calls = resolved.tool_calls ?? ();
+            if (!resolved.tool_calls) {
+                streamed = ();
+            }
         }
         return streamed;
     }
@@ -2809,9 +2821,10 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             delta.tool_calls = streamed;
         }
         if (event.done) {
-            # Do not invent "stop" when the provider omitted a finish_reason (qore#9675)
-            return makeOpenAiStreamChunk(state, delta,
-                state.finish_reason);
+            # Do not invent "stop" when the provider omitted a finish_reason (qore#9675);
+            # normalize "stop_sequence" -> "stop" only after resolveTerminalToolCalls() has run
+            *string chunk_finish = state.finish_reason == "stop_sequence" ? "stop" : state.finish_reason;
+            return makeOpenAiStreamChunk(state, delta, chunk_finish);
         }
         if (!delta) {
             return NOTHING;
@@ -2878,7 +2891,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             }
             push tool_calls, call;
         }
-        string stop_reason;
+        *string stop_reason;
         switch (state.finish_reason) {
             case "stop":
                 stop_reason = "end_turn";
@@ -2894,18 +2907,16 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                 stop_reason = "content_filter";
                 break;
             default:
-                stop_reason = state.finish_reason ?? "end_turn";
+                stop_reason = state.finish_reason;
         }
-        # some OpenAI-compatible servers report "stop" for a turn that requests tool calls
-        if (tool_calls && stop_reason == "end_turn") {
-            stop_reason = "tool_use";
-        }
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            stop_reason, tool_calls);
         hash<ChatResponse> rv = <ChatResponse>{
             "id": state.id,
             "model": state.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": state.content.val() ? state.content : NOTHING,
-            "tool_calls": tool_calls ? tool_calls : NOTHING,
+            "tool_calls": resolved.tool_calls,
             "usage": state.usage.typeCode() == NT_HASH ? cast<hash>(state.usage) : {},
             "raw": last_raw,
         };
@@ -2941,22 +2952,25 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
     }
 
     private static hash<auto> streamStateToOpenAiResponse(hash<auto> state) {
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            state.finish_reason, state.tool_calls, True);
         hash<auto!> message = {
             "role": "assistant",
             "content": state.content.val() ? state.content : NOTHING,
         };
-        if (state.tool_calls) {
-            message.tool_calls = state.tool_calls;
+        if (resolved.tool_calls) {
+            message.tool_calls = resolved.tool_calls;
         }
         if (state.reasoning_blocks) {
             message.reasoning_blocks = state.reasoning_blocks;
         }
+        *string open_ai_finish = resolved.stop_reason == "stop_sequence" ? "stop" : resolved.stop_reason;
         hash<auto!> rv = {
             "object": "chat.completion",
             "choices": ({
                 "index": 0,
                 "message": message,
-                "finish_reason": state.finish_reason,
+                "finish_reason": open_ai_finish,
             },),
             "usage": state.usage ?? {},
         };
