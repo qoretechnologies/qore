@@ -1246,8 +1246,12 @@ DLLLOCAL size_t qore_dbg_dgc_retry_count() noexcept;
 DLLLOCAL void qore_dbg_dgc_watch_drain_order(const RObject* target) noexcept;
 //! Debug hook: reads and disarms the drain-order observation (qore#9652)
 DLLLOCAL void qore_dbg_dgc_drain_order_result(bool& drain_ran, bool& deleted_before_drain) noexcept;
-//! Debug hook: called from RObject::tDeref() right before deleteObject() (qore#9652)
-DLLLOCAL void qore_dbg_dgc_note_tderef_delete(const RObject* obj) noexcept;
+//! Debug hook: exercises RSetHelper::recheckOrphans() with xsink == nullptr under DGC allocation failure (qore#9652)
+DLLLOCAL void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
+        int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink);
+//! Debug hook: exercises RSetHelper::releaseHeld() with non-null xsink under DGC allocation failure (qore#9652)
+DLLLOCAL void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
+        bool& bad_alloc_escaped, ExceptionSink* xsink);
 #endif
 
 //! Finds the strongly connected components of the graph reachable from an object and assigns its recursive sets
@@ -1268,6 +1272,14 @@ DLLLOCAL void qore_dgc_value_stored(RObject& holder, const QoreValue& v);
 
 class RSetHelper {
     friend class RSetHeldEdgeHelper;
+#ifdef DEBUG
+    friend void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
+            int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink);
+    friend void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
+            bool& bad_alloc_escaped, ExceptionSink* xsink);
+    struct DbgEmptyTag {};
+    DLLLOCAL explicit RSetHelper(DbgEmptyTag, ExceptionSink* xsink) : xsink(xsink), write_removed(nullptr) {}
+#endif
 public:
     //! Scans the graph reachable from an object
     /** @param obj the object

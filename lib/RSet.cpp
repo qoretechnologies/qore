@@ -4000,18 +4000,18 @@ void RSetHelper::releaseHeld() {
     nvec.swap(held_nodes);
     std::vector<RObject*> ovec;
     ovec.swap(held_objects);
+    // Every production RSetHelper receives a non-null xsink (only C++ unit tests without held nodes pass nullptr),
+    // so held_nodes is never released without an ExceptionSink; calling deref(nullptr) would run Qore destructors
+    // without a sink (qore#9652).
+    assert(xsink || nvec.empty());
     std::optional<ExceptionSink> tmp_sink;
     ExceptionSink* sink = xsink;
     if (!sink && !nvec.empty()) {
-        try {
 #ifdef DEBUG
-            qore_dbg_dgc_alloc_fail_point();
+        qore_dbg_dgc_alloc_fail_point();
 #endif
-            tmp_sink.emplace();
-            sink = &*tmp_sink;
-        } catch (const std::bad_alloc&) {
-            sink = nullptr;
-        }
+        tmp_sink.emplace();
+        sink = &*tmp_sink;
     }
     for (AbstractQoreNode* n : nvec) {
         n->deref(sink);
@@ -4020,6 +4020,53 @@ void RSetHelper::releaseHeld() {
         o->tDeref();
     }
 }
+
+#ifdef DEBUG
+void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
+        int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink) {
+    bad_alloc_escaped = false;
+    {
+        RSetHelper rsh(RSetHelper::DbgEmptyTag{}, nullptr);
+        if (orphan) {
+            orphan->tRef();
+            rsh.recheck_objects.push_back(orphan);
+        }
+        qore_dbg_fail_dgc_allocation(fail_n);
+        try {
+            rsh.recheckOrphans();
+        } catch (const std::bad_alloc&) {
+            bad_alloc_escaped = true;
+        }
+        qore_dbg_fail_dgc_allocation(0);
+    }
+    retry_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(xsink);
+    retry_after_drain = static_cast<int64>(qore_dbg_dgc_retry_count());
+}
+
+void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
+        bool& bad_alloc_escaped, ExceptionSink* xsink) {
+    bad_alloc_escaped = false;
+    RSetHelper rsh(RSetHelper::DbgEmptyTag{}, xsink);
+    if (obj) {
+        obj->tRef();
+        rsh.held.insert(obj);
+        rsh.held_objects.push_back(obj);
+    }
+    if (node) {
+        node->ref();
+        rsh.held.insert(node);
+        rsh.held_nodes.push_back(node);
+    }
+    qore_dbg_fail_dgc_allocation(fail_n);
+    try {
+        rsh.releaseHeld();
+    } catch (const std::bad_alloc&) {
+        bad_alloc_escaped = true;
+    }
+    qore_dbg_fail_dgc_allocation(0);
+}
+#endif
 
 void RSetHelper::commit() {
     // with the rsection of every object entered still held

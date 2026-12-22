@@ -21,6 +21,7 @@ class CycleNode {
         static int destroyed = 0;
         *CycleNode peer;
         *hash<auto> box;
+        auto raw_box;
         *list<auto> items;
         *CycleNode extra;
         *code on_destroy;
@@ -76,6 +77,12 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             \dgcDrainRetryListNonNullXsinkNoAllocTest());
         addTestCase("customDeref() runs tDeref() before qore_dgc_drain_retry_list() (kills M2)",
             \dgcDrainOrderAfterTDerefTest());
+        addTestCase("qore_dgc_node_dereferenced() OOM fallback re-queues representative (kills M3)",
+            \dgcNodeDereferencedAllocFailureTest());
+        addTestCase("RSetHelper::recheckOrphans() OOM fallback re-queues orphan (kills M4)",
+            \dgcRecheckOrphansAllocFailureTest());
+        addTestCase("RSetHelper::releaseHeld() with non-null xsink does not allocate ExceptionSink (kills M5)",
+            \dgcReleaseHeldNonNullXsinkNoAllocTest());
         set_return_value(main());
     }
 
@@ -411,5 +418,73 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             remove b;
         }
         assertEq(before + 2, CycleNode::destroyed, "target object and retry object both destroyed");
+    }
+
+    #! Releases a watched container via deref(nullptr) while DGC allocation failure is armed: exercises
+    #! qore_dgc_node_dereferenced()'s OOM catch and asserts rep is re-queued and collected on the next drain
+    #! (kills mutant M3: dropping qore_dgc_enqueue_retry(rep); qore#9652)
+    dgcNodeDereferencedAllocFailureTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            *CycleNode a = new CycleNode();
+            *CycleNode b = new CycleNode();
+            # Use untyped hash<auto!> in auto member + list<auto!> holder so passing remove holder to
+            # dbg_dgc_test_node_deref_oom does not strip/copy the watched hash during argument conversion
+            hash<auto!> h = {"peer": b, "n": 1};
+            a.raw_box = h;
+            b.items = (a,);
+            list<auto!> holder = (h,);
+            remove h;
+            # Dropping a and b leaves only holder referencing h, so recordDecision watches h with rep in {a, b}
+            remove b;
+            remove a;
+            hash<auto> res = call_function("dbg_dgc_test_node_deref_oom", remove holder, 1); # debug-builtin-guard: checkDebug() checks Option::HAVE_LIBRARY_DEBUGGING
+            assertFalse(res.bad_alloc_escaped, "std::bad_alloc did not escape qore_dgc_node_dereferenced()");
+            assertEq(1, res.retry_after_oom,
+                "representative re-queued on retry list when node_dereferenced fallback ExceptionSink fails");
+            assertEq(0, res.retry_after_drain, "retry list empty after recovery drain");
+        }
+        assertEq(before + 2, CycleNode::destroyed,
+            "container-mediated cycle collected cleanly on recovery drain after node_dereferenced OOM");
+    }
+
+    #! Exercises RSetHelper::recheckOrphans() with xsink == nullptr under DGC allocation failure: asserts the orphan
+    #! is re-queued on the retry list and drained cleanly (kills mutant M4; qore#9652)
+    dgcRecheckOrphansAllocFailureTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            *CycleNode a = new CycleNode();
+            *CycleNode b = new CycleNode();
+            a.peer = b;
+            b.peer = a;
+            hash<auto> res = call_function("dbg_dgc_test_recheck_orphans_oom", a, 1); # debug-builtin-guard: checkDebug() checks Option::HAVE_LIBRARY_DEBUGGING
+            assertFalse(res.bad_alloc_escaped, "std::bad_alloc did not escape RSetHelper::recheckOrphans()");
+            assertEq(1, res.retry_after_oom,
+                "orphan re-queued on retry list when recheckOrphans fallback ExceptionSink fails");
+            assertEq(0, res.retry_after_drain, "retry list empty after recovery drain");
+            remove b;
+            remove a;
+        }
+        assertEq(before + 2, CycleNode::destroyed, "orphan cycle destroyed with no leaked tRef");
+    }
+
+    #! Exercises RSetHelper::releaseHeld() with a non-null xsink under DGC allocation failure: asserts no
+    #! ExceptionSink allocation occurs and held node/object references are released cleanly (kills mutant M5; qore#9652)
+    dgcReleaseHeldNonNullXsinkNoAllocTest() {
+        checkDebug();
+        int before = CycleNode::destroyed;
+        {
+            *CycleNode a = new CycleNode();
+            *CycleNode b = new CycleNode();
+            *list<auto> node = (b,);
+            remove b;
+            hash<auto> res = call_function("dbg_dgc_test_release_held", a, node, 1); # debug-builtin-guard: checkDebug() checks Option::HAVE_LIBRARY_DEBUGGING
+            assertFalse(res.bad_alloc_escaped, "std::bad_alloc did not escape RSetHelper::releaseHeld()");
+            remove node;
+            remove a;
+        }
+        assertEq(before + 2, CycleNode::destroyed, "held object and node released cleanly without allocation");
     }
 }
