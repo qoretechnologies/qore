@@ -64,7 +64,7 @@ public class AnthropicToolChoiceTest inherits QUnit::Test {
     rejectsForcedTest() {
         AnthropicToolChoiceProbe probe();
         foreach string model in (("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1",
-                "claude-fable-5-2", "claude-mythos-5-2")) {
+                "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-7")) {
             assertEq({"type": "auto"}, probe.toolChoice(model, "required"), model + ": required");
             assertEq({"type": "auto"}, probe.toolChoice(model,
                 {"type": "function", "function": {"name": "design_turn"}}), model + ": a named function");

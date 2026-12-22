@@ -140,6 +140,10 @@ class LlmReasoningOffTest inherits QUnit::Test {
                 ("claude-opus-5-5", Budget0, Adaptive),
                 ("claude-fable-5", Off, Adaptive),
                 ("claude-sonnet-5-5", Budget0, {"thinking": {"type": "between_tools"}}),
+                # later versions of a family follow its latest verified model (qore#9662)
+                ("claude-opus-5-6", Off, Adaptive),
+                ("claude-sonnet-5-6", Budget0, Adaptive),
+                ("claude-sonnet-5-7", Off, Adaptive),
                 ("claude-opus-5", Budget0 + {"reasoning_effort": "high"},
                     {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}),
                 # not verified: a budget is not mapped, and disable_reasoning keeps sending thinking disabled
@@ -208,6 +212,8 @@ class LlmReasoningOffTest inherits QUnit::Test {
                 ("anthropic.claude-opus-4-6-v1", Off,
                     {"additionalModelRequestFields": {"thinking": {"type": "disabled"}}}),
                 ("us.anthropic.claude-opus-5-5", Off, {"additionalModelRequestFields": Adaptive}),
+                ("global.anthropic.claude-opus-5-6", Budget0, {"additionalModelRequestFields": Adaptive}),
+                ("us.anthropic.claude-sonnet-5-6-v1:0", Off, {"additionalModelRequestFields": Adaptive}),
                 ("global.anthropic.claude-sonnet-5-5", Budget0,
                     {"additionalModelRequestFields": {"thinking": {"type": "between_tools"}}}),
                 ("us.deepseek.r1-v1:0", Budget0, {}),

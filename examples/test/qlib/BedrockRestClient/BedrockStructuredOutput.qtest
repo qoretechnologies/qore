@@ -120,6 +120,8 @@ class BedrockStructuredOutputTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("BedrockLlmProvider structured output", "1.0") {
         addTestCase("model ids with native structured output", \modelIdTest());
+        addTestCase("native route: keywords that are not part of JSON Schema", \nativeStandardKeywordsTest());
+        addTestCase("native route: the last text block holds the answer", \nativeLastTextBlockTest());
         addTestCase("native route: complete()", \nativeCompleteTest());
         addTestCase("native route: chat() with an output schema", \nativeChatTest());
         addTestCase("tool route: a model without native structured output", \toolRouteTest());
@@ -166,6 +168,47 @@ class BedrockStructuredOutputTest inherits QUnit::Test {
             assertFalse(exists handler.last_body.outputConfig, "tool: " + id);
             assertEq("structured_output", handler.last_body.toolConfig.tools[0].toolSpec.name, "tool: " + id);
         }
+    }
+
+    # such a keyword is not a constraint that is lost, so it does not change the route (qore#9662)
+    nativeStandardKeywordsTest() {
+        hash<auto> schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "note": {"type": ("string", "null")}},
+            "required": ("name", "note"),
+            "additionalProperties": False,
+        };
+        hash<auto> extended = {"name": "result", "x-order": 1} + schema;
+        extended.properties.name.example = "Joe";
+        extended.properties.note = {"type": "string", "nullable": True};
+        foreach string model in (("us.anthropic.claude-opus-5-5", "anthropic.claude-haiku-5-5")) {
+            assertEq(schema, BedrockLlmProvider::getNativeStructuredOutputSchema(model, schema), model);
+            assertEq(schema, BedrockLlmProvider::getNativeStructuredOutputSchema(model, extended), model);
+            # a constraint that would be dropped still takes the tool route
+            hash<auto> constrained = schema;
+            constrained.properties.count = {"type": "integer", "minimum": 1};
+            assertNothing(BedrockLlmProvider::getNativeStructuredOutputSchema(model, constrained), model);
+        }
+    }
+
+    # an earlier text block can hold unfinished JSON (qore#9662)
+    nativeLastTextBlockTest() {
+        handler.response = TextResponse;
+        handler.response.output.message.content = ({"text": "{\"sentiment\": "}, {"text": make_json(Answer)});
+        string model = "eu.anthropic.claude-opus-5-5";
+        BedrockRestClient::BedrockLlmProvider p = newProvider(model);
+        list<hash<QoreLlmUtils::ChatMessage>> messages
+            = (<QoreLlmUtils::ChatMessage>{"role": "user", "content": "terrible service"},);
+        hash<QoreLlmUtils::LlmRequestOptions> opts = <QoreLlmUtils::LlmRequestOptions>{"output_schema": Schema};
+        assertEq(Answer, parse_json(p.complete("Classify.", "terrible service", Schema).content));
+        assertEq(Answer, parse_json(p.complete("Classify.", "terrible service", NOTHING, opts).content));
+        assertEq(Answer, parse_json(p.chat(messages, NOTHING, opts).content));
+        assertEq(Answer, parse_json(newBackend(model).chatStreamCollect(messages, NOTHING, NOTHING, opts).content));
+        # without a schema every text block is part of the answer
+        string all = "{\"sentiment\": " + make_json(Answer);
+        assertEq(all, p.complete("Classify.", "terrible service").content);
+        assertEq(all, p.chat(messages).content);
+        assertEq(all, newBackend(model).chatStreamCollect(messages).content);
     }
 
     nativeCompleteTest() {
@@ -318,7 +361,16 @@ class BedrockStructuredOutputTest inherits QUnit::Test {
     }
 
     private BedrockRestClient::BedrockLlmProvider newProvider(string model) {
-        return new BedrockRestClient::BedrockLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        return new BedrockRestClient::BedrockLlmProvider(getConfig(model));
+    }
+
+    private QoreLlmUtils::LlmBackend newBackend(string model) {
+        return new QoreLlmUtils::LlmBackend(getConfig(model));
+    }
+
+    private hash<QoreLlmUtils::LlmBackendConfig> getConfig(string model) {
+        return <QoreLlmUtils::LlmBackendConfig>{
+            "mode": "bedrock",
             "model": model,
             "url": "http://localhost:" + port,
             "max_retries": 0,
@@ -328,6 +380,6 @@ class BedrockStructuredOutputTest inherits QUnit::Test {
                 "aws_secret": "test-secret",
                 "aws_imds_disabled": True,
             },
-        });
+        };
     }
 }
