@@ -3727,7 +3727,10 @@ static void qore_note_parse_derived_type(const QoreTypeInfo* d, bool is_new = fa
     if (capture) {
         capture->add(d);
     }
-    QoreProgram* pgm = getProgram();
+    // the thread that compiles IR in the background is not a Qore thread and has no current Program: it parses nothing.
+    // The types that it looks up are not freed meanwhile: the Program of the code references their declarations until
+    // its teardown, which waits for the lowering, and specialized code has an epoch hold (issue #9691)
+    QoreProgram* pgm = qore_thread_current_program_if_any();
     if (!pgm) {
         return;
     }
