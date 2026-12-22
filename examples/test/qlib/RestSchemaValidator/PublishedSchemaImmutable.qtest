@@ -5,6 +5,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires reflection
 %requires Logger
 %requires RestSchemaValidator
 %requires OpenApi3
@@ -37,6 +38,7 @@ class CaptureLogger inherits LoggerWrapper {
 #! its users keep their own base path and logger in a view of it (qore#6947)
 public class PublishedSchemaImmutableTest inherits QUnit::Test {
     constructor() : Test("PublishedSchemaImmutableTest", "1.0") {
+        addTestCase("schema serialization and base classes", \serializationTest());
         addTestCase("the mutators of a published schema raise SCHEMA-PUBLISHED-ERROR", \refusalTest());
         addTestCase("the mutators of a schema that is not published change it", \unpublishedTest());
         addTestCase("a type build of a published schema creates and caches schema objects", \typeBuildTest());
@@ -77,6 +79,29 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
                 "Thing": {"type": "object", "properties": {"kind": {"type": "string"}}},
             },
         });
+    }
+
+    #! PublishedSchemaObject supplies Serializable once, including after a schema round trip (qore#9777).
+    serializationTest() {
+        foreach string name in (("AbstractObjectBase", "AbstractSchemaBase", "AbstractParameterObject",
+                "AbstractResponseObject", "AbstractResponsesObject", "AbstractPathItemObject",
+                "AbstractOperationObject", "AbstractRestSchemaValidator")) {
+            Class cls("RestSchemaValidator::" + name);
+            list<string> parents = map $1.cls.getName(), cls.getParentClasses();
+            assertFalse(inlist("Serializable", parents), name);
+            list<string> order = map $1.getName(), cls.getClassHierarchy();
+            list<string> expected = ("Serializable", "PublishedSchemaObject", name);
+            list<string> actual = select order, inlist($1, expected);
+            assertEq(expected, actual, name);
+        }
+        foreach bool openapi3 in (False, True) {
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::load(openapi3);
+            object copy = Serializable::deserialize(Serializable::serialize(schema));
+            assertTrue(copy instanceof Serializable);
+            assertTrue(copy instanceof PublishedSchemaObject);
+            hash<auto> hdr = {};
+            assertEq("hello", copy.parseRequest("GET", "/things?q=hello", NOTHING, \hdr).query.q);
+        }
     }
 
     #! a new test schema
