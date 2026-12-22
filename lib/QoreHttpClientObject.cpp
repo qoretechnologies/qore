@@ -2286,17 +2286,23 @@ struct qore_httpclient_priv {
         return conn_mgr;
     }
 
-    //! Returns true if a user reset of the client's managers (disconnect(), setProxyURL(), clearProxyURL(), ...;
-    //! see resetConnMgr()) is in progress and closed the manager of a request
+    //! Returns true if a user-initiated reset of the client's managers (disconnect(), setURL(), setProxyURL(), etc.;
+    //! see resetConnMgr()) closed the manager of a request
     /** @param disconnect_gen the number of user resets when the request got its manager (see getConnMgr()), or
-        @ref NoDisconnectGen if not recorded, in which case only the flag is checked
+        @ref NoDisconnectGen if not recorded, in which case only @ref user_disconnect_in_progress is checked
 
-        A request with an older copy of the client's settings makes a manager of its own after the reset that
-        changed the settings, while the flag is still set; its errors are its own (qore#9509).
+        When @a disconnect_gen is recorded (not @ref NoDisconnectGen), the generation counter alone decides: a later
+        getConnMgr() that installs a fresh manager clears @ref user_disconnect_in_progress, but cannot undo the
+        generation increment seen by requests that started before the reset (qore#9663).  Conversely, a request with
+        an older copy of the client's settings makes a manager of its own after the reset that changed the settings,
+        recording the post-reset generation while @ref user_disconnect_in_progress is still set; its errors are its
+        own (qore#9509).
     */
     DLLLOCAL bool userDisconnectedSince(uint64_t disconnect_gen) const {
-        return user_disconnect_in_progress.load(std::memory_order_acquire)
-            && user_disconnect_gen.load(std::memory_order_acquire) != disconnect_gen;
+        if (disconnect_gen != NoDisconnectGen) {
+            return user_disconnect_gen.load(std::memory_order_acquire) != disconnect_gen;
+        }
+        return user_disconnect_in_progress.load(std::memory_order_acquire);
     }
 
     //! The value of a request's number of user resets that was not recorded (see userDisconnectedSince())
@@ -2305,14 +2311,16 @@ struct qore_httpclient_priv {
     //! Detaches the connection manager; a new one is created on the next request
     /** @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
         retires and closes with closeDetachedXoConnMgr() once the lock of the client's socket is released (qore#9201)
-        @param user_reset true for a user reset (resetConnMgr()), which increases @ref user_disconnect_gen
+        @param user_reset true for a user reset (resetConnMgr()), which sets @ref user_disconnect_in_progress and
+        increases @ref user_disconnect_gen under @ref conn_mgr_lock
     */
     DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(HttpDerivedConnMgrs& old_xo_mgr,
             bool user_reset = false) {
         std::lock_guard<std::mutex> lk(conn_mgr_lock);
         if (user_reset) {
-            // with the lock held, so that a request that gets one of the managers detached here records the number
-            // before this reset (see getConnMgr(); qore#9509)
+            // with the lock held, so that a concurrent getConnMgr() cannot clear the flag after this reset or
+            // record the pre-reset generation for a manager created after it (qore#9509, qore#9663)
+            user_disconnect_in_progress.store(true, std::memory_order_release);
             user_disconnect_gen.fetch_add(1, std::memory_order_acq_rel);
         }
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = std::move(conn_mgr);
@@ -3237,8 +3245,8 @@ struct qore_httpclient_priv {
         connection can fail (its connect is refused, or the server closes it) before the connection manager reserves
         it, and the acquire then raises the connection's error (qore#6111).
     */
-    DLLLOCAL QoreObject* deferredAcquireErrorPollOp(ExceptionSink& acquire_xsink, const char* goal, QoreObject* self,
-            ExceptionSink* xsink);
+    DLLLOCAL QoreObject* deferredAcquireErrorPollOp(ExceptionSink& acquire_xsink, const char* goal,
+            uint64_t disconnect_gen, QoreObject* self, ExceptionSink* xsink);
 
     DLLLOCAL QoreObject* startPollSendRecv(ExceptionSink* xsink, QoreObject* self, QoreHttpClientObject* client,
             const QoreString* method, const QoreString* path, const AbstractQoreNode* data_save, const void* data,
@@ -3339,12 +3347,17 @@ struct qore_httpclient_priv {
         retires and closes with closeDetachedXoConnMgr() after releasing priv->m (qore#9201)
     */
     DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
-        user_disconnect_in_progress.store(true, std::memory_order_release);
+#ifdef DEBUG
+        // tests hold resetConnMgr() here, before detachConnMgr() takes conn_mgr_lock, to interleave it with a
+        // concurrent getConnMgr() (qore#9663)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ResetConnMgrBeforeDetach, nullptr);
+#endif
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr(old_xo_mgr, true);
         // Flag stays set — cleared on next getConnMgr() that creates
         // a new manager.  This ensures poll ops whose futures are
         // rejected asynchronously (after resetConnMgr returns) still
-        // see the flag and map HTTP1-ABORT → SOCKET-NOT-OPEN.
+        // see the flag (or the generation increment for requests that
+        // recorded disconnect_gen) and map disconnect errors to SOCKET-NOT-OPEN.
         // Clear the protocol-active flags — the next getConnMgr will
         // set them again for the new manager's protocol.
         http2_active = false;
@@ -10309,6 +10322,9 @@ public:
         if (done) {
             return goal;
         }
+        if (priv_ref && priv_ref->userDisconnectedSince(disconnect_gen)) {
+            return false;
+        }
         if (phase != Phase::WAITING_RESPONSE || !future || !future->isDone()) {
             return false;
         }
@@ -10519,6 +10535,26 @@ public:
             return nullptr;
         }
 
+        // User-initiated disconnect while a request, redirect, or connect is in
+        // flight: HTTPClient::disconnect() (and URL/proxy resets via
+        // resetConnMgr()) increments user_disconnect_gen under conn_mgr_lock
+        // and closes the detached manager.  Check before dispatching into any
+        // poll phase so WAITING_REDIRECT, WAITING_CONNECT, connect_mode, and
+        // WAITING_RESPONSE all surface SOCKET-NOT-OPEN consistently and release
+        // pending resources immediately (qore#9509, qore#9663).
+        if (priv_ref && priv_ref->userDisconnectedSince(disconnect_gen)) {
+            if (request) {
+                request->task_xsink.clear();
+            }
+            xsink->raiseException("SOCKET-NOT-OPEN",
+                "HTTPClient was disconnected during poll operation");
+            done = true;
+            phase = Phase::DONE;
+            clearPendingUnlocked(xsink);
+            closeSubmittedConnection();
+            return nullptr;
+        }
+
         // A redirect task is acquiring the connection for the next request of a redirect chain
         if (phase == Phase::WAITING_REDIRECT) {
             // acknowledge before checking the task state, so that a completion signal cannot be lost
@@ -10534,7 +10570,11 @@ public:
             }
             request->task_done = false;
             if (request->task_xsink) {
-                xsink->assimilate(request->task_xsink);
+                if (mapUserDisconnectError(xsink)) {
+                    request->task_xsink.clear();
+                } else {
+                    xsink->assimilate(request->task_xsink);
+                }
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
@@ -10547,7 +10587,7 @@ public:
             assert(conn);
             Phase next_phase = Phase::DONE;
             if (installRedirectConnection(conn, next_phase, xsink)) {
-                if (!*xsink) {
+                if (!mapUserDisconnectError(xsink) && !*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
                         "'%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
                 }
@@ -10565,24 +10605,6 @@ public:
         // READY (then submit the request) or CLOSED (surface error).
         if (phase == Phase::WAITING_CONNECT) {
             return continueWaitingConnect(xsink);
-        }
-
-        // User-initiated disconnect while a request is in flight: the
-        // HTTPClient::disconnect() path sets user_disconnect_in_progress
-        // and calls conn_mgr->closeAll().  The Promise rejection that
-        // closeAll triggers is asynchronous — a tight loop calling
-        // continuePoll() right after disconnect() may still see the
-        // future as not-done.  Surface SOCKET-NOT-OPEN immediately so the
-        // caller's contract (legacy poll API throws SOCKET-NOT-OPEN after
-        // disconnect) is preserved regardless of timing.
-        // A request with an older copy of the client's settings uses a manager of its own made after the reset that
-        // changed them, which this does not apply to (qore#9509).
-        if (priv_ref && priv_ref->userDisconnectedSince(disconnect_gen)) {
-            xsink->raiseException("SOCKET-NOT-OPEN",
-                "HTTPClient was disconnected during poll operation");
-            done = true;
-            phase = Phase::DONE;
-            return nullptr;
         }
 
         if (future && future->isDone()) {
@@ -10662,22 +10684,11 @@ public:
                 ExceptionSink err_xsink;
                 future->get(0, &err_xsink);
                 if (err_xsink.isException()) {
-                    QoreValue err_val = err_xsink.getExceptionErr();
-                    bool mapped = false;
-                    if (err_val.getType() == NT_STRING && priv_ref
-                            && priv_ref->userDisconnectedSince(disconnect_gen)) {
-                        QoreStringValueHelper err_str(err_val);
-                        const char* err = err_str->c_str();
-                        if (!strcmp(err, "HTTP1-ABORT")) {
-                            xsink->raiseException("SOCKET-NOT-OPEN",
-                                "socket disconnected during poll operation");
-                            mapped = true;
-                        }
-                    }
-                    if (!mapped) {
+                    if (mapUserDisconnectError(xsink)) {
+                        err_xsink.clear();
+                    } else {
                         xsink->assimilate(err_xsink);
                     }
-                    err_xsink.clear();
                 }
             }
             return nullptr;
@@ -10726,22 +10737,24 @@ public:
 
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
             recordConnectTiming();
-            ReferenceHolder<QoreHashNode> err_info(
-                pending_conn->getReferencedErrorInfo(), xsink);
-            const char* err_str = "HTTP-CLIENT-CONNECT-ERROR";
-            const char* desc_str = "connection failed during poll connect";
-            // note: these values can be held in inline short string storage, which has no
-            // QoreStringNode; the helpers must stay in scope while the char pointers are used
-            QoreStringDataHelper ev(err_info ? err_info->getKeyValue("err") : QoreValue());
-            QoreStringDataHelper dv(err_info ? err_info->getKeyValue("desc") : QoreValue());
-            if (ev) {
-                err_str = ev.c_str();
+            if (!mapUserDisconnectError(xsink)) {
+                ReferenceHolder<QoreHashNode> err_info(
+                    pending_conn->getReferencedErrorInfo(), xsink);
+                const char* err_str = "HTTP-CLIENT-CONNECT-ERROR";
+                const char* desc_str = "connection failed during poll connect";
+                // note: these values can be held in inline short string storage, which has no
+                // QoreStringNode; the helpers must stay in scope while the char pointers are used
+                QoreStringDataHelper ev(err_info ? err_info->getKeyValue("err") : QoreValue());
+                QoreStringDataHelper dv(err_info ? err_info->getKeyValue("desc") : QoreValue());
+                if (ev) {
+                    err_str = ev.c_str();
+                }
+                if (dv) {
+                    desc_str = dv.c_str();
+                }
+                xsink->raiseExceptionArg(err_str, err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
+                    "%s", desc_str);
             }
-            if (dv) {
-                desc_str = dv.c_str();
-            }
-            xsink->raiseExceptionArg(err_str, err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
-                "%s", desc_str);
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10754,6 +10767,7 @@ public:
         // only establishes the connection.
         if (!finalizePendingConn(false, xsink)) {
             recordConnectTiming();
+            mapUserDisconnectError(xsink);
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10839,25 +10853,27 @@ public:
         // Connection reached a decided state (READY or CLOSED).
         if (pending_conn->isClosed()) {
             recordConnectTiming();
-            // Surface the connection's error, if any.
-            ReferenceHolder<QoreHashNode> err_info(
-                pending_conn->getReferencedErrorInfo(), xsink);
-            std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
-            std::string desc_str = "connection closed before READY during poll";
-            if (err_info) {
-                QoreValue ev = err_info->getKeyValue("err");
-                QoreValue dv = err_info->getKeyValue("desc");
-                if (ev.getType() == NT_STRING) {
-                    QoreStringValueHelper err(ev);
-                    err_str = err->c_str();
+            if (!mapUserDisconnectError(xsink)) {
+                // Surface the connection's error, if any.
+                ReferenceHolder<QoreHashNode> err_info(
+                    pending_conn->getReferencedErrorInfo(), xsink);
+                std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
+                std::string desc_str = "connection closed before READY during poll";
+                if (err_info) {
+                    QoreValue ev = err_info->getKeyValue("err");
+                    QoreValue dv = err_info->getKeyValue("desc");
+                    if (ev.getType() == NT_STRING) {
+                        QoreStringValueHelper err(ev);
+                        err_str = err->c_str();
+                    }
+                    if (dv.getType() == NT_STRING) {
+                        QoreStringValueHelper desc(dv);
+                        desc_str = desc->c_str();
+                    }
                 }
-                if (dv.getType() == NT_STRING) {
-                    QoreStringValueHelper desc(dv);
-                    desc_str = desc->c_str();
-                }
+                xsink->raiseExceptionArg(err_str.c_str(), err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
+                    "%s", desc_str.c_str());
             }
-            xsink->raiseExceptionArg(err_str.c_str(), err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
-                "%s", desc_str.c_str());
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10869,6 +10885,7 @@ public:
         // slot the acquire reserved moves to the concrete connection with it.
         if (!finalizePendingConn(true, xsink)) {
             recordConnectTiming();
+            mapUserDisconnectError(xsink);
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10898,24 +10915,26 @@ public:
         }
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
             recordConnectTiming();
-            ReferenceHolder<QoreHashNode> err_info(
-                pending_conn->getReferencedErrorInfo(), xsink);
-            std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
-            std::string desc_str = "connection closed before READY during poll";
-            if (err_info) {
-                QoreValue ev = err_info->getKeyValue("err");
-                QoreValue dv = err_info->getKeyValue("desc");
-                if (ev.getType() == NT_STRING) {
-                    QoreStringValueHelper err(ev);
-                    err_str = err->c_str();
+            if (!mapUserDisconnectError(xsink)) {
+                ReferenceHolder<QoreHashNode> err_info(
+                    pending_conn->getReferencedErrorInfo(), xsink);
+                std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
+                std::string desc_str = "connection closed before READY during poll";
+                if (err_info) {
+                    QoreValue ev = err_info->getKeyValue("err");
+                    QoreValue dv = err_info->getKeyValue("desc");
+                    if (ev.getType() == NT_STRING) {
+                        QoreStringValueHelper err(ev);
+                        err_str = err->c_str();
+                    }
+                    if (dv.getType() == NT_STRING) {
+                        QoreStringValueHelper desc(dv);
+                        desc_str = desc->c_str();
+                    }
                 }
-                if (dv.getType() == NT_STRING) {
-                    QoreStringValueHelper desc(dv);
-                    desc_str = desc->c_str();
-                }
+                xsink->raiseExceptionArg(err_str.c_str(), err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
+                    "%s", desc_str.c_str());
             }
-            xsink->raiseExceptionArg(err_str.c_str(), err_info ? err_info->getKeyValue("arg").refSelf() : QoreValue(),
-                "%s", desc_str.c_str());
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10959,6 +10978,7 @@ public:
         pending_mgr = nullptr;
         if (*xsink || stream_id < 0) {
             // submitRequestWithAction deref'd the action on failure
+            mapUserDisconnectError(xsink);
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -11640,6 +11660,18 @@ public:
         }
     }
 
+    //! Returns true and replaces any error in @a xsink with SOCKET-NOT-OPEN when a user reset closed this
+    //! operation's manager (qore#9663)
+    DLLLOCAL bool mapUserDisconnectError(ExceptionSink* xsink) const {
+        if (priv_ref && priv_ref->userDisconnectedSince(disconnect_gen)) {
+            xsink->clear();
+            xsink->raiseException("SOCKET-NOT-OPEN",
+                "HTTPClient was disconnected during poll operation");
+            return true;
+        }
+        return false;
+    }
+
     void closeSubmittedConnection() {
         if (!close_submitted_on_done || !submitted_conn) {
             return;
@@ -11794,7 +11826,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     HttpClientConnectionBase* conn = mgr.acquireConnectionAsyncRef(scheme,
         this_connection.host.c_str(), this_connection.port, &acquire_xsink);
     if (!conn || acquire_xsink) {
-        return deferredAcquireErrorPollOp(acquire_xsink, "received", self, xsink);
+        return deferredAcquireErrorPollOp(acquire_xsink, "received", disconnect_gen, self, xsink);
     }
     // A strong ref for the duration of this function, taken by the acquire
     // while the pool held the connection (qore#6303).  The pool holds
@@ -11876,6 +11908,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
         poller = new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
             notifier_for_op, this, self);
+        poller->setDisconnectGen(disconnect_gen);
 
         SocketPollOperationBase* p = *poller;
         ReferenceHolder<QoreObject> rv(
@@ -11890,6 +11923,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
     // the error of a connection found closed, as the poll operation reports it
     auto closed_conn_error = [&] () -> QoreObject* {
+        if (userDisconnectedSince(disconnect_gen)) {
+            return deferred_error("SOCKET-NOT-OPEN", "HTTPClient was disconnected during poll operation");
+        }
         ReferenceHolder<QoreHashNode> err_info(
             conn->getReferencedErrorInfo(), xsink);
         std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -12157,7 +12193,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 }
 
 QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acquire_xsink, const char* goal,
-        QoreObject* self, ExceptionSink* xsink) {
+        uint64_t disconnect_gen, QoreObject* self, ExceptionSink* xsink) {
     // an event that is not an exception (such as a thread exit) is not deferred
     if (acquire_xsink && !acquire_xsink.isException()) {
         xsink->assimilate(acquire_xsink);
@@ -12166,7 +12202,10 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
     // Extract error info for deferred raising
     std::string err_str = "SOCKET-CONNECT-ERROR";
     std::string desc_str = "connection failed";
-    if (acquire_xsink.isException()) {
+    if (userDisconnectedSince(disconnect_gen)) {
+        err_str = "SOCKET-NOT-OPEN";
+        desc_str = "HTTPClient was disconnected during poll operation";
+    } else if (acquire_xsink.isException()) {
         QoreValue err_val = acquire_xsink.getExceptionErr();
         QoreValue desc_val = acquire_xsink.getExceptionDesc();
         if (err_val.getType() == NT_STRING) {
@@ -12198,6 +12237,7 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
     ReferenceHolder<HttpClientConnMgrPollOp> poller(
         new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
             notifier_for_op, this, self), xsink);
+    poller->setDisconnectGen(disconnect_gen);
 
     SocketPollOperationBase* p = *poller;
     ReferenceHolder<QoreObject> rv(
@@ -12241,7 +12281,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     HttpClientConnectionBase* conn = mgr.acquireConnectionAsyncRef(scheme,
         this_connection.host.c_str(), this_connection.port, &connect_xsink);
     if (!conn || connect_xsink) {
-        return deferredAcquireErrorPollOp(connect_xsink, "connect", self, xsink);
+        return deferredAcquireErrorPollOp(connect_xsink, "connect", disconnect_gen, self, xsink);
     }
 
     // the acquire returned a reference of this function, taken while the pool held the connection: a close of the
@@ -12372,20 +12412,25 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             return rv.release();
         }
         // Truly never connected — surface the underlying error if available.
-        ReferenceHolder<QoreHashNode> err_info(
-            conn->getReferencedErrorInfo(), xsink);
         std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
         std::string desc_str = "connection failed during poll connect";
-        if (err_info) {
-            QoreValue ev = err_info->getKeyValue("err");
-            QoreValue dv = err_info->getKeyValue("desc");
-            if (ev.getType() == NT_STRING) {
-                QoreStringValueHelper err(ev);
-                err_str = err->c_str();
-            }
-            if (dv.getType() == NT_STRING) {
-                QoreStringValueHelper desc(dv);
-                desc_str = desc->c_str();
+        if (userDisconnectedSince(disconnect_gen)) {
+            err_str = "SOCKET-NOT-OPEN";
+            desc_str = "HTTPClient was disconnected during poll operation";
+        } else {
+            ReferenceHolder<QoreHashNode> err_info(
+                conn->getReferencedErrorInfo(), xsink);
+            if (err_info) {
+                QoreValue ev = err_info->getKeyValue("err");
+                QoreValue dv = err_info->getKeyValue("desc");
+                if (ev.getType() == NT_STRING) {
+                    QoreStringValueHelper err(ev);
+                    err_str = err->c_str();
+                }
+                if (dv.getType() == NT_STRING) {
+                    QoreStringValueHelper desc(dv);
+                    desc_str = desc->c_str();
+                }
             }
         }
         // Surface the error as a DEFERRED error on the returned poll op rather
@@ -12417,6 +12462,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         ReferenceHolder<HttpClientConnMgrPollOp> err_poller(
             new HttpClientConnMgrPollOp(err_str.c_str(), desc_str.c_str(),
                 err_notifier_for_op, this, self), xsink);
+        err_poller->setDisconnectGen(disconnect_gen);
         SocketPollOperationBase* err_p = *err_poller;
         ReferenceHolder<QoreObject> err_rv(
             new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), err_poller.release()), xsink);
