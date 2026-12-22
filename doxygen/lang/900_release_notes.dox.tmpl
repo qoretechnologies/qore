@@ -4399,6 +4399,9 @@
       - aligning a schema on PostgreSQL reads the catalog for all the objects of the description at once, so that a
         schema that is up to date takes a few dozen statements whatever the number of its tables (see
         @ref sqlutil_align_catalog; <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
+      - aligning a table on PostgreSQL drops its check constraints in the order of their names, where the server chose
+        the order before (see @ref pgsql_relnotes;
+        <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
       - code whose sandbox refuses SQL text gives SQL fragments only in a structured form, gets copies of a table's
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;

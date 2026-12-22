@@ -4101,7 +4101,7 @@ db.getAlignSql(schema, callback_opts);
     catalog for each object.
 
     What was read is used only in the one call, and is read again after each call of an \c sql_callback or
-    \c error_callback, which can change the database.  After such a call, objects are read one by one at first, so an
+    \c error_callback, which can change the database.  After such a call, only the next objects are read together, so an
     alignment that changes many objects takes more statements than one that changes nothing.  The code of a callback
     always reads the current catalog.
 

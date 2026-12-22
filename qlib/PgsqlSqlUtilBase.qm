@@ -318,6 +318,9 @@ $function$
     - a schema alignment reads the catalog for all the objects of the schema description at once on PostgreSQL 9.6 and
       later instead of with many queries for each table (see @ref sqlutil_align_catalog); the module requires SqlUtil
       3.23 or later (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
+    - the check constraints of a table are read in the order of their names, so an alignment drops them in this order;
+      before, the server chose the order (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue
+      9714</a>)
 
     @section pgsqlsqlutilbasev1_24 PgsqlSqlUtilBase v1.24
     - aligning a table whose description declares a unique index and a primary key or unique constraint that uses it
@@ -892,26 +895,53 @@ hashdecl PgsqlCatalogKey {
 
 # the objects of a schema description of one kind
 hashdecl PgsqlCatalogObjects {
-    # the default schema that the names were resolved with, if one has no schema
-    *string default_schema;
     # the names
     list<hash<PgsqlCatalogKey>> objects;
-    # the position in "objects" of each object, by the values of a query's fields
+    # the key of each object: the values of a query's fields; see PgsqlAlignCatalog::getIndexKey()
+    list<string> key_list;
+    # the position in "objects" and "key_list" of each object, by its key
     hash<string, int> index;
 }
 
 # the rows of a catalog query for the objects of a schema description
-hashdecl PgsqlCatalogDataSet {
-    # the value of AbstractAlignCatalog::changes that the members except "bulk_reads" are for
-    int change;
-    # the parts of the list of objects that were read: the results of select() by position in the list
-    hash<string, hash<string, hash<auto>>> parts = {};
-    # the number of single reads since the change
-    int single_reads = 0;
-    # if a part was read since the change
-    bool bulk = False;
-    # the number of changes after which a part was read
-    int bulk_reads = 0;
+class PgsqlCatalogDataSet {
+    public {
+        # the value of AbstractAlignCatalog::changes that the other members are for
+        int change;
+        # the number of objects that the first statement reads
+        int first_size;
+        # the number of statements, also of a single read in place of the first one
+        int reads = 0;
+        # the results of select() by the keys of the objects; a position can change with the default schema
+        hash<string, hash<auto>> rows = {};
+        # the keys of the objects that were read, also of those without a result, which are read alone
+        hash<string, bool> tried = {};
+        # the keys of the objects that were requested
+        hash<string, bool> used = {};
+        # the position of the last object requested, if it is known, and the number of requests in a row up to it that
+        # each were for an earlier object than the one before; both are kept after a change
+        *int last_pos;
+        int descents = 0;
+    }
+
+    constructor(int change, int first_size) {
+        self.change = change;
+        self.first_size = first_size;
+    }
+
+    # notes a request for the object at the position
+    request(int pos) {
+        if (exists last_pos && pos != last_pos) {
+            descents = pos < last_pos ? descents + 1 : 0;
+        }
+        last_pos = pos;
+    }
+
+    # returns True if the objects are requested in the reverse order: a single step back is also what a foreign
+    # constraint on a table that comes earlier makes
+    bool isReverse() {
+        return descents > 1;
+    }
 }
 
 # reads the catalog for all the objects of a schema description at once (qore#9714)
@@ -921,13 +951,15 @@ hashdecl PgsqlCatalogDataSet {
    query that needs it (one with a regclass) did not find, is read alone, so that it gives the same rows or raises the
    same error.
 
-   When the database can have changed, everything is dropped (see AbstractAlignCatalog).  The first request for a query
-   after that is a single read, and only when requests go on without another change is the query run for all objects
-   again; the number of single reads that this takes doubles each time, so that an alignment that changes many tables
-   does not read the whole description after each of them.  So each query for all objects takes the place of the single
-   read that it is run for.  Only a few statements can be added to what the single reads take: the default schema, which
-   the names of the description need, for a request that does not need it itself; the encoding of the database, for a
-   name that is not in ASCII; and the single reads of the objects that cannot be read with the others.
+   When the database can have changed, everything is dropped (see AbstractAlignCatalog), and the query is run for the
+   next objects of the description only: first for as many as were requested between two changes when the query was last
+   used, then, while requests go on without another change, for more objects each time (see read()).  So an alignment
+   that changes a table every few tables needs about one statement for each query and change, without reading the whole
+   description after each of them: the objects read stay in proportion to those requested.  Each such statement takes
+   the place of the single read that it is run for.  Only a few statements can be added to what the single reads take:
+   the default schema, once, which the names of the description need, for requests that do not need it themselves; the
+   encoding of the database, once, for a name that is not in ASCII; and the single reads of the objects that cannot be
+   read with the others.
 */
 class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
     private:internal {
@@ -941,11 +973,15 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         # the names of the description by kind, as given
         hash<string, list<string>> names;
 
-        # the names of the description resolved for the queries, by kind and fields
-        hash<string, hash<PgsqlCatalogObjects>> resolved = {};
+        # the number of default schemas for which the resolved names are kept
+        const MaxDefaultSchemas = 4;
+
+        # the names of the description resolved for the queries, by kind and fields, and then by the default schema that
+        # they were resolved with, or an empty string if every name has a schema
+        hash<string, hash<string, hash<PgsqlCatalogObjects>>> resolved = {};
 
         # the data sets, by kind and query
-        hash<string, hash<PgsqlCatalogDataSet>> sets = {};
+        hash<string, PgsqlCatalogDataSet> sets = {};
 
         # the default schema, and the value of "changes" that it is for
         *string default_schema;
@@ -1004,45 +1040,90 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
             return;
         }
         string id = kind + ":" + sql;
-        *hash<PgsqlCatalogDataSet> set = sets{id};
+        *PgsqlCatalogDataSet set = sets{id};
         if (!set || set.change != changes) {
-            sets{id} = set = <PgsqlCatalogDataSet>{
-                "change": changes,
-                "bulk_reads": set.bulk_reads ?? 0,
-            };
+            # nothing has changed yet: the whole description is read; after a change, as many objects as were requested
+            # between two changes when the query was last used
+            PgsqlCatalogDataSet new_set(changes, changes ? max(set ? set.used.size() : 0, 1) : MaxKeys);
+            if (set) {
+                new_set.last_pos = set.last_pos;
+                new_set.descents = set.descents;
+            }
+            sets{id} = set = new_set;
         }
-        # the first requests after a change are single reads
-        if (changes && !set.bulk && set.single_reads < (1 << min(set.bulk_reads, 30))) {
-            ++sets{id}.single_reads;
+        string key = PgsqlAlignCatalog::getIndexKey(args);
+        # an object that is read alone needs no names of other objects
+        if (!set.reads && set.first_size == 1) {
+            ++set.reads;
+            set.used{key} = True;
             return;
         }
         hash<PgsqlCatalogObjects> objects = getObjects(kind, fields);
-        *int pos = objects.index{PgsqlAlignCatalog::getIndexKey(args)};
-        if (!exists pos) {
+        if (!objects.index.hasKey(key)) {
             return;
         }
-        int part = pos / MaxKeys;
-        *hash<string, hash<auto>> rows = set.parts{part};
-        # a part without rows has been read too: every object in it is read alone
-        if (!exists rows) {
-            rows = readPart(fields, sql, objects.objects, part);
-            sets{id}.parts{part} = rows;
-            if (!set.bulk) {
-                sets{id}.bulk = True;
-                ++sets{id}.bulk_reads;
-            }
+        int pos = objects.index{key};
+        set.request(pos);
+        if (!set.tried{key}) {
+            # after the first statement: four objects, and four more for each request that the statements before
+            # answered in addition to those that they were run for; an object that was read alone and is requested again
+            # takes a second statement, so there can be as many statements as objects requested
+            int size = set.reads
+                ? max(set.first_size, 4 * max(1, 1 + set.used.size() - set.reads))
+                : set.first_size;
+            list<int> positions = PgsqlAlignCatalog::getNextPositions(objects.key_list, pos, set.tried,
+                min(size, MaxKeys), set.isReverse());
+            hash<string, hash<auto>> rows = readObjects(fields, sql, objects.objects, positions);
+            set.rows += map {objects.key_list[$1.key.toInt()]: $1.value}, rows.pairIterator();
+            set.tried += map {objects.key_list[$1]: True}, positions;
+            ++set.reads;
         }
-        return rows{pos};
+        set.used{key} = True;
+        return set.rows{key};
     }
 
-    # returns the objects of the kind in the description; the list is kept while the default schema is the same
+    # returns up to "size" positions in the list of keys whose objects were not read: "pos", which was not read, and the
+    # next ones, going on with the start of the list after its end, as the objects can be requested in any order (the
+    # rename maps have one of their own, and foreign constraints name tables that come later); if "reverse" is True, the
+    # previous ones, going on with the end of the list
+    private:internal static list<int> getNextPositions(list<string> key_list, int pos, hash<string, bool> tried,
+            int size, bool reverse) {
+        list<int> rv = ();
+        int count = key_list.size();
+        for (int i = 0; i < count && rv.size() < size; ++i) {
+            int next = (reverse ? pos + count - i : pos + i) % count;
+            if (!tried{key_list[next]}) {
+                rv += next;
+            }
+        }
+        return rv;
+    }
+
+    # returns the default schema to resolve the names of the description with: the last one that was read, which a
+    # change can have replaced.  An object is only ever looked up with the schema that it was read with, so names in
+    # another schema than the current one are read for nothing, but never give a wrong result; a request for a name
+    # without a schema reads the current one first
+    private:internal string getLastDefaultSchema() {
+        return default_schema ?? getDefaultSchema();
+    }
+
+    # returns the objects of the kind in the description; the lists for the last default schemas are kept, as an
+    # sql_callback can change the default schema back and forth
     private:internal hash<PgsqlCatalogObjects> getObjects(string kind, list<string> fields) {
         string id = kind + ":" + (foldl $1 + "," + $2, fields);
-        *hash<PgsqlCatalogObjects> rv = resolved{id};
-        if (rv && (!rv.default_schema || rv.default_schema == getDefaultSchema())) {
-            return rv;
+        *hash<string, hash<PgsqlCatalogObjects>> lists = resolved{id};
+        if (lists) {
+            # the default schema is read only if a name needs it
+            *hash<PgsqlCatalogObjects> rv = lists{""} ?? lists{getLastDefaultSchema()};
+            if (rv) {
+                return rv;
+            }
+            if (lists.size() >= MaxDefaultSchemas) {
+                remove resolved{id}{lists.firstKey()};
+            }
         }
         list<hash<PgsqlCatalogKey>> objects = ();
+        list<string> key_list = ();
         hash<string, int> index = {};
         *string used_schema;
         foreach string nname in (names{kind}) {
@@ -1054,11 +1135,12 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
             if (!index.hasKey(ik)) {
                 index{ik} = objects.size();
                 objects += key;
+                key_list += ik;
             }
         }
-        return resolved{id} = <PgsqlCatalogObjects>{
-            "default_schema": used_schema,
+        return resolved{id}{used_schema ?? ""} = <PgsqlCatalogObjects>{
             "objects": objects,
+            "key_list": key_list,
             "index": index,
         };
     }
@@ -1089,7 +1171,7 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
                 return;
             }
             return <PgsqlCatalogKey>{
-                "schema": rn.schema ?? (used_schema = getDefaultSchema()),
+                "schema": rn.schema ?? (used_schema = getLastDefaultSchema()),
                 "name": rn.name,
                 "args": rn.args,
             };
@@ -1103,11 +1185,11 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         if (on.name == "") {
             return;
         }
-        string schema = on.schema ?? (used_schema = getDefaultSchema());
+        string schema = on.schema ?? (used_schema = getLastDefaultSchema());
         *string sql_name;
         if (kind == "table") {
             # the server reads a schema that is not quoted in lower case, which is not the schema that the other queries
-            # take, and whose privileges readPart() checks
+            # take, and whose privileges readObjects() checks
             if (on.sql_schema && on.sql_schema =~ /^[^"]*[A-Z]/) {
                 return;
             }
@@ -1139,9 +1221,9 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         return foldl $1 + $2, (map sprintf("%d:%s", $1.length(), $1), values);
     }
 
-    # runs the query for one part of the objects and returns the rows of each object found, by its position
-    private:internal hash<string, hash<auto>> readPart(list<string> fields, string sql,
-            list<hash<PgsqlCatalogKey>> objects, int part) {
+    # runs the query for the objects at the given positions and returns the rows of each object found, by its position
+    private:internal hash<string, hash<auto>> readObjects(list<string> fields, string sql,
+            list<hash<PgsqlCatalogKey>> objects, list<int> positions) {
         # the columns of the list of names, and the query with them in place of its arguments
         list<string> cols = keys ({"schema": True} + (map {$1: True}, fields));
         bool regclass = False;
@@ -1165,12 +1247,11 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         query += sql.substr(start);
         @assert(query.find("%v") < 0);
 
-        int first = part * MaxKeys;
-        list<hash<PgsqlCatalogKey>> l = objects[first .. (first + MaxKeys - 1)];
         string row = "(%v::int" + (foldl $1 + $2, (map ", %v::text", cols)) + ")";
         list<auto> args = ();
-        foreach hash<PgsqlCatalogKey> key in (l) {
-            args += first + $#;
+        foreach int pos in (positions) {
+            hash<PgsqlCatalogKey> key = objects[pos];
+            args += pos;
             map args += key{$1}, cols;
         }
         # an object in a schema on which the role has no USAGE privilege, or that does not exist, is not in the list, so
@@ -1179,7 +1260,7 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
         # an object before it drops the object from the list
         string key_sql = "(select qore_k.*"
             + (regclass ? ", pg_catalog.to_regclass(qore_k.k_sql_name) as k_regclass" : "")
-            + " from (values " + (foldl $1 + ", " + $2, (map row, l)) + ") as qore_k (k_pos"
+            + " from (values " + (foldl $1 + ", " + $2, (map row, positions)) + ") as qore_k (k_pos"
             + (foldl $1 + $2, (map ", k_" + $1, cols)) + ") where exists (select 1 from pg_catalog.pg_namespace qore_n "
             "where qore_n.nspname = qore_k.k_schema and pg_catalog.has_schema_privilege(qore_n.oid, 'USAGE')) "
             "offset 0) as qore_k";
@@ -1196,16 +1277,16 @@ class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
             "left join lateral (select row_number() over () as qore_row_pos, qore_q.* from (" + query + ") qore_q) qore_r "
             "on true order by qore_k.k_pos, qore_r.qore_row_pos", args);
 
-        list<auto> positions = remove qh.qore_key_pos ?? ();
+        list<auto> found = remove qh.qore_key_pos ?? ();
         list<auto> missing = remove qh.qore_key_missing ?? ();
         list<auto> row_positions = remove qh.qore_row_pos ?? ();
         hash<string, hash<auto>> rv = {};
-        int size = positions.size();
+        int size = found.size();
         start = 0;
         while (start < size) {
-            int pos = positions[start];
+            int pos = found[start];
             int end = start;
-            while (end + 1 < size && positions[end + 1] == pos) {
+            while (end + 1 < size && found[end + 1] == pos) {
                 ++end;
             }
             if (!(foldl $1 || $2, missing[start .. end])) {

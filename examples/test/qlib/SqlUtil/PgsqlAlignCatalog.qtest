@@ -119,6 +119,13 @@ class PgsqlAlignCatalogTest inherits QUnit::Test {
         addTestCase("the number of catalog reads does not depend on the number of tables", \countReads());
         addTestCase("every kind of object gives the same SQL with and without the reader", \sameSql());
         addTestCase("an alignment that runs its SQL gives the same SQL and database, with fewer reads", \runSql());
+        addTestCase("the reads after a change grow with the number of requests between two changes", \readAhead());
+        addTestCase("a name without a schema adds one statement, not one for each change",
+            \changesWithDefaultSchema());
+        addTestCase("objects that are requested in another order are read together", \requestOrder());
+        addTestCase("the statements after a change read more and more objects", \longRunAfterChange());
+        addTestCase("a default schema that an sql_callback changes is used at once", \defaultSchemaChanges());
+        addTestCase("check constraints are dropped in the order of their names", \checkOrder());
         addTestCase("changes that an sql_callback makes on its own are seen", \callbackChanges());
         addTestCase("an exception in an sql_callback leaves no reader and drops what was read", \callbackError());
         addTestCase("the code of the callbacks reads the catalog itself", \callbackReads());
@@ -417,6 +424,244 @@ class PgsqlAlignCatalogTest inherits QUnit::Test {
         assertEq(results[0], results[1], "the same SQL when it is run");
         assertEq(((), ()), after, "the database is as described");
         assertLt(reads[0] / 2, reads[1], sprintf("reads without and with the reader: %y", reads));
+    }
+
+    #! An alignment that changes a table every few tables reads the next tables together, but not all of them each time
+    readAhead() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 60;
+        hash<auto> desc = {"tables": tables("ra_", Count)};
+        align(new PgsqlDatabase(ds), desc, execOptions(ds));
+        # the largest number of statements for a change every so many tables; single reads take over 1000
+        foreach hash<auto> i in ({"1": 140, "2": 110, "5": 60, "10": 40, "30": 27}.pairIterator()) {
+            int step = i.key.toInt();
+            hash<auto> changed = desc;
+            foreach string name in (keys changed.tables) {
+                if ($# % step == 0) {
+                    changed.tables{name}.columns{"extra_" + step} = {"native_type": "integer"};
+                }
+            }
+            list<int> counts = ();
+            list<list<string>> results = ();
+            int objects;
+            foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                ds.execRaw("savepoint ra_run");
+                ds.reset();
+                push results, align(db, changed, execOptions(ds));
+                counts += ds.sql.size() - results[$#].size();
+                # each object of a statement has its position in the list of names
+                list<int> sizes = map regex_extract($1, "(%v::int\\b)", RE_Global).size(), bulkReads(ds);
+                objects = (foldl $1 + $2, sizes) ?? 0;
+                ds.execRaw("rollback to savepoint ra_run");
+            }
+            string label = sprintf("a change every %d tables: statements: %y, objects read with others: %d", step,
+                counts, objects);
+            assertEq(results[0], results[1], label);
+            assertEq(Count / step, results[1].size(), label);
+            assertLt(1000, i.value, label);
+            assertGt(1000, counts[0], label);
+            assertLe(i.value, counts[1], label);
+            # reading every table again after each change would read many times as many objects as are requested
+            assertLe(counts[0], objects, label);
+        }
+    }
+
+    #! Aligns with and without the reader, checks that both give the same, and returns the number of statements of both
+    private list<int> countReads(RecordingDatasource ds, hash<auto> desc, bool run, string label) {
+        list<int> counts = ();
+        list<list<string>> results = ();
+        foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+            ds.execRaw("savepoint cr_run");
+            ds.reset();
+            push results, align(db, desc, run ? execOptions(ds) : NOTHING);
+            counts += ds.sql.size();
+            ds.execRaw("rollback to savepoint cr_run");
+        }
+        assertEq(results[0], results[1], label);
+        return counts;
+    }
+
+    changesWithDefaultSchema() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 40;
+        string schema = PgsqlRunSchema::getName();
+        map ds.execRaw("create sequence ds_" + $1), xrange(0, Count);
+        # the numbers of sequences between two changes: the reader reads several at once after some of the changes
+        foreach list<int> gaps in (((1, 2), (1, 3), (2, 1, 1), (3,))) {
+            foreach bool unqualified in ((False, True)) {
+                hash<auto> desc = {};
+                int next = gaps[0] - 1;
+                int gap = 0;
+                for (int i = 0; i < Count; ++i) {
+                    desc{schema + ".ds_" + i} = i == next ? {"increment": 3} : {};
+                    if (i == next) {
+                        next += gaps[++gap % gaps.size()];
+                    }
+                }
+                if (unqualified) {
+                    desc.ds_other = {};
+                }
+                string label = sprintf("%y sequences between two changes, a name without a schema: %y", gaps,
+                    unqualified);
+                list<int> counts = countReads(ds, {"sequences": desc}, True, label);
+                assertLe(counts[0] + (unqualified ? 1 : 0), counts[1], sprintf("%s, statements: %y", label, counts));
+            }
+        }
+    }
+
+    requestOrder() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 30;
+        list<int> order = map $1, xrange(0, Count);
+        foreach int i in (order) {
+            map ds.execRaw(sprintf("create sequence %s_%d", $1, i)), ("ro_old", "ro_new");
+            map ds.execRaw(sprintf("create table %s_%d (id integer)", $1, i)), ("rt_old", "rt_new");
+        }
+        hash<auto> sequences = map {"ro_new_" + $1: {}}, order;
+        hash<auto> tables = map {"rt_new_" + $1: {"columns": {"id": {"native_type": "integer"}}}}, order;
+        # the rename maps are read first, in their own order; the old names are not in the description
+        list<list<int>> counts = ();
+        foreach list<int> o in ((order, reverse(order))) {
+            hash<auto> desc = {
+                "sequences": sequences,
+                "sequence_map": (map {"ro_old_" + $1: "ro_new_" + $1}, o),
+                "tables": tables,
+                "table_map": (map {"rt_old_" + $1: "rt_new_" + $1}, o),
+            };
+            string label = "rename maps, first: " + o[0];
+            push counts, countReads(ds, desc, False, label);
+        }
+        assertEq(counts[0], counts[1], "the order of the maps makes no difference");
+        assertLt(counts[0][0] / 2, counts[0][1]);
+    }
+
+    #! One change and then many requests without another one: each statement reads more objects than the one before
+    longRunAfterChange() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 200;
+        map ds.execRaw("create sequence lr_" + $1), xrange(0, Count);
+        ds.execRaw("create sequence lr_undescribed");
+        list<int> order = map $1, xrange(0, Count);
+        hash<auto> sequences = (map {"lr_" + $1: {}}, order) + {"lr_missing": {}};
+        # the first rename is the change; the other ones are of sequences whose new name exists, so nothing is done
+        hash<auto> first = {"lr_undescribed": "lr_missing"};
+        string last = "lr_" + (Count - 1);
+        list<int> back = reverse(select order, !($1 % 2) && $1 < Count - 2);
+        hash<auto> back_map = map {"lr_" + ($1 + 1): "lr_" + $1}, back;
+        foreach hash<auto> i in ({
+            "in order": first + (map {"lr_" + $1: "lr_" + ($1 + 1)}, order, !($1 % 2)),
+            "in reverse order": first + back_map,
+            "one object twice, then in reverse order": first + {last: last} + back_map,
+        }.pairIterator()) {
+            list<int> counts = countReads(ds, {"sequences": sequences, "sequence_map": i.value}, True, i.key);
+            string label = sprintf("%s: statements: %y", i.key, counts);
+            assertGt(Count * 2, counts[0], label);
+            # without larger statements each time there would be more than one for each eight objects
+            assertLt(Count / 8, counts[1], label);
+        }
+        # a change after every few requests: the order is still known after each of them
+        list<list<int>> counts = ();
+        foreach list<int> o in ((order, reverse(order))) {
+            hash<auto> desc = {
+                "sequences": sequences + (map {"lr_new_" + $1: {}}, order, !($1 % 8)),
+                "sequence_map": map {"lr_" + $1: $1 % 8 ? "lr_" + ($1 - 1) : "lr_new_" + $1}, o, $1 % 8 != 1,
+            };
+            push counts, countReads(ds, desc, True, "a change every few names, first: " + o[0]);
+        }
+        string label = sprintf("a change every few names in order and in reverse order: statements: %y", counts);
+        assertEq(counts[0][0], counts[1][0], label);
+        assertLe(counts[0][1], counts[1][1], label);
+    }
+
+    defaultSchemaChanges() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        const int Count = 30;
+        string schema = PgsqlRunSchema::getName();
+        string other = schema + "_other";
+        ds.execRaw("create schema " + other);
+        foreach int i in (xrange(0, Count)) {
+            ds.execRaw("create sequence dc_" + i);
+            # every second one is in the other schema too, with another increment
+            if (i % 2) {
+                ds.execRaw(sprintf("create sequence %s.dc_%d increment 7", other, i));
+            }
+        }
+        # names without a schema among names with one, so that names are read before and after the default schema is
+        hash<auto> desc = {"sequences": (map {($1 % 3 ? "" : schema + ".") + "dc_" + $1: {"increment": $1 % 4 ? 1 : 2}},
+            xrange(0, Count))};
+        list<list<string>> results = ();
+        list<int> counts = ();
+        list<string> bulk;
+        foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+            ds.execRaw("savepoint dc_run");
+            ds.reset();
+            int calls = 0;
+            push results, align(db, desc, {
+                "sql_callback": sub (string sql) {
+                    ds.execRaw(sql);
+                    ds.execRaw("set local search_path to " + (++calls % 2 ? other : schema));
+                },
+                "sql_callback_executed": True,
+            });
+            counts += ds.sql.size();
+            bulk = bulkReads(ds);
+            ds.execRaw("rollback to savepoint dc_run");
+        }
+        assertEq(results[0], results[1]);
+        # the names are resolved with each default schema, so that objects are read together after the changes too
+        assertGt(12, bulk.size(), sprintf("statements: %y, for several objects: %d", counts, bulk.size()));
+        # the sequences that are missing in the other schema are created in it, and others are changed
+        assertGt(0, (select results[0], $1 =~ /create sequence/).size(), sprintf("%y", results[0]));
+        assertGt(0, (select results[0], $1 =~ /alter sequence/).size(), sprintf("%y", results[0]));
+    }
+
+    #! PostgreSQL gives the constraints in no order if none is asked for
+    checkOrder() {
+        RecordingDatasource ds = datasource();
+        on_exit ds.rollback();
+        # an index of pg_constraint has the names in order: without it the order depends on the order of creation
+        map ds.execRaw("set local " + $1 + " = off"), ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan");
+        hash<auto> table = {"columns": {
+            "id": {"native_type": "integer", "notnull": True},
+            "parent": {"native_type": "integer"},
+        }};
+        foreach string name in ("co_1", "co_2") {
+            ds.execRaw("create table " + name + " (id integer not null, parent integer)");
+            # not in the order of the names, nor in the reverse order, among constraints that depend on each other
+            foreach string c in ("mid check (id < parent)", "a_pk primary key (id)", "zed check (id > 0)",
+                "b_uk unique (parent)", "a_fk foreign key (parent) references " + name + " (id)",
+                "aaa check (id < 10)", "z_fk foreign key (id) references " + name + " (parent)") {
+                string cname = (c =~ x/^([a-z_]+)/)[0];
+                ds.execRaw(sprintf("alter table %s add constraint %s%s", name, name + "_" + cname,
+                    c.substr(cname.length())));
+            }
+        }
+        foreach int count in ((1, 2)) {
+            hash<auto> desc = {"tables": map {"co_" + $1: table + {
+                "primary_key": {"name": "co_" + $1 + "_a_pk", "columns": ("id",)},
+                "unique_constraints": {"co_" + $1 + "_b_uk": {"columns": ("parent",)}},
+                "check_constraints": {},
+            }}, xrange(1, count + 1)};
+            list<string> expected = ();
+            foreach string name in (keys desc.tables) {
+                expected += map name + "_" + $1, ("aaa", "mid", "zed");
+            }
+            foreach AbstractDatabase db in ((new SingleReadDatabase(ds), new PgsqlDatabase(ds))) {
+                list<string> dropped = map (($1 =~ x/drop constraint "?([a-z0-9_]+)/)[0] ?? ""), align(db, desc);
+                assertEq(expected, (select dropped, $1 =~ /_(aaa|mid|zed)$/), sprintf("%d: %d tables", $#, count));
+            }
+        }
+        # all of the constraints can be dropped in the order that they come in
+        hash<auto> none = {"tables": map {"co_" + $1: table + {"check_constraints": {}, "unique_constraints": {},
+            "foreign_constraints": {}}}, xrange(1, 3)};
+        align(new PgsqlDatabase(ds), none, execOptions(ds));
+        assertEq((), ds.select("select conname from pg_catalog.pg_constraint where conrelid in ('co_1'::regclass, "
+            "'co_2'::regclass) and contype in ('c', 'f', 'u')").conname);
     }
 
     callbackChanges() {
