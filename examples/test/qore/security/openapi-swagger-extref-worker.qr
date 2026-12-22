@@ -156,7 +156,7 @@ hash<auto> sub capture(code c) {
 string canary_var = "Q9580_CANARY_SECRET";
 string file_canary_var = "Q9580_FILE_CANARY_DIR";
 string ok_dir_var = "Q9580_OK_DIR";
-string ok_dir = ENV{ok_dir_var};
+string ok_dir = ENV.Q9580_OK_DIR;
 string def_path_dir = ENV.Q9580_DEF_PATH_DIR;
 string http_base = ENV.Q9580_HTTP_BASE;
 
@@ -168,8 +168,9 @@ Program nofs = make_child(PO_NO_FILESYSTEM);
 Program nofs_noext = make_child(PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO);
 
 hash<auto!> out = {
-    "env_canary_present": ENV{canary_var}.val(),
-    "env_file_canary_present": ENV{file_canary_var}.val(),
+    # live-provider-optin: synthetic canary env var set by openapi-swagger-extref-env-substitution.qtest
+    "env_canary_present": ENV.Q9580_CANARY_SECRET.val(),
+    "env_file_canary_present": ENV.Q9580_FILE_CANARY_DIR.val(),
     "env_ok_dir_present": ok_dir.val(),
 };
 
