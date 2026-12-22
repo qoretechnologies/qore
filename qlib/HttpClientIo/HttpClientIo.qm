@@ -318,6 +318,11 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_9 Version 1.9
+    - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" and
+      @ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()" reject non-empty proxy
+      URLs with no host (including whitespace-only hosts and unparseable environment values) with
+      \c HTTPCLIENT-OPTION-ERROR instead of silently connecting directly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
     - refused TCP connects (\c ECONNREFUSED) are no longer retried immediately, identical consecutive attempt errors
       are not nested in @ref HttpClientIo::HttpClientConnectionManager::withRetriedError() "withRetriedError()", and
       connect failures drop the misleading <tt>"connection closed:"</tt> prefix
@@ -2339,6 +2344,17 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         proxy = proxy =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\// ? proxy : "http://" + proxy;
+        # validate that a non-empty proxy URL from the environment parses and names a host, so an invalid value fails
+        # closed instead of silently connecting directly (qore#9707)
+        hash<UrlInfo> pinfo;
+        try {
+            pinfo = parse_url(trim(proxy));
+        } catch (hash<ExceptionInfo> ex) {
+            throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment cannot be parsed";
+        }
+        if (!pinfo.host.val() || !trim(pinfo.host).val()) {
+            throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment has no host";
+        }
         # the proxy's credentials only for a caller that may receive the host's secrets (qore#6844)
         if (!SandboxManager::callerMayReceiveHostSecrets()) {
             return http_proxy_url_without_credentials(proxy);

@@ -1449,7 +1449,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             # the proxy URL is given with its password and the values of its sensitive query parameters masked
             # (qore#9001)
-            if (!purl.host) {
+            if (!purl.host || !trim(purl.host).val()) {
                 throw "HTTPCLIENT-OPTION-ERROR",
                     sprintf("proxy URL %y has no host", http_client_diagnostic_target(
                         get_masked_url(self.opts.proxy_url)));

@@ -4197,6 +4197,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
+        // a non-empty proxy value that names no host (ex: "/path", "http:///path", "abc/def", "?a=1", "   ") must
+        // fail closed rather than leaving proxy_connection empty and connecting directly (qore#9707)
+        if (!next.has_url() || std::all_of(next.host.begin(), next.host.end(),
+                [](unsigned char c) { return qore_isspace(c); })) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL has no host");
+            return -1;
+        }
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
@@ -5595,23 +5602,28 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // (qore#9022); a URL that is not valid in its encoding is refused without its text
         // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
         QoreStringValueHelper val(n);
-        std::string str;
-        bool converted;
-        if (!q_url_wire_text(**val, str, converted, xsink)) {
-            if (!*xsink) {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
-                    "encoding");
+        // an empty string means "no proxy", matching setProxyURL("") (qore#9707)
+        if (!val->empty()) {
+            std::string str;
+            bool converted;
+            if (!q_url_wire_text(**val, str, converted, xsink)) {
+                if (!*xsink) {
+                    xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
+                        "encoding");
+                }
+                return -1;
             }
-            return -1;
-        }
-        if (!converted) {
-            str.assign(val->c_str(), val->size());
-        }
-        // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
-        // would start another header; it is not shown, as it can contain a password
-        if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
-            return -1;
+            if (!converted) {
+                str.assign(val->c_str(), val->size());
+            }
+            // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
+            // would start another header; it is not shown, as it can contain a password
+            if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+                || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
+                return -1;
+            }
+        } else {
+            http_priv->proxy_connection.clear();
         }
     }
 

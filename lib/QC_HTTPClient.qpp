@@ -3655,7 +3655,7 @@ nothing HTTPClient::setProxyURL() {
 httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @endcode
 
-    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
+    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string, a non-empty proxy URL has no host (since %Qore 3.0; issue #9707), invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-PROXY-PROTOCOL-ERROR unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the proxy URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
     @ref httpclient_url_port
