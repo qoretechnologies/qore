@@ -39,6 +39,12 @@ static bool previousFormat() {
     return true;
 }
 
+// Keep lazy signature formatting inside libqore. An optimized call through the internal signature can
+// devirtualize to a formatter that calls a hidden libqore function (qore#9687).
+static const char* signatureText(const AbstractQoreFunctionVariant* variant) {
+    return reinterpret_cast<const QoreExternalVariant*>(variant)->getSignatureText();
+}
+
 // Exercise the real slot writer or the inline expression writer, then read from the finalized image's string pool.
 static bool roundTrip(QoreProgram* pgm, const QoreClass* owner, const QoreClass* receiver,
         const QoreMethod* method, bool selected, bool slot) {
@@ -55,7 +61,7 @@ static bool roundTrip(QoreProgram* pgm, const QoreClass* owner, const QoreClass*
         id.flags = method->isStatic() ? QORE_AOT_DOT_EVAL_TARGET_STATIC : QORE_AOT_DOT_EVAL_TARGET_INSTANCE;
         id.ref3 = owner->getNamespacePath();
         if (variant) {
-            id.ref2 += "\n" + id.ref3 + "\n" + variant->getSignature()->getSignatureText();
+            id.ref2 += "\n" + id.ref3 + "\n" + signatureText(variant);
         }
     }
     // Build the input AST through the image reader. This also exercises the compiler's handling of a dynamic call
@@ -310,7 +316,7 @@ static bool records() {
                 std::string name("pick");
                 if (v) {
                     name += "\n::Base\n";
-                    name += v->getSignature()->getSignatureText();
+                    name += signatureText(v);
                 }
                 if (!instructionRecord(*pgm, receiver, group, family, name, m ? "::Base" : nullptr, m, v)) {
                     fprintf(stderr, "instruction group %u, family %u, selected=%d failed\n",
