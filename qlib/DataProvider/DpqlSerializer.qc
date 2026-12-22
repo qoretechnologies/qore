@@ -265,7 +265,7 @@ public class DpqlSerializer {
 
         @return the precedence context to render the argument in
 
-        @since DataProvider 3.29
+        @since DataProvider 3.30
     */
     static int getOperandContext(string op, int argn, auto arg) {
         if (op == DP_SEARCH_OP_NOT && arg instanceof hash<DataProviderExpression> && arg.exp == DP_SEARCH_OP_NOT) {
