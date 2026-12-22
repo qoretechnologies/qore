@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.7";
+    version = "2.9";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_9 RestSchemaValidator v2.9
+    - @ref RestSchemaValidator::RestSchemaExampleDataField::getExampleValue() "Generated examples" use UTC for
+      dates and preserve Unix timestamps in seconds across time zones (qore#9665)
 
     @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -1027,7 +1031,7 @@ public namespace RestSchemaValidator {
                         rv = rv.toInt();
                         switch (format) {
                             case "unix-time":
-                                rv = localtime(rv);
+                                rv = gmtime(rv);
                                 break;
                         }
                         break;
@@ -1051,7 +1055,7 @@ public namespace RestSchemaValidator {
                     switch (format) {
                         case "byte":
                         case "binary": return <feedface>;
-                        case "date": return 1987-05-23;
+                        case "date": return 1987-05-23T00:00:00Z;
                         case "date-time": return 1987-05-23T07:45:30Z;
                         case "uuid": return "d242e639-4ed6-4930-a375-b139c13f89da";
                         default:
@@ -3338,6 +3342,11 @@ public namespace RestSchemaValidator {
                 if (exists candidate) {
                     try {
                         check(False, True, "/", "POST", name, \candidate);
+                        # Validation deserializes Unix seconds as a local date. Give the integer field the
+                        # epoch seconds directly, before a soft integer conversion can add the local offset.
+                        if (format == "unix-time" && type == "integer" && candidate.typeCode() == NT_DATE) {
+                            candidate = candidate.getEpochSeconds();
+                        }
                         push rv, candidate;
                     } catch (hash<ExceptionInfo> ex) {
                         # Specifications can contain invalid examples, including invalid nested properties.
@@ -3541,6 +3550,8 @@ public namespace RestSchemaValidator {
     /** Schema fields initially carry placeholder types to break recursive graphs. Validation is deferred until
         an example is requested so that it sees the finished type, including any action-specific conversions.
         Candidates are immutable and copied with the field when its type or presentation changes.
+        Generated date and date-time examples use UTC. A Unix timestamp example keeps its epoch seconds in
+        every time zone. These choices do not change the deserialization of request or response data.
 
         @par Example:
         A product identifier constrained by a pattern uses the vendor's valid example identifier; an invalid

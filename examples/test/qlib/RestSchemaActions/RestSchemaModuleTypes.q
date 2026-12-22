@@ -241,6 +241,11 @@ class TypeGraph {
         first
     */
     static string toJson(auto v) {
+        # make_json renders even UTC dates in the current thread zone. Normalize only the serialization,
+        # so the fields and their examples are still built in the caller's time zone.
+        *TimeZone orig = get_thread_tz();
+        on_exit set_thread_tz(orig);
+        set_thread_tz(new TimeZone("UTC"));
         try {
             return make_json(v);
         } catch (hash<ExceptionInfo> ex) {
@@ -305,7 +310,7 @@ foreach hash<auto> i in (app_modules.pairIterator()) {
         foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app)) {
             hash<auto> root = {
                 "action": action.action,
-                "metadata": make_json(TypeGraph::plain(action - ("output_type", "get_output_type",
+                "metadata": TypeGraph::toJson(TypeGraph::plain(action - ("output_type", "get_output_type",
                     "get_dynamic_options", "options"))),
                 "options": {},
             };
@@ -314,7 +319,7 @@ foreach hash<auto> i in (app_modules.pairIterator()) {
             }
             foreach hash<auto> o in (action.options.pairIterator()) {
                 root.options{o.key} = {
-                    "info": make_json(TypeGraph::plain(o.value - "type")),
+                    "info": TypeGraph::toJson(TypeGraph::plain(o.value - "type")),
                     "type": graph.addType(o.value.type),
                 };
             }
