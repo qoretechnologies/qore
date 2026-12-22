@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -145,6 +145,12 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_10 Swagger v2.10
+    - external reference resolution checks file-access permission before environment-variable substitution and
+      base-path resolution, so a \c PERMISSION-DENIED refusal reports only the unsubstituted reference and never
+      echoes host environment values or \c def_path
+      (<a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
 
     @section swagger_2_9 Swagger v2.9
     - @ref Swagger::SwaggerLoader "SwaggerLoader" expands an unset file reference variable to an empty string
@@ -2285,6 +2291,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references;
+            # serialized data restores the references and the permission only if it is trusted (qore#9182).
+            # check permission before environment-variable substitution and base-path resolution so a refusal
+            # carries only the unsubstituted reference (qore#9580)
+            if (!ext_refs.filesAllowed()) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
+                    ext_ref, ext_refs.getFileRefusalReason());
+            }
             # do environment variable substitution
             # the environment of the host only for a caller that could read it itself (qore#6844)
             # (an empty value for each variable, as in the caller's own environment)
@@ -2292,13 +2307,6 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (ext_ref =~ x/\$(\w+)/g);
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
             ext_ref = ext_refs.getFilePath(ext_ref);
-            # the code that created the schema decides (qore#6980): its content may come from the calling code
-            # through other library code, and a schema that the host created and lent reads its own references
-            # serialized data restores the references and the permission only if it is trusted (qore#9182)
-            if (!ext_refs.filesAllowed()) {
-                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
-                    ext_ref, ext_refs.getFileRefusalReason());
-            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
