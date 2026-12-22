@@ -150,6 +150,11 @@ public hashdecl RestSchemaActionSetOptionInfo {
         @see setEagerResponseTypes()
     */
     bool lazy_response_types = False;
+
+    #! Defer building each action's request type and option map until first use (qore#7279)
+    /** @since RestSchemaActions 1.1
+    */
+    bool lazy_request_types = False;
 }
 
 #! An application's set of schema-derived actions
@@ -171,6 +176,16 @@ public class RestSchemaActionSet {
             @since RestSchemaActions 1.0
         */
         const LazyResponseTypes = <RestSchemaActionSetOptionInfo>{"lazy_response_types": True};
+
+        #! The options of a set that builds both its request and output types on first use (qore#7279)
+        /** @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
+
+            @since RestSchemaActions 1.1
+        */
+        const LazyTypes = <RestSchemaActionSetOptionInfo>{
+            "lazy_response_types": True,
+            "lazy_request_types": True,
+        };
     }
 
     private {
@@ -182,6 +197,9 @@ public class RestSchemaActionSet {
 
         #! Output types are built on first use
         bool lazy_response_types;
+
+        #! Request types are built on first use
+        bool lazy_request_types;
 
         #! The output-type callbacks of the action definitions, keyed by action ID
         /** Created by the first definition generated for an action and reused, so that every definition generated
@@ -240,6 +258,7 @@ public class RestSchemaActionSet {
             *hash<string, hash<RestSchemaHostSourceInfo>> host_sources, *hash<RestSchemaActionSetOptionInfo> opts) {
         self.schema = schema;
         lazy_response_types = opts.lazy_response_types && !eager_response_types;
+        lazy_request_types = opts.lazy_request_types && !eager_response_types;
         self.manifest = manifest;
         self.refdata = refdata ?? {};
         self.peers = peers ?? ();
@@ -292,7 +311,8 @@ public class RestSchemaActionSet {
             # cached schema types makes the reference cycle detection scan the graph, which every operation
             # built from the schema extends, so doing it for each operation would scan the graph once per
             # operation
-            opmap{info.action} = new RestSchemaActionOperation(schema, info, hs, lazy_response_types);
+            opmap{info.action} = new RestSchemaActionOperation(schema, info, hs, lazy_response_types,
+                lazy_request_types);
         }
         checkReferenceData();
         checkHostSources();
@@ -746,34 +766,40 @@ DataProviderActionCatalog::getActions("Stripe");
             }
             # a fixed option that the listing action does not accept, or a value that its schema rejects (ex: a
             # page size above the operation's maximum), would fail only when a user opened a dropdown, so check
-            # it now
-            RestSchemaActionOperation lop = opmap{rd.action};
-            hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
-            foreach hash<auto> o in (rd.options.pairIterator()) {
-                if (!exists flat{o.key}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %s to action %y, "
-                        "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(o.key), rd.action,
-                        sort(keys flat));
+            # it now (skipped when lazy_request_types defers request type builds to first use; qore#7279)
+            if (!lazy_request_types) {
+                RestSchemaActionOperation lop = opmap{rd.action};
+                hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
+                foreach hash<auto> o in (rd.options.pairIterator()) {
+                    if (!exists flat{o.key}) {
+                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %s to action %y, "
+                            "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(o.key), rd.action,
+                            sort(keys flat));
+                    }
+                    try {
+                        lop.checkOptionValue(o.key, o.value);
+                    } catch (hash<ExceptionInfo> ex) {
+                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
+                            "%y, which its schema rejects: %s: %s", i.key, DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, rd.action,
+                            ex.err, ex.desc);
+                    }
                 }
-                try {
-                    lop.checkOptionValue(o.key, o.value);
-                } catch (hash<ExceptionInfo> ex) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
-                        "%y, which its schema rejects: %s: %s", i.key, DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, rd.action,
-                        ex.err, ex.desc);
+                foreach string opt in (keys rd.options_from) {
+                    if (!exists flat{opt}) {
+                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y forwards a value into option "
+                            "%s of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt),
+                            rd.action, sort(keys flat));
+                    }
+                    if (exists rd.options{opt}) {
+                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y both fixes option %s and "
+                            "forwards a value into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
+                    }
                 }
             }
-            foreach string opt in (keys rd.options_from) {
-                if (!exists flat{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y forwards a value into option "
-                        "%s of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt),
-                        rd.action, sort(keys flat));
-                }
-                if (exists rd.options{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y both fixes option %s and "
-                        "forwards a value into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
-                }
-            }
+        }
+
+        if (lazy_request_types) {
+            return;
         }
 
         # every ref_data named by an overlay must be declared, or the dropdown would silently stay empty

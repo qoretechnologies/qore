@@ -9,10 +9,12 @@ caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCh
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
 derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
+derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::markSharedVerified  # sets this shared type's own private:internal shared_verified flag after checkHeldShared() verifies the reachable type graph is shared (qore#7279)
 derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze  # its own frozen and shared_object flags, when it is frozen as a shared object (qore#9085)
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType
+derived-state qlib/OpenApi3.qm OpenApi3Schema::releaseTypeCaches  # clears document typemap on document destruction before promoting outliving schema-type tokens (qore#7279, qore#8992)
 derived-state qlib/OpenApi3.qm OpenApi3Schema::undoCachedType
 self-derived qlib/OpenApi3.qm SchemaObject::getAlternativeDataType
 derived-state qlib/OpenApi3.qm SchemaObject::undoAlternativeDataType
@@ -37,6 +39,7 @@ derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseOp
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildWrite  # undo code of a build in progress, cleared when it ends; a shared schema takes only closures of trusted classes from restricted callers
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildUndo  # a copy of an undo record of a build in progress, cleared when it ends; its restore code is checked as for recordTypeBuildWrite()
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildCache  # a type or field of a build in progress, which the build freezes and then forgets
+caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildLazyApply  # a shared lazy HashDataType and its scratch copy of a build in progress, applied after type_build_cached is frozen and cleared when the build ends (qore#7279, qore#8992)
 helper modules/logger_bin/src/QoreLoggerAppender.cpp qore_logger_eval_for  # module-private (not exported): runs the logger module's code of a filter, layout or appender of a shared logger for a caller that cannot change it
 caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post  # a filter's eval() of the event that the caller logs, which a logger exists to take: the class of the host's filter decides what it keeps; the caller's code (message parameters) ran before, in post()
 caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#2  # the builtin serializeImpl() of LoggerAppenderWithLayout (its layout's format()) of the event that the caller logs, as for its filters

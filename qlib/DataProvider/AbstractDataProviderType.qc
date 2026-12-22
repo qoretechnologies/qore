@@ -465,6 +465,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
         */
         transient bool tenant_owned = False;
+
+        #! True once this shared type and every type/field reachable from it passed shared-object verification
+        /** Cleared on copy(); only set when an outermost freeze() or deep shared-object check completes without error
+            so that a failed freeze() or an unverified pre-frozen type is never skipped (qore#7740, qore#7279)
+        */
+        transient bool shared_verified = False;
     }
 
     private {
@@ -1403,16 +1409,27 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         bool can_share = SandboxManager::canShareObjects();
         if (frozen) {
             if (SandboxManager::isSharedObject(self)) {
-                # the process-wide type cache gets the type: every type and field that it holds, also one added
-                # before, must be a shared object (qore#7740)
                 # a type frozen where it could not share objects and marked later by a publication shares the immutable
-                # values that it holds now, or a registry would refuse it (qore#8992); marking is idempotent
+                # values that it holds now, or a registry would refuse it (qore#8992); marking is idempotent.  Also for
+                # a type whose graph was verified (qore#7279): that verification covers only the types and fields that
+                # it holds, and a deep check marks a type that never shared its other values as verified
                 if (can_share) {
                     sharePatternRegex();
                     shareHeldValues();
                 }
+                if (shared_verified || (Priv::_freeze_in_progress
+                        && Priv::_freeze_in_progress{get_object_unique_hash(self)})) {
+                    return;
+                }
+                # the process-wide type cache gets the type: every type and field that it holds, also one added
+                # before, must be a shared object (qore#7740)
                 if (Priv::_freeze_requires_marking) {
-                    Priv::check_held_shared(self);
+                    AbstractDataProviderType::checkHeldShared(self);
+                } else if (Priv::_freeze_verify_depth
+                        && !Priv::_freeze_seen_in_scope{get_object_unique_hash(self)}) {
+                    # reached a pre-frozen shared type whose own verification did not complete (e.g. a prior freeze()
+                    # threw) without deep-checking it here: do not cache shared_verified for the enclosing graph
+                    Priv::_freeze_verify_incomplete = True;
                 }
                 return;
             }
@@ -1453,6 +1470,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         # marked before the types and fields that it holds, so that a type that holds itself, directly or through
         # them, is not frozen again
+        bool outermost_verify;
+        *string freeze_uh;
         if (can_share) {
             # not vouched for: a registry that freezes the type checks what it holds then, also below its root
             # (qore#8992)
@@ -1462,12 +1481,43 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # an object that is not frozen (qore#8992)
             sharePatternRegex();
             shareHeldValues();
+            if (!Priv::_freeze_verify_depth) {
+                outermost_verify = True;
+                Priv::_freeze_seen_in_scope = {};
+                Priv::_freeze_in_progress = {};
+                Priv::_freeze_pending_verified = ();
+                Priv::_freeze_verify_incomplete = False;
+            }
+            ++Priv::_freeze_verify_depth;
+            freeze_uh = get_object_unique_hash(self);
+            Priv::_freeze_seen_in_scope{freeze_uh} = True;
+            Priv::_freeze_in_progress{freeze_uh} = True;
+        }
+        on_exit if (can_share) {
+            --Priv::_freeze_verify_depth;
+            if (outermost_verify) {
+                remove Priv::_freeze_seen_in_scope;
+                remove Priv::_freeze_in_progress;
+                remove Priv::_freeze_pending_verified;
+                remove Priv::_freeze_verify_incomplete;
+            } else if (exists freeze_uh) {
+                remove Priv::_freeze_in_progress{freeze_uh};
+            }
         }
         freezeImpl();
         # a type that is a shared object holds only shared objects: a type or field that sandboxed code created
         # cannot be marked (its methods run under that code's sandbox), and its creator could delete it (qore#7740)
         if (can_share) {
-            Priv::check_held_shared(self, True);
+            AbstractDataProviderType::checkHeldShared(self, True);
+            if (SandboxManager::isSharedObject(self)) {
+                push Priv::_freeze_pending_verified, self;
+            }
+            if (outermost_verify && !Priv::_freeze_verify_incomplete && Priv::_freeze_pending_verified) {
+                list<AbstractDataProviderType> verified = remove Priv::_freeze_pending_verified;
+                foreach AbstractDataProviderType vt in (verified) {
+                    vt.markSharedVerified();
+                }
+            }
         }
     }
 
@@ -1594,6 +1644,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
         tenant_owned = False;
+        shared_verified = False;
         initTenantOwnership();
         frozen = False;
     }
@@ -1672,6 +1723,86 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         return getHeld();
     }
 
+    #! Marks this shared type as having had its entire reachable graph verified as shared objects (qore#7740, qore#7279)
+    private:internal markSharedVerified() {
+        if (shared_verified) {
+            return;
+        }
+        if ((SandboxManager::isSandboxed() || SandboxManager::isRestricted()) && SandboxManager::isSharedObject(self)) {
+            SandboxManager::updateSharedObject(self, sub () {
+                shared_verified = True;
+            });
+        } else {
+            shared_verified = True;
+        }
+    }
+
+    #! Raises an exception if a type or field that the shared type holds is not a shared object
+    /** With \a shallow, only the type's own types and fields are checked (each type that it holds checked its own when
+        it was marked); otherwise, for the process-wide type cache, the whole graph of the type is checked once per
+        freeze (see Priv::freeze_for_shared()), as a type that was frozen before can hold what was added before it was
+        marked (qore#7740, qore#7279)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED a type or field that the type holds is not a shared object
+    */
+    private:internal static checkHeldShared(AbstractDataProviderType t, *bool shallow) {
+        list<object> todo = (t,);
+        list<AbstractDataProviderType> visited = ();
+        while (todo) {
+            object o = shift todo;
+            if (o instanceof AbstractDataProviderType) {
+                AbstractDataProviderType ot = o;
+                if (!shallow) {
+                    if (ot.shared_verified || (Priv::_freeze_in_progress
+                            && Priv::_freeze_in_progress{get_object_unique_hash(ot)})) {
+                        continue;
+                    }
+                    string uh = get_object_unique_hash(ot);
+                    if (Priv::_freeze_checked{uh}) {
+                        continue;
+                    }
+                    Priv::_freeze_checked{uh} = True;
+                    push visited, ot;
+                }
+                foreach object held in (ot.getHeldTypesAndFields()) {
+                    if (!SandboxManager::isSharedObject(held)) {
+                        Priv::refuse_unmarked_member(
+                            held instanceof AbstractDataField ? "data field" : "data type",
+                            held.getName());
+                    }
+                    if (held instanceof AbstractDataField) {
+                        AbstractDataProviderType ft = cast<AbstractDataField>(held).getType();
+                        if (!SandboxManager::isSharedObject(ft)) {
+                            Priv::refuse_unmarked_member("data type", ft.getName());
+                        }
+                        if (!shallow) {
+                            push todo, ft;
+                        } else if (!ft.shared_verified && Priv::_freeze_verify_depth
+                                && !Priv::_freeze_seen_in_scope{get_object_unique_hash(ft)}) {
+                            Priv::_freeze_verify_incomplete = True;
+                        }
+                    } else if (!shallow) {
+                        push todo, held;
+                    } else if (held instanceof AbstractDataProviderType) {
+                        AbstractDataProviderType ht = held;
+                        if (!ht.shared_verified && Priv::_freeze_verify_depth
+                                && !Priv::_freeze_seen_in_scope{get_object_unique_hash(ht)}) {
+                            Priv::_freeze_verify_incomplete = True;
+                        }
+                    }
+                }
+            }
+        }
+        # Commit shared_verified on visited nodes only when this deep check is not nested inside an incomplete freeze
+        if (!shallow && visited && !Priv::_freeze_verify_depth) {
+            foreach AbstractDataProviderType vt in (visited) {
+                if (SandboxManager::isSharedObject(vt)) {
+                    vt.markSharedVerified();
+                }
+            }
+        }
+    }
+
     #! Marks the types and fields that the type holds as shared; see freeze()
     /** The base class method does nothing; a type that holds other types or fields overrides it.  It must only freeze
         what the type holds and not change the type itself, which is marked as a shared object before it is called
@@ -1679,6 +1810,17 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         check of a shared type sees it (qore#7740)
     */
     private freezeImpl() {
+    }
+
+    #! Returns @ref True if the current caller may mutate this type in place without throwing
+    private bool canChangeSelf() {
+        if (shared_object && !DataProviderSandboxState::mayChangeShared(self)) {
+            return False;
+        }
+        if (tenant_owned && !SandboxManager::isObjectOwnedByCaller(self)) {
+            return False;
+        }
+        return True;
     }
 
     #! Raises an exception if the caller cannot change this type, because it is shared by every Program of the process or another tenant owns it
@@ -2851,8 +2993,23 @@ thread_local int sdepth;
 */
 thread_local *bool _freeze_requires_marking;
 
-#! The types and fields that the check of the current freeze for a shared type has seen; see check_held_shared()
-thread_local *list<object> _freeze_checked;
+#! The types that the check of the current freeze for a shared type has seen (keyed by unique hash); see checkHeldShared()
+thread_local *hash<string, bool> _freeze_checked;
+
+#! Nesting depth of active can_share freeze() calls on this thread; see AbstractDataProviderType::freeze()
+thread_local int _freeze_verify_depth;
+
+#! Types frozen in the active outermost can_share freeze() call (keyed by unique hash)
+thread_local *hash<string, bool> _freeze_seen_in_scope;
+
+#! Types currently executing freezeImpl() on this thread (keyed by unique hash)
+thread_local *hash<string, bool> _freeze_in_progress;
+
+#! Shared types awaiting shared_verified commit when the outermost freeze() completes without error
+thread_local *list<DataProvider::AbstractDataProviderType> _freeze_pending_verified;
+
+#! True if the active freeze() reached a pre-frozen unverified type without deep-checking it
+thread_local *bool _freeze_verify_incomplete;
 
 #! Shares the immutable builtin objects of a value that a type that is a shared object is given (qore#8992)
 /** A @ref Qore::TimeZone "TimeZone", a @ref Qore::Regex "Regex", a @ref Qore::Type "Type" and a
@@ -2891,9 +3048,9 @@ sub share_immutable_values(auto value) {
 */
 sub freeze_for_shared(object o) {
     *bool old = _freeze_requires_marking;
-    *list<object> old_checked = _freeze_checked;
+    *hash<string, bool> old_checked = _freeze_checked;
     _freeze_requires_marking = True;
-    _freeze_checked = ();
+    _freeze_checked = {};
     on_exit {
         _freeze_requires_marking = old;
         _freeze_checked = old_checked;
@@ -2901,47 +3058,6 @@ sub freeze_for_shared(object o) {
     o.freeze();
     if (!SandboxManager::isSharedObject(o)) {
         refuse_unmarked_member(o instanceof DataProvider::AbstractDataField ? "data field" : "data type", o.getName());
-    }
-}
-
-#! Raises an exception if a type or field that the shared type holds is not a shared object
-/** With \a shallow, only the type's own types and fields are checked (each type that it holds checked its own when
-    it was marked); otherwise, for the process-wide type cache, the whole graph of the type is checked once per freeze
-    (see freeze_for_shared()), as a type that was frozen before can hold what was added before it was marked
-
-    @throw DATA-PROVIDER-REGISTRATION-DENIED a type or field that the type holds is not a shared object
-*/
-sub check_held_shared(DataProvider::AbstractDataProviderType t, *bool shallow) {
-    list<object> todo = (t,);
-    while (todo) {
-        object o = shift todo;
-        if (o instanceof DataProvider::AbstractDataProviderType) {
-            DataProvider::AbstractDataProviderType ot = o;
-            if (!shallow) {
-                # objects compare by identity
-                if (select _freeze_checked, $1 == ot) {
-                    continue;
-                }
-                push _freeze_checked, ot;
-            }
-            foreach object held in (ot.getHeldTypesAndFields()) {
-                if (!SandboxManager::isSharedObject(held)) {
-                    refuse_unmarked_member(held instanceof DataProvider::AbstractDataField ? "data field" : "data type",
-                        held.getName());
-                }
-                if (held instanceof DataProvider::AbstractDataField) {
-                    DataProvider::AbstractDataProviderType ft = cast<DataProvider::AbstractDataField>(held).getType();
-                    if (!SandboxManager::isSharedObject(ft)) {
-                        refuse_unmarked_member("data type", ft.getName());
-                    }
-                    if (!shallow) {
-                        push todo, ft;
-                    }
-                } else if (!shallow) {
-                    push todo, held;
-                }
-            }
-        }
     }
 }
 

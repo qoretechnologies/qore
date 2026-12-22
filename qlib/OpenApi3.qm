@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.8
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.28
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,14 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_5 OpenApi3 v1.5
+    - large OpenAPI 3 schemas (64 or more component schemas) now populate object
+      @ref DataProvider::HashDataType "HashDataType" fields lazily on first access
+      (@ref OpenApi3::OpenApi3Schema::usesLazyHashFields() "OpenApi3Schema::usesLazyHashFields()",
+      @ref OpenApi3::OpenApi3HashDataType::applyLoadedFields() "OpenApi3HashDataType::applyLoadedFields()"),
+      avoiding eager transitive expansion of hundreds of schemas
+      (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
 
     @section openapi3_1_4 OpenApi3 v1.4
     - the media types of the responses of an operation are those of the content of its responses
@@ -1208,6 +1216,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
 
+        #! Published-object runtime dependency holder tracking caller-supplied logger and try_import (qore#7279, qore#8992)
+        transient *OpenApi3RuntimeDeps runtime_deps;
     }
 
     #! Builds the schema representation from the deserialized schema hash describing the root document object
@@ -1272,6 +1282,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
         query_date_format = remove opts.query_date_format;
+        runtime_deps = Priv::OpenApi3SchemaRefHelper::createRuntimeDeps(getLogger(), try_import,
+            Priv::OpenApi3SchemaRefHelper::collectDocExtraRefs(self));
 
         # the files of the document's references are read only through these, with the directory of the document
         # (qore#9182)
@@ -2347,6 +2359,33 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         update_shared_cache(self, sub () { typemap{id}{key} = t; });
     }
 
+    #! Sets the logger for the schema and updates its published-object runtime dependency holder (qore#7279, qore#8992)
+    setLogger(*LoggerInterface logger) {
+        AbstractRestSchemaValidator::setLogger(logger);
+        if (runtime_deps) {
+            Priv::OpenApi3SchemaRefHelper::setRuntimeDepsLogger(runtime_deps, logger);
+        }
+    }
+
+    #! Module-internal accessor for the schema's published-object runtime dependency holder (qore#7279, qore#8992)
+    *OpenApi3RuntimeDeps getRuntimeDeps(object key) {
+        Priv::OpenApi3SchemaRefHelper::checkOwnerKey(key);
+        if (!runtime_deps) {
+            # Lazily allocate when called from OpenApi3*DataType::deserializeMembers() before this document's own
+            # deserializeMembers() runs; deserializeMembers() then updates this exact instance in place
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::createRuntimeDeps(getLogger(), try_import,
+            Priv::OpenApi3SchemaRefHelper::collectDocExtraRefs(self));
+        }
+        return runtime_deps;
+    }
+
+    #! Releases document typemap and all schema-object caches (opaque and ordinary) before promoting outliving OpenAPI 3 type guards (qore#7279, qore#8992)
+    private releaseTypeCaches() {
+        update_shared_cache(self, sub () { typemap = {}; });
+        AbstractRestSchemaValidator::releaseTypeCaches();
+        Priv::OpenApi3SchemaRefHelper::promoteDocument(self);
+    }
+
     #! Returns the code that restores a record of setCachedType(); it binds no variable of a caller
     private:internal code getTypeUndoRestore() {
         return sub (hash<auto> record) { undoCachedType(record); };
@@ -2468,6 +2507,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
+        *list<auto> extra = Priv::OpenApi3SchemaRefHelper::collectDocExtraRefs(self);
+        if (runtime_deps) {
+            Priv::OpenApi3SchemaRefHelper::updateRuntimeDeps(runtime_deps, getLogger(), try_import, extra);
+        } else {
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::createRuntimeDeps(getLogger(), try_import, extra);
+        }
     }
 
     #! Copies the document without its type cache, which a copy builds for itself
@@ -2480,6 +2525,16 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         remove typemap;
         # the copy reads the files of the references only if the copying code may (qore#9182)
         ext_refs = ext_refs.copy();
+        runtime_deps = Priv::OpenApi3SchemaRefHelper::createRuntimeDeps(getLogger(), try_import,
+            Priv::OpenApi3SchemaRefHelper::collectDocExtraRefs(self));
+    }
+
+    #! Returns @ref True for large OpenAPI schemas where lazy HashDataType field expansion avoids eager transitive
+    #! materialization of hundreds of schemas (qore#7279)
+    /** @since OpenApi3 1.5
+    */
+    bool usesLazyHashFields() {
+        return components.schemas.size() >= 64;
     }
 
     #! Returns the reusable schema object for the given reference name or @ref nothing if there is none
@@ -5400,6 +5455,75 @@ public class TagObject inherits ObjectBase {
 /** This type extends HashDataType to add validation for OpenAPI 3.0 schema composition features.
     It validates data against oneOf, anyOf, not, allOf schemas as well as readOnly/writeOnly constraints.
 */
+#! Runtime-dependency holder checked by #8992 published-object validation on shared OpenAPI 3 types (qore#7279, qore#8992)
+/** Holds the caller-supplied @ref Logger::LoggerInterface "LoggerInterface" and \c try_import closure of an
+    @ref OpenApi3Schema outside the schema graph so schema-backed and lazy types keep published-object checks at
+    constant depth while still inspecting every caller-supplied runtime dependency (including post-publication
+    @ref OpenApi3Schema::setLogger() updates).
+
+    This class is \c final and shared with \c checked = @ref False (never vouched), so both host and governed
+    published-object checks always traverse its \c logger and \c try_import members.
+
+    @since OpenApi3 1.5
+*/
+public final class OpenApi3RuntimeDeps {
+    private:internal {
+        #! Caller-supplied logger on the owning OpenApi3Schema, if any
+        *LoggerInterface logger;
+
+        #! Caller-supplied external reference importer closure on the owning OpenApi3Schema, if any
+        *code try_import;
+
+        #! Any non-plain values found on the document's public extension/store members during construction or deserialization
+        *list<auto> extra_refs;
+    }
+
+    private:internal constructor(*LoggerInterface l, *code ti, *list<auto> extra) {
+        logger = l;
+        try_import = ti;
+        extra_refs = extra;
+        # Shared without a vouch (checked = False) so #8992 always inspects logger, try_import, and extra_refs in both
+        # host and governed published-object checks (qore#7279, qore#8992).
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self, False);
+        }
+    }
+
+    private:internal copy() {
+        throw "OPENAPI3-RUNTIME-DEPS-ERROR", "OpenApi3RuntimeDeps objects cannot be copied directly";
+    }
+
+    #! Module-internal factory guarded by the OpenApi3 capability key
+    static OpenApi3RuntimeDeps create(object key, *LoggerInterface l, *code ti, *list<auto> extra) {
+        Priv::OpenApi3SchemaRefHelper::checkOwnerKey(key);
+        return new OpenApi3RuntimeDeps(l, ti, extra);
+    }
+
+    #! Updates the tracked logger when OpenApi3Schema::setLogger() changes it
+    setLogger(object key, *LoggerInterface l) {
+        Priv::OpenApi3SchemaRefHelper::checkOwnerKey(key);
+        logger = l;
+    }
+
+    #! Updates logger, try_import, and appends extra_refs in place (used by OpenApi3Schema::deserializeMembers())
+    update(object key, *LoggerInterface l, *code ti, *list<auto> extra) {
+        Priv::OpenApi3SchemaRefHelper::checkOwnerKey(key);
+        logger = l;
+        try_import = ti;
+        if (extra) {
+            extra_refs = (extra_refs ?? ()) + extra;
+        }
+    }
+
+    #! Appends non-plain schema member references discovered during SchemaObject::deserializeMembers()
+    addExtraRefs(object key, list<auto> refs) {
+        Priv::OpenApi3SchemaRefHelper::checkOwnerKey(key);
+        if (refs) {
+            extra_refs = (extra_refs ?? ()) + refs;
+        }
+    }
+}
+
 public class OpenApi3HashDataType inherits HashDataType {
     public {
         #! How deep a nested composition is followed when matching a value against a subschema
@@ -5410,11 +5534,17 @@ public class OpenApi3HashDataType inherits HashDataType {
     }
 
     private {
-        #! Restored snapshots own their document; live cached types keep the existing weak graph
-        *OpenApi3Schema document;
+        #! Opaque RAII guard identifying the schema object (and restored document owner, if any) in DataProviderOpaqueRefTable
+        /** Kept behind a guard rather than a direct SchemaObject member so the published graph of a shared type
+            never traverses mutable schema state while still staying destructor-free on this class (qore#7279, qore#8992).
+        */
+        transient *DataProviderOpaqueRefGuard schema_guard;
 
-        #! Reference to the schema object for validation
-        SchemaObject schema;
+        #! Caller-supplied runtime dependencies (logger, try_import) of the owning OpenApi3Schema, always inspected by #8992
+        transient *OpenApi3RuntimeDeps runtime_deps;
+
+        #! Direct references to any unshared, subclassed, or non-plain-data schema/document values so #8992 always checks them
+        transient *list<auto> unchecked_schema_refs;
 
         #! Is this type for a request (True) or response (False)?
         bool for_request;
@@ -5435,7 +5565,9 @@ public class OpenApi3HashDataType inherits HashDataType {
     */
     constructor(Type base_type, string name, SchemaObject schema, bool for_request = True)
             : HashDataType(base_type, name) {
-        self.schema = schema;
+        schema_guard = Priv::OpenApi3SchemaRefHelper::allocSchema(schema);
+        runtime_deps = Priv::OpenApi3SchemaRefHelper::getDocRuntimeDeps(schema.tryGetDocument());
+        unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs((schema,), NOTHING, False);
         self.for_request = for_request;
     }
 
@@ -5444,8 +5576,43 @@ public class OpenApi3HashDataType inherits HashDataType {
         @return this class's original members and the document required after restoration
     */
     private:internal hash<auto> serializeMembers(*hash<auto> members) {
-        return {"schema": schema, "for_request": for_request, "document": schema.tryGetDocument(),
-            "response_fields": response_fields};
+        *SchemaObject s = Priv::OpenApi3SchemaRefHelper::getSchema(schema_guard);
+        list<hash<auto>> rf = response_fields;
+        if (hasFieldLoader()) {
+            HashDataType resolved = resolveForRead();
+            if (resolved instanceof OpenApi3HashDataType) {
+                rf = cast<OpenApi3HashDataType>(resolved).response_fields;
+            }
+        }
+        return {"schema": s, "for_request": for_request, "document": s ? s.tryGetDocument() : NOTHING,
+            "response_fields": rf};
+    }
+
+    #! Restores validation context into DataProviderOpaqueRefTable and reattaches document runtime dependencies
+    private:internal deserializeMembers(*hash<auto> members) {
+        for_request = exists members.for_request ? boolean(members.for_request) : True;
+        response_fields = members.response_fields ?? ();
+        if (members.schema instanceof SchemaObject) {
+            *OpenApi3Schema doc = members.document instanceof OpenApi3Schema ? members.document : NOTHING;
+            schema_guard = Priv::OpenApi3SchemaRefHelper::allocSchema(members.schema, doc);
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::getDocRuntimeDeps(doc ?? members.schema.tryGetDocument());
+            unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs((members.schema,),
+                doc ? (doc,) : NOTHING, True);
+        }
+    }
+
+    #! Replaces the fields of this type and clears any previously recorded read-only response_fields
+    HashDataType setFields(hash<string, AbstractDataField> fields) {
+        HashDataType rv = HashDataType::setFields(fields);
+        response_fields = ();
+        return rv;
+    }
+
+    #! Replaces the field list of this type and clears any previously recorded read-only response_fields
+    HashDataType setFieldList(list<AbstractDataField> fields) {
+        HashDataType rv = HashDataType::setFieldList(fields);
+        response_fields = ();
+        return rv;
     }
 
     #! Records the field of a read-only property, which the type has no field for and its response copies have
@@ -5459,12 +5626,61 @@ public class OpenApi3HashDataType inherits HashDataType {
     addResponseField(AbstractDataField field, *string after) {
         # a shared type cannot be changed by sandboxed code (qore#6843)
         checkChange("fields");
+        # a field added to a frozen type must be frozen and checked before publication (qore#7740, qore#8992)
+        if (frozen) {
+            freezeHeld(field);
+        }
         response_fields += {"field": field, "after": after};
+    }
+
+    #! Returns the fields, default other field type, and read-only response fields held by this type; see AbstractDataProviderType::getHeld()
+    private *list<object> getHeld() {
+        *list<object> rv = HashDataType::getHeld();
+        if (response_fields) {
+            if (!rv) {
+                rv = ();
+            }
+            rv += (map $1.field, response_fields);
+        }
+        return rv;
+    }
+
+    #! Marks held fields, default other field type, and read-only response fields as shared; see AbstractDataProviderType::freeze()
+    private freezeImpl() {
+        HashDataType::freezeImpl();
+        if (response_fields) {
+            map $1.field.freeze(), response_fields;
+        }
+    }
+
+    #! Applies fields and response_fields built on a scratch copy by a lazy field loader (qore#7279)
+    /** @param scratch a scratch copy holding the newly built fields and response fields
+
+        @since OpenApi3 1.5
+    */
+    applyLoadedFields(HashDataType scratch) {
+        checkChange("fields");
+        # Validate both scratch.fields and scratch.response_fields BEFORE mutating self.response_fields or self.fields
+        # so any refusal by freezeHeld()/checkPublishedObjects() leaves self completely untouched (qore#7279, qore#8992)
+        validateLoadedFields(scratch);
+        if (scratch instanceof OpenApi3HashDataType) {
+            list<hash<auto>> rf = cast<OpenApi3HashDataType>(scratch).response_fields;
+            if (frozen && rf) {
+                map freezeHeld($1.field), rf;
+            }
+            # publish response_fields before commitLoadedFields() populates fields and clears field_loader
+            response_fields = rf;
+        }
+        commitLoadedFields(scratch);
     }
 
     #! Returns the schema object
     SchemaObject getSchema() {
-        return schema;
+        *SchemaObject s = Priv::OpenApi3SchemaRefHelper::getSchema(schema_guard);
+        if (!s) {
+            throw "OPENAPI3-SCHEMA-ERROR", sprintf("Type %y has no associated schema object", getName());
+        }
+        return s;
     }
 
     #! Returns True if this type is for request validation
@@ -5511,21 +5727,27 @@ public class OpenApi3HashDataType inherits HashDataType {
             copy_ctx.copies{id} = result;
             HashDataType object_type = cast<HashDataType>(result);
             # a response has the read-only properties that a request type has no field for, and has no write-only
-            # property
+            # property; resolve lazy fields first (using the resolved private copy if the caller cannot mutate a
+            # shared type) so request_type.response_fields is populated
+            *hash<string, AbstractDataField> orig_fields;
             *list<hash<auto>> response_fields;
             *hash<string, bool> write_only;
             if (type instanceof OpenApi3HashDataType) {
-                OpenApi3HashDataType request_type = cast<OpenApi3HashDataType>(type);
+                OpenApi3HashDataType request_type = cast<OpenApi3HashDataType>(
+                    cast<OpenApi3HashDataType>(type).resolveForRead());
                 OpenApi3HashDataType response_type = cast<OpenApi3HashDataType>(result);
+                orig_fields = request_type.getFields();
                 response_type.for_request = False;
                 response_type.response_fields = ();
                 response_fields = request_type.response_fields;
-                write_only = map {$1.key: True}, request_type.schema.properties.pairIterator(),
+                write_only = map {$1.key: True}, request_type.getSchema().properties.pairIterator(),
                     cast<SchemaObject>($1.value).writeOnly;
+            } else {
+                orig_fields = type.getFields();
             }
             list<AbstractDataField> fields = ();
             foreach AbstractDataField original in (RestSchemaValidator::AbstractRestSchemaObject::getResponseFieldList(
-                    type.getFields(), response_fields, write_only)) {
+                    orig_fields, response_fields, write_only)) {
                 QoreDataField field = cast<QoreDataField>(original.copy());
                 field.updateFieldType(copyResponse(original.getType(), copy_ctx));
                 fields += field;
@@ -5550,10 +5772,11 @@ public class OpenApi3HashDataType inherits HashDataType {
         # a request type has no field for a read-only property, which a request cannot give a value for, and a
         # response type none for a write-only property, which a response cannot have
         if (input_value.typeCode() == NT_HASH) {
+            SchemaObject schema = getSchema();
             if (for_request) {
-                foreach hash<auto> i in (response_fields) {
-                    string name = i.field.getName();
-                    if (input_value.hasKey(name)) {
+                foreach string name in (keys input_value) {
+                    *SchemaObject property = cast<*SchemaObject>(schema.properties{name});
+                    if (property && property.readOnly) {
                         throw "TYPE-VALUE-ERROR", sprintf("Type %y: property %y is read-only and cannot be "
                             "included in a request", getName(), name);
                     }
@@ -5581,6 +5804,7 @@ public class OpenApi3HashDataType inherits HashDataType {
 
     #! Validates schema composition rules (oneOf, anyOf, not, readOnly, writeOnly)
     private validateSchemaComposition(hash<auto> value) {
+        SchemaObject schema = getSchema();
         if (schema.discriminatorMapping && !schema.oneOf && !schema.anyOf) {
             if (value{schema.discriminator}.typeCode() != NT_STRING
                     || !schema.discriminatorMapping.hasKey(value{schema.discriminator})) {
@@ -5883,8 +6107,9 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
 */
 public class OpenApi3TupleDataType inherits ListDataType {
     private {
-        SchemaObject schema;
-        *OpenApi3Schema document;
+        transient *DataProviderOpaqueRefGuard schema_guard;
+        transient *OpenApi3RuntimeDeps runtime_deps;
+        transient *list<auto> unchecked_schema_refs;
         bool for_request = True;
     }
     #! Creates a positional array type
@@ -5893,9 +6118,24 @@ public class OpenApi3TupleDataType inherits ListDataType {
         @param or_nothing whether absence is accepted
     */
     constructor(SchemaObject schema, AbstractDataProviderType element_type, bool or_nothing)
-            : ListDataType(element_type, or_nothing) { self.schema = schema; }
+            : ListDataType(element_type, or_nothing) {
+        schema_guard = Priv::OpenApi3SchemaRefHelper::allocSchema(schema);
+        runtime_deps = Priv::OpenApi3SchemaRefHelper::getDocRuntimeDeps(schema.tryGetDocument());
+        unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs((schema,), NOTHING, False);
+    }
     private:internal hash<auto> serializeMembers(*hash<auto> members) {
-        return {"schema": schema, "document": schema.tryGetDocument(), "for_request": for_request};
+        *SchemaObject s = Priv::OpenApi3SchemaRefHelper::getSchema(schema_guard);
+        return {"schema": s, "document": s ? s.tryGetDocument() : NOTHING, "for_request": for_request};
+    }
+    private:internal deserializeMembers(*hash<auto> members) {
+        for_request = exists members.for_request ? boolean(members.for_request) : True;
+        if (members.schema instanceof SchemaObject) {
+            *OpenApi3Schema doc = members.document instanceof OpenApi3Schema ? members.document : NOTHING;
+            schema_guard = Priv::OpenApi3SchemaRefHelper::allocSchema(members.schema, doc);
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::getDocRuntimeDeps(doc ?? members.schema.tryGetDocument());
+            unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs((members.schema,),
+                doc ? (doc,) : NOTHING, True);
+        }
     }
     #! Marks an independent snapshot for response validation
     /** Called by OpenApi3HashDataType::forResponse(); never call on a cached request type. */
@@ -5912,6 +6152,10 @@ public class OpenApi3TupleDataType inherits ListDataType {
     auto acceptsValue(auto value) {
         if (!exists value && isOrNothingType()) { return value; }
         if (value.typeCode() != NT_LIST) { throw "TYPE-VALUE-ERROR", "expected a positional array"; }
+        *SchemaObject schema = Priv::OpenApi3SchemaRefHelper::getSchema(schema_guard);
+        if (!schema) {
+            throw "OPENAPI3-SCHEMA-ERROR", sprintf("Type %y has no associated schema object", getName());
+        }
         try {
             schema.check(False, for_request, "/", "POST", schema.name, \value);
         } catch (hash<ExceptionInfo> ex) {
@@ -5932,11 +6176,14 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         #! OpenAPI composition keyword represented by this type
         string composition_keyword;
 
-        #! OpenAPI schema alternatives in declaration order, if available
-        *list<SchemaObject> schemas;
+        #! Opaque RAII guard identifying schema alternatives (and restored document owners, if any) in DataProviderOpaqueRefTable
+        transient *DataProviderOpaqueRefGuard schemas_guard;
 
-        #! Restored snapshots retain ownership; live cached types do not form document cycles
-        *list<OpenApi3Schema> documents;
+        #! Caller-supplied runtime dependencies (logger, try_import) of the owning OpenApi3Schema(s), always inspected by #8992
+        transient *list<OpenApi3RuntimeDeps> runtime_deps;
+
+        #! Direct references to any unshared, subclassed, or non-plain-data schema/document values so #8992 always checks them
+        transient *list<auto> unchecked_schema_refs;
 
         #! Original wire alternatives when the input accepts named multipart files
         *list<AbstractDataProviderType> multipart_wire_types;
@@ -5958,8 +6205,32 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             # described so that a type restored from the description also accepts exactly one alternative
             constraints = <DataTypeConstraintInfo>{"exclusive_union": True};
         }
-        self.schemas = schemas;
+        if (schemas) {
+            schemas_guard = Priv::OpenApi3SchemaRefHelper::allocSchemas(schemas);
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::collectRuntimeDeps(schemas);
+            unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs(schemas, NOTHING, False);
+        }
         self.multipart_wire_types = multipart_wire_types;
+    }
+
+    #! Returns the union alternatives and any multipart wire alternatives held by this type; see AbstractDataProviderType::getHeld()
+    private *list<object> getHeld() {
+        *list<object> rv = QoreUnionDataType::getHeld();
+        if (multipart_wire_types) {
+            if (!rv) {
+                rv = ();
+            }
+            rv += multipart_wire_types;
+        }
+        return rv;
+    }
+
+    #! Marks held alternatives and multipart wire alternatives as shared; see AbstractDataProviderType::freeze()
+    private freezeImpl() {
+        QoreUnionDataType::freezeImpl();
+        if (multipart_wire_types) {
+            map $1.freeze(), multipart_wire_types;
+        }
     }
 
     #! Retains the weak schema context only in the serialized snapshot
@@ -5967,8 +6238,23 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @return this class's original members and strong document owners for restoration
     */
     private:internal hash<auto> serializeMembers(*hash<auto> members) {
-        return {"composition_keyword": composition_keyword, "schemas": schemas, "for_request": for_request,
-            "multipart_wire_types": multipart_wire_types, "documents": (map $1.tryGetDocument(), schemas, $1.tryGetDocument()) ?? NOTHING};
+        *list<SchemaObject> ss = Priv::OpenApi3SchemaRefHelper::getSchemas(schemas_guard);
+        return {"composition_keyword": composition_keyword, "schemas": ss, "for_request": for_request,
+            "multipart_wire_types": multipart_wire_types,
+            "documents": ss ? ((map $1.tryGetDocument(), ss, $1.tryGetDocument()) ?? NOTHING) : NOTHING};
+    }
+
+    #! Restores schema alternatives and document owners into DataProviderOpaqueRefTable and reattaches runtime deps
+    private:internal deserializeMembers(*hash<auto> members) {
+        composition_keyword = members.composition_keyword;
+        for_request = exists members.for_request ? boolean(members.for_request) : True;
+        multipart_wire_types = members.multipart_wire_types;
+        if (members.schemas) {
+            *list<OpenApi3Schema> docs = members.documents;
+            schemas_guard = Priv::OpenApi3SchemaRefHelper::allocSchemas(members.schemas, docs);
+            runtime_deps = Priv::OpenApi3SchemaRefHelper::collectRuntimeDeps(members.schemas, docs);
+            unchecked_schema_refs = Priv::OpenApi3SchemaRefHelper::collectUncheckedRefs(members.schemas, docs, True);
+        }
     }
 
     #! Returns a union of the same kind over the given alternatives
@@ -5980,7 +6266,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @return an %OpenAPI union over \a types with this type's composition semantics
     */
     QoreUnionDataType copyWithUnionTypes(list<AbstractDataProviderType> types) {
-        return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, schemas, multipart_wire_types));
+        return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, NOTHING,
+            multipart_wire_types));
     }
 
     #! Copies the union for named multipart inputs without changing its wire contract
@@ -5988,13 +6275,15 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @return the multipart union with the same composition matching rule
     */
     OpenApi3UnionDataType copyForMultipart(list<AbstractDataProviderType> types) {
-        return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, schemas,
+        return retainSnapshotOwners(new OpenApi3UnionDataType(types, composition_keyword, NOTHING,
             multipart_wire_types ?? getUnionTypes()));
     }
 
-    #! Copies the restored document owners without adding ownership to live cached types
+    #! Retains the schema guard and runtime deps on a derived union without adding ownership to live cached types
     private OpenApi3UnionDataType retainSnapshotOwners(OpenApi3UnionDataType result) {
-        result.documents = documents;
+        result.schemas_guard = schemas_guard;
+        result.runtime_deps = runtime_deps;
+        result.unchecked_schema_refs = unchecked_schema_refs;
         result.for_request = for_request;
         return result;
     }
@@ -6033,6 +6322,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
         list<AbstractDataProviderType> types = getUnionTypes();
+        *list<SchemaObject> schemas = Priv::OpenApi3SchemaRefHelper::getSchemas(schemas_guard);
         for (int i = 0; i < types.size(); ++i) {
             try {
                 auto candidate = multipart_wire_types
@@ -6040,7 +6330,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                 if (schemas && !OpenApi3UnionDataType::branchMatchesShape(schemas[i], candidate)) {
                     continue;
                 }
-                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate);
+                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate,
+                    schemas);
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
@@ -6089,6 +6380,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @param candidate the value as the alternative's schema validates it; for a multipart input, the wire value
         of its files
         @param given the value as the alternative's type is given it
+        @param schemas OpenAPI schema alternatives resolved from schemas_guard, if any
 
         @return the value that the alternative accepts
 
@@ -6097,7 +6389,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         @since OpenApi3 1.0
     */
-    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given) {
+    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given,
+            *list<SchemaObject> schemas) {
         if (schemas) {
             auto checked = candidate;
             schemas[i].check(False, for_request, "/", "POST", schemas[i].name, \checked);
@@ -6181,7 +6474,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
     #! Returns a "soft" type equivalent to the current type
     AbstractDataProviderType getSoftType() {
         return retainSnapshotOwners(new OpenApi3UnionDataType(AbstractDataProviderType::getSoftTypesShared(getUnionTypes()),
-            composition_keyword, schemas, multipart_wire_types));
+            composition_keyword, NOTHING, multipart_wire_types));
     }
 
     #! Returns an "or nothing" type equivalent to the current type
@@ -6190,7 +6483,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             return self;
         }
         return retainSnapshotOwners(new OpenApi3UnionDataType((map $1.getOrNothingType(), getUnionTypes()),
-            composition_keyword, schemas, multipart_wire_types));
+            composition_keyword, NOTHING, multipart_wire_types));
     }
 
     #! Returns a mandatory type equivalent to the current type
@@ -6199,7 +6492,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             return self;
         }
         return retainSnapshotOwners(new OpenApi3UnionDataType((map $1.getMandatoryType(), getUnionTypes()),
-            composition_keyword, schemas, multipart_wire_types));
+            composition_keyword, NOTHING, multipart_wire_types));
     }
 }
 
@@ -6430,6 +6723,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         self += members;
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;
+        }
+        if (*list<auto> extra = Priv::OpenApi3SchemaRefHelper::collectSchemaExtraRefs(self)) {
+            if (*OpenApi3Schema doc = tryGetDocument()) {
+                Priv::OpenApi3SchemaRefHelper::addDocExtraRefs(doc, extra);
+            }
         }
     }
 
@@ -7074,8 +7372,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
         if (schema && schema.needsTypeBuild()) {
             return schema.runTypeBuild(AbstractDataProviderType sub () {
+                on_exit if (!isDocumentOwned() && needsDetachedCacheRelease(schema)) {
+                    releaseTypeCachesFor(schema);
+                }
                 return getAlternativeDataType(rest);
             });
+        }
+        on_exit if (!isDocumentOwned() && !schema && !SandboxManager::isSharedObject(self)
+                && needsDetachedCacheRelease(NOTHING)) {
+            releaseTypeCaches();
         }
         # an orphaned shared object reads its cache, and writes none (qore#6843)
         if (!schema && isOrphanedSharedObject() && alternativeDataType) {
@@ -7132,6 +7437,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             && type != "object" && !properties && !notSchema;
     }
 
+    #! Returns @ref True if a detached SchemaObject copy may allocate a strong schema guard in DataProviderOpaqueRefTable
+    private bool needsDetachedCacheRelease(*RestSchemaValidator::AbstractRestSchemaValidator schema) {
+        return RestSchemaValidator::AbstractRestSchemaObject::needsDetachedCacheRelease(schema)
+            || prefix_items || !additional_items || (discriminatorMapping && !oneOf && !anyOf);
+    }
+
     #! Releases the types and fields that this object caches
     /** Called by the document when it is destroyed; see
         @ref RestSchemaValidator::AbstractRestSchemaObject::releaseTypeCaches() "AbstractRestSchemaObject::releaseTypeCaches()"
@@ -7155,6 +7466,28 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     AbstractDataProviderType getSchemaType(string path, string typestr, *string format,
             *AbstractSchemaObject arrayItems, bool required) {
         return getLiveDocument().getType(path, typestr, format, arrayItems, required);
+    }
+
+    #! Returns the owning document's runtime dependency holder so pending lazy HashDataTypes are checked by #8992 (qore#7279, qore#8992)
+    private *object getLazyRuntimeDeps() {
+        return Priv::OpenApi3SchemaRefHelper::getDocRuntimeDeps(tryGetDocument());
+    }
+
+    #! Captures the active CompositionStack so lazy field population preserves cycle-breaking semantics (qore#7279)
+    private auto captureLazyFieldContext() {
+        return CompositionStack ? CompositionStack + () : NOTHING;
+    }
+
+    #! Restores the captured CompositionStack while populating lazy HashDataType fields (qore#7279)
+    private runInLazyFieldContext(auto ctx, code fn) {
+        if (!ctx) {
+            fn();
+            return;
+        }
+        *list<SchemaObject> saved = CompositionStack;
+        CompositionStack = (saved ?? ()) + cast<list<SchemaObject>>(ctx);
+        on_exit CompositionStack = saved ?? ();
+        fn();
     }
 
     #! Factory method to create a HashDataType, allowing OpenApi3 to return OpenApi3HashDataType
@@ -8552,6 +8885,251 @@ namespace Priv {
     #! Per-traversal mutable memo; avoids repeatedly filtering a large hash through nested typed references
     class OpenApi3ResponseCopyContext {
         public { hash<string, AbstractDataProviderType> copies = {}; }
+    }
+
+    #! Unforgeable module-private capability object for OpenApi3's opaque reference guards and OpenApi3RuntimeDeps (qore#7279, qore#8992)
+    class OpenApi3CapabilityKey {}
+
+    #! Module-private helper wrapping DataProvider::DataProviderOpaqueRefGuard and OpenApi3RuntimeDeps (qore#7279, qore#8992)
+    class OpenApi3SchemaRefHelper {
+        private:internal {
+            static OpenApi3CapabilityKey owner_key();
+        }
+
+        static checkOwnerKey(object key) {
+            *object k = owner_key;
+            if (!k || get_object_unique_hash(key) != get_object_unique_hash(k)) {
+                throw "SANDBOX-OBJECT-ACCESS-ERROR", "unauthorized access to OpenApi3 internal runtime helper";
+            }
+        }
+
+        static OpenApi3RuntimeDeps createRuntimeDeps(*LoggerInterface logger, *code try_import, *list<auto> extra) {
+            return OpenApi3RuntimeDeps::create(owner_key, logger, try_import, extra);
+        }
+
+        static nothing setRuntimeDepsLogger(OpenApi3RuntimeDeps deps, *LoggerInterface logger) {
+            deps.setLogger(owner_key, logger);
+        }
+
+        static nothing updateRuntimeDeps(OpenApi3RuntimeDeps deps, *LoggerInterface logger, *code try_import,
+                *list<auto> extra) {
+            deps.update(owner_key, logger, try_import, extra);
+        }
+
+        static nothing addDocExtraRefs(OpenApi3Schema doc, list<auto> extra) {
+            if (*OpenApi3RuntimeDeps deps = doc.getRuntimeDeps(owner_key)) {
+                deps.addExtraRefs(owner_key, extra);
+            }
+        }
+
+        static *list<auto> collectSchemaExtraRefs(SchemaObject s) {
+            list<auto> rv = ();
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(s.vendorExtensions)) {
+                push rv, s.vendorExtensions;
+            }
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(s.defaultVal)) {
+                push rv, s.defaultVal;
+            }
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(s.example)) {
+                push rv, s.example;
+            }
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(s.examples)) {
+                push rv, s.examples;
+            }
+            return rv ? rv : NOTHING;
+        }
+
+        static *list<auto> collectDocExtraRefs(OpenApi3Schema doc) {
+            list<auto> rv = ();
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(doc.vendorExtensions)) {
+                push rv, doc.vendorExtensions;
+            }
+            if (!RestSchemaValidator::AbstractRestSchemaObject::isPlainData(doc.store)) {
+                push rv, doc.store;
+            }
+            return rv ? rv : NOTHING;
+        }
+
+        #! Collects any unshared, governed/provenance-tagged, subclassed, orphaned-deserialized, or non-plain-data
+        #! schema/document refs so #8992 always inspects them directly
+        static *list<auto> collectUncheckedRefs(list<SchemaObject> schemas, *list<OpenApi3Schema> documents,
+                bool deserializing) {
+            list<auto> rv = ();
+            hash<string, bool> seen_docs = {};
+            bool deser_untrusted = deserializing
+                && (!SandboxManager::createsSharedObjects() || SandboxManager::isSandboxed()
+                    || SandboxManager::recordsCreationProvenance());
+            foreach SchemaObject s in (schemas) {
+                string s_cls = Class::getClass(s).getPathName();
+                if ((!deserializing && (!SandboxManager::isSharedObject(s) || SandboxManager::isGovernedObject(s)
+                            || s.hasCreationProvenance()))
+                        || deser_untrusted
+                        || SandboxManager::isGovernedObject(s)
+                        || s_cls != "OpenApi3::SchemaObject"
+                        || (deserializing && !documents && !s.tryGetDocument())) {
+                    push rv, s;
+                } else if (!deserializing) {
+                    if (*list<auto> extra = OpenApi3SchemaRefHelper::collectSchemaExtraRefs(s)) {
+                        rv += extra;
+                    }
+                }
+                if (*OpenApi3Schema d = s.tryGetDocument()) {
+                    string dk = get_object_unique_hash(d);
+                    if (!seen_docs{dk}) {
+                        seen_docs{dk} = True;
+                        string d_cls = Class::getClass(d).getPathName();
+                        if ((!deserializing && (!SandboxManager::isSharedObject(d)
+                                    || SandboxManager::isGovernedObject(d)
+                                    || d.hasCreationProvenance()
+                                    || d.hasValidatorCreationProvenance()))
+                                || deser_untrusted
+                                || SandboxManager::isGovernedObject(d)
+                                || d_cls != "OpenApi3::OpenApi3Schema") {
+                            push rv, d;
+                        } else if (!deserializing) {
+                            if (*list<auto> extra = OpenApi3SchemaRefHelper::collectDocExtraRefs(d)) {
+                                rv += extra;
+                            }
+                        }
+                    }
+                }
+            }
+            if (documents) {
+                foreach OpenApi3Schema d in (documents) {
+                    string dk = get_object_unique_hash(d);
+                    if (!seen_docs{dk}) {
+                        seen_docs{dk} = True;
+                        string d_cls = Class::getClass(d).getPathName();
+                        if ((!deserializing && (!SandboxManager::isSharedObject(d)
+                                    || SandboxManager::isGovernedObject(d)
+                                    || d.hasCreationProvenance()
+                                    || d.hasValidatorCreationProvenance()))
+                                || deser_untrusted
+                                || SandboxManager::isGovernedObject(d)
+                                || d_cls != "OpenApi3::OpenApi3Schema") {
+                            push rv, d;
+                        } else if (!deserializing) {
+                            if (*list<auto> extra = OpenApi3SchemaRefHelper::collectDocExtraRefs(d)) {
+                                rv += extra;
+                            }
+                        }
+                    }
+                }
+            }
+            return rv ? rv : NOTHING;
+        }
+
+        static *OpenApi3RuntimeDeps getDocRuntimeDeps(*OpenApi3Schema doc) {
+            return doc ? doc.getRuntimeDeps(owner_key) : NOTHING;
+        }
+
+        static *list<OpenApi3RuntimeDeps> collectRuntimeDeps(list<SchemaObject> schemas,
+                *list<OpenApi3Schema> documents) {
+            list<OpenApi3RuntimeDeps> rv = ();
+            hash<string, bool> seen = {};
+            if (documents) {
+                foreach OpenApi3Schema d in (documents) {
+                    if (*OpenApi3RuntimeDeps deps = d.getRuntimeDeps(owner_key)) {
+                        string h = get_object_unique_hash(deps);
+                        if (!seen{h}) {
+                            seen{h} = True;
+                            push rv, deps;
+                        }
+                    }
+                }
+            }
+            foreach SchemaObject s in (schemas) {
+                if (*OpenApi3Schema d = s.tryGetDocument()) {
+                    if (*OpenApi3RuntimeDeps deps = d.getRuntimeDeps(owner_key)) {
+                        string h = get_object_unique_hash(deps);
+                        if (!seen{h}) {
+                            seen{h} = True;
+                            push rv, deps;
+                        }
+                    }
+                }
+            }
+            return rv ? rv : NOTHING;
+        }
+
+        static DataProviderOpaqueRefGuard allocSchema(SchemaObject schema, *OpenApi3Schema document) {
+            *OpenApi3Schema live_doc = (!document && schema.isDocumentOwned()) ? schema.tryGetDocument() : NOTHING;
+            *list<object> live_docs = live_doc ? (live_doc,) : NOTHING;
+            return DataProviderOpaqueRefGuard::create(owner_key, (schema,), live_docs, document);
+        }
+
+        static DataProviderOpaqueRefGuard allocSchemas(list<SchemaObject> schemas,
+                *list<OpenApi3Schema> documents) {
+            # Keep strong references to every live document across create() so none can be destroyed and run
+            # promoteDocument() before by_doc registration completes.
+            list<object> live_docs = ();
+            if (!documents) {
+                hash<string, bool> seen = {};
+                bool all_live = True;
+                foreach SchemaObject s in (schemas) {
+                    if (!s.isDocumentOwned()) {
+                        all_live = False;
+                        break;
+                    }
+                    *OpenApi3Schema d = s.tryGetDocument();
+                    if (!d) {
+                        all_live = False;
+                        break;
+                    }
+                    string dk = get_object_unique_hash(d);
+                    if (!seen{dk}) {
+                        seen{dk} = True;
+                        push live_docs, d;
+                    }
+                }
+                if (!all_live) {
+                    live_docs = ();
+                }
+            }
+            return DataProviderOpaqueRefGuard::create(owner_key, schemas, live_docs ? live_docs : NOTHING,
+                documents);
+        }
+
+        static nothing promoteDocument(OpenApi3Schema doc) {
+            *object k = owner_key;
+            if (!k) {
+                return;
+            }
+            DataProviderOpaqueRefGuard::promoteDocument(k, doc);
+        }
+
+        static *SchemaObject getSchema(*DataProviderOpaqueRefGuard guard) {
+            if (!guard) {
+                return NOTHING;
+            }
+            *object k = owner_key;
+            if (!k) {
+                return NOTHING;
+            }
+            *hash<auto> entry = guard.get(k);
+            return (entry && entry.items) ? entry.items[0] : NOTHING;
+        }
+
+        static *list<SchemaObject> getSchemas(*DataProviderOpaqueRefGuard guard) {
+            if (!guard) {
+                return NOTHING;
+            }
+            *object k = owner_key;
+            if (!k) {
+                return NOTHING;
+            }
+            *hash<auto> entry = guard.get(k);
+            if (!entry || !entry.items) {
+                return NOTHING;
+            }
+            list<SchemaObject> rv = ();
+            foreach auto item in (entry.items) {
+                if (item instanceof SchemaObject) {
+                    push rv, item;
+                }
+            }
+            return rv;
+        }
     }
 
     # a set of string values

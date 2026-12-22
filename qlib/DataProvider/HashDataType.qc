@@ -24,6 +24,88 @@
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Opaque RAII guard for a process-private reference held out-of-band in Priv::DataProviderOpaqueRefTable (qore#7279, qore#8992)
+/** Keeps live mutable schema objects out of the published object graph of shared DataProvider types without
+    adding a destructor to @ref HashDataType or its subclasses (whose defining Program may already be deleted when
+    DataProvider's type cache tears down at process exit).  Because this class is \c final and defined in the
+    DataProvider module, its destructor runs solely in DataProvider's Program and relies on Qore object reference
+    counting to keep the backing entry alive across @ref HashDataType::copy() and concurrent readers.
+
+    Entries are isolated by an unforgeable caller-owned \a owner_key object whose identity
+    (@ref Qore::get_object_unique_hash() "get_object_unique_hash()") is verified on every lookup and document
+    promotion.
+
+    @since DataProvider 3.28
+*/
+public final class DataProviderOpaqueRefGuard {
+    private:internal {
+        #! Opaque integer token in Priv::DataProviderOpaqueRefTable
+        int token;
+    }
+
+    private:internal constructor(int tok) {
+        token = tok;
+        # Marked shared without a vouch (checked = False): its only declared member is an int, so published-object
+        # checks inspect it directly and pass in both host and governed contexts (qore#7279, qore#8992).
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self, False);
+        }
+    }
+
+    private:internal copy() {
+        throw "DATA-PROVIDER-OPAQUE-REF-ERROR", "DataProviderOpaqueRefGuard objects cannot be copied directly";
+    }
+
+    #! Releases this guard's entry from Priv::DataProviderOpaqueRefTable (reads only; never mutates self)
+    destructor() {
+        Priv::DataProviderOpaqueRefTable::release(token);
+    }
+
+    #! Creates a new guard holding \a items and optional auxiliary \a payload isolated under \a owner_key
+    /** @param owner_key unforgeable capability object owned by the calling module
+        @param items list of values (objects are held weakly while any \a live_docs remain alive, and promoted to
+        strong references by promoteDocument())
+        @param live_docs optional list of live owning document objects; the caller holds strong references to them
+        across this call so none can be destroyed and run promoteDocument() before registration finishes
+        @param payload optional auxiliary value (such as a path string or restored document owner list)
+    */
+    static DataProviderOpaqueRefGuard create(object owner_key, list<auto> items, *list<object> live_docs,
+            auto payload) {
+        if (!SandboxManager::isImmediateCallerModule("RestSchemaValidator")
+                && !SandboxManager::isImmediateCallerModule("OpenApi3")) {
+            throw "SANDBOX-OBJECT-ACCESS-ERROR",
+                "DataProviderOpaqueRefGuard is reserved for trusted REST schema modules";
+        }
+        int tok = Priv::DataProviderOpaqueRefTable::alloc(owner_key, items, live_docs, payload);
+        on_error Priv::DataProviderOpaqueRefTable::release(tok);
+        return new DataProviderOpaqueRefGuard(tok);
+    }
+
+    #! Returns the stored \c items and \c payload if \a owner_key matches and all weak object items are alive
+    /** @return hash with keys \c items (\c list<auto>) and \c payload (\c auto), or @ref nothing if any weak
+        object item has expired or the entry is gone
+        @throw SANDBOX-OBJECT-ACCESS-ERROR caller is not a trusted REST schema module or \a owner_key does not match
+    */
+    *hash<auto> get(object owner_key) {
+        if (!SandboxManager::isImmediateCallerModule("RestSchemaValidator")
+                && !SandboxManager::isImmediateCallerModule("OpenApi3")) {
+            throw "SANDBOX-OBJECT-ACCESS-ERROR",
+                "DataProviderOpaqueRefGuard is reserved for trusted REST schema modules";
+        }
+        return Priv::DataProviderOpaqueRefTable::lookup(token, owner_key);
+    }
+
+    #! Promotes all weak entries owned by \a owner_key and associated with \a doc to strong references
+    static nothing promoteDocument(object owner_key, object doc) {
+        if (!SandboxManager::isImmediateCallerModule("RestSchemaValidator")
+                && !SandboxManager::isImmediateCallerModule("OpenApi3")) {
+            throw "SANDBOX-OBJECT-ACCESS-ERROR",
+                "DataProviderOpaqueRefGuard is reserved for trusted REST schema modules";
+        }
+        Priv::DataProviderOpaqueRefTable::promoteDocument(owner_key, doc);
+    }
+}
+
 #! describes a data type based on a hash
 /** @note objects of this type are only compatible if their fields are compatible; non-matching fields of other types
     are automatically considered compatible; change the default "other field type" by calling
@@ -43,6 +125,18 @@ public class HashDataType inherits QoreDataType {
     private {
         #! Fields
         hash<string, AbstractDataField> fields;
+
+        #! Optional opaque reference guard passed to field_loader so pending loaders keep mutable schema objects out
+        #! of the published object graph (declared before field_loader so shallow copy() copies the guard before
+        #! field_loader) (qore#7279, qore#8992)
+        transient *DataProviderOpaqueRefGuard field_loader_guard;
+
+        #! Optional runtime-dependency holder (or container with unchecked schema refs) inspected by #8992 while lazy
+        #! field loading is pending (qore#7279, qore#8992)
+        transient auto field_loader_runtime_deps;
+
+        #! Optional lazy field loader invoked on first field access (qore#7279)
+        transient *code field_loader;
 
         #! allow other fields
         *AbstractDataProviderType default_other_field_type =
@@ -116,8 +210,170 @@ public class HashDataType inherits QoreDataType {
     #! Copy and set new fields in the copy
     HashDataType copyWithFields(hash<string, AbstractDataField> fields) {
         HashDataType rv = copy();
+        remove rv.field_loader;
+        remove rv.field_loader_guard;
+        remove rv.field_loader_runtime_deps;
         rv.fields = fields;
         return rv;
+    }
+
+    #! Sets a lazy field loader invoked on first field access (qore#7279, qore#8992)
+    /** @param loader callable taking this HashDataType (and \a guard when given) and populating its fields; when
+        \a guard is given, a non-capturing module-private function reference taking
+        \c (HashDataType target, DataProviderOpaqueRefGuard guard)
+        @param guard optional opaque reference guard kept on the type instead of a closure bound to a mutable schema
+        object so published-object checks never traverse mutable schema state
+        @param runtime_deps optional runtime-dependency holder inspected by published-object checks while the lazy
+        loader is pending (cleared once fields are loaded)
+
+        @since DataProvider 3.28
+    */
+    setFieldLoader(code loader, *DataProviderOpaqueRefGuard guard, auto runtime_deps) {
+        checkChange("fields");
+        field_loader_guard = guard;
+        field_loader_runtime_deps = runtime_deps;
+        field_loader = loader;
+    }
+
+    #! Returns @ref True if this type has a pending lazy field loader
+    /** @since DataProvider 3.28
+    */
+    bool hasFieldLoader() {
+        return exists field_loader;
+    }
+
+    #! Validates and freezes all fields on \a scratch before applying them to a frozen target (qore#7279, qore#8992)
+    private validateLoadedFields(HashDataType scratch) {
+        if (frozen && scratch.fields) {
+            map freezeHeld($1), scratch.fields.iterator();
+        }
+    }
+
+    #! Commits already-validated fields from \a scratch onto this type and clears the lazy loader (qore#7279)
+    private commitLoadedFields(HashDataType scratch) {
+        # For an unshared copy (e.g. resolveForRead()'s tmp, which may have copied a shared type mid-commit),
+        # reset any partially populated fields/flags before applying scratch.fields so no stale state lingers
+        if (!SandboxManager::isSharedObject(self)) {
+            fields = {};
+            remove default_value;
+            default_value_needs_check = False;
+            required_fields = False;
+            if (optional_by_defaults) {
+                setOptionalByDefaults(False);
+            }
+        }
+        if (scratch.fields) {
+            foreach AbstractDataField f in (scratch.fields.iterator()) {
+                postProcessAddedField(fields{f.getName()} = f);
+            }
+        }
+        # the loader is removed after every field is in place and before the guard: a reader that sees no loader
+        # sees every field, and one that reads guard before loader still holds a live guard reference (qore#7279)
+        remove field_loader;
+        remove field_loader_guard;
+        remove field_loader_runtime_deps;
+    }
+
+    #! Applies fields built on a scratch copy by a lazy field loader and clears the loader (qore#7279)
+    /** @param scratch a scratch copy holding the newly built fields
+
+        @since DataProvider 3.28
+    */
+    applyLoadedFields(HashDataType scratch) {
+        checkChange("fields");
+        validateLoadedFields(scratch);
+        commitLoadedFields(scratch);
+    }
+
+    #! Ensures lazy fields are populated before serialization so serialized output is identical
+    private:internal hash<auto> serializeMembers(*hash<auto> members) {
+        HashDataType src = field_loader ? resolveForRead() : self;
+        hash<auto!> rv = {
+            "manual_default_other_field_type": src.manual_default_other_field_type,
+            "has_default_other_field_type": src.has_default_other_field_type,
+        };
+        if (exists src.fields) {
+            rv.fields = src.fields;
+        }
+        if (exists src.default_other_field_type) {
+            rv.default_other_field_type = src.default_other_field_type;
+        }
+        if (exists src.default_value_needs_check) {
+            rv.default_value_needs_check = src.default_value_needs_check;
+        }
+        if (exists src.required_fields) {
+            rv.required_fields = src.required_fields;
+        }
+        if (exists src.optional_by_defaults) {
+            rv.optional_by_defaults = src.optional_by_defaults;
+        }
+        if (exists src.required_groups) {
+            rv.required_groups = src.required_groups;
+        }
+        return rv;
+    }
+
+    #! Invokes a lazy field loader (either opaque guard dispatcher or plain callable)
+    private:internal static auto invokeFieldLoader(HashDataType target, code loader,
+            *DataProviderOpaqueRefGuard guard) {
+        if (guard) {
+            return loader(target, guard);
+        }
+        loader(target);
+        return NOTHING;
+    }
+
+    #! Populates lazy fields in place when the caller may update this object
+    private ensureFields() {
+        # another thread may remove the loader after the check: read guard BEFORE loader so a non-null loader always
+        # observes its live guard (commitLoadedFields() removes field_loader before field_loader_guard)
+        *DataProviderOpaqueRefGuard guard = field_loader_guard;
+        *code loader = field_loader;
+        if (!loader) {
+            return;
+        }
+        invokeFieldLoader(self, loader, guard);
+    }
+
+    #! Returns this type with lazy fields populated, or a per-Program frozen copy when the caller cannot mutate this type
+    private HashDataType resolveForRead() {
+        # another thread may remove the loader after the check: read guard BEFORE loader so a non-null loader always
+        # observes its live guard (commitLoadedFields() removes field_loader before field_loader_guard)
+        *DataProviderOpaqueRefGuard guard = field_loader_guard;
+        *code loader = field_loader;
+        if (!loader) {
+            return self;
+        }
+        # Only unrestricted code that no sandbox governs and whose creations record no provenance may populate a shared
+        # type in place: governed sandboxes without an isolation domain and Programs with restricting parse options
+        # still attach provenance to newly built fields, which #8992 refuses on shared types
+        if (canChangeSelf()
+                && (!SandboxManager::isSharedObject(self)
+                    || (!SandboxManager::isSandboxed() && !SandboxManager::recordsCreationProvenance()))) {
+            auto rv = invokeFieldLoader(self, loader, guard);
+            return rv instanceof HashDataType ? rv : self;
+        }
+        if (*HashDataType cached = SandboxManager::getProgramCacheValue(self, "lazy_resolved")) {
+            return cached;
+        }
+        HashDataType tmp = copy();
+        *DataProviderOpaqueRefGuard tmp_guard = tmp.field_loader_guard;
+        *code tmp_loader = tmp.field_loader;
+        if (!tmp_loader) {
+            return self;
+        }
+        auto rv = invokeFieldLoader(tmp, tmp_loader, tmp_guard);
+        HashDataType resolved = rv instanceof HashDataType ? rv : tmp;
+        # the fields that a caller that cannot change this type gets are private to it but read-only, as the fields of
+        # a shared type are for every caller
+        resolved.freezeForCaller();
+        SandboxManager::setProgramCacheValue(self, "lazy_resolved", resolved);
+        return resolved;
+    }
+
+    #! Returns the fields of the type, resolving any pending lazy loader safely for shared and sandboxed callers
+    private *hash<string, AbstractDataField> resolveFields() {
+        return resolveForRead().fields;
     }
 
     #! Makes a copy of the type that belongs to the code that makes it
@@ -129,7 +385,12 @@ public class HashDataType inherits QoreDataType {
         frozen (qore#7728, qore#7667)
     */
     copy() {
-        # no own guarded state
+        # If the original already cleared field_loader concurrently, drop any copied guard/runtime_deps so the copy
+        # does not keep stale lazy-loader references alive
+        if (!field_loader) {
+            remove field_loader_guard;
+            remove field_loader_runtime_deps;
+        }
     }
 
     #! Sets the default field type for unlisted fields
@@ -182,6 +443,7 @@ type.setRequiredGroups((("input_path", "data"), ("output_path", "return_data")))
     */
     HashDataType setRequiredGroups(list<list<string>> groups) {
         checkChange("fields");
+        ensureFields();
         # Validate all field names exist
         foreach list<string> group in (groups) {
             if (group.empty()) {
@@ -221,7 +483,8 @@ type.setRequiredGroups((("input_path", "data"), ("output_path", "return_data")))
         if (type.isOrNothingType()) {
             return;
         }
-        foreach AbstractDataField field in (fields.iterator()) {
+        *hash<string, AbstractDataField> f = resolveFields();
+        foreach AbstractDataField field in (f.iterator()) {
             if (!field.getType().isOrNothingType() && !exists field.getDefaultValue()) {
                 return;
             }
@@ -314,10 +577,22 @@ auto v = t.getDefaultValue();
         @throw MISSING-VALUE-ERROR a required field is absent and has no default
     */
     auto acceptsValue(auto input_value) {
+        if (field_loader) {
+            HashDataType resolved = resolveForRead();
+            if (resolved !== self) {
+                return resolved.acceptsValueCore(input_value);
+            }
+        }
+        return acceptsValueCore(input_value);
+    }
+
+    #! Core hash value validation against this instance's resolved fields, optionality, and default_other_field_type
+    private:internal auto acceptsValueCore(auto input_value) {
+        *hash<string, AbstractDataField> f = fields;
         # specific check to provide a better error message in case of a missing argument
-        on_error if (!exists input_value && fields && $1.err == "TYPE-VALUE-ERROR") {
+        on_error if (!exists input_value && f && $1.err == "TYPE-VALUE-ERROR") {
             rethrow "MISSING-VALUE-ERROR", sprintf("No input value provided for hash type %y with defined fields: "
-                "%y: %s", getName(), keys fields, $1.desc);
+                "%y: %s", getName(), keys f, $1.desc);
         }
         auto value;
         bool checked;
@@ -335,7 +610,7 @@ auto v = t.getDefaultValue();
         }
         *hash<auto> value_copy = value;
         # check fields if any are defined
-        foreach AbstractDataField field in (fields.iterator()) {
+        foreach AbstractDataField field in (f.iterator()) {
             string key = field.getName();
             auto val = remove value_copy{key};
             if (!exists val) {
@@ -377,9 +652,9 @@ auto v = t.getDefaultValue();
                 } else {
                     value += value_copy;
                 }
-            } else if (fields) {
+            } else if (f) {
                 throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %s; known "
-                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys fields);
+                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys f);
             }
         }
         # Validate required field groups
@@ -415,9 +690,11 @@ auto v = t.getDefaultValue();
         }
         assignable_pairs{pair} = True;
         on_exit remove assignable_pairs{pair};
+        HashDataType src = field_loader ? resolveForRead() : self;
+        *hash<string, AbstractDataField> self_fields = src.fields;
         *hash<string, AbstractDataField> other_fields = t.getFields();
-        if (fields && other_fields) {
-            foreach AbstractDataField field in (fields.iterator()) {
+        if (self_fields && other_fields) {
+            foreach AbstractDataField field in (self_fields.iterator()) {
                 string key = field.getName();
                 *AbstractDataField other_field = remove other_fields{key};
                 if (!other_field) {
@@ -432,14 +709,14 @@ auto v = t.getDefaultValue();
                 }
             }
             if (other_fields) {
-                if (!default_other_field_type) {
+                if (!src.default_other_field_type) {
                     return False;
                 }
-                if (has_default_other_field_type) {
+                if (src.has_default_other_field_type) {
                     return True;
                 }
                 foreach AbstractDataField other_field in (other_fields.iterator()) {
-                    if (!default_other_field_type.isAssignableFrom(other_field.getType())) {
+                    if (!src.default_other_field_type.isAssignableFrom(other_field.getType())) {
                         return False;
                     }
                 }
@@ -456,6 +733,7 @@ auto v = t.getDefaultValue();
     */
     HashDataType addQoreFields(hash<auto> new_fields) {
         checkChange("fields");
+        ensureFields();
         if (!new_fields) {
             return self;
         }
@@ -545,6 +823,7 @@ invoice.addField(new QoreDataField("approved", "Approval status", BoolOrNothingT
     */
     HashDataType addField(AbstractDataField field) {
         checkChange("fields");
+        ensureFields();
         addFieldIntern(field);
         return self;
     }
@@ -572,10 +851,14 @@ node.setFields(fields);
     */
     HashDataType setFields(hash<string, AbstractDataField> fields) {
         checkChange("fields");
-        # the fields of a frozen type are shared as well (qore#7728)
+        # the fields of a frozen type are shared as well (qore#7728), and are checked before the type is changed, so
+        # that a refusal leaves it, and its lazy field loader, as it was (qore#8992, qore#7279)
         if (frozen) {
             map freezeHeld($1), fields.iterator();
         }
+        remove field_loader;
+        remove field_loader_guard;
+        remove field_loader_runtime_deps;
         self.fields = fields;
         if (type == AutoHashType) {
             scanFieldsForRequired();
@@ -609,6 +892,9 @@ response.setFieldList((id_field, name_field));
         if (frozen) {
             map freezeHeld($1), fields;
         }
+        remove field_loader;
+        remove field_loader_guard;
+        remove field_loader_runtime_deps;
         self.fields = {};
         remove default_value;
         default_value_needs_check = False;
@@ -623,6 +909,7 @@ response.setFieldList((id_field, name_field));
     #! Adds a field to the type from a typed hash member
     HashDataType addField(Qore::Reflection::TypedHashMember mem) {
         checkChange("fields");
+        ensureFields();
         addFieldIntern(mem);
         return self;
     }
@@ -630,6 +917,7 @@ response.setFieldList((id_field, name_field));
     #! Replaces an existing field with a new definition
     HashDataType replaceField(AbstractDataField field) {
         checkChange("fields");
+        ensureFields();
         if (!fields{field.getName()}) {
             throw "REPLACE-FIELD-ERROR", sprintf("Field %y cannot be replaced, as it does not exist",
                 field.getName());
@@ -641,18 +929,19 @@ response.setFieldList((id_field, name_field));
     #! Adds or replaces a field with a new definition
     HashDataType addOrReplaceField(AbstractDataField field) {
         checkChange("fields");
+        ensureFields();
         addFieldIntern(field);
         return self;
     }
 
     #! Returns the given field, if present, or @ref nothing if not
     *AbstractDataField getField(string name) {
-        return fields{name};
+        return (field_loader ? resolveFields() : fields){name};
     }
 
     #! Returns the fields of the data structure; if any
     *hash<string, AbstractDataField> getFields() {
-        return fields;
+        return field_loader ? resolveFields() : fields;
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -689,7 +978,7 @@ response.setFieldList((id_field, name_field));
         if (rv.type_ref) {
             return rv;
         }
-        if (!fields && default_other_field_type) {
+        if (!field_loader && !fields && default_other_field_type) {
             rv.default_field_type_info = default_other_field_type.getInfo(simple);
         }
         if (required_groups) {
@@ -711,7 +1000,7 @@ response.setFieldList((id_field, name_field));
     */
     hash<DataTypeInfo> getConfigInfo() {
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
-        if (!fields && default_other_field_type) {
+        if (!field_loader && !fields && default_other_field_type) {
             rv.default_field_type_info = default_other_field_type.getInfo();
         }
         return rv;
@@ -752,11 +1041,20 @@ response.setFieldList((id_field, name_field));
     /** @return an "or nothing" type equivalent to the current type as well as all fields
     */
     AbstractDataProviderType getDeepOrNothingType() {
+        if (field_loader) {
+            HashDataType resolved = resolveForRead();
+            if (resolved !== self) {
+                return resolved.getDeepOrNothingType();
+            }
+        }
         if (or_nothing_type) {
             return self;
         }
         # recursively return "or nothing" typed fields in any case
         HashDataType rv = QoreDataType::getOrNothingType();
+        remove rv.field_loader;
+        remove rv.field_loader_guard;
+        remove rv.field_loader_runtime_deps;
         map rv.fields{$1.key} = $1.value.getOrNothingType(), fields.pairIterator();
         return rv;
     }
@@ -859,4 +1157,194 @@ response.setFieldList((id_field, name_field));
 namespace Priv {
 #! The pairs of hash types being compared by HashDataType::isAssignableFrom() in this thread
 thread_local hash<string, bool> assignable_pairs;
+
+#! Module-private table backing DataProvider::DataProviderOpaqueRefGuard (qore#7279, qore#8992)
+/** Entries are 1:1 with DataProviderOpaqueRefGuard instances (Qore object refcounting on the final guard class
+    replaces manual retain/release refcounting), isolated by caller capability key (owner_hash), and held weakly
+    while any owning live_docs remain alive so static table entries never form uncollectable GC root cycles.
+*/
+class DataProviderOpaqueRefTable {
+    private:internal {
+        static Mutex lock();
+        static int next_token = 0;
+        static hash<string, hash<auto>> entries = {};
+        static hash<string, hash<string, bool>> by_doc = {};
+    }
+
+    static int alloc(object owner_key, list<auto> items, *list<object> live_docs, auto payload) {
+        string owner_hash = get_object_unique_hash(owner_key);
+        *list<string> doc_keys;
+        if (live_docs) {
+            hash<string, bool> seen = {};
+            foreach object d in (live_docs) {
+                string dk = owner_hash + ":" + get_object_unique_hash(d);
+                seen{dk} = True;
+            }
+            if (seen) {
+                doc_keys = keys seen;
+            }
+        }
+        AutoLock al(lock);
+        int tok = ++next_token;
+        string key = string(tok);
+        hash<auto!> entry = {
+            "owner_hash": owner_hash,
+            "payload": payload,
+        };
+        if (doc_keys) {
+            hash<auto!> weak_map = {};
+            list<bool> is_obj = ();
+            for (int i = 0; i < items.size(); ++i) {
+                if (items[i] instanceof object) {
+                    weak_map{string(i)} := items[i];
+                    push is_obj, True;
+                } else {
+                    weak_map{string(i)} = items[i];
+                    push is_obj, False;
+                }
+            }
+            entry.items_weak = weak_map;
+            entry.items_is_obj = is_obj;
+            entry.doc_keys = doc_keys;
+            foreach string dk in (doc_keys) {
+                by_doc{dk}{key} = True;
+            }
+        } else {
+            entry.items_strong = items;
+        }
+        entries{key} = entry;
+        return tok;
+    }
+
+    static nothing promoteDocument(object owner_key, object doc) {
+        *Mutex l = lock;
+        if (!l || !exists entries || !exists by_doc) {
+            return;
+        }
+        string dk = get_object_unique_hash(owner_key) + ":" + get_object_unique_hash(doc);
+        # Defer dropping any partial strong refs until after lock is released so destructor cascades cannot re-enter
+        list<auto> deferred_drop = ();
+        {
+            AutoLock al(l);
+            if (!exists entries || !exists by_doc) {
+                return;
+            }
+            *hash<string, bool> toks = remove by_doc{dk};
+            if (!toks) {
+                return;
+            }
+            foreach string key in (keys toks) {
+                if (!exists entries{key}) {
+                    continue;
+                }
+                hash<auto> entry = entries{key};
+                if (exists entry.items_weak && !exists entry.items_strong) {
+                    list<auto> strong = ();
+                    list<bool> is_obj = entry.items_is_obj;
+                    bool all_alive = True;
+                    for (int i = 0; i < is_obj.size(); ++i) {
+                        auto v = entry.items_weak{string(i)};
+                        if (is_obj[i] && !(v instanceof object)) {
+                            all_alive = False;
+                            break;
+                        }
+                        push strong, v;
+                    }
+                    if (all_alive) {
+                        entry.items_strong = strong;
+                    } else if (strong) {
+                        push deferred_drop, strong;
+                    }
+                    remove entry.items_weak;
+                    remove entry.items_is_obj;
+                }
+                if (entry.doc_keys) {
+                    foreach string other_dk in (entry.doc_keys) {
+                        if (other_dk != dk && exists by_doc{other_dk}) {
+                            remove by_doc{other_dk}{key};
+                            if (!by_doc{other_dk}) {
+                                remove by_doc{other_dk};
+                            }
+                        }
+                    }
+                    remove entry.doc_keys;
+                }
+                entries{key} = entry;
+            }
+        }
+    }
+
+    static nothing release(int token) {
+        *Mutex l = lock;
+        if (!l || !exists entries) {
+            return;
+        }
+        # Drop any removed entry outside lock so destructor cascades cannot re-enter DataProviderOpaqueRefTable::lock.
+        *hash<auto> dropped;
+        {
+            AutoLock al(l);
+            string key = string(token);
+            if (!exists entries || !exists entries{key}) {
+                return;
+            }
+            dropped = remove entries{key};
+            if (dropped.doc_keys && exists by_doc) {
+                foreach string dk in (dropped.doc_keys) {
+                    if (exists by_doc{dk}) {
+                        remove by_doc{dk}{key};
+                        if (!by_doc{dk}) {
+                            remove by_doc{dk};
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static *hash<auto> lookup(int token, object owner_key) {
+        *Mutex l = lock;
+        if (!l || !exists entries) {
+            return NOTHING;
+        }
+        string caller_owner = get_object_unique_hash(owner_key);
+        # Defer dropping any partial strong refs until after lock is released so destructor cascades cannot re-enter
+        list<auto> deferred_drop = ();
+        {
+            AutoLock al(l);
+            string key = string(token);
+            if (!exists entries || !exists entries{key}) {
+                return NOTHING;
+            }
+            hash<auto> entry = entries{key};
+            if (entry.owner_hash != caller_owner) {
+                throw "SANDBOX-OBJECT-ACCESS-ERROR", "unauthorized access to DataProviderOpaqueRefGuard";
+            }
+            if (exists entry.items_strong) {
+                return {
+                    "items": entry.items_strong,
+                    "payload": entry.payload,
+                };
+            }
+            if (exists entry.items_weak) {
+                list<auto> out = ();
+                list<bool> is_obj = entry.items_is_obj;
+                for (int i = 0; i < is_obj.size(); ++i) {
+                    auto v = entry.items_weak{string(i)};
+                    if (is_obj[i] && !(v instanceof object)) {
+                        if (out) {
+                            push deferred_drop, out;
+                        }
+                        return NOTHING;
+                    }
+                    push out, v;
+                }
+                return {
+                    "items": out,
+                    "payload": entry.payload,
+                };
+            }
+        }
+        return NOTHING;
+    }
+}
 }

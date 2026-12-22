@@ -2309,6 +2309,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_28 DataProvider v3.28
+    - added lazy field loading support to @ref DataProvider::HashDataType "HashDataType"
+      (@ref DataProvider::HashDataType::setFieldLoader() "setFieldLoader()",
+      @ref DataProvider::HashDataType::hasFieldLoader() "hasFieldLoader()", and
+      @ref DataProvider::HashDataType::applyLoadedFields() "applyLoadedFields()"), and cached shared-object graph
+      verification in @ref DataProvider::AbstractDataProviderType::freeze() "AbstractDataProviderType::freeze()" so
+      adding verified shared fields avoids redundant deep graph traversals
+      (<a href="https://github.com/qoretechnologies/qore/issues/7279">issue 7279</a>)
     - the process-wide type cache refuses a type, or free-form information of its entry, that reaches an object that
       the cache does not freeze and that is not frozen already (an object that a type subclass holds in a member of
       its own), with \c DATA-PROVIDER-REGISTRATION-DENIED (whose message gives the \c SANDBOX-REGISTRATION-ERROR of

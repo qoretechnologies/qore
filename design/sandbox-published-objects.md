@@ -263,6 +263,45 @@ object that a published value reaches must be frozen (shared) or a constant of t
 - `AbstractDataProviderType::changeOptions()` checks the values given before the change (after sharing the immutable
   builtin objects among them), so that no caller of a registry gets an object that is not frozen from a shared type
   meanwhile, and checks the options again after the change (converted values), restoring them on a refusal.
+- **Pending lazy loaders and schema references on shared types (qore#7279, qore#8992):** A shared type holds types,
+  fields, immutable builtin values, opaque reference guards and runtime-dependency holders, never mutable schema
+  objects.  Neither a pending lazy field loader on a shared `HashDataType` nor a schema-backed type
+  (`OpenApi3HashDataType`, `OpenApi3TupleDataType`, `OpenApi3UnionDataType`) stores a direct `SchemaObject`,
+  `OpenApi3Schema`, or closure bound to a schema object in its published member graph.  Instead:
+  - Out-of-band references are held behind `final class DataProvider::DataProviderOpaqueRefGuard`, defined in
+    `DataProvider` so `HashDataType` and `OpenApi3*DataType` define no `destructor()` (avoiding exit-time
+    `PROGRAM-ERROR` on subclasses whose `Program` is destroyed before `DataProvider`'s type cache).  Allocation,
+    lookup, and document promotion on `DataProviderOpaqueRefGuard` are gated to `RestSchemaValidator` and `OpenApi3`
+    via `SandboxManager::isImmediateCallerModule()`, and each entry is further isolated by an unforgeable
+    module-private capability object (`owner_key`).  Each guard holds only an `int token` into `DataProvider`'s
+    module-private `Priv::DataProviderOpaqueRefTable`, is shared with `checked = False` (no vouch), relies on Qore
+    object refcounting across `copy()` and concurrent readers, references schema objects weakly while their owning
+    document lives (promoting outliving entries on document destruction after `releaseProgramCacheValues()`), and
+    releases its table entry outside the table mutex in `DataProviderOpaqueRefGuard::destructor()`.  Any unshared,
+    governed/provenance-tagged (`SandboxManager::isGovernedObject()` or `recordsCreationProvenance()`), subclassed,
+    orphaned-deserialized, or non-plain-data (`vendorExtensions`, `store`, `defaultVal`, `example`, `examples`) schema
+    object or document is attached directly on the type (`unchecked_schema_refs` / `field_loader_runtime_deps`) rather
+    than hidden behind a guard so `#8992` inspects it directly.
+  - Caller-supplied runtime dependencies of an `OpenApi3Schema` (`logger`, `try_import`, and any non-plain document or
+    deserialized schema `vendorExtensions`/`store`/`defaultVal`/`example`/`examples`) are held on a small
+    `final class OpenApi3::OpenApi3RuntimeDeps` shared with `checked = False` (never vouched) and attached to
+    `OpenApi3{Hash,Tuple,Union}DataType` and pending lazy `HashDataType`s (updated in place by
+    `OpenApi3Schema::setLogger()`, `OpenApi3Schema::deserializeMembers()`, and `SchemaObject::deserializeMembers()`),
+    so both host and governed `#8992` checks always inspect them (including post-publication and post-deserialization
+    `setLogger()` changes via `qore_publication_generation`) at constant depth without traversing the schema graph.
+    Residual: because `AbstractObjectBase.vendorExtensions`, `OpenApi3Schema.store`, and `SchemaObject.{defaultVal,
+    example, examples}` are bare public members with no setter, a write of an unfrozen object into those members by
+    unrestricted host code *after* a type is already constructed is not observed dynamically by the construction-time
+    snapshot (unlike `OpenApi3Schema::setLogger()`, which updates `OpenApi3RuntimeDeps` in place; sandboxed code cannot
+    write shared schema objects at all).
+  - When lazy fields are materialized inside a REST schema type build
+    (`AbstractRestSchemaValidator::runTypeBuildIntern()`), `applyLoadedFields()` runs after the build has frozen
+    `type_build_cached` (still under `type_build_lock`), checks every loaded field via `freezeHeld()`
+    (`Priv::freeze_for_shared()` + `SandboxManager::checkPublishedObjects()`) before it becomes reachable on the shared
+    type, and clears `field_loader`, `field_loader_guard`, and `field_loader_runtime_deps`.  Sandboxed callers
+    (including governed sandboxes without an isolation domain, whose constructed objects still record sandbox
+    provenance) never mutate a shared lazy type in place and never leave sandbox-provenance fields or types in shared
+    schema caches; they populate a private per-Program copy instead.
 - `LazySharedValue` commits do not publish strictly (no registry of the library sets publication classes).
 
 ## Errors
