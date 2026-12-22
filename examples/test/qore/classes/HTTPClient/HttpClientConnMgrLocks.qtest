@@ -1,0 +1,268 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent requests of one HTTPClient over loopback sockets and its locks between threads
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    HTTPClient::setURL() and HTTPClient::setPersistent() racing requests of other threads on the same client: a request
+    decides on the connection manager of the client from the fields of the client's URL (its protocol and whether it is
+    a UNIX socket) and from its persistent flag; setURL() writes those fields under the lock of the client, so the
+    readers must hold that lock too, or work with a copy taken under it (qore#9516).  The same holds for the
+    getters of the proxy's secure flag and of the connection and default paths, which return a copy that no later
+    change affects.  The requests must keep succeeding, and a race detector (valgrind --tool=helgrind) must report
+    none of the fields
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientConnMgrLocksTest
+
+#! returns a small body
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": "ok",
+        };
+    }
+}
+
+public class HttpClientConnMgrLocksTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        #! requesting threads
+        const Threads = 3;
+        #! changes of the URL and of the persistent flag
+        const Changes = 100;
+    }
+
+    constructor() : Test("HttpClientConnMgrLocksTest", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        OkHandler handler();
+        server.setHandler("ok", "", NOTHING, handler);
+        server.setDefaultHandler("ok", handler);
+        url = "http://127.0.0.1:" + port;
+
+        addTestCase("requests racing setURL() and setPersistent()", \raceTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    raceTest() {
+        HTTPClient hc({"url": url});
+        # the errors of the threads, which are checked here: an assertion in a thread would end only that thread
+        list<auto> errors;
+        Mutex lock();
+        # a client of its own for the getters of the proxy flag and the paths, which no request uses
+        HTTPClient hc2({"url": url});
+        # the requests and the reads of the getters must overlap the changes: every thread works until the changing
+        # thread has made all its changes, and the changing thread starts only after each of the others has finished a
+        # first round, so that none can finish before the changes begin; at the middle of the changes the changing
+        # thread waits until each of the others has completed a round that began after the changes had begun and
+        # before the changing thread went on, so the rounds overlap the changes
+        Counter ready(Threads + 1);
+        Counter start(1);
+        Counter done(Threads + 2);
+        Counter midpoint(Threads + 1);
+        bool changes_done = False;
+        bool mid_open = False;
+        int ok = 0;
+        int reads = 0;
+
+        code add_error = sub (string err) {
+            lock.lock();
+            on_exit lock.unlock();
+            errors += err;
+        };
+
+        for (int t = 0; t < Threads; ++t) {
+            background sub () {
+                on_exit done.dec();
+                bool signaled = False;
+                bool mid_signaled = False;
+                try {
+                    while (True) {
+                        lock.lock();
+                        bool was_open = mid_open;
+                        lock.unlock();
+                        try {
+                            # a status other than 200 raises an exception
+                            string body = hc.get("/");
+                            if (body != "ok") {
+                                add_error(sprintf("unexpected response: %y", body));
+                            } else {
+                                lock.lock();
+                                ++ok;
+                                lock.unlock();
+                            }
+                        } catch (hash<ExceptionInfo> ex) {
+                            # a request while the client is marked persistent and its connection was closed by
+                            # setURL() meanwhile is refused, as documented; any other error is a failure
+                            if (ex.err != "PERSISTENCE-ERROR") {
+                                rethrow;
+                            }
+                        }
+                        if (!signaled) {
+                            signaled = True;
+                            ready.dec();
+                            start.waitForZero();
+                        }
+                        if (was_open && !mid_signaled) {
+                            mid_signaled = True;
+                            midpoint.dec();
+                        }
+                        lock.lock();
+                        bool finished = changes_done;
+                        lock.unlock();
+                        if (finished) {
+                            break;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    add_error(sprintf("%s: %s", ex.err, ex.desc));
+                }
+                if (!signaled) {
+                    ready.dec();
+                }
+                if (!mid_signaled) {
+                    midpoint.dec();
+                }
+            }();
+        }
+
+        # the thread that reads the getters, which are public and read the same state
+        background sub () {
+            on_exit done.dec();
+            bool signaled = False;
+            bool mid_signaled = False;
+            try {
+                while (True) {
+                    lock.lock();
+                    bool was_open = mid_open;
+                    lock.unlock();
+                    bool secure = hc.isSecure();
+                    hc.isPersistent();
+                    hc.getPersistentCount();
+                    # the flag and the count are read apart, so only the secure flag of the plain http URL is checked
+                    if (secure) {
+                        add_error("the plain http client is secure");
+                    }
+                    # the proxy flag and the paths of the other client: a path is whole, never a mix of two values
+                    hc2.isProxySecure();
+                    *string cpath = hc2.getConnectionPath();
+                    *string dpath = hc2.getDefaultPath();
+                    if (cpath && cpath !~ /^\/[cd][0-9]*$/) {
+                        add_error(sprintf("connection path: %y", cpath));
+                    }
+                    if (dpath && dpath !~ /^\/(d[0-9]+)?$/) {
+                        add_error(sprintf("default path: %y", dpath));
+                    }
+                    lock.lock();
+                    ++reads;
+                    bool finished = changes_done;
+                    lock.unlock();
+                    if (!signaled) {
+                        signaled = True;
+                        ready.dec();
+                        start.waitForZero();
+                    }
+                    if (was_open && !mid_signaled) {
+                        mid_signaled = True;
+                        midpoint.dec();
+                    }
+                    if (finished) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("%s: %s", ex.err, ex.desc));
+            }
+            if (!signaled) {
+                ready.dec();
+            }
+            if (!mid_signaled) {
+                midpoint.dec();
+            }
+        }();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                ready.waitForZero();
+                start.dec();
+                for (int i = 0; i < Changes; ++i) {
+                    if (i == Changes / 2) {
+                        # the others complete a round that began now, while the changes are not over
+                        lock.lock();
+                        mid_open = True;
+                        lock.unlock();
+                        if (midpoint.waitForZero(60s)) {
+                            add_error("a thread did not complete a round at the middle of the changes");
+                        }
+                    }
+                    hc.setURL(url);
+                    # an effective increment and decrement of the count, without setURL() in between (which resets it)
+                    hc.setPersistent();
+                    hc.setPersistent();
+                    hc.clearPersistent();
+                    hc.clearPersistent();
+                    hc2.setProxySecure(i % 2 == 0);
+                    hc2.setConnectionPath("/c" + i);
+                    hc2.setDefaultPath("/d" + i);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                add_error(sprintf("%s: %s", ex.err, ex.desc));
+            }
+            lock.lock();
+            changes_done = True;
+            lock.unlock();
+        }();
+
+        done.waitForZero();
+        assertEq(0, errors.size(), sprintf("errors: %y", errors));
+        assertTrue(ok >= Threads, sprintf("each requesting thread made a request: %d", ok));
+        assertTrue(reads >= 2, sprintf("the getters were read before and during the changes: %d", reads));
+        assertEq(0, hc.getPersistentCount());
+        assertFalse(hc.isPersistent());
+        assertFalse(hc.isSecure());
+        # the last changes of the other client
+        assertEq("/c" + (Changes - 1), hc2.getConnectionPath());
+        assertEq("/d" + (Changes - 1), hc2.getDefaultPath());
+        assertEq((Changes - 1) % 2 == 0, hc2.isProxySecure());
+    }
+}
