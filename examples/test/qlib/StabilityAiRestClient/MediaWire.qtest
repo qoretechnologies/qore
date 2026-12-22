@@ -27,12 +27,13 @@ class StabilityMediaHandler inherits AbstractHttpRequestHandler {
         int status = 200;
         data response = Png;
         hash<auto> response_headers = {"Content-Type": "image/png", "Seed": "0", "Finish-Reason": "SUCCESS"};
-        timeout delay = 0ms;
         *Counter entered;
         #! if set, the job whose status requests after the first are held until held is zero
         *string hold_job;
         #! the counter that held status requests wait for
         *Counter held;
+        #! if set, every request is held until it is zero
+        *Counter hold_all;
         #! the number of status requests of hold_job
         int hold_job_requests = 0;
     }
@@ -50,7 +51,7 @@ class StabilityMediaHandler inherits AbstractHttpRequestHandler {
         }
         if (hold) { hold.waitForZero(); }
         if (entered && cx.raw_path == "/v2beta/results/" + Job) { entered.dec(); }
-        if (delay) { usleep(int(delay) * 1000); }
+        if (*Counter all = hold_all) { all.waitForZero(); }
         return makeResponse(response_headers, status, response);
     }
 }
@@ -375,23 +376,29 @@ class StabilityMediaWireTest inherits QUnit::Test {
     }
 
     private concurrentTest() {
-        on_exit { handler.delay = 0ms; handler.entered = NOTHING; }
+        # the requests are held until the short wait has ended, so no time decides which wait ends first
+        Counter hold(1);
+        on_exit {
+            if (hold.getCount()) { hold.dec(); }
+            handler.hold_all = NOTHING;
+            handler.entered = NOTHING;
+        }
         handler.status = 200;
         handler.response_headers = {"Content-Type": "image/png"};
         handler.response = Png;
-        handler.delay = 200ms;
+        handler.hold_all = hold;
         Counter entered(1);
         Counter finished(1);
         handler.entered = entered;
-        StabilityAiDataProvider::StabilityAiDataProvider root(new StabilityAiRestClientIo(options));
+        StabilityAiDataProvider::StabilityAiDataProvider root(new StabilityAiRestClientIo(options + {"timeout": 60s}));
         auto wait = root.getChildProvider("wait-for-image");
         hash<auto> long_result;
         background sub () {
-            try { long_result = wait.doRequest({"job_id": Job, "operation_timeout": 2s}); }
+            try { long_result = wait.doRequest({"job_id": Job, "operation_timeout": 60s}); }
             catch (hash<ExceptionInfo> ex) { long_result = {"error": ex.err}; }
             finished.dec();
         }();
-        assertEq(0, entered.waitForZero(2s));
+        assertEq(0, entered.waitForZero(60s));
         bool timed_out = False;
         string other = strmul("b", 64);
         try { wait.doRequest({"job_id": other, "operation_timeout": 40ms}); }
@@ -401,8 +408,9 @@ class StabilityMediaWireTest inherits QUnit::Test {
             assertEq(other, ex.arg.job_id);
         }
         assertTrue(timed_out);
-        assertTrue(finished.waitForZero(1ms) != 0, "the short wait returned before the long request");
-        assertEq(0, finished.waitForZero(3s));
+        assertEq(1, finished.getCount(), "the short wait returned before the long request");
+        hold.dec();
+        assertEq(0, finished.waitForZero(60s));
         assertEq(Job, long_result.job_id);
         assertEq("succeeded", long_result.status);
     }

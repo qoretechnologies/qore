@@ -138,8 +138,8 @@ class NextRecordProcessor inherits DataProvider::AbstractDataProcessor {
 #! report after 100 records does not make the collector report, and its 101st record ends when the report is due
 class DeadlineProcessor inherits NextRecordProcessor {
     public {
-        #! the monotonic time when the 100th record ended
-        int end_100_us;
+        #! the monotonic time when the 101st record started, after the queue's report of the first 100 records
+        int start_101_us;
     }
 
     private {
@@ -160,8 +160,8 @@ class DeadlineProcessor inherits NextRecordProcessor {
         if (count == 100) {
             while (clock_get_monotonic_us() < due_us - interval_us / 2) {
             }
-            end_100_us = clock_get_monotonic_us();
         } else if (count == 101) {
+            start_101_us = clock_get_monotonic_us();
             while (clock_get_monotonic_us() < due_us) {
             }
         }
@@ -273,17 +273,27 @@ public class PipelineMetricsBusyFlushTest inherits QUnit::Test {
     #! ends when the interval falls due: the collector reports with it, and not an interval after the report of the
     #! 100 records
     timeIntervalDeadlineTest() {
+        # the case needs the first 100 records to be reported before the collector's report is due; where the machine is
+        # too slow for that, it is repeated with a longer interval
+        int interval_ms = 1000;
+        while (!timeIntervalDeadline(interval_ms)) {
+            interval_ms *= 2;
+            assertLe(64000, interval_ms, "100 records are processed within the interval");
+        }
+    }
+
+    #! returns False without a check of the reports if the first 100 records were not reported before the report was due
+    private bool timeIntervalDeadline(int interval_ms) {
         const int Records = 150;
-        const int IntervalMs = 1000;
-        QueueCollector collector(IntervalMs, 0);
+        QueueCollector collector(interval_ms, 0);
+        # the collection starts between these two times, when the pipeline is created
+        int first_due_us = clock_get_monotonic_us() + interval_ms * 1000;
         DataProviderPipeline pipe(<PipelineOptionInfo>{
             "name": "time-interval-deadline",
             "metrics_collector": collector,
         });
-        # the collector's report is due an interval after its collection started, when the pipeline was created: not
-        # later than an interval from now
-        int due_us = clock_get_monotonic_us() + IntervalMs * 1000;
-        DeadlineProcessor proc(Records, due_us, IntervalMs * 1000);
+        int due_us = clock_get_monotonic_us() + interval_ms * 1000;
+        DeadlineProcessor proc(Records, due_us, interval_ms * 1000);
         pipe.append(proc);
         for (int i = 0; i < Records; ++i) {
             pipe.submit({"a": i});
@@ -293,7 +303,9 @@ public class PipelineMetricsBusyFlushTest inherits QUnit::Test {
         }
         pipe.waitDone();
         assertEq(0, proc.timeouts, "every record but the last saw the next record submitted");
-        assertLt(due_us, proc.end_100_us, "the 100th record ended before the report time");
+        if (proc.start_101_us >= first_due_us) {
+            return False;
+        }
 
         list<hash<PipelineMetricsSnapshot>> snaps();
         while (collector.snapshots.size()) {
@@ -304,6 +316,7 @@ public class PipelineMetricsBusyFlushTest inherits QUnit::Test {
         assertEq(101, snaps[0].total_records_completed, "the first report comes with the record that ends when the "
             "report is due");
         assertEq(Records, snaps.last().total_records_completed);
+        return True;
     }
 
     recordIntervalCoverageTwoProcessorsTest() {
