@@ -416,32 +416,6 @@ only by these rules, each with a kill switch that makes the calls it admits boun
   (`qore_ir_collect_insensitive_read_params()`); no prologue work;
   `QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY`
 
-A call of a capture-less closure that the lowering fuses with its creation (a closure stored in a local and only called
-through it; JIT and AOT) takes the closure's native entry (AOT: `_closure_native_dispatch_<n>` and the closure's
-`_direct_fast` entry; JIT: the closure's `_fast` entry (`%jit_native_closure_result`)) only if
-`qore_ir_native_closure_call_eligible()` and `qore_ir_fast_entry_operands_need_no_binding()` admit its arguments.  The
-IR's value facts of an argument read in a loop are often weaker than its value: the local value facts dataflow forgets
-what it knows of the locals at a call of an unknown callee, so a local read after one has the facts of its declared type
-with its assigned state unknown (`*int`, boxed) even when the lowering holds it as a native `int`.  For these two tests
-an argument therefore takes the facts that its lowered representation proves
-(`QoreIRToLLVM::getLoweredNativeOperandFacts()`): a native `i64`, `double` or `i1` value that is not NaN-boxed is an
-assigned, never NOTHING, reference-free `int`, `float` or `bool`.  A value read natively from a boxed element
-(`native_boxed_sources`: `ListGetInt`, `ListGetFloat`) or with a cleanup slot (`invoke_alloca_map`) keeps its IR facts,
-as for `emitScalarCallRefEntryCall()`.  The element of a typed list reaches only a closure called where it is created
-(in a `select` or `foldl` operator, for example), never a stored closure's call, which has only locals and constants as
-arguments, as any other argument pins the call's target (`PinCallTarget`), which ends the fusion.  The native read
-converts an element that is NOTHING to a native zero, while `boxValue()` gives the generic call the element itself, so
-the exclusion keeps such a call where it binds the element; the language refuses NOTHING as the element of a typed
-list (an assignment past its end, `delete`, `remove`, `cast<>()` and an append raise `RUNTIME-TYPE-ERROR`), but the
-rule does not depend on it, and must stay as long as a native read can differ from its element.  The exclusion of
-boxed sources is kept by design: it is why the `select` calls of the fixture's `element_args()` take the generic path,
-which gives the result of the native entry (its `foldl` calls take the generic path for reasons other than this rule).
-A value with a cleanup slot that reaches such a call is NaN-boxed.  Before this rule the calls of stored closures took
-the generic path
-(`qore_rt_call_immediate_closure_aot()` or `qore_rt_call_immediate_closure()`, about 2900 instructions per call against
-150 in AOT code, qore#9522); `QORE_DISABLE_LOWERED_NATIVE_OPERAND_FACTS` disables the rule (testing only), and
-`examples/test/ir/AOTCapturelessClosureCalls.qtest` checks the paths that AOT and JIT code take.
-
 The kill switches of the plain container and object rules gate only the call-site test; the prologue of a function whose
 parameter has the plain type always makes its conversion (it returns a hash or list that has no complex type as it is,
 with no copy and no reference of its own).  A parameter whose argument the caller lends (the borrowed form: the entry
