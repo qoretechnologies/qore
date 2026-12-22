@@ -362,8 +362,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       can return no value, so that the request is sent without the header; see
       @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
-    - the error of a signed non-blocking token request, also in a ping, no longer shows the signature or a secret of
-      the request when the token endpoint returns it
+    - when the token endpoint refuses a signed non-blocking token request, also one of a ping, or answers it with an
+      unknown content type, the error no longer shows the signature or a secret of the request that the answer
+      returns; the error of another answer that cannot be used can still quote its body or the names of its keys
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_18 RestClient v2.18

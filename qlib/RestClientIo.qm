@@ -257,7 +257,8 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - the error of a refused token request, or of a token response with an unknown content type, also in a ping, no
-      longer shows the signature of the client's token signer when the token endpoint returns it
+      longer shows the signature of the client's token signer when the token endpoint returns it; the error of another
+      response that cannot be used can still quote its body or the names of its keys
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
