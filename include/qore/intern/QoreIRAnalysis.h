@@ -472,6 +472,18 @@ DLLLOCAL bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFuncti
 */
 DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
 
+//! Returns true if a top-level local must be read from the runtime stack without caching a strong reference
+/** A top-level local is in scope for every function, method, and destructor in the program even when it is not
+    closure-bound.  Holding a strong reference to its value in a caller's local cache (native reload tracker, entry
+    cleanup slot, or IR interpreter slot cache) delays object destruction when a callee clears or replaces the
+    variable (qore#9644) and can inflate container refcounts observed by callees.  Top-level locals declared with
+    plain unobservable scalar types (int, float, bool, char, number, date, timeout, string, binary, data, and their
+    encoded/soft/or-nothing forms) have no destructors, cannot hold objects, containers, closures, or references, and
+    cannot be targets of weak references, so they keep cached-local performance (preserving exact scalar stores and
+    in-place top-level string append while call-site cache invalidation keeps cross-call mutations visible).
+*/
+DLLLOCAL bool qore_ir_top_level_local_reads_from_runtime(const LocalVar* local);
+
 //! Returns true for an operator whose value holds no reference to its operands
 /** A conversion to bool, a negation, a comparison, a type test, exists and elements; not a comparison that may
     dispatch to a plugin operation (EqPlugin...GePlugin), whose result can hold a reference to its operands
