@@ -56,9 +56,6 @@ FORWARD_RE = re.compile(r"^(?:(?:Logger::)?LoggerWrapper::)?getLoggerForObject\s
 ALLOWED = {
     ("Logger.qm", "obj.setLogger(LoggerWrapper::getLoggerForObject(logger,obj))"):
         "LoggerWrapper::setLoggerOf() itself",
-    ("OpenApi3.qm", "deps.setLogger(owner_key,logger)"):
-        "OpenApi3RuntimeDeps is final (no tenant subclass can stand in for it), setLogger() requires the module's "
-        "owner key, and it only stores the value for #8992 published-object checks",
 }
 
 #: a dynamic call of a method that a logger is given to (call_object_method(obj, "setLogger", logger) or
