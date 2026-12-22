@@ -79,8 +79,50 @@ public class MistralRestClientTest inherits QUnit::Test {
         if (LiveProvider::get("mistral", "MISTRALAI_APIKEY")) {
             addTestCase("live: valid and invalid API keys", \livePingTest());
         }
+        addTestCase("configured and per-request reasoning efforts", \configuredEffortTest());
         addTestCase("model-specific reasoning capabilities", \reasoningCapabilitiesTest());
         set_return_value(main());
+    }
+
+    private configuredEffortTest() {
+        hash<QoreLlmUtils::LlmBackendConfig> cfg();
+        cfg.mode = "mistral";
+        cfg.url = "https://offline.invalid";
+        cfg.model = "mistral-large-4";
+        cfg.reasoning_effort = "none";
+        MistralBodyTestProvider provider(cfg);
+        hash<QoreLlmUtils::LlmRequestOptions> opts();
+        assertEq("low", provider.wire(opts).reasoning_effort);
+        foreach string model in (("mistral-medium-3-5", "mistral-medium-3.5", "mistral-medium-3",
+                "mistral-medium-2604", "mistral-medium-latest", "mistral-medium", "mistral-vibe-cli-latest",
+                "mistral-vibe-cli-with-tools", "magistral-medium-latest", "mistral-small-2603",
+                "mistral-small-latest", "mistral-vibe-cli-fast", "magistral-small-latest",
+                "mistral-large-2512", "mistral-large-latest", "unknown-model")) {
+            opts.model = model;
+            assertEq("none", provider.wire(opts).reasoning_effort, model);
+            opts.reasoning_effort = "high";
+            assertEq("high", provider.wire(opts).reasoning_effort, model);
+            opts.reasoning_effort = NOTHING;
+        }
+        opts.body_options = {"model": "mistral-large-4-0"};
+        assertEq("low", provider.wire(opts).reasoning_effort);
+        cfg.model = "mistral-medium-latest";
+        foreach string effort in (("none", "low", "medium", "high")) {
+            cfg.reasoning_effort = effort;
+            MistralBodyTestProvider medium(cfg);
+            foreach string model in (("mistral-large-4", "mistral-large-4-0")) {
+                hash<QoreLlmUtils::LlmRequestOptions> req();
+                req.model = model;
+                assertEq(effort == "none" ? "low" : effort, medium.wire(req).reasoning_effort, model);
+                foreach string pin in (("none", "low", "medium", "high")) {
+                    req.reasoning_effort = pin;
+                    assertEq(pin, medium.wire(req).reasoning_effort, model);
+                }
+                req.reasoning_effort = NOTHING;
+                req.body_options = {"reasoning_effort": "none"};
+                assertEq("none", medium.wire(req).reasoning_effort, model);
+            }
+        }
     }
 
     private reasoningCapabilitiesTest() {
@@ -92,7 +134,7 @@ public class MistralRestClientTest inherits QUnit::Test {
             assertEq(("low", "medium", "high"), MistralRestClientBase::getModelReasoningEfforts(model));
             hash<QoreLlmUtils::LlmRequestOptions> opts();
             opts.model = model;
-            assertNothing(provider.wire(opts).reasoning_effort);
+            assertFalse(provider.wire(opts).hasKey("reasoning_effort"));
             foreach string effort in (("low", "medium", "high")) {
                 opts.reasoning_effort = effort;
                 assertEq(effort, provider.wire(opts).reasoning_effort);
