@@ -133,8 +133,13 @@ private:
     DLLLOCAL void buildFromHash(const QoreHashNode* schema_def, ExceptionSink* xsink);
 
     //! Build a DescriptorProto (message) from a Qore hash
+    /** @param msg the message to build
+        @param msg_def the definition of the message
+        @param path the location of the definition in the schema definition, for error messages
+        @param xsink Qore-language exceptions are raised here
+    */
     DLLLOCAL void buildMessage(google::protobuf::DescriptorProto* msg,
-        const QoreHashNode* msg_def, ExceptionSink* xsink);
+        const QoreHashNode* msg_def, const std::string& path, ExceptionSink* xsink);
 
     //! Error collector for protobuf parser errors
     class ErrorCollector : public google::protobuf::compiler::MultiFileErrorCollector {

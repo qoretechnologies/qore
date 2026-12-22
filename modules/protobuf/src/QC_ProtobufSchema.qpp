@@ -257,8 +257,9 @@ ProtobufSchema::constructor(list<binary> serialized_descriptors) {
 
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
-    @throw PROTOBUF-SCHEMA-ERROR if the definition is invalid, if \c syntax is not a string, or if a name, type, label,
-    \c syntax or \c package string contains a NUL character
+    @throw PROTOBUF-SCHEMA-ERROR if the definition is invalid, if \c syntax is not a string, if a value that must be a
+    hash or a list has another type (the error gives its location, ex: <tt>messages.Person.fields[0]</tt>), or if a
+    name, type, label, \c syntax or \c package string contains a NUL character
 
     @note The programmatic constructor supports messages, scalar fields, repeated fields,
     nested messages, enums, oneofs, services, and packed options. \c map fields require
