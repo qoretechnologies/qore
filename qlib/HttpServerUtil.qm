@@ -4317,6 +4317,10 @@ class HttpRawRequestScope {
         static hash<string, bool> host_view_classes;
         #! protects host_view_classes
         static Mutex host_view_lck();
+%ifdef QoreDebug
+        #! test-only fault-injection hook for callerIsRestricted()/isRestricted(object) (qore#9645)
+        static *code<nothing(string)> dbg_restriction_check_hook;
+%endif
     }
 
     private:internal {
@@ -4570,6 +4574,12 @@ class HttpRawRequestScope {
     #! cannot be decided
     static bool callerIsRestricted() {
         try {
+%ifdef QoreDebug
+            *code<nothing(string)> hook = dbg_restriction_check_hook;
+            if (hook) {
+                hook("callerIsRestricted");
+            }
+%endif
             return SandboxManager::isRestricted();
         } catch (hash<ExceptionInfo> ex) {
             return True;
@@ -4581,11 +4591,24 @@ class HttpRawRequestScope {
     #! closed: @ref True if it cannot be decided
     static bool isRestricted(object obj) {
         try {
+%ifdef QoreDebug
+            *code<nothing(string)> hook = dbg_restriction_check_hook;
+            if (hook) {
+                hook("isRestricted");
+            }
+%endif
             return SandboxManager::isFromRestrictedProgram(obj);
         } catch (hash<ExceptionInfo> ex) {
             return True;
         }
     }
+
+%ifdef QoreDebug
+    #! sets the test-only fault-injection hook (called by HttpServerValueAccess::dbgSetRestrictionCheckHook())
+    static setDbgRestrictionCheckHook(*code<nothing(string)> hook) {
+        dbg_restriction_check_hook = hook;
+    }
+%endif
 }
 
 #! the contexts of the connections that AbstractHttpSocketHandlerInterface::start() starts for a handler of
@@ -4740,6 +4763,30 @@ public final class HttpServerValueAccess {
     hash<auto> getContext(AbstractHttpRequestHandler handler, hash<auto> cx) {
         return HttpServerContextScope::get(handler, cx);
     }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test-only fault-injection hook for HttpRawRequestScope::callerIsRestricted() and isRestricted(object);
+    #! a debug build of the library only (qore#9645)
+    /** For tests: the hook is process-wide, so only trusted code with process control can set it, and the method
+        exists only in a debug build of the library.
+
+        @param hook the hook, called with \c "callerIsRestricted" or \c "isRestricted", or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox
+    */
+    static dbgSetRestrictionCheckHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the restriction check test hook of HTTP server utilities",
+            hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the restriction check test hook of HTTP server utilities from a "
+                "context with restricted process control";
+        }
+        HttpRawRequestScope::setDbgRestrictionCheckHook(hook);
+    }
+    #! @endcond
+%endif
 }
 
 #! The capability of a dispatch of requests to make the raw request of a request current (qore#6843)
