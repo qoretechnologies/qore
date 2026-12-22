@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires QoreLlmTypes
 %requires QoreRagTypes
 %requires QoreMediaUtils
@@ -453,6 +454,8 @@ string sub copy_factory(object f) {
             \sandboxedUnfreezableRefusedTest());
         addTestCase("published factory with shared held object or plain data is admitted and immutable after registration",
             \publishedImmutabilityTest());
+        addTestCase("out-of-library factory holding an unfrozen Mutex gets strict refusal without misleading module remedy",
+            \outOfLibraryStrictRefusalMessageTest());
         set_return_value(main());
     }
 
@@ -579,5 +582,58 @@ string sub copy_factory(object f) {
                 assertTrue(SandboxManager::isSharedObject(f), kind + ": plain data factory shared");
             }
         }
+    }
+
+    #! S2: an out-of-library module loaded by unrestricted host code whose factory holds an unfrozen Mutex must
+    #! receive the strict "not frozen" refusal unchanged, without SandboxPublication::explainRefusal() appending
+    #! the misleading "install in a directory of library code" remedy (qore#9651)
+    outOfLibraryStrictRefusalMessageTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = sprintf("Q9651ExtStrict%d", getpid());
+        string key = new_key("llm");
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires QoreLlmTypes
+module %s {
+    version = \"1.0\"; desc = \"qore#9651 strict refusal message fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { QoreLlmUtils::LlmProviderRegistry::registerFactory(new %s::F()); };
+}
+public namespace %s {
+public class F inherits QoreLlmUtils::AbstractLlmProviderFactory {
+    private {
+        Mutex m();
+    }
+    string getMode() {
+        return %y;
+    }
+    string getDisplayName() {
+        return \"ext-strict\";
+    }
+    QoreLlmUtils::AbstractLlmProvider create(hash<QoreLlmUtils::LlmBackendConfig> config) {
+        throw \"FIXTURE\", \"not for use\";
+    }
+}
+}
+", mod, mod, mod, key));
+        f.close();
+
+        string err_code = "";
+        string err_desc = "";
+        try {
+            load_module(path);
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_desc = ex.desc;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err_code, "strict refusal raised SANDBOX-REGISTRATION-ERROR");
+        assertRegex("Mutex.*that is not frozen", err_desc, "strict refusal names the unfrozen Mutex");
+        assertEq(-1, err_desc.find("factory's class is declared by module"),
+            "strict refusal does not append out-of-library class explanation: " + err_desc);
+        assertEq(-1, err_desc.find("install the module in a directory of library code"),
+            "strict refusal does not append misleading library-directory remedy: " + err_desc);
+        assertNothing(get_factory("llm", key), "nothing registered after strict refusal");
     }
 }

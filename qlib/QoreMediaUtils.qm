@@ -95,8 +95,9 @@ f.write(r.image);
     @subsection qoremediautils_1_3 QoreMediaUtils v1.3
     - \c QoreMediaUtils::MediaProviderRegistry publishes each factory strictly
       (\c SandboxManager::freezePublishedObjects() with \c strict = \c True), refusing a factory that reaches any
-      object that is not frozen (\c SANDBOX-REGISTRATION-ERROR) and storing nothing (see
-      @ref sandbox_published_objects;
+      object that is not frozen (\c SANDBOX-REGISTRATION-ERROR; typically a \c Mutex, \c Queue, \c RWLock, or
+      \c Counter member held by the factory — share it first with \c SandboxManager::shareObject() or do not hold it)
+      and storing nothing (see @ref sandbox_published_objects;
       <a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>)
 
     @subsection qoremediautils_1_2 QoreMediaUtils v1.2
