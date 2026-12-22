@@ -80,5 +80,21 @@ class DataFrameElementTypesTest inherits QUnit::Test {
         string desc = exact("concat list element 1 is not a DataFrame");
         assertThrows("DATAFRAME-ERROR", desc, sub () { DataFrame r = DataFrame::concat(l); });
         assertThrows("DATAFRAME-ERROR", desc, sub () { DataFrame r = DataFrame::concat(l, 1); });
+
+        # a deleted object that the list holds
+        DataFrame deleted(({"b": 2},));
+        l = (df, deleted);
+        delete deleted;
+        foreach int axis in (0, 1) {
+            try {
+                DataFrame r = DataFrame::concat(l, axis);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OBJECT-ALREADY-DELETED", ex.err, sprintf("axis %d", axis));
+                assertEq(NOTHING, ex.next, sprintf("axis %d: one exception", axis));
+            }
+        }
+        # the same column twice
+        assertThrows("DATAFRAME-COLUMN-ERROR", sub () { DataFrame r = DataFrame::concat((df, df), 1); });
     }
 }

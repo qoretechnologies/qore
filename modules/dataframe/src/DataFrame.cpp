@@ -805,7 +805,7 @@ void setDataFramePrivate(QoreObject& obj, QoreDataFrame* df) {
     df->attach(obj);
 }
 
-//! Returns the hash or list in a list element, or nullptr if the element has another type
+//! Returns the hash in a list element, or nullptr if the element has another type
 /** QoreValue::get() does not check the type of the value, so the type must be checked first
 */
 static const QoreHashNode* getElementHash(const QoreListNode* l, size_t i) {
@@ -813,6 +813,7 @@ static const QoreHashNode* getElementHash(const QoreListNode* l, size_t i) {
     return v.getType() == NT_HASH ? v.get<const QoreHashNode>() : nullptr;
 }
 
+//! Returns the list in a list element, or nullptr if the element has another type
 static const QoreListNode* getElementList(const QoreListNode* l, size_t i) {
     QoreValue v = l->retrieveEntry(i);
     return v.getType() == NT_LIST ? v.get<const QoreListNode>() : nullptr;
@@ -2852,6 +2853,9 @@ QoreDataFrame* QoreDataFrame::concat(const QoreListNode* dataframes, int axis,
             }
             ReferenceHolder<QoreDataFrame> cur_df(static_cast<QoreDataFrame*>(
                 df_obj->getReferencedPrivateData(CID_DATAFRAME, xsink)), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
             if (!cur_df) {
                 xsink->raiseException("DATAFRAME-ERROR", "concat list element %zu is not a DataFrame", d);
                 return nullptr;
@@ -3198,6 +3202,10 @@ QoreDataFrame* QoreDataFrame::concat(const QoreListNode* dataframes, int axis,
 
         ReferenceHolder<QoreDataFrame> cur_df(static_cast<QoreDataFrame*>(
             df_obj->getReferencedPrivateData(CID_DATAFRAME, xsink)), xsink);
+        if (*xsink) {
+            delete result;
+            return nullptr;
+        }
         if (!cur_df) {
             delete result;
             xsink->raiseException("DATAFRAME-ERROR",

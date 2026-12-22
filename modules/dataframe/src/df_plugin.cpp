@@ -485,7 +485,7 @@ extern "C" DLLEXPORT uint64_t dataframe_slice(uint64_t self_bits, uint64_t args_
     if (*xsink || !df) {
         return dataframeBitsFromValue(QoreValue());
     }
-    const QoreListNode* args = args_value.get<const QoreListNode>();
+    const QoreListNode* args = args_value.getType() == NT_LIST ? args_value.get<const QoreListNode>() : nullptr;
     if (!args || args->size() != 2) {
         xsink->raiseException("DATAFRAME-PLUGIN-ERROR",
             "DataFrame range slice requires exactly 2 range arguments");

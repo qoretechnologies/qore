@@ -1112,6 +1112,8 @@ DataFrame DataFrame::sortBy(list<string> columns, *list<auto> ascending) [flags=
 
     @throw DATAFRAME-ERROR if the axis is not 0 or 1, an element of the list is not a DataFrame (ex: a weak reference to
     a deleted one), or the DataFrames have different numbers of rows with axis 1
+    @throw DATAFRAME-COLUMN-ERROR if more than one DataFrame has a column of the same name with axis 1
+    @throw OBJECT-ALREADY-DELETED if a DataFrame of the list has been deleted
 */
 static DataFrame DataFrame::concat(list<DataFrame> dataframes, *int axis) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     QoreDataFrame* result = QoreDataFrame::concat(dataframes, axis ? static_cast<int>(axis) : 0, xsink);
