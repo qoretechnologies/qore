@@ -195,7 +195,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
 
     ioPollingTest() {
         foreach hash<auto> target in (getTargets()) {
-            foreach *string signature in (("sig", NOTHING)) {
+            foreach *string signature in (("SIGNED-1", NOTHING)) {
                 Signer signer();
                 signer.signature = signature;
                 RestClientIo client = cast<RestClientIo>(getClient(True, target.alt));
@@ -208,7 +208,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
                 assertEq(exists signature, hdr.hasKey("x-sig"), label + ": header");
                 if (signature) {
                     # the client that makes the request does not show the signature in its errors
-                    hash<auto> error = {"desc": "got sig", "arg": {"headers": {"x-echo": "sig"}}};
+                    hash<auto> error = {"desc": "got SIGNED-1", "arg": {"headers": {"x-echo": "SIGNED-1"}}};
                     assertEq({"desc": "got <redacted>", "arg": {"headers": {"x-echo": "<redacted>"}}},
                         req.rcio.getSafeDiagnostic(error, req.headers), label + ": diagnostics");
                 }
@@ -274,7 +274,8 @@ class TokenSignerUrlTest inherits QUnit::Test {
     #! the error of a refused token request does not show the signature that the server returns
     echoTest(bool io) {
         object client = getClient(io, "/token/echo");
-        client.setAltTokenSigner(string sub (hash<auto> req) { return "sig-secret-1"; }, Header);
+        # the value has no part that is redacted for another reason, such as the client secret
+        client.setAltTokenSigner(string sub (hash<auto> req) { return "SIGNED-1"; }, Header);
         handler.take();
         *hash<ExceptionInfo> err;
         try {
@@ -283,10 +284,10 @@ class TokenSignerUrlTest inherits QUnit::Test {
             err = ex;
         }
         # the server got the signature, and its answer is in the error
-        assertEq(("sig-secret-1",), (map $1.signature, handler.take()));
+        assertEq(("SIGNED-1",), (map $1.signature, handler.take()));
         string text = sprintf("%y", err);
         assertRegex("bad", text);
-        assertNRegex("sig-secret-1", text);
+        assertNRegex("SIGNED-1", text);
     }
 
     urlTest() {
