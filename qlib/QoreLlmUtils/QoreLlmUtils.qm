@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -261,6 +261,11 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_2 QoreLlmUtils Module Version 1.2
+    - a collected stream of a request with an output schema has only the JSON output as its content with Claude models,
+      whose responses can have another text block before it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
 
     @subsection qorellmutils_1_1 QoreLlmUtils Module Version 1.1
     - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector" fails closed on text that it cannot scan

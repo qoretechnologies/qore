@@ -1192,7 +1192,7 @@ if (resp.stop_reason == "tool_use") {
     hash<ChatResponse> chatStreamCollect(list<hash<ChatMessage>> messages,
             *code<nothing(hash<ChatStreamEvent>)> on_event,
             *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
-        hash<auto> state = newOpenAiStreamState(provider.getRequestModel(opts));
+        hash<auto> state = newOpenAiStreamState(provider.getRequestModel(opts), exists opts.output_schema);
         *hash<auto> last_raw;
         chatStream(messages, sub (hash<ChatStreamEvent> event) {
             chatStreamEventToOpenAiChunk(\state, event);
@@ -1366,7 +1366,7 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
             };
         }
         hash<auto> state = newOpenAiStreamState(options.model
-            ?? provider.getModel());
+            ?? provider.getModel(), exists options.output_schema);
         chatStream(messages, sub (hash<ChatStreamEvent> event) {
             *hash<auto> chunk = chatStreamEventToOpenAiChunk(\state, event);
             if (chunk) {
@@ -1592,7 +1592,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
         LlmAsyncOperation op = LlmAsyncOperation::forCall(\options, async_opts);
         hash<auto> state = newOpenAiStreamState(options.model
-            ?? provider.getModel());
+            ?? provider.getModel(), exists options.output_schema);
         hash<auto> ctx = {
             "body": body,
             "messages": messages,
@@ -2707,7 +2707,12 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
     }
 
-    private static hash<auto> newOpenAiStreamState(*string model) {
+    #! Returns the state of a new stream
+    /** @param model the model of the request
+        @param structured_output True if the request has an output schema; see
+        @ref AbstractLlmProvider::updateOpenAiStreamStateFromRaw()
+    */
+    private static hash<auto> newOpenAiStreamState(*string model, bool structured_output = False) {
         return {
             "id": NOTHING,
             "model": model,
@@ -2716,6 +2721,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             "finish_reason": NOTHING,
             "usage": NOTHING,
             "provider_diagnostics": NOTHING,
+            "structured_output": structured_output,
         };
     }
 

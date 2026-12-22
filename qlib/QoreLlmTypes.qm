@@ -2345,7 +2345,10 @@ startRequestAsync(op, opts, hash<LlmAsyncSubmission> sub (EventNotifier notifier
         \c candidates[0].finishReason) override.  Providers whose responses
         carry reasoning blocks that must be replayed collect them as a list in
         \c state.reasoning_blocks; the state can hold further provider-specific
-        keys.
+        keys.  \c state.structured_output is True for a request with an output
+        schema: a provider whose responses can have text before the block with
+        the JSON output clears \c state.content when a new text block starts;
+        the text of the event is added to it after this call.
 
         @param state the OpenAI-compatible stream-state hash being accumulated
         @param raw the parsed provider-native event hash, or @ref nothing

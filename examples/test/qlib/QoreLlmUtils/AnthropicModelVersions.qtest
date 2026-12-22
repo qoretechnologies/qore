@@ -27,6 +27,11 @@
 
 #! answers Anthropic Messages API requests, as JSON or as an event stream, and keeps the request bodies
 class AnthropicModelVersionsHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the usage of every response
+        const Usage = {"input_tokens": 7, "cache_read_input_tokens": 5, "output_tokens": 3};
+    }
+
     private {
         list<hash<auto>> bodies = ();
         Mutex m();
@@ -42,6 +47,8 @@ class AnthropicModelVersionsHandler inherits AbstractHttpRequestHandler {
         hash<auto> block = parsed.tool_choice.type == "tool"
             ? {"type": "tool_use", "id": "toolu_1", "name": parsed.tool_choice.name, "input": {"answer": "ok"}}
             : {"type": "text", "text": "{\"answer\": \"ok\"}"};
+        # an earlier text block can hold unfinished JSON
+        list<hash<auto>> blocks = block.type == "text" ? ({"type": "text", "text": "{\"ans"}, block) : (block,);
         string stop = block.type == "tool_use" ? "tool_use" : "end_turn";
         # output that never matched its schema: an earlier tool call stays, and the text is cut short
         *list<hash<auto>> failed_blocks;
@@ -58,19 +65,29 @@ class AnthropicModelVersionsHandler inherits AbstractHttpRequestHandler {
                 "type": "message",
                 "model": parsed.model,
                 "role": "assistant",
-                "content": failed_blocks ?? (block,),
+                "content": failed_blocks ?? blocks,
                 "stop_reason": stop,
-                "usage": {"input_tokens": 7, "output_tokens": 3},
+                "usage": Usage,
             }), {"Content-Type": MimeTypeJson});
         }
         list<hash<auto>> events = (
             {"type": "message_start", "message": {"id": "msg_1", "model": parsed.model, "role": "assistant",
-                "content": (), "usage": {"input_tokens": 1, "output_tokens": 0}}},
-            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}},
-            {"type": "content_block_stop", "index": 0},
-            {"type": "message_delta", "delta": {"stop_reason": stop},
-                "usage": {"input_tokens": 7, "output_tokens": 3}},
+                "content": (), "usage": Usage + {"output_tokens": 1}}},
+        );
+        # each text block in two fragments
+        list<string> texts = parsed.output_config.format ? (map $1.text, blocks) : ("ok",);
+        foreach string text in (texts) {
+            int index = $#;
+            events += {"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}};
+            foreach string part in ((text.substr(0, 1), text.substr(1))) {
+                events += {"type": "content_block_delta", "index": index,
+                    "delta": {"type": "text_delta", "text": part}};
+            }
+            events += {"type": "content_block_stop", "index": index};
+        }
+        events += (
+            # only the output tokens: the ID, the model and the other counts are in message_start
+            {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": Usage{"output_tokens",}},
             {"type": "message_stop"},
         );
         string sse = foldl $1 + $2, (map sprintf("event: %s\ndata: %s\n\n", $1.type, make_json($1)), events);
@@ -119,6 +136,9 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
             "claude-3-7-sonnet-20250219": NOTHING,
             "claude-opus-5-6-v1": NOTHING,
             "claude-opus-5-123": NOTHING,
+            # a snapshot date is not a major version
+            "claude-opus-20261001": NOTHING,
+            "claude-opus-10-1": ("opus", 10, 1),
             "claude-opus": NOTHING,
             "us.anthropic.claude-opus-5-6": NOTHING,
             "gpt-5.5": NOTHING,
@@ -218,6 +238,7 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
         addTestCase("Bedrock model IDs follow the Anthropic rules", \bedrockTest());
         addTestCase("request bodies of chat() and chatStreamCollect()", \chatBodyTest());
         addTestCase("request bodies of complete() with an output schema", \completeBodyTest());
+        addTestCase("the last text block holds the JSON output", \lastTextBlockTest());
         addTestCase("output that never matched its schema is an error", \schemaFailureTest());
         set_return_value(main());
     }
@@ -325,12 +346,15 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
     completeBodyTest() {
         foreach string model in (keys BodyModels) {
             LlmBackend llm = newBackend(model);
-            llm.complete("system", "answer", Schema);
+            hash<LlmCompletionResult> result = llm.complete("system", "answer", Schema);
+            assertEq({"answer": "ok"}, parse_json(result.content), model + ": the last text block or the tool input");
             hash<auto> body = handler.takeLastBody();
             if (AnthropicLlmProvider::rejectsForcedToolChoice(model)) {
                 # the schema goes in as structured output, not as a forced tool
                 assertTrue(body.tool_choice.type != "tool" && body.tool_choice.type != "any", model);
                 assertEq("json_schema", body.output_config.format.type, model);
+                # these models refuse keywords that are not part of JSON Schema, such as the name of the tool
+                assertEq(Schema - "name", body.output_config.format.schema, model);
             } else {
                 assertEq({"type": "tool", "name": "result"}, body.tool_choice, model);
             }
@@ -338,6 +362,28 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
     }
 
     # the response must be discarded: no content, no tool call, no normal end, and no second billed request
+    lastTextBlockTest() {
+        LlmBackend llm = newBackend("claude-opus-5-6");
+        list<hash<ChatMessage>> messages = (<ChatMessage>{"role": "user", "content": "hi"},);
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{"output_schema": Schema};
+        assertEq({"answer": "ok"}, parse_json(llm.chat(messages, NOTHING, opts).content), "chat");
+        assertEq({"answer": "ok"}, parse_json(llm.chatStreamCollect(messages, NOTHING, NOTHING, opts).content),
+            "chatStreamCollect");
+        hash<auto> body = {
+            "messages": ({"role": "user", "content": "hi"},),
+            "response_format": {"type": "json_schema", "json_schema": {"name": "result", "schema": Schema}},
+        };
+        code<nothing(hash<auto>)> ignore = sub (hash<auto> chunk) {};
+        assertEq({"answer": "ok"},
+            parse_json(llm.chatCompletionsStream(body, ignore).choices[0].message.content), "chatCompletionsStream");
+        LlmThreadPoolExecutor executor(1);
+        on_exit executor.shutdown();
+        hash<LlmAsyncCallOptions> async_opts = <LlmAsyncCallOptions>{"executor": executor};
+        assertEq({"answer": "ok"},
+            parse_json(llm.chatCompletionsStreamAsync(body, ignore, async_opts).get().choices[0].message.content),
+            "chatCompletionsStreamAsync");
+    }
+
     schemaFailureTest() {
         list<hash<auto>> telemetry = ();
         Mutex telemetry_lock();
@@ -385,13 +431,12 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
             assertEq("LLM-ERROR", ex.err, i.key);
             assertRegex("schema_enforcement_failed", ex.desc, i.key);
             # the response is billed, so its usage is kept; its content is not
-            assertEq({"input_tokens": 7, "output_tokens": 3}, ex.arg._qore_llm_response.usage, i.key + ": usage");
-            assertFalse(ex.arg._qore_llm_response.hasKey("content"), i.key + ": content");
+            assertEq({"id": "msg_1", "model": "claude-opus-5-6", "usage": AnthropicModelVersionsHandler::Usage},
+                ex.arg._qore_llm_response, i.key + ": response");
             assertEq(1, handler.takeCount(), i.key + ": requests");
             assertEq((), (select events, $1.done || $1.raw.type == "message_delta"), i.key + ": no end of the stream");
             assertEq("error", telemetry.last().type, i.key + ": telemetry");
-            assertEq({"input_tokens": 7, "output_tokens": 3},
-                telemetry.last().raw_usage{"input_tokens", "output_tokens"}, i.key + ": telemetry usage");
+            assertEq(AnthropicModelVersionsHandler::Usage, telemetry.last().raw_usage, i.key + ": telemetry usage");
         }
         # the backend stays usable
         assertEq("{\"answer\": \"ok\"}", llm.chat((<ChatMessage>{"role": "user", "content": "hi"},)).content);

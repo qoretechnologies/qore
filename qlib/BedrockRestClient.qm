@@ -191,6 +191,9 @@ hash<ChatResponse> r = p.chat((
       Opus 5.6 and Claude Sonnet 5.6 cannot turn thinking off and reject a forced tool choice, as do later versions of
       Claude Opus and Sonnet 5.5 and of Claude Fable and Mythos; requires AnthropicRestClient 1.5
       (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
+    - the answer to a request with an output schema is the last text block of the response, which holds the JSON output,
+      and keywords that are not part of JSON Schema, such as \c nullable, no longer make a schema take the tool route
+      (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
 
     @subsection bedrockrestclient_v1_4_0 BedrockRestClient v1.4.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -1027,7 +1030,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         hash<auto> resp = postConverse(body, opts);
         return <QoreLlmUtils::LlmCompletionResult>{
             "content": extractConverseText(resp.body, getStructuredOutputTool(output_schema ?? opts.output_schema,
-                opts)),
+                opts), exists (output_schema ?? opts.output_schema)),
             "usage": normalizeUsage(resp.body.usage),
         };
     }
@@ -1394,6 +1397,12 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         if (usage) {
             state.usage = normalizeUsage(usage);
         }
+        # the last text block holds the structured output: an earlier one can hold unfinished JSON
+        if (state.structured_output && exists raw.contentBlockDelta.delta.text
+                && state.text_index !== raw.contentBlockDelta.contentBlockIndex) {
+            state.text_index = raw.contentBlockDelta.contentBlockIndex;
+            state.content = "";
+        }
         # a reasoning block is built from its deltas and kept when it stops, in order, for its replay
         if (raw.contentBlockDelta.delta.reasoningContent.typeCode() == NT_HASH) {
             hash<auto> delta = raw.contentBlockDelta.delta.reasoningContent;
@@ -1681,8 +1690,8 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         @since BedrockRestClient 1.2
     */
     static *hash<auto> getClaudeReasoningEffortFields(string model_id, string effort) {
-        string id = capabilityModelId(model_id);
-        if (id !~ /^([a-z-]+\.)?anthropic\.claude-/) {
+        *string id = claudeModelId(model_id);
+        if (!id) {
             return NOTHING;
         }
         if (effort == "none") {
@@ -1691,8 +1700,6 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         if (effort == "minimal") {
             effort = "low";
         }
-        id = regex_subst(id, "^([a-z-]+\\.)?anthropic\\.", "");
-        id = regex_subst(id, "-v[0-9]+(:[0-9]+)?$", "");
         if (id =~ /^claude-mythos-preview(-[0-9]{8})?$/) {
             return {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}};
         }
@@ -1984,7 +1991,10 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             "model": getBedrockModelId(opts),
             "stop_reason": BedrockLlmProvider::mapStopReason(stop_reason,
                 tool_calls),
-            "content": structured_content ?? (text_parts ? text_parts.join("") : NOTHING),
+            # the last text block holds a structured output: an earlier one can hold unfinished JSON
+            "content": structured_content ?? (text_parts
+                ? (opts.output_schema ? text_parts.last() : text_parts.join(""))
+                : NOTHING),
             "tool_calls": tool_calls,
             "reasoning_blocks": reasoning_blocks,
             "usage": normalizeUsage(body.usage),
@@ -1996,8 +2006,10 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     /** @param body the response body
         @param structured_tool the name of the structured-output tool when the request took the tool route: the
         input of its call is the answer, as JSON
+        @param structured True if the request has an output schema: the last text block holds the answer, as an earlier
+        one can hold unfinished JSON
     */
-    private:internal string extractConverseText(hash<auto> body, *string structured_tool) {
+    private:internal string extractConverseText(hash<auto> body, *string structured_tool, bool structured = False) {
         list<string> parts = ();
         foreach hash<auto> block in (body.output.message.content ?? ()) {
             if (structured_tool && block.toolUse.name == structured_tool) {
@@ -2007,7 +2019,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 push parts, block.text;
             }
         }
-        return parts.join("");
+        return structured ? (parts.last() ?? "") : parts.join("");
     }
 
     #! Returns the name of the structured-output tool if a request with this schema takes the tool route
@@ -2057,7 +2069,8 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
 
     #! Returns the schema to send as Bedrock's native structured output, or NOTHING for the tool route
     /** Native structured output is used for a model that supports it (@ref supportsNativeStructuredOutput()) and a
-        schema that Bedrock takes as it is, so that no constraint is dropped: one that
+        schema that Bedrock takes with no constraint dropped: one that, without the keywords that are not part of JSON
+        Schema (@ref AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords()),
         @ref AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema() "AnthropicLlmProvider::structuredOutputSchema()"
         leaves unchanged, without \c minLength, \c maxLength or an external \c $ref, and with at most
         @ref BedrockRestClient::MaxNativeStructuredOutputOptionalProperties "MaxNativeStructuredOutputOptionalProperties"
@@ -2074,6 +2087,8 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         if (!supportsNativeStructuredOutput(model_id)) {
             return;
         }
+        # a keyword that is not part of JSON Schema is not a constraint of the schema
+        schema = AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords(schema);
         *hash<auto> reduced = AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema(schema);
         # a schema with a constraint that would have to be dropped, or that cannot be expressed
         if (!reduced || reduced != schema || hasUnsupportedNativeKeyword(schema)) {
