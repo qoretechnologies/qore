@@ -348,10 +348,8 @@ for a deferred initialization of trusted code: the publication decides with the 
   (`shareHeldValues()`), which the publication does not freeze, as they are not types or fields.  The data provider
   factory registry (`DataProvider::registerFactory()`) and the setters of the async I/O loggers still publish without
   the strict check or a check of the value: an object of another class that a factory or a logger reaches is
-  registered, not frozen (an open gap of qore#8992).  The factory registries of `QoreLlmTypes` (LLM providers),
-  `QoreRagTypes` (chunkers, embedders, rerankers, vector stores), `QoreMediaUtils` (image and video generators) and
-  `QoreSpeechUtils` (speech synthesizers and transcribers) now publish strictly (qore#9651). The inventory class of
-  these registries is `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+  registered, not frozen (an open gap of qore#8992).  The inventory class of the DataProvider type cache is
+  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
 - **Atomic registration.** A refused publication, like any other failure in `setType()` or `setOrReplaceType()`,
   leaves the cache as it was (qore#8950): the cache sets the type on a new entry for the path that is not attached
   (`DataProviderTypeCache::newPathEntry()`), and only once the type is accepted does it store it on the entry that the
@@ -501,11 +499,12 @@ synthesizer factories) hand every caller the registered factory itself.  Each `r
 admission check (`checkProcessWideRegistrationOf()`, unchanged), refuses a key that is taken (under the registry's
 lock, with the registry's own `*-CONFIG-ERROR`), publishes the factory strictly with
 `SandboxManager::freezePublishedObjects(factory, PublishedClasses, True)` outside of the lock (qore#9651), then takes
-the lock, checks the key again and stores the factory; the selected classes are the registry's abstract factory classes
-(`PublishedClasses`), so the factory gets the shared mark, and any factory that reaches an object that is not frozen
-(such as a `Mutex`, `Queue`, `RWLock`, or `Counter` member held by the factory) is refused with
-`SANDBOX-REGISTRATION-ERROR` before any shared mark is set and nothing is stored (remedy: share the held object first
-with `SandboxManager::shareObject()`, or do not hold it).
+the lock, checks the key again and stores the factory (inventory class `frozen-on-publish`); the selected classes are
+the registry's abstract factory classes (`PublishedClasses`), so the factory gets the shared mark, and any factory
+that reaches an object that is not frozen (any held object of another class, such as a `Mutex`, `Queue`, `RWLock`,
+`Counter`, or helper object) is refused with `SANDBOX-REGISTRATION-ERROR` (before any shared mark is set, unless the
+value changes while it is published, in which case the objects already marked stay shared) and nothing is stored
+(remedy: share the held object first with `SandboxManager::shareObject()`, or do not hold it).
 
 - **Stateless factories.** The factories of the standard modules have no members (each method builds what it returns),
   so freezing them changes nothing for their callers; a factory with state that its callers change through its methods
