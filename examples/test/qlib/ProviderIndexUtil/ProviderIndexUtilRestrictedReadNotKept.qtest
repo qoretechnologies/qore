@@ -66,11 +66,9 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
             assertEq("null", r."sandboxed summaries", kind + ": sandboxed summaries");
             assertEq("[\"create-order\"]", r."host summaries", kind + ": the host reads the action summaries");
             assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
-            if (kind == "cache") {
-                # the factory info is read from the metadata cache
-                assertEq("False", r."sandboxed factory info", kind + ": sandboxed factory info");
-                assertEq("True", r."host factory info", kind + ": the host reads the factory info");
-            }
+            # the factory info is read from the metadata cache, or from the canonical index file without one (qore#9673)
+            assertEq("False", r."sandboxed factory info", kind + ": sandboxed factory info");
+            assertEq("True", r."host factory info", kind + ": the host reads the factory info");
         }
         # the host has read the metadata of one app: the sandboxed code reads the action summaries that the process
         # has in memory, and a failed read of the rest is not kept

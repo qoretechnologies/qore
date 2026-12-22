@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+# test-platform: macos - binary modules loaded through links in a process's own module directory
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ProviderIndexTestHelper.qm
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires Logger
+%requires json
+%requires yaml
+
+%exec-class ProviderIndexNoMessagePackTest
+
+#! Tests that an index published without MessagePack support gives the factory info that it records
+/** The index is written by a child process that has every binary module of this process but msgpack, so the test runs
+    without MessagePack support on every host, also where the module is installed.  Each index is read by such a process
+    and by this process, which has MessagePack support if the module is installed.
+*/
+public class ProviderIndexNoMessagePackTest inherits QUnit::Test {
+    private {
+        #! The Qore interpreter that runs the child processes
+        string qore_bin;
+
+        #! The directory of the in-tree modules
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        #! The temporary directory of the current test case
+        *string dir;
+
+        const FactoryInfo = {
+            "qoretest": {
+                "name": "qoretest",
+                "desc": "orders",
+                "provider_info": {
+                    "type": "QoreTestProvider",
+                    "constructor_options": {
+                        "url": {
+                            "type": ("string",),
+                            "type_info": ({"name": "string", "unique_key": "1"},),
+                            "desc": "the order service URL",
+                            "required": True,
+                        },
+                    },
+                },
+            },
+        };
+
+        const FactoryMap = {"qoretest": "QoreTestFactoryModule", "qoretest-noinfo": "QoreTestNoInfoModule"};
+    }
+
+    constructor() : Test("ProviderIndexUtil without MessagePack test", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        if (qore_bin.find(DirSep) >= 0) {
+            qore_bin = normalize_dir(qore_bin);
+        }
+
+        # the errors of the index that the test cases cause are checked by them, not printed
+        if (m_options.verbose <= 2) {
+            ProviderIndexUtil::setGlobalLogger(new Logger("provider-index-test", LoggerLevel::LevelOff));
+        }
+
+        addTestCase("recorded factory info is read", \recordedTest());
+        addTestCase("an index with no factory info is told from one that does not record it", \notRecordedTest());
+        addTestCase("a factory's info is returned without loading its module", \dataProviderTest());
+        addTestCase("factory info that cannot be read is reported", \unreadableTest());
+        addTestCase("a reloaded index gives its own factory info", \reloadTest());
+        addTestCase("the published index is not read in build mode", \buildModeTest());
+
+        set_return_value(main());
+    }
+
+    setUp() {
+        dir = make_tmp_dir("provider-index-no-msgpack-");
+        ProviderIndexTestHelper::make_module_dir_without_msgpack(dir + "/mods");
+    }
+
+    tearDown() {
+        if (exists dir) {
+            remove_tree(dir);
+            remove dir;
+        }
+    }
+
+    recordedTest() {
+        string index_dir = dir + "/index";
+        hash<auto> child = writeIndex(index_dir, FactoryInfo);
+        # the index has no metadata cache, and its routing index is the one read
+        assertEq(("qore-data-index.yaml", "qore-routing-index.yaml"), child.files);
+        assertRegex("^[0-9a-f]{64}$", child.sha256);
+        checkInfo(FactoryInfo, child, "without MessagePack support");
+
+        code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore();
+        checkInfo(FactoryInfo, readIndex(), "in this process");
+        assertEq(FactoryInfo.qoretest, ProviderIndexUtil::tryGetIndexedFactoryInfo("qoretest"));
+        assertNothing(ProviderIndexUtil::tryGetIndexedFactoryInfo("qoretest-noinfo"));
+        # the metadata of the apps is still read after the factory info
+        assertEq("orders app", ProviderIndexUtil::tryGetAppInfo("QoreTestOrders").desc);
+
+        # the factory info is also read after the metadata of the apps
+        ProviderIndexTestHelper::reset_provider_index_state();
+        assertEq(("QoreTestOrders",), (map $1.name, ProviderIndexUtil::getCachedApps()));
+        checkInfo(FactoryInfo, readIndex(), "after the app metadata");
+    }
+
+    notRecordedTest() {
+        # an index that does not record factory info
+        string index_dir = dir + "/not-recorded";
+        hash<auto> child = writeIndex(index_dir);
+        checkInfo(NOTHING, child, "without MessagePack support");
+        {
+            code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+            on_exit restore();
+            checkInfo(NOTHING, readIndex(), "in this process");
+        }
+
+        # an index that records that there is none
+        index_dir = dir + "/empty";
+        child = writeIndex(index_dir, {});
+        checkInfo({}, child, "without MessagePack support");
+        code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore();
+        checkInfo({}, readIndex(), "in this process");
+    }
+
+    dataProviderTest() {
+        string index_dir = dir + "/index";
+        writeIndex(index_dir, FactoryInfo);
+        # the module of the factory does not exist, so the info can only come from the index
+        hash<auto> result = runChild("dataprovider", "%modern
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires json
+printf(\"%s\\n\", make_json({
+    \"msgpack\": ProviderIndexUtil::hasMessagePack(),
+    \"info\": DataProvider::tryGetFactoryInfoAsData(\"qoretest\", True),
+    \"known\": DataProvider::listKnownFactories(),
+}));
+", index_dir);
+        assertFalse(result.msgpack);
+        assertEq(FactoryInfo.qoretest, result.info);
+        assertTrue(inlist("qoretest", result.known), "a factory with info is listed");
+        assertFalse(inlist("qoretest-noinfo", result.known), "a factory without info is not listed");
+    }
+
+    unreadableTest() {
+        string index_dir = dir + "/index";
+        writeIndex(index_dir, FactoryInfo);
+        code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore();
+        # the routing index is read, and then the canonical index file is damaged
+        assertEq(sort(keys FactoryMap), ProviderIndexUtil::getIndexedFactories());
+        assertNothing(ProviderIndexUtil::getIndexReadError());
+        File f();
+        f.open2(index_dir + "/qore-data-index.yaml", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("factoryinfomap: {\n");
+        f.close();
+        assertFalse(ProviderIndexUtil::hasIndexedFactoryInfo());
+        assertNothing(ProviderIndexUtil::tryGetIndexedFactoryInfo("qoretest"));
+        assertRegex("qore-data-index|YAML", ProviderIndexUtil::getIndexReadError());
+    }
+
+    reloadTest() {
+        string index_dir = dir + "/index";
+        writeIndex(index_dir);
+        code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore();
+        assertFalse(ProviderIndexUtil::hasIndexedFactoryInfo());
+        writeIndex(index_dir, FactoryInfo);
+        assertTrue(ProviderIndexUtil::reloadIndex().reloaded);
+        checkInfo(FactoryInfo, readIndex(), "after a reload");
+        # the info of the index used before is not kept
+        writeIndex(index_dir);
+        assertTrue(ProviderIndexUtil::reloadIndex().reloaded);
+        checkInfo(NOTHING, readIndex(), "after another reload");
+    }
+
+    buildModeTest() {
+        string index_dir = dir + "/index";
+        writeIndex(index_dir, FactoryInfo);
+        code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore();
+        {
+            ProviderIndexUtil::setBuildMode(True);
+            on_exit ProviderIndexUtil::setBuildMode(False);
+            assertFalse(ProviderIndexUtil::hasIndexedFactoryInfo());
+            assertNothing(ProviderIndexUtil::getIndexedFactoryInfoMap());
+        }
+        assertTrue(ProviderIndexUtil::hasIndexedFactoryInfo());
+    }
+
+    #! Checks what a process read from an index
+    private checkInfo(*hash<auto> expected, hash<auto> result, string label) {
+        assertNothing(result.error, label + ": no error");
+        assertEq(sort(keys FactoryMap), result.factories, label + ": the factories");
+        assertEq(exists expected, result.has_info, label + ": factory info is recorded");
+        assertEq(expected, result.info, label + ": the factory info");
+        # the failures are only recorded in the metadata cache
+        assertFalse(result.has_failures, label + ": no failures are recorded");
+    }
+
+    #! Returns what this process reads from the index
+    private static hash<auto> readIndex() {
+        return {
+            "has_info": ProviderIndexUtil::hasIndexedFactoryInfo(),
+            "info": ProviderIndexUtil::getIndexedFactoryInfoMap(),
+            "has_failures": ProviderIndexUtil::hasIndexedFailureInfo(),
+            "factories": ProviderIndexUtil::getIndexedFactories(),
+            "error": ProviderIndexUtil::getIndexReadError(),
+        };
+    }
+
+    #! Publishes an index in a process without MessagePack support, and returns what that process reads from it
+    /** @param index_dir the index directory
+        @param info the factory info to record; if not given, the index does not record factory info
+    */
+    private hash<auto> writeIndex(string index_dir, *hash<auto> info) {
+        hash<auto> maps = {
+            "factorymap": FactoryMap,
+            "appmap": {"QoreTestOrders": {"QoreTestModule": True}},
+            "schememap": {},
+            "appinfomap": {"QoreTestOrders": {"name": "QoreTestOrders", "desc": "orders app"}},
+        };
+        if (exists info) {
+            maps.factoryinfomap = info;
+        }
+        hash<auto> result = runChild("writer", "%modern
+%requires ProviderIndexUtil
+%requires json
+ProviderIndexUtil::writeDataProviderIndexByApp(parse_json(ARGV[0]), (\"QoreTestOrders\",),
+    *hash<auto> sub (string app) {
+        return {\"create-order\": {\"app\": app, \"action\": \"create-order\", \"desc\": \"creates an order\"}};
+    }, 0s, {});
+# the next lookup reads the published index
+ProviderIndexUtil::setBuildMode(True);
+ProviderIndexUtil::setBuildMode(False);
+Dir d();
+d.chdir(ProviderIndexUtil::tryGetIndexDir());
+printf(\"%s\\n\", make_json({
+    \"msgpack\": ProviderIndexUtil::hasMessagePack(),
+    \"has_info\": ProviderIndexUtil::hasIndexedFactoryInfo(),
+    \"info\": ProviderIndexUtil::getIndexedFactoryInfoMap(),
+    \"has_failures\": ProviderIndexUtil::hasIndexedFailureInfo(),
+    \"factories\": ProviderIndexUtil::getIndexedFactories(),
+    \"error\": ProviderIndexUtil::getIndexReadError(),
+    \"sha256\": ProviderIndexUtil::getIndexSha256(),
+    \"files\": sort(d.listFiles()),
+}));
+", index_dir, make_json(maps));
+        assertFalse(result.msgpack, "the writer has no MessagePack support");
+        return result;
+    }
+
+    #! Runs a script in a process without the msgpack module and returns its output, parsed from JSON
+    private hash<auto> runChild(string name, string source, string index_dir, *string arg) {
+        string script = sprintf("%s/%s.q", dir, name);
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(source);
+        f.close();
+        # standard error, where the module loader warns of an AOT module compiled with msgpack that is loaded from its
+        # source, is only reported with an error
+        string err_path = script + ".err";
+        string cmd = sprintf("env -u %s -u %s -u %s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS= "
+            "%s=%s %s %s %s %s 2>%s", ProviderIndexBuildEnvVar, ProviderIndexMaxCanonicalSizeEnvVar,
+            ProviderIndexCanonicalYamlEnvVar, quote(dir + "/mods" + PathSep + qlib_dir), ProviderIndexEnvVar,
+            quote(index_dir), quote(qore_bin), TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            quote(script), quote(arg ?? ""), quote(err_path));
+        string out = backquote(cmd);
+        try {
+            return parse_json(out);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "CHILD-ERROR", sprintf("%s: %s%s", name, out, ReadOnlyFile::readTextFile(err_path) ?? "");
+        }
+    }
+
+    #! Returns a quoted shell argument
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
