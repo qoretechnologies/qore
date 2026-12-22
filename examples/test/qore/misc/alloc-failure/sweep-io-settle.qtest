@@ -1,0 +1,219 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket I/O whose references the async I/O threads hand to callback workers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class SweepIoSettleTest
+
+#! HashAllocFailureSweep counts hashes and lists only once the I/O operations that have ended are released (qore#9679)
+/** An async I/O thread hands the references of an operation that ends to a callback worker, which can release them
+    after the code that used the operation has returned.  The count waited only for the synchronous operations of the
+    calling thread, so a hash of an HTTP client's connection, or of an operation of another thread, could still exist
+    when the hashes were counted, and was reported as left behind.  The tests hold the releases
+    (dbg_async_io_hold_releases()) until the count waits for them, so the order that failed now and then happens each
+    time.
+*/
+class SweepIoSettleTest inherits QUnit::Test {
+    private {
+        #! the time after which a wait that should end fails the test
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("SweepIoSettleTest", "1.0", \ARGV) {
+        addTestCase("the operations of an HTTP client's connection", \httpClientTest());
+        addTestCase("the synchronous operation of another thread", \otherThreadTest());
+        addTestCase("code that raises an exception while the references are held", \exceptionTest());
+        addTestCase("references that are never released", \timeoutTest());
+        addTestCase("a hash that the code leaves is reported", \leakTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks that hold the releases exist only in a debug build of the library");
+        }
+    }
+
+    #! runs the code with the releases held, and checks that settleIo() waits until they are released
+    /** The code runs once before, so that what is created only once is not counted.  Only hashes are counted: the
+        references of the operations keep no list, and the list of the arguments of the call that ends the hold still
+        exists in its thread when the releases that it makes have ended.  No thread starts or ends between the counts,
+        as each makes a hash for an event then.
+    */
+    private checkSettled(code c) {
+        c();
+        Counter started(1);
+        Counter held(1);
+        Counter counted(1);
+        Counter ended(1);
+        bool waited = False;
+        # true once the code has returned with its references held
+        bool returned = False;
+        background sub () {
+            on_exit ended.dec();
+            started.dec();
+            held.waitForZero();
+            # the releases are made once settleIo() waits for them; without a wait, they are made after the time
+            if (returned) {
+                waited = call_function("dbg_async_io_wait_release_waiter", 5s);
+            }
+            call_function("dbg_async_io_hold_releases", False);
+            counted.waitForZero();
+        }();
+        # also when the code raises an exception: the references are not held any more, and the thread ends
+        on_exit {
+            call_function("dbg_async_io_hold_releases", False);
+            foreach Counter counter in ((held, counted)) {
+                if (counter.getCount()) {
+                    counter.dec();
+                }
+            }
+            ended.waitForZero();
+        }
+        started.waitForZero();
+        HashAllocFailureSweep::settleIo();
+        call_function("dbg_async_io_hold_releases", True);
+        int before = HashAllocFailureSweep::liveHashes();
+        c();
+        int during = HashAllocFailureSweep::liveHashes() - before;
+        returned = True;
+        held.dec();
+        HashAllocFailureSweep::settleIo();
+        int after = HashAllocFailureSweep::liveHashes() - before;
+        counted.dec();
+        ended.waitForZero();
+        assertGt(0, during, "hashes of the operations still exist when the code has returned");
+        assertTrue(waited, "the count waits for their release");
+        assertEq(0, after, "none exists when they are counted");
+    }
+
+    httpClientTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        string url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+        # incremented for each request to serve; the server waits for it without a hash or a list
+        Counter handled();
+        Queue work();
+        Counter server_done(1);
+        background sub () {
+            on_exit server_done.dec();
+            while (work.get()) {
+                serve(listener);
+                handled.dec();
+            }
+        }();
+        on_exit {
+            work.push(False);
+            server_done.waitForZero();
+            listener.close();
+        }
+        checkSettled(sub () {
+            handled.inc();
+            work.push(True);
+            HTTPClient c({"url": url});
+            c.send(NOTHING, "GET", "/", NOTHING, False);
+            handled.waitForZero();
+        });
+    }
+
+    #! serves one request
+    /** The server does not wait until the client has closed its connection: the references that are held can be the
+        last ones to the client's socket, which is closed when they are released.  A server that waits for the close
+        sees it in the middle of such a release, before the rest of the references are released: this is how the
+        hashes were counted too early (qore#9679)
+    */
+    private serve(Socket listener) {
+        Socket s = listener.accept(Timeout);
+        s.readHTTPHeader(Timeout);
+        s.send("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        s.close();
+    }
+
+    otherThreadTest() {
+        Socket s();
+        s.bind("127.0.0.1:0");
+        s.listen();
+        on_exit s.close();
+        # the thread runs for the whole test (see checkSettled())
+        Queue work();
+        Counter done();
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            while (work.get()) {
+                s.getSocketInfo();
+                done.dec();
+            }
+        }();
+        on_exit {
+            work.push(False);
+            ended.waitForZero();
+        }
+        checkSettled(sub () {
+            done.inc();
+            work.push(True);
+            done.waitForZero();
+        });
+    }
+
+    #! the exception ends the check, and leaves neither the hold nor the check's thread
+    exceptionTest() {
+        int calls = 0;
+        assertThrows("SETTLE-TEST-ERROR", \checkSettled(), sub () {
+            # not the call that is made before the references are held
+            if (++calls == 2) {
+                throw "SETTLE-TEST-ERROR", "raised while the references are held";
+            }
+        });
+        assertEq(2, calls);
+        Socket s();
+        s.bind("127.0.0.1:0");
+        s.listen();
+        on_exit s.close();
+        s.getSocketInfo();
+        call_function("dbg_async_io_wait_releases", Timeout);
+        assertEq(0, call_function("dbg_async_io_wait_releases", Timeout), "the references are released again");
+    }
+
+    timeoutTest() {
+        Socket s();
+        s.bind("127.0.0.1:0");
+        s.listen();
+        on_exit s.close();
+        HashAllocFailureSweep::settleIo();
+        call_function("dbg_async_io_hold_releases", True);
+        on_exit call_function("dbg_async_io_hold_releases", False);
+        s.getSocketInfo();
+        assertThrows("ASYNC-IO-RELEASE-TIMEOUT", \call_function(), ("dbg_async_io_wait_releases", 50ms));
+        assertFalse(call_function("dbg_async_io_wait_release_waiter", 0), "no thread waits any more");
+        call_function("dbg_async_io_hold_releases", False);
+        call_function("dbg_async_io_wait_releases");
+        assertEq(0, call_function("dbg_async_io_wait_releases"), "nothing is left to release");
+    }
+
+    leakTest() {
+        HashAllocFailureSweep::SweptCode code("class Kept {
+    public {
+        static list<auto> l = ();
+    }
+}
+
+sub op() {
+    push Kept::l, {\"a\": Kept::l.size()};
+}
+", NOTHING, "leaking code");
+        hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(HashAllocFailureSweep::Storage,
+            code, 5000, True, True);
+        assertTrue(r.done, "the code succeeds once no allocation fails");
+        # each run that succeeds leaves a hash
+        assertGe(HashAllocFailureSweep::SuccessesToEnd, r.problems.size());
+        assertRegex("^count [0-9]+: 1 hash and 0 lists left \\(succeeded\\)$", r.problems.last());
+    }
+}

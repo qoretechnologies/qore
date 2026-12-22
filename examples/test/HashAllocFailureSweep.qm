@@ -49,10 +49,11 @@ module HashAllocFailureSweep {
     The functions exist only in a debug build of the library, whose programs define @c QoreDebug; a test that uses
     this module skips its cases unless @ref Qore::Option::HAVE_LIBRARY_DEBUGGING is set, and the module raises
     @c HASH-ALLOC-FAILURE-SWEEP-ERROR in a release build.  The process must run no other thread that creates or frees
-    hashes while a sweep runs, as the count is the process's.  The hashes and objects of the code's synchronous I/O
-    operations, which the async I/O controller can release on a callback worker after a call has returned (the result
-    Queue of a synchronous Socket call, for example), are released before each count: the count waits until the
-    controller is done with them (dbg_async_io_wait_sync_releases()).
+    hashes while a sweep runs, as the count is the process's.  The hashes and objects of the I/O operations that have
+    ended, which the async I/O controller can release on a callback worker after the code has returned (the result
+    Queue of a synchronous Socket call, or the operations of an HTTP client's connection, for example), are released
+    before each count: the count waits for their release, whichever thread made the operations (settleIo(),
+    qoretechnologies/qore#9679).
 
     @par Example:
     @code{.py}
@@ -251,9 +252,8 @@ public hash<SweepResult> sub sweep(int kind, SweptCode code, int max = 5000, boo
             rv.done = True;
         }
         if (r.leaked > 0) {
-            rv.problems += sprintf("count %d: %d %s left (%s)", n, r.leaked, count_lists
-                ? (r.leaked == 1 ? "hash or list" : "hashes or lists")
-                : (r.leaked == 1 ? "hash" : "hashes"), r.err ?? "succeeded");
+            rv.problems += sprintf("count %d: %d hash%s%s left (%s)", n, r.hashes, r.hashes == 1 ? "" : "es",
+                count_lists ? sprintf(" and %d list%s", r.lists, r.lists == 1 ? "" : "s") : "", r.err ?? "succeeded");
         }
         if (rv.done) {
             break;
@@ -262,18 +262,21 @@ public hash<SweepResult> sub sweep(int kind, SweptCode code, int max = 5000, boo
     return rv;
 }
 
-#! Waits until the async I/O controller is done with the synchronous operations of the calling thread
-/** The references that the controller drops for a synchronous operation after its caller's wait has ended (the
-    result Queue's object of a synchronous Socket call, after the push of the result) are released by a callback
-    worker after the call has returned, so the hashes and objects that they keep can still exist then; they are not
-    the code's, and are released before the hashes are counted (dbg_async_io_wait_sync_releases(), qore#8772)
+#! Waits until the references of the I/O operations that have ended are released
+/** The references that the async I/O controller drops for an operation can be released by a callback worker after the
+    code that used the operation has returned, so the hashes and objects that they keep can still exist then; they
+    are not left by the code, and are released before the hashes are counted.  They are those of the calling thread's
+    synchronous operations (the result Queue's object of a synchronous Socket call, after the push of the result:
+    dbg_async_io_wait_sync_releases(), qore#8772), and those of every other operation that an I/O thread has ended,
+    which no call waits for (the operations of an HTTP client's connection) or which another thread made (a server
+    thread of the test): dbg_async_io_wait_releases(), qoretechnologies/qore#9679.
 */
 public sub settleIo() {
 %ifdef QoreDebug
+    dbg_async_io_wait_releases();
     dbg_async_io_wait_sync_releases();
 %else
-    throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_async_io_wait_sync_releases() exists only in a debug build of the "
-        "library";
+    throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_async_io_wait_releases() exists only in a debug build of the library";
 %endif
 }
 
@@ -296,22 +299,21 @@ public int sub liveLists() {
 }
 
 # runs the code once with the given allocation failing, and returns its error and the hashes (and lists) it left
-# the synchronous I/O operations of the code are settled before each count (see settleIo())
+# the I/O operations of the code are settled before each count (see settleIo())
 hash<auto> sub measure(int kind, int n, SweptCode code, bool count_hashes, bool count_lists, *string expected_err) {
     if (count_hashes) {
         settleIo();
     }
-    int before = count_hashes ? liveHashes() + (count_lists ? liveLists() : 0) : 0;
+    int hashes = count_hashes ? liveHashes() : 0;
+    int lists = count_hashes && count_lists ? liveLists() : 0;
     # the result is returned in a list, which exists when the hashes are counted; it is counted in both counts when
     # lists are counted
     *list<string> ex = code.run(kind, n, expected_err);
     if (count_hashes) {
         settleIo();
     }
-    int after = count_hashes ? liveHashes() + (count_lists ? liveLists() : 0) : 0;
-    if (count_lists && ex) {
-        --after;
-    }
-    return {"err": ex[0], "desc": ex[1], "leaked": after - before};
+    hashes = count_hashes ? liveHashes() - hashes : 0;
+    lists = count_hashes && count_lists ? liveLists() - lists - (ex ? 1 : 0) : 0;
+    return {"err": ex[0], "desc": ex[1], "leaked": hashes + lists, "hashes": hashes, "lists": lists};
 }
 }

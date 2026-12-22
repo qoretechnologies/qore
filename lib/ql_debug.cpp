@@ -35879,6 +35879,28 @@ static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, R
     return qore_dbg_wait_sync_releases(timeout_ms, xsink);
 }
 
+//! Debug-only: waits until the references that the async I/O threads have dropped so far are released
+/** Other than dbg_async_io_wait_sync_releases(), which waits for the synchronous operations of the calling thread, this
+    waits for the references of every operation that an I/O thread has ended, whichever thread submitted it, also of
+    those that no synchronous call waits for (the operations of an HTTP client's connection, for example); for what it
+    does not wait for, see AsyncIoControllerPriv::dbgWaitReleases() (qore#9679)
+
+    @return the number of sets of references that were not released when the call was made
+
+    @throw ASYNC-IO-RELEASE-TIMEOUT the references are not released in time (default: 30 seconds)
+*/
+static QoreValue f_dbg_async_io_wait_releases(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = params && params->size() ? get_param_value(params, 0).getAsBigInt() : 30000;
+    return AsyncIoControllerPriv::dbgWaitReleases(timeout_ms, xsink);
+}
+
+//! Debug-only: waits until a thread waits in dbg_async_io_wait_releases() for references that are not released yet;
+//! returns false on the timeout
+static QoreValue f_dbg_async_io_wait_release_waiter(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitReleaseWaiter(get_param_value(params, 0).getAsBigInt());
+}
+
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
 //! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
 static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
@@ -63813,6 +63835,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_release_waiter", f_dbg_async_io_wait_release_waiter, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

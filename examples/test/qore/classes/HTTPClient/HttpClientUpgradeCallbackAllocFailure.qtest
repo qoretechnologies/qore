@@ -15,6 +15,18 @@
 
 %exec-class HttpClientUpgradeCallbackAllocFailureTest
 
+#! The state of the test's server that the swept code reads after the server has handled its connections
+class ServerState {
+    public {
+        #! how the server's last upgrade or plain connection ended: "none" (no connection), "open", "closed" (the
+        #! client closed it) or the error of the server's read
+        string end = "none";
+
+        #! set when the test ends: the server then ends with the next connection or time limit of its accept()
+        bool stop = False;
+    }
+}
+
 class PlainAllocHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return <HttpResponseInfo>{
@@ -97,19 +109,27 @@ sub connect_server(string request) {
     d.close();
 }
 
-# waits until the server has handled each connection made before: a marker connection with a number of its own is
-# made, which the server reports when it has handled it, as it handles the connections in the order that they were
-# made; returns how the server's last upgrade connection ended: \"closed\" when the client closed it, otherwise the
-# error of the server's read
+# waits until the server has handled each connection made before: a marker connection is made, which the server
+# reports when it has handled it, as it handles the connections in the order that they were made; returns how the
+# server's last upgrade connection ended: \"closed\" when the client closed it, otherwise the error of the server's
+# read.  The server reports it with a Counter, whose dec() takes no arguments: the arguments of a call (a hash pushed
+# to a Queue, and the list that holds it) still exist in the server's thread for a moment after they have woken this
+# one, which would count them (qoretechnologies/qore#9679)
 string sub wait_server() {
     int id = ++marker;
-    connect_server(sprintf(\"GET /marker/%d HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n\", id));
-    while (True) {
-        hash<auto> h = served.get();
-        if (h.id == id) {
-            return h.upgrade_end;
-        }
+    marker_pending.inc();
+    try {
+        connect_server(sprintf(\"GET /marker/%d HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n\", id));
+    } catch (hash<ExceptionInfo> ex) {
+        # the server does not report a request that was not sent
+        marker_pending.dec();
+        rethrow;
     }
+    # the server can wait up to 30 seconds for a connection
+    if (marker_pending.waitForZero(60s)) {
+        throw \"MARKER-CONNECTION-ERROR\", sprintf(\"the server has not reported marker connection %d\", id);
+    }
+    return server_state.end;
 }
 
 # runs one upgrade request with the given client, and returns the number of callbacks; if destroy is True, the
@@ -312,8 +332,8 @@ sub setup() {
         #! the server's listener
         Socket listener();
 
-        #! gets an entry when the server has handled every connection made before a marker connection
-        Queue served();
+        #! decremented when the server has handled every connection made before a marker connection
+        Counter marker_pending();
 
         #! gets an entry for each run of the server: it handles connections until a marker connection, and then
         #! waits here, holding no hash, so that the hashes counted in the main thread are not changed by it
@@ -322,14 +342,13 @@ sub setup() {
         #! the server thread's end
         Counter server_done(1);
 
-        #! how the server's last upgrade or plain connection ended: "none" (no connection), "open", "closed" (the
-        #! client closed it) or the error of the server's read
-        string upgrade_end = "none";
+        #! how the server's last upgrade or plain connection ended
+        ServerState server_state();
     }
 
     #! handles one connection; returns the path of a marker or stop connection, otherwise \c "upgrade"
     /** Its local values are released when it returns, before the server reports a marker, so that the hashes counted
-        in the main thread are not those of the server; sets upgrade_end for an upgrade or plain connection
+        in the main thread are not those of the server; sets server_state.end for an upgrade or plain connection
     */
     private string serveOne() {
         try {
@@ -338,7 +357,7 @@ sub setup() {
             if (hdr.path =~ /^\/(marker|stop)/) {
                 return hdr.path;
             }
-            upgrade_end = "open";
+            server_state.end = "open";
             if (hdr.path == "/plain") {
                 # the content type has a charset and other parameters: the client strips the charset and splits the
                 # rest into a list
@@ -362,12 +381,12 @@ sub setup() {
                     rethrow;
                 }
             }
-            upgrade_end = "closed";
+            server_state.end = "closed";
             s.close();
         } catch (hash<ExceptionInfo> ex) {
             # a client whose request failed before it was sent, or a read that failed
-            if (upgrade_end == "open") {
-                upgrade_end = ex.err;
+            if (server_state.end == "open") {
+                server_state.end = ex.err;
             }
         }
         return "upgrade";
@@ -378,13 +397,13 @@ sub setup() {
         on_exit server_done.dec();
         while (True) {
             work.get();
-            upgrade_end = "none";
+            server_state.end = "none";
             while (True) {
                 string what = serveOne();
                 if (what =~ /^\/marker\//) {
-                    served.push({"id": what.substr(8).toInt(), "upgrade_end": upgrade_end});
+                    marker_pending.dec();
                     break;
-                } else if (what == "/stop") {
+                } else if (what == "/stop" || server_state.stop) {
                     return;
                 }
             }
@@ -398,18 +417,25 @@ sub setup() {
         string addr = "127.0.0.1:" + port;
         background server();
         on_exit {
+            server_state.stop = True;
             work.push(True);
-            Socket d();
-            d.connect(addr, 5s);
-            d.send("GET /stop HTTP/1.1\r\nHost: x\r\n\r\n");
-            d.close();
+            try {
+                Socket d();
+                d.connect(addr, 5s);
+                d.send("GET /stop HTTP/1.1\r\nHost: x\r\n\r\n");
+                d.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # no connection can be made (the host has no free local port, for example): the server ends when its
+                # accept() times out, so that the process does not wait for it forever
+            }
             server_done.waitForZero();
             listener.close();
         }
 
         # the values that the swept code uses, made before the sweeps (see HashAllocFailureSweep::SweptCode)
         hash<auto> globals = {
-            "served": served,
+            "marker_pending": marker_pending,
+            "server_state": server_state,
             "work": work,
             "addr": addr,
             "opts": {"url": "http://" + addr},
@@ -534,7 +560,7 @@ sub setup() {
             }
             assertEq(200, op.getOutput().code, sprintf("HTTP/%s warm-up request succeeds", http_version));
         }
-        call_function("dbg_async_io_wait_sync_releases");
+        HashAllocFailureSweep::settleIo();
         int hashes_before = call_function("dbg_live_hash_count");
 
         {
@@ -589,7 +615,7 @@ sub setup() {
                 }
             }
         }
-        call_function("dbg_async_io_wait_sync_releases");
+        HashAllocFailureSweep::settleIo();
         int hashes_after = call_function("dbg_live_hash_count");
         assertLe(hashes_before, hashes_after, sprintf("HTTP/%s poll alloc-failure sweep leaked no hashes "
             "(before=%d after=%d)", http_version, hashes_before, hashes_after));
