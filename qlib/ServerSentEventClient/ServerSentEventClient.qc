@@ -473,31 +473,31 @@ ServerSentEventClient sse(\event(), {
     }
 
     #! Returns the options the object was created with
-    /** @return the options passed to the constructor; the \c logger option is given only to the code of a library
-        module that is not restricted (see @ref Qore::SandboxManager::getImmediateCaller()
-        "SandboxManager::getImmediateCaller()") and to code that may receive the host's secrets and is not restricted
-        from the \c NETWORK functional domain (as @ref Qore::SandboxManager::isLentToRestricted()
-        "SandboxManager::isLentToRestricted()" judges it), as with \c RestClient::getConstructorOptions(): the logger
-        of the client is not given to code that was lent the client
+    /** @return the options passed to the constructor; code that is sandboxed or restricted from external
+        information gets the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
+        but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
+        "LoggerWrapper::getLoggerForCaller()"), as with \c RestClient::getConstructorOptions()
 
         @since
         - ServerSentEventClient 1.1
-        - ServerSentEventClient 1.3 code that was lent the client does not get the \c logger option
+        - ServerSentEventClient 1.5 sandboxed code gets the \c logger option in a
+          @ref Logger::RestrictedLogger "RestrictedLogger"
     */
     hash<auto> getConstructorOptions() {
         hash<auto> rv = saved_opts;
         # the immediate caller is read in this method, as the check needs the frame of its caller
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        if ((!caller || !caller.library || caller.restricted)
-            && (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
-            rv -= "logger";
+        # restricted code gets the logger only in a RestrictedLogger (see LoggerWrapper::getLoggerForCaller())
+        if (rv.logger) {
+            rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
         }
         return rv;
     }
 
     #! Returns an asynchronous client created with the options and the data serialization of this client
-    /** The new client gets all the options of this client, also its logger, which
-        @ref getConstructorOptions() does not give to code that was lent the client
+    /** The new client gets all the options of this client, also its logger, which it holds in a
+        @ref Logger::RestrictedLogger "RestrictedLogger" for code that @ref getConstructorOptions() gives the logger to
+        in one
 
         @return an asynchronous client created with the options and the data serialization of this client
 
@@ -507,11 +507,9 @@ ServerSentEventClient sse(\event(), {
         hash<auto> opts = saved_opts + {
             "data": serialization,
         };
-        # strip host-wide logger for borrowers so a borrower-owned async client does not hold the host's Logger (Option C S3)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= "logger";
-        }
-        return new ServerSentEventClientIo(opts);
+        # a restricted caller's async client holds the logger in a RestrictedLogger (see
+        # LoggerWrapper::restrictLogger()); the calling code decides, also when library code calls this method
+        return new ServerSentEventClientIo(Logger::LoggerWrapper::restrictLogger(opts));
     }
 
     #! Sets an AsyncAPI validator for received SSE event data

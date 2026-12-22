@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.14
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
@@ -36,7 +36,7 @@
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -177,6 +177,12 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_2 UnstructuredRestClient v1.2
+    - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
+      call (see @ref sandbox_lending_policy), and the host's logger only in a \c Logger::RestrictedLogger; requires RestClient 2.14
+    - \c UnstructuredRestConnection::getPlatformClient() forwards the connection's \c logger only in a \c Logger::RestrictedLogger to a Platform API
+      client built for a borrower (sandboxed, or restricted from any functional domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
 
     @subsection UnstructuredRestClientv1_1 UnstructuredRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -1467,15 +1473,19 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the options of the Platform API client: the REST connection's options
-    /** With the logger of the connection and the callback that persists its stored options, which
-        \c getConnectionOptions() does not give to code that was lent the connection (as
-        \c RestClient::AbstractRestConnection::getClientCreationOptions() adds them to the options of this class)
+    /** Includes the connection's \c update_options callback for all callers and \c logger, which a Platform API
+        client created for code that is sandboxed or restricted from external information holds in a
+        @ref Logger::RestrictedLogger "RestrictedLogger" (see @ref Logger::LoggerWrapper::restrictLogger()
+        "LoggerWrapper::restrictLogger()")
     */
     private hash<auto> getPlatformClientOptions(*hash<auto> rtopts) {
-        return (RestConnection::getConnectionOptions(rtopts) ?? {}) + {
+        hash<auto> rv = (RestConnection::getConnectionOptions(rtopts) ?? {}) + {
             "logger": logger,
             "update_options": update_options,
         };
+        # the client created for restricted calling code holds the logger in a RestrictedLogger (A2; update_options
+        # is kept for borrowers)
+        return Logger::LoggerWrapper::restrictLogger(rv);
     }
 
     #! Returns the deployments to try when the configured one rejects the API key

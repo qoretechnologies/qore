@@ -6418,6 +6418,46 @@ static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_count_direct_params([[maybe_un
 #endif
 }
 
+#ifdef DEBUG
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! the CallDirect calls that parsing left without a variant and that the interpreter made with the function's only
+//! variant, as their arguments had the types of its parameters (qore#9525), for the tests (dbg_ir_runtime_typed_calls())
+std::atomic<int64_t> qore_dbg_ir_runtime_typed_calls{0};
+//! the CallDirect calls that the interpreter evaluated as native leaves (qore_ir_try_execute_native_leaf()), for the
+//! tests (dbg_ir_native_leaf_calls())
+std::atomic<int64_t> qore_dbg_ir_native_leaf_calls{0};
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+#endif
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! Returns true if a CallDirect call that parsing left without a variant can be made with the function's only variant
+//! (QoreIRCallDirectInstruction::runtime_variant, qore#9525)
+/** The run-time match takes the only variant of the function for arguments of the exact types of its parameters and
+    binds them as they are; a value of an enum type, which the parameter's type takes as its base value, and any value
+    of another type are left to it.  Every call also checks that the function still has that variant alone, as the
+    fast call through a function reference does (qore_rt_try_call_function_reference_t()); this is defensive: as a
+    Program is committed once, no variant can be added to the function after the lowering recorded it.
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_runtime_typed_call_accepted(const QoreIRCallDirectInstruction* inst,
+        const IRValueSlots& values) {
+    const std::vector<qore_type_t>& types = inst->runtime_variant_arg_types;
+    size_t nargs = inst->operands.size();
+    if (types.size() != nargs || inst->func->numVariants() != 1 || inst->func->first() != inst->runtime_variant) {
+        return false;
+    }
+    for (size_t i = 0; i < nargs; ++i) {
+        QoreValue arg = getIRValue(values, inst->operands[i]);
+        if (arg.isEnum() || arg.getType() != types[i]) {
+            return false;
+        }
+    }
+#ifdef DEBUG
+    qore_dbg_ir_runtime_typed_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+    return true;
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+
 //! The checked string conversion: the string conversion of ToString with one dispatch on the type; returns nullptr for
 //! a type that string() does not accept (see qore_rt_builtin_conversion_accepts())
 static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_string_node_checked(QoreValue val,
@@ -7189,13 +7229,16 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     }
     // a callee with reference parameters is inlined as well (see ensureInterpreterResolvedInlineIRCallState(); issue
     // #7271)
-    if (!inst->variant || !caller_pgm) {
+    // the variant of a call that parsing left without one is the function's only variant, which a call reaches here
+    // with only when its arguments have the types of the variant's parameters (qore#9525)
+    const AbstractQoreFunctionVariant* variant = inst->callVariant();
+    if (!variant || !caller_pgm) {
         return reject();
     }
     // Resolve from the variant rather than from the instruction's own cache: the payload is
     // only readable behind an eligible state, and these values are exactly what the cache
     // would hold anyway.
-    const UserVariantBase* uvb = inst->variant->getUserVariantBase();
+    const UserVariantBase* uvb = variant->getUserVariantBase();
     // a function of another Program (a module function, an imported function) is inlined as well: the inlined call
     // takes and enters the Program that defined it, as the call path does (see
     // tryExecuteInterpreterInlineIRFunction()); a call with an explicit Program of its own that did not define the
@@ -7246,7 +7289,7 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     // the callee runs in the caller's context when the caller is a plain function, which runs without an object and
     // a class, and when the callee's body does not observe it
     inst->cached_switches_context = !(caller_ir && qore_ir_function_runs_without_context(*caller_ir))
-        && !qore_ir_body_is_context_free(inst->variant, *callee_ir);
+        && !qore_ir_body_is_context_free(variant, *callee_ir);
     int8_t eligible_state = native_ref_callee ? QORE_IR_INLINE_NATIVE_REF_CALL
         : callee_ir->direct_params_eligible
             && nargs == static_cast<int>(sig->numParams())
@@ -8720,7 +8763,7 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     const UserSignature* sig = uvb->getUserSignature();
     // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb, inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
+        uvb, inst->callVariant() ? inst->callVariant()->getCallType() : CT_USER, caller_pgm);
     // the inlined body runs with the callee's runtime parse options, as a call of the function does
     QoreIRInlineCalleeParseOptionsHelper callee_po(xsink, exec_pgm, uvb, caller_pgm);
     if (xsink && *xsink) {
@@ -13144,7 +13187,7 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
         }
         qore_ir_set_call_site(rl_cache.loc_ptr, inst->loc);
         res = direct_inst->func->evalFunctionTmpArgs(
-            direct_inst->variant, *arg_list, call_pgm, rc,
+            direct_inst->callVariant(), *arg_list, call_pgm, rc,
             xsink, explicit_inst);
         qore_ir_clear_call_site(rl_cache.loc_ptr);
         used_inline_ir = true;
@@ -13161,6 +13204,9 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
         // the call is evaluated without entering the callee, so it is counted here for its
         // promotion to native code, as qore_rt_call_fast() counts the calls it makes
         direct_inst->cached_uvb->recordFastCallExecution();
+#ifdef DEBUG
+        qore_dbg_ir_native_leaf_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
         inline_may_invalidate_external_caches = false;
         used_inline_ir = true;
     } else {
@@ -13171,9 +13217,9 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
     if (!used_inline_ir) {
         qore_ir_set_call_site(rl_cache.loc_ptr, inst->loc);
         res = fromBits(GIVEN
-            ? qore_rt_call_fast_consume_args(direct_inst->func, direct_inst->variant,
+            ? qore_rt_call_fast_consume_args(direct_inst->func, direct_inst->callVariant(),
                 direct_inst->pgm, nanboxed_args, given.get(), nargs, xsink)
-            : qore_rt_call_fast(direct_inst->func, direct_inst->variant, direct_inst->pgm,
+            : qore_rt_call_fast(direct_inst->func, direct_inst->callVariant(), direct_inst->pgm,
                 nanboxed_args, nargs, xsink));
         qore_ir_clear_call_site(rl_cache.loc_ptr);
     }
@@ -24130,6 +24176,9 @@ load_local_done:
                     // the unique step of a weak assignment from an untyped local that keeps its IR storage
                     // (qore#5847): the value in the slot is the local's own, changed in place of the runtime stack
                     uint32_t sid = path_inst->lvalue_slot_id;
+                    // the count of the weak references to the local's container, released once the weak reference
+                    // is made, before an exception unwinds the frame and releases the local (qore#9615)
+                    QoreWeakSourceHold hold;
                     if (sid < locals_slot_cache.size()) {
                         // the interpreter's own references to the value (the slots of earlier loads of the local and
                         // the value of its initializer) are not owners of the container
@@ -24148,7 +24197,8 @@ load_local_done:
                         }
                         bool copied = false;
                         // raw slot: the value that the local holds is replaced by a unique copy of it
-                        QoreValue unique = qore_ir_unique_container(locals_slot_cache.storage(sid), copied);
+                        QoreValue unique = qore_ir_unique_container(locals_slot_cache.storage(sid), copied,
+                            hold);
                         if (copied) {
                             locals_slot_cache.release(sid, xsink);
                             locals_slot_cache.set(sid, unique);
@@ -24162,6 +24212,7 @@ load_local_done:
                             // reference to a list or a hash is kept as it is, and a reference is resolved
                             src = qore_weak_assignment_source_borrowed(locals_slot_cache.storage(sid), xsink);
                         }
+                        hold.release();
                         setValueSlot(values, path_inst->result.id, src, xsink);
                         if (src.needsRef()) {
                             cleanup.push_back(path_inst->result.id);
@@ -24528,11 +24579,14 @@ load_local_done:
                                 // the container of a variable that a weak reference is taken of (qore#5756); a weak
                                 // reference held by the variable and a value of another type are left as they are
                                 qore_type_t t = lvh.getType();
+                                // the count of the weak references to the container, held until the weak reference
+                                // is made (qore#9615)
+                                QoreWeakSourceHold hold;
                                 if (t == NT_HASH || t == NT_LIST) {
                                     // the weak reference designates it: it is pinned, and the helper writes the
                                     // change of its state up the path (qore#7318); marked if it is part of a
                                     // registered graph (qore#8936)
-                                    lvh.pinWeakSource();
+                                    hold = lvh.pinWeakSource();
                                 }
                                 // the value of the variable as it is read, taken under the lock of the variable: the
                                 // weak assignment assigns it, so that a variable that another thread assigns is not
@@ -25242,7 +25296,11 @@ load_local_done:
                 // code is located at the call: the paths that create it from the call site set it (an inline IR call
                 // gives its frame the location of the instruction itself, and a native leaf has no frame)
                 auto* direct_inst = static_cast<QoreIRCallDirectInstruction*>(inst);
-                if (direct_inst->variant) {
+                // a call that parsing left without a variant takes the paths below with the function's only variant
+                // when its arguments have the types of the variant's parameters (qore#9525); the paths use
+                // callVariant()
+                if (direct_inst->variant || (direct_inst->runtime_variant
+                        && qore_ir_runtime_typed_call_accepted(direct_inst, values))) {
                     int nargs = static_cast<int>(direct_inst->operands.size());
                     bool type_name_fast_path = nargs == 1
                         && qore_ir_interpreter_is_type_name_builtin_call(direct_inst->expr);
@@ -25282,7 +25340,7 @@ load_local_done:
                             // the call stack frame of the called code is located at the call
                             qore_ir_set_call_site(rl_cache.loc_ptr, inst->loc);
                             res = direct_inst->func->evalFunctionTmpArgs(
-                                direct_inst->variant, *arg_list, call_pgm, rc, xsink,
+                                direct_inst->callVariant(), *arg_list, call_pgm, rc, xsink,
                                 explicit_inst);
                             qore_ir_clear_call_site(rl_cache.loc_ptr);
                         }

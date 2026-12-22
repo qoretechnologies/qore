@@ -191,6 +191,16 @@ DLLLOCAL extern std::atomic<qore_dbg_program_take_over_hook_t> qore_dbg_program_
 typedef void (*qore_dbg_container_free_hook_t)(const char* type_name);
 DLLLOCAL extern std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook;
 
+//! called by LValueHelper::pinWeakSource() with the lvalue locked when the source of a weak assignment, a list or a
+//! hash, is about to be copied (\a type_name "list" or "hash"), or when it was found designated by weak references
+//! made from a variable, before the weak reference to it is made ("designated list" or "designated hash", also by
+//! qore_ir_unique_container() for a local variable that keeps its IR storage), or when it was found held by the
+//! variable alone, before it is pinned ("unique list" or "unique hash") and before it is marked as designated
+//! ("designating list" or "designating hash", by
+//! qore_weak_source_close() and qore_weak_source_designate_copy()); set by dbg_hold_weak_source_copy() (qore#9615)
+typedef void (*qore_dbg_weak_source_copy_hook_t)(const char* type_name);
+DLLLOCAL extern std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_weak_source_copy_hook;
+
 class qore_hash_private;
 //! called by qore_hash_private::dbgReleaseStep() at each step of the release of a hash (at the start of
 //! qore_hash_private::freeMembers() and of each qore_hash_private::freeNextMember() call), while the hash is marked as

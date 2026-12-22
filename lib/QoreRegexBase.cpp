@@ -37,6 +37,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
@@ -135,15 +136,17 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 }
 }
 
-void QoreRegexBase::jitCompile() {
-    assert(p);
-    // PCRE2 JIT can retry after (*SKIP) even with PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab".
-    // Use the interpreter for explicitly anchored patterns so every attempt respects the start offset (#9259).
-    if ((options & PCRE2_ANCHORED) || !qore_pcre2_jit_enabled()) {
-        return;
+static bool anchored_pattern_needs_interpreter(const char* pattern, size_t len) {
+    // Fall back conservatively to the interpreter when the compiled source is unavailable.
+    if (!pattern) {
+        return true;
     }
-    // ignore errors; PCRE2 uses the interpreter when no JIT code is attached
-    pcre2_jit_compile(p, PCRE2_JIT_COMPLETE);
+    // PCRE2 JIT can retry past the required start offset after (*SKIP) or (*SKIP:NAME) even with
+    // PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259, qore#9534).  Other backtracking
+    // verbs ((*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*MARK)) do not share this bug.
+    // Use a length-aware search so patterns with embedded NULs (QoreRegexSubst::parseRT) are
+    // scanned whole; quoted or commented occurrences safely fall back to the interpreter.
+    return std::string_view(pattern, len).find("(*SKIP") != std::string_view::npos;
 }
 
 #ifdef DEBUG
@@ -153,7 +156,96 @@ static thread_local int64 regex_utf_check_bytes = 0;
 int64 q_get_regex_utf_check_bytes() {
     return regex_utf_check_bytes;
 }
+
+//! the number of PCRE2 JIT compilations performed by the current thread
+static thread_local int64 regex_jit_compile_count = 0;
+
+int64 q_get_regex_jit_compile_count() {
+    return regex_jit_compile_count;
+}
 #endif
+
+bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
+    if (!qore_pcre2_jit_enabled()) {
+        return false;
+    }
+    if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
+        return false;
+    }
+    return true;
+}
+
+bool QoreRegexBase::patternRequiresUpfrontJit(const char* pattern, size_t len) {
+    // Fall back conservatively to upfront JIT when the compiled source is unavailable.
+    if (!pattern) {
+        return true;
+    }
+    // PCRE2 backtracking control verbs ((*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*F), (*MARK),
+    // (*:NAME)), embedded limit verbs ((*LIMIT_MATCH=...), (*LIMIT_DEPTH=...), (*LIMIT_HEAP=...)), and PCRE2 (*...)
+    // special constructs can produce different match results or limits between PCRE2's interpreter and JIT
+    // (qore#9534). Compile JIT upfront (still respecting canJitCompile(), so anchored (*SKIP stays on the
+    // interpreter) so short one-shot splitRegex() matches develop, regex(), StringRegexSplitIterator, and >= 256-byte
+    // subjects identically.
+    return std::string_view(pattern, len).find("(*") != std::string_view::npos;
+}
+
+int QoreRegexGlobalMatch::handleMatchError(int rc, ExceptionSink* xsink) {
+    // PCRE2's interpreter enforces MATCHLIMIT more strictly than JIT, enforces DEPTHLIMIT/HEAPLIMIT which JIT
+    // ignores, and reports RECURSELOOP (-52) where JIT reports MATCHLIMIT (-47). When a short one-shot splitRegex()
+    // deferred JIT compilation, lazily compile JIT and retry the exact same match so results and error codes match
+    // JIT identically (qore#9534).
+    if (jit_fallback && (rc == PCRE2_ERROR_MATCHLIMIT || rc == PCRE2_ERROR_DEPTHLIMIT
+            || rc == PCRE2_ERROR_HEAPLIMIT || rc == PCRE2_ERROR_RECURSELOOP)) {
+        QoreRegexBase* fallback = jit_fallback;
+        jit_fallback = nullptr;
+        if (qore_pcre2_jit_compile_deferred(fallback)) {
+            // The interpreter already validated UTF-8 before hitting the limit / recursion loop.
+            utf_checked = true;
+            rc = qore_pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(subject), length, start,
+                options | PCRE2_NO_UTF_CHECK, md, &scan);
+            assert(rc);
+            if (rc >= 1) {
+                return rc;
+            }
+        }
+    }
+    done = true;
+    if (qore_pcre2_check_match_error(rc, xsink, subject, length)) {
+        assert(!xsink || *xsink);
+        return -1;
+    }
+    return 0;
+}
+
+bool QoreRegexBase::compileJitNow() {
+    assert(p);
+#ifdef DEBUG
+    ++regex_jit_compile_count;
+#endif
+    // ignore errors in callers that fall back to the interpreter; return whether JIT code was attached
+    return pcre2_jit_compile(p, PCRE2_JIT_COMPLETE) == 0;
+}
+
+void QoreRegexBase::jitCompile(const char* pattern, size_t len) {
+    assert(p);
+    if (!canJitCompile(pattern, len)) {
+        return;
+    }
+    compileJitNow();
+}
+
+bool QoreRegexBase::jitCompileDeferred() {
+    assert(p);
+    if (!jit_deferred) {
+        return false;
+    }
+    jit_deferred = false;
+    return compileJitNow();
+}
+
+bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re) {
+    return re && re->jitCompileDeferred();
+}
 
 uint32_t qore_pcre2_compile_options() {
     static constinit QoreLazyValue<uint32_t> compile_options([]() -> uint32_t {

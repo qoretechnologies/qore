@@ -28,7 +28,7 @@ class SandboxPublicationTest inherits QUnit::Test {
             "arg": "arg",
         };
 
-        #! the code of a Program with a restricting parse option that explains a refusal itself
+        #! the code of a Program that explains a refusal itself
         const RestrictedSource = "%requires SandboxPublication
 string sub explain(object value, hash<ExceptionInfo> ex) {
     try {
@@ -38,6 +38,11 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         return 'raised: ' + ex1.desc;
     }
 }
+
+# calls the given code of the host
+string sub relay(code c, object value, hash<ExceptionInfo> ex) {
+    return c(value, ex);
+}
 ";
     }
 
@@ -45,7 +50,8 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         addTestCase("a class of no module is not explained", \noModuleTest());
         addTestCase("a busy publication is not explained", \busyTest());
         addTestCase("the class of a module outside of library code is explained", \outOfLibraryTest());
-        addTestCase("a caller that may not register process-wide is not explained", \restrictedCallerTest());
+        addTestCase("a caller that a sandbox governs is not explained, one that only parse options restrict is",
+            \restrictedCallerTest());
         set_return_value(main());
     }
 
@@ -76,7 +82,7 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
                 "the refusal comes first: " + ex.desc);
             assertTrue(ex.desc.find(sprintf("module %y (%s)", mod, path)) >= 0, "the module and its file: " + ex.desc);
             assertRegex("install the module in a directory of library code", ex.desc, "the remedy");
-            assertRegex("or load it first from code that is not restricted", ex.desc, "the other remedy");
+            assertRegex("or load it first from code that no sandbox governs", ex.desc, "the other remedy");
         }
     }
 
@@ -86,10 +92,30 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
         object value = newModuleObject(dir, "Q8245SpRestricted");
         # the same value is explained for this unrestricted caller
         assertRegex("^raised: ", explain(value));
-        # a caller with a restricting parse option can be the cause itself
+        # a caller that only a parse option restricts is explained as well: only a sandbox needs protection (qore#8245)
         Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         p.parse(RestrictedSource, "restricted");
-        assertEq("returned", p.callFunction("explain", value, Refusal));
+        assertRegex("^raised: ", p.callFunction("explain", value, Refusal));
+        # negative: a caller that a sandbox governs can be the cause itself, and is not explained
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(RestrictedSource, "sandboxed");
+        assertEq("returned", s.callFunction("explain", value, Refusal));
+        # negative: so can one that a trusted sandbox governs: the objects that it creates record the provenance of its
+        # sandbox
+        SandboxManager trusted();
+        trusted.setUncontrolledApiPolicy(True);
+        Program t(PO_NEW_STYLE);
+        t.setSandboxManager(trusted);
+        t.parse(RestrictedSource, "trusted-sandboxed");
+        assertEq("returned", t.callFunction("explain", value, Refusal), "a trusted sandbox");
+        # negative: nor is code that acts for a sandboxed caller, such as the host's code that the sandboxed code calls
+        code host_explain = string sub (object v, hash<ExceptionInfo> e) {
+            return explain(v, e);
+        };
+        assertEq("returned", s.callFunction("relay", host_explain, value, Refusal), "the host's code for it");
+        assertRegex("^raised: ", host_explain(value, Refusal), "the host's code for itself");
     }
 
     #! returns "returned" or "raised: " and the description

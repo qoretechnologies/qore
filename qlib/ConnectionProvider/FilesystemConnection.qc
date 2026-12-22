@@ -126,7 +126,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
-            *Logger logger)
+            *LoggerInterface logger)
             : AbstractConnectionWithInfo(name, description, url, attributes, options, logger) {
         setupFsOpts();
     }

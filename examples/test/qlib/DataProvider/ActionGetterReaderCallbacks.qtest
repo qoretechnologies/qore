@@ -229,10 +229,12 @@ hash<auto> sub check_options(string app) {
 
         addTestCase("a trusted reader gets the registered callbacks", \trustedTest());
         addTestCase("a sandboxed reader gets callbacks that act for it", \sandboxedTest());
+        addTestCase("a reader that only parse options restrict gets callbacks that act for it",
+            \parseOptionsOnlyTest());
         addTestCase("a trusted governed reader gets callbacks that act for it", \trustedGovernedTest());
-        addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS gets callbacks that act for it",
+        addTestCase("a sandboxed reader restricted with PO_NO_UNCONTROLLED_APIS gets callbacks that act for it",
             \restrictedTest());
-        addTestCase("a reader restricted with PO_NO_DATABASE gets callbacks that act for it", \otherDomainTest());
+        addTestCase("a sandboxed reader restricted with PO_NO_DATABASE gets callbacks that act for it", \otherDomainTest());
         addTestCase("the host's code that a restricted Program calls gets callbacks that act for it",
             \hostCodeForRestrictedTest());
         addTestCase("a callback given to a restricted reader keeps the reader's restrictions", \handedOnTest());
@@ -284,6 +286,17 @@ hash<auto> sub check_options(string app) {
         actingTest(reader);
     }
 
+    #! A reader that only parse options restrict gets callbacks that act for it: the catalog worker runs them
+    /** The callbacks that trusted code registered must never run with the reader's restrictions (qore#8804): such a
+        reader needs no protection (qore#8245), but a trusted callback that ran on its thread would be refused what its
+        parse options forbid, so the worker serves it as it serves a sandboxed reader (GM fix-forward decision)
+    */
+    parseOptionsOnlyTest() {
+        foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
+            actingTest(getReader(po));
+        }
+    }
+
     trustedGovernedTest() {
         Program reader = getReader();
         SandboxManager sm();
@@ -293,14 +306,14 @@ hash<auto> sub check_options(string app) {
     }
 
     restrictedTest() {
-        actingTest(getReader(PO_NO_UNCONTROLLED_APIS));
+        actingTest(getSandboxedReader(PO_NO_UNCONTROLLED_APIS));
     }
 
     #! Checks a reader restricted in another functional domain
     /** What the registered callbacks create on its thread would record its restrictions (qore#8804)
     */
     otherDomainTest() {
-        actingTest(getReader(PO_NO_DATABASE));
+        actingTest(getSandboxedReader(PO_NO_DATABASE));
     }
 
     #! Checks the host's code that a restricted Program calls
@@ -308,7 +321,7 @@ hash<auto> sub check_options(string app) {
         Program's restrictions (qore#8804)
     */
     hostCodeForRestrictedTest() {
-        actingTest(getReader(PO_NO_DATABASE), True);
+        actingTest(getSandboxedReader(PO_NO_DATABASE), True);
     }
 
     #! Checks that a callback that the catalog gave a restricted reader keeps the reader's restrictions
@@ -317,7 +330,7 @@ hash<auto> sub check_options(string app) {
         callback never runs on the caller's thread
     */
     handedOnTest() {
-        handedOn(getReader(PO_NO_UNCONTROLLED_APIS));
+        handedOn(getSandboxedReader(PO_NO_UNCONTROLLED_APIS));
     }
 
     #! Checks that a callback that the catalog gave a sandboxed reader keeps acting through the catalog
@@ -331,7 +344,7 @@ hash<auto> sub check_options(string app) {
     /** The output type and the options are built by the catalog worker, never on the reader's thread
     */
     bothTest() {
-        list<Program> readers = (getReader(PO_NO_UNCONTROLLED_APIS), getReader());
+        list<Program> readers = (getSandboxedReader(PO_NO_UNCONTROLLED_APIS), getReader());
         readers[1].setSandboxManager(new SandboxManager());
         foreach Program reader in (readers) {
             string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
@@ -374,9 +387,9 @@ hash<auto> sub check_options(string app) {
         hash<string, Program> readers = {
             "QoreTestReaderCallbacksModSandboxed": sandboxed,
             "QoreTestReaderCallbacksModGoverned": governed,
-            "QoreTestReaderCallbacksModUncontrolled": getReader(PO_NO_UNCONTROLLED_APIS),
-            "QoreTestReaderCallbacksModDatabase": getReader(PO_NO_DATABASE),
-            "QoreTestReaderCallbacksModHost": getReader(PO_NO_DATABASE),
+            "QoreTestReaderCallbacksModUncontrolled": getSandboxedReader(PO_NO_UNCONTROLLED_APIS),
+            "QoreTestReaderCallbacksModDatabase": getSandboxedReader(PO_NO_DATABASE),
+            "QoreTestReaderCallbacksModHost": getSandboxedReader(PO_NO_DATABASE),
         };
         # the host's code that a restricted Program calls, which calls the getter as the host's code
         code host_both = hash<auto> sub (string getter, string app, string scheme) {
@@ -447,7 +460,7 @@ hash<auto> sub check_options(string app) {
     workerResultTest() {
         Program sandboxed = getReader();
         sandboxed.setSandboxManager(new SandboxManager());
-        foreach Program reader in ((getReader(PO_NO_UNCONTROLLED_APIS), sandboxed)) {
+        foreach Program reader in ((getSandboxedReader(PO_NO_UNCONTROLLED_APIS), sandboxed)) {
             string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
             registerApp(app);
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -619,6 +632,16 @@ hash<auto> sub check_options(string app) {
     private Program getReader(int po = 0) {
         Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
         reader.parse(ReaderSource, "reader-callbacks");
+        return reader;
+    }
+
+    #! Returns a reader that a sandbox governs, with the given parse options too
+    /** Parse options alone restrict nothing that a sandbox does not enforce (qore#8245), so the readers that may not
+        publish what they build are governed by a sandbox
+    */
+    private Program getSandboxedReader(int po = 0) {
+        Program reader = getReader(po);
+        reader.setSandboxManager(new SandboxManager());
         return reader;
     }
 

@@ -32,7 +32,7 @@
 %requires QoreRagTypes
 
 module PineconeRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Pinecone vector DB REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -130,6 +130,13 @@ module PineconeRestClient {
     variables.
 
     @section PineconeRestClientRelnotes Release Notes
+
+    @subsection PineconeRestClientv1_2 PineconeRestClient v1.2
+    - hardened @ref QoreRagUtils::PineconeVectorStore::checkIndexHost() "PineconeVectorStore::checkIndexHost()" to
+      validate the host parsed by \c parse_url() (enforcing \c https scheme, no credentials, port 443 only, strict
+      ASCII DNS host syntax without percent-encoding or trailing dots, and label-by-label \c pinecone.io suffix
+      matching) so delimiter-injected hosts such as \c "evil.example?a.pinecone.io" cannot redirect the \c Api-Key
+      header (<a href="https://github.com/qoretechnologies/qore/issues/9643">issue 9643</a>)
 
     @subsection PineconeRestClientv1_1 PineconeRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -979,32 +986,67 @@ public class PineconeVectorStore inherits AbstractVectorStore {
         above.
     */
     static string checkIndexHost(string host) {
-        string h = host;
-        # a scheme is accepted only if it is the one this client uses
-        if (h =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
-            if (h !~ /^https:\/\//) {
-                throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
-                    "scheme other than \"https\"; refusing to send the API key over it",
-                    PineconeVectorStore::diagnosticHost(host));
-            }
-            h = replace(h, "https://", "");
+        if (!host.val()) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names no "
+                "host", PineconeVectorStore::diagnosticHost(host));
         }
-        # credentials in the authority would send the key to whoever the response names
-        if (h =~ /@/) {
+        # a scheme is accepted only if it is the one this client uses (checked before "@" so
+        # "http://user:pw@host" reports the disallowed scheme with credentials masked)
+        bool has_scheme = host =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+        if (has_scheme && host !~ /^https:\/\//i) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
+                "scheme other than \"https\"; refusing to send the API key over it",
+                PineconeVectorStore::diagnosticHost(host));
+        }
+        # credentials in the authority would send the key to whoever the response names (checked before
+        # parse_url() so passwords containing raw "/", "?" or "#" still report credentials with safe masking)
+        if (host =~ /@/) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which carries "
                 "credentials; refusing to use it", PineconeVectorStore::diagnosticHost(host));
         }
-        # drop any path and port, leaving the bare host
-        h = (h =~ x/^([^\/]*)/)[0] ?? "";
-        h = (h =~ x/^([^:]*)/)[0] ?? "";
-        if (!h.val()) {
+        # parse with parse_url() (the same parser used to connect) so delimiters such as "?", "#" and "\\"
+        # cannot split the host differently from the connection URL (qore#9643)
+        string url = has_scheme ? host : ("https://" + host);
+        hash<UrlInfo> info;
+        try {
+            info = parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not a usable "
+                "host or URL (%s); refusing to send the API key to it",
+                PineconeVectorStore::diagnosticHost(host), ex.err);
+        }
+        if (info.protocol.lwr() != "https") {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
+                "scheme other than \"https\"; refusing to send the API key over it",
+                PineconeVectorStore::diagnosticHost(host));
+        }
+        if (exists info.username || exists info.password) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which carries "
+                "credentials; refusing to use it", PineconeVectorStore::diagnosticHost(host));
+        }
+        if ((exists info.port && info.port != 443) || host =~ /:0(?:[\/?#]|$)/) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
+                "non-HTTPS port; refusing to send the API key to it",
+                PineconeVectorStore::diagnosticHost(host));
+        }
+        if (!info.host.val()) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names no "
                 "host", PineconeVectorStore::diagnosticHost(host));
+        }
+        # require strict ASCII DNS host syntax: rejects percent-encoded delimiters (%3F, %23, %2F, %40, %5C, %3A),
+        # trailing/leading/consecutive dots, whitespace, and non-DNS characters (qore#9643)
+        string h = info.host.lwr();
+        if (h.size() > 253
+                || h !~ /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/) {
+            throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not a valid "
+                "DNS host name; refusing to send the API key to it",
+                PineconeVectorStore::diagnosticHost(host));
         }
         # matched label by label: "pinecone.io" admits a subdomain of it and nothing else, so
         # "evil-pinecone.io" is refused where a plain string-suffix test would accept it
         if (h != AllowedHostSuffix
-            && h.substr(-(AllowedHostSuffix.size() + 1)) != "." + AllowedHostSuffix) {
+                && (h.size() <= AllowedHostSuffix.size()
+                    || h.substr(-(AllowedHostSuffix.size() + 1)) != "." + AllowedHostSuffix)) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not %y or "
                 "a subdomain of it; refusing to send the API key to it", PineconeVectorStore::diagnosticHost(host),
                 AllowedHostSuffix);

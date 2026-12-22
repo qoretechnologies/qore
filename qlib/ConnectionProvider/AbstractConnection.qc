@@ -3365,18 +3365,23 @@ conn.checkSandboxAccess(True);
         return SandboxManager::isLentToRestricted(DOM_NETWORK);
     }
 
-    #! Returns @ref True if the calling code may change the options of the connection that its creator stores
-    /** Lending a connection authorizes the borrower to what it holds, but not to change the connection's options that
-        the host persists (with the \c update_options callback) and that the host's later clients use: that is a
-        mutation of the host's object.  The code of the %Program that created the connection may change them, also
-        through library code that acts for it (library code is not a %Program of its own for
+    #! Returns @ref True if the calling code may change the stored options of the connection through its methods
+    /** Lending a connection authorizes the borrower to what it holds, its \c update_options callback included: a
+        borrower may call the callback, and so change the options that the creator of the connection stores and that
+        the host's later clients use (see @ref sandbox_lending_policy); a host that does not want that does not lend
+        the connection.  This method decides only who may change the stored options through the methods of the
+        connection, as with an OAuth2 token response
+        (\c RestClient::AbstractRestConnection::processOAuth2TokenResponse()), who may replace or clear the callback
+        (see \c checkUpdateOptionsCaller()), and who gets the host's logger with the options of a REST connection.
+        The code of the %Program that created the connection may, also through library code that acts for it
+        (library code is not a %Program of its own for
         @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), as may other code that
         may receive the host's secrets (neither sandboxed nor restricted from external information), unless it was
-        lent the connection and is restricted from the \c NETWORK functional domain (see isRestrictedBorrower()): such
-        code reaches only the target that the creator gave, and it may not choose the target of the host's later
-        clients either; other code may not, and an unknown caller may not either
+        lent the connection and is restricted from the \c NETWORK functional domain (see isRestrictedBorrower());
+        other code may not, and an unknown caller may not either
 
-        @return @ref True if the calling code may change the stored options of the connection
+        @return @ref True if the calling code may change the stored options of the connection through its methods,
+        replace or clear its \c update_options callback and get its logger
 
         @since ConnectionProvider 3.6
     */

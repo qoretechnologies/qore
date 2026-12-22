@@ -2941,14 +2941,18 @@ enum class LVTernaryOp : uint8_t {
 //! returns the container that a weak reference to a local with IR storage designates, as a unique value (qore#5847)
 /** The unique step of a weak assignment from an untyped local: a hash or a list that the local shares with another
     owner (a literal of the program, another variable) is copied, so that the weak reference designates the local's
-    own container and sees its later changes, as for a variable on the runtime stack (LValueHelper::ensureUnique()).
-    A value of another type (an object, a scalar, NOTHING, a reference, a weak reference that the local holds) is not
-    touched.
+    own container and sees its later changes, as for a variable on the runtime stack (LValueHelper::ensureUnique()); a
+    container that weak references made from a variable that held it alone designate continuously is not copied
+    (qore#9615, LValueHelper::pinWeakSource()).  A value of another type (an object, a scalar, NOTHING, a reference, a
+    weak reference that the local holds) is not touched.
     @param value the value in the local's storage, which the caller still owns
     @param copied set to true if the value returned is a new copy; the caller then releases the value it passed and
     stores the copy in its place
+    @param hold the count of the weak references of the container returned (a list or a hash), which the caller
+    releases after it has made the weak reference of the assignment to it (see QoreWeakSourceHold), or at once if it
+    makes none
 */
-static inline QoreValue qore_ir_unique_container(const QoreValue& value, bool& copied) {
+static inline QoreValue qore_ir_unique_container(const QoreValue& value, bool& copied, QoreWeakSourceHold& hold) {
     copied = false;
     qore_type_t t = value.getType();
     if (t != NT_HASH && t != NT_LIST) {
@@ -2958,14 +2962,41 @@ static inline QoreValue qore_ir_unique_container(const QoreValue& value, bool& c
     if (!node) {
         return value;
     }
-    if (node->is_unique()) {
-        // the weak reference designates it: it is pinned (qore#7318); the variable is its only holder
-        qore_weak_target_pin(value);
+    // the count of its weak references is held before the mark and the reference count are read, as in
+    // LValueHelper::pinWeakSource(); the local belongs to the thread, so no lock is needed
+    if (hold.take(node)) {
+        // designated: the other references to it are held by its readers, and a copy would leave the weak references
+        // made to it with a container that a reader holds (qore#9615)
+#ifdef DEBUG
+        qore_dbg_weak_source_designated_point(node);
+#endif
         return value;
     }
-    copied = true;
+    // the window of the designation, opened before the reference count is read (QoreWeakSourceWord)
+    hold.open();
+    if (node->is_unique()) {
+#ifdef DEBUG
+        qore_dbg_weak_source_unique_point(node);
+#endif
+        // the weak reference designates it: it is pinned (qore#7318), before it is marked; the variable is its only
+        // holder
+        qore_weak_target_pin(value);
+        hold.close(true);
+        return value;
+    }
+    // another owner or a reader holds it: not designated
+    hold.close(false);
     QoreValue rv(node->realCopy());
+    copied = true;
+    // a new container that only the local holds once the caller stores it: its count is taken before, and replaces
+    // the count held for the original, which the local holds until the caller replaces it
+    QoreWeakSourceHold copy_hold;
+    bool designated = copy_hold.take(rv.getInternalNode());
+    assert(!designated);
+    (void)designated;
+    hold = std::move(copy_hold);
     qore_weak_target_pin(rv);
+    hold.designateCopy();
     return rv;
 }
 
@@ -3984,8 +4015,25 @@ public:
         expr.discard(&xsink);
     }
 
+    //! Returns the variant that the interpreter's direct call paths make the call with: \a variant, else
+    //! \a runtime_variant, which they are given only for a call whose arguments it takes (qore#9525)
+    DLLLOCAL const AbstractQoreFunctionVariant* callVariant() const {
+        return variant ? variant : runtime_variant;
+    }
+
     const QoreFunction* func = nullptr;     //!< The resolved function pointer
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant (may be null)
+    //! The only variant of a user function that parsing left the call without a variant for, as the type of an
+    //! argument was not known (the implicit argument of map over an untyped list or an iterator, an \c auto local), or
+    //! nullptr (qore#9525)
+    /** The IR interpreter makes the call with it, as a call with \a variant, when each argument is a value of the
+        exact type of its parameter (runtime_variant_arg_types), which the run-time match takes for the variant without
+        a conversion; any other call is matched at run time, as before.  \a variant stays null, so the other tiers make
+        the call as before.  Set by the lowering only; not serialized.
+    */
+    const AbstractQoreFunctionVariant* runtime_variant = nullptr;
+    //! The type of each parameter of runtime_variant: a plain type (int, float, string, bool, number, date, binary)
+    std::vector<qore_type_t> runtime_variant_arg_types;
     QoreProgram* pgm = nullptr;             //!< The program context
     QoreValue expr;                         //!< Original AST expression (for AOT)
     const QoreTypeParamInstantiation* explicit_type_param_inst = nullptr;

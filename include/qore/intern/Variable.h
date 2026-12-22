@@ -1385,8 +1385,13 @@ protected:
 
     //! Replaces the shared node that the lvalue holds with a copy and saves the node for release after the locks
     /** Room for the save is made first, so that a failure changes nothing (qore#8081)
+
+        @param hold the count of the weak references of the node that a weak assignment from the lvalue holds, or
+        nullptr: the count of the copy is taken before the copy is stored in the lvalue, and it replaces the count
+        of the node after (qore#9615)
     */
-    DLLLOCAL QORE_INTERN_NOINLINE void copyOnWriteNode(AbstractQoreNode* current_value);
+    DLLLOCAL QORE_INTERN_NOINLINE void copyOnWriteNode(AbstractQoreNode* current_value,
+            QoreWeakSourceHold* hold = nullptr);
 
     //! if the only references to \a n other than that of the lvalue holding it are the ones that the helper holds
     //! in its temporaries (the references it took as it locked \a n at weak steps of its path, or the original that
@@ -2782,9 +2787,14 @@ public:
     //! the path reached it through a registered member or captured variable, or through a list or hash of a registered
     //! graph, it is marked as part of a registered graph, so that a write through the weak reference applies the rule
     //! of its owner (qore#8936)
-    /** The caller makes sure that the lvalue holds a list or a hash
+    /** The caller makes sure that the lvalue holds a list or a hash.  A container that weak references made from a
+        variable that held it alone designate continuously is designated as it is, also if readers hold it (qore#9615).
+
+        @return the count of the container's weak references that is held for the weak reference that the caller
+        makes of it (see QoreWeakSourceHold); the caller makes the weak reference before it is released, while the
+        helper is alive
     */
-    DLLLOCAL void pinWeakSource();
+    [[nodiscard]] DLLLOCAL QoreWeakSourceHold pinWeakSource();
 
     //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
     //! write is refused)

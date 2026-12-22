@@ -49,9 +49,11 @@
     The module's own code, called through the reflection API of its own Program, keeps the override of the module
     call and with it the restrictions of a sandboxed caller, as in a direct call (\c own-* cases, qore#8656).
 
-    For a sandboxed caller, the reflection API refuses some calls before they run (a method of an object of RsoB,
-    whose code has fewer privileges than the helper Program; the destructor of an object that the sandbox does not
-    own; the casts of a typed hash of the helper Program), as it did before; the restricted caller's cases cover them.
+    For a sandboxed caller, the reflection API refuses some calls before they run (the destructor of an object that
+    the sandbox does not own; the casts of a typed hash of the helper Program), as it did before; the restricted
+    caller's cases cover them.  A method of an object of RsoB runs with the sandboxed caller's restrictions, as the
+    other calls of RsoB's code do: the restrictions that RsoM's code has only from that caller do not make it less
+    privileged than RsoB's Program, whose code runs with them too (before the fix, the reflection API refused it).
 
     For a sandboxed or restricted caller, the reflection API also refuses to create an object of a class of the helper
     Program (its constructor methods and variants and the constructor calls of Class) with \c CREATE-OBJECT-ERROR: an

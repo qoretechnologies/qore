@@ -1,0 +1,632 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Only sandboxed code (and code restricted from external information, the boundary of the host's secrets) gets the
+# logger of a lent REST client in a RestrictedLogger: code that is restricted only by parse options from other
+# functional domains (PO_NO_FILESYSTEM, PO_NO_DATABASE, ...) and is not sandboxed gets the logger itself (the 12-20
+# rule).  A validator that code which may not receive the logger set on a client (or supplied in the options of a
+# client or a connection) gets the logger of the client only in a RestrictedLogger, also when the host sets the logger
+# or the URL path mask later, or the validator is restored after an OAuth2 token request, and in a copy of the client
+# or a client of the connection; sandboxed code cannot set a validator on a client that its sandbox did not create.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class ParseOptionRestrictedLoggerTest
+
+#! a validator that records the logger that it is given
+class RecordingValidator inherits NullRestSchemaValidator {
+    public {
+        auto seen;
+        int calls = 0;
+    }
+
+    setLogger(*LoggerInterface l) {
+        seen = l;
+        ++calls;
+        NullRestSchemaValidator::setLogger(l);
+    }
+}
+
+#! the document of the schemas of ArmedSchema
+const SpecHash = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}};
+
+#! a schema (not a NullRestSchemaValidator, so that a client swaps it out for an OAuth2 token request) whose setLogger() fails while it is armed
+class ArmedSchema inherits OpenApi3Schema {
+    public {
+        bool armed = False;
+    }
+
+    constructor(string spec, hash<auto> parsed) : OpenApi3Schema(spec, parsed) {
+    }
+
+    setLogger(*LoggerInterface l) {
+        if (armed) {
+            throw "ARMED-SETLOGGER", "setLogger() of the validator is refused";
+        }
+        OpenApi3Schema::setLogger(l);
+    }
+}
+
+#! the logger that GlobalRecordingValidator was given last (a validator that code of a sandbox holds is a shared object whose members the host cannot write)
+our auto last_seen;
+
+#! a validator that records the logger in a global variable
+class GlobalRecordingValidator inherits NullRestSchemaValidator {
+    setLogger(*LoggerInterface l) {
+        last_seen = l;
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires Logger
+%requires RestClient
+
+#! what the logger that the lent client gives is, and whether the level can be changed
+hash<auto> sub paths(object rc) {
+    hash<auto> rv;
+    foreach string path in (('getLogger', 'options')) {
+        *Logger::LoggerInterface l = path == 'getLogger' ? rc.getLogger() : rc.getConstructorOptions().logger;
+        rv{path} = !l ? 'nothing' : (l instanceof Logger::RestrictedLogger ? 'restricted' : 'logger');
+    }
+    try {
+        rc.setLevel(Logger::LoggerLevel::getLevelWarn());
+        rv.setLevel = 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.setLevel = ex.err;
+    }
+    return rv;
+}
+
+#! what the logger that the lent connection gives is
+hash<auto> sub connPaths(object conn) {
+    hash<auto> rv;
+    *Logger::LoggerInterface l = conn.getLogger();
+    rv.getLogger = !l ? 'nothing' : (l instanceof Logger::RestrictedLogger ? 'restricted' : 'logger');
+    *Logger::LoggerInterface o = conn.getConnectionOptions().logger;
+    rv.options = !o ? 'nothing' : (o instanceof Logger::RestrictedLogger ? 'restricted' : 'logger');
+    return rv;
+}
+
+#! sets the logger of the connection: returns the error, if any
+*string sub setConnLogger(object conn, Logger::LoggerInterface l) {
+    try {
+        conn.setLogger(l);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets a validator on the lent client: returns the error, if any
+*string sub plant(object rc, object v) {
+    try {
+        rc.setValidator(v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ParseOptionRestrictedLogger", "1.0", \ARGV) {
+        addTestCase("code restricted only by parse options gets the logger itself", \parseOptionTest());
+        addTestCase("sandboxed code and code restricted from external information get a RestrictedLogger",
+            \sandboxedTest());
+        addTestCase("a validator planted on a lent client", \validatorTest());
+        addTestCase("validators of the constructor and of a connection", \constructorValidatorTest());
+        addTestCase("code restricted only by parse options sets a validator", \parseOptionValidatorTest());
+        addTestCase("a lent connection gives the same logger from getLogger() and getConnectionOptions()",
+            \connectionLoggerTest());
+        addTestCase("the validator restored after an OAuth2 token request", \oauth2RestoreTest());
+        addTestCase("a validator that the host sets during an OAuth2 token request is kept", \oauth2RaceTest());
+        addTestCase("the validator is restored after an OAuth2 token request also when its logger is refused",
+            \oauth2RestoreFailureTest());
+        addTestCase("the logger that a connection gives its validator", \connectionValidatorLoggerTest());
+        addTestCase("the logger that a copy of a client gives its validator", \copyValidatorLoggerTest());
+        set_return_value(main());
+    }
+
+    private Program makeBorrower(int po) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    private Program makeSandboxed(*code setup) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        if (setup) {
+            setup(sm);
+        }
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    private RestClient makeClient(Logger logger) {
+        return new RestClient({"url": "http://127.0.0.1:1", "logger": logger}, True);
+    }
+
+    parseOptionTest() {
+        foreach hash<auto> i in ({
+                "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+                "PO_NO_DATABASE": PO_NO_DATABASE,
+                "PO_NO_PROCESS_CONTROL": PO_NO_PROCESS_CONTROL,
+                "PO_NO_THREAD_CONTROL": PO_NO_THREAD_CONTROL,
+                "PO_NO_TERMINAL_IO": PO_NO_TERMINAL_IO,
+            }.pairIterator()) {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestClient rc = makeClient(logger);
+            Program p = makeBorrower(i.value);
+            hash<auto> r = p.callFunction("paths", rc);
+            assertEq({"getLogger": "logger", "options": "logger", "setLevel": "ok"}, r, i.key);
+            assertEq("WARN", logger.getLevel().getStr(), i.key + " changed the level of the logger itself");
+        }
+    }
+
+    sandboxedTest() {
+        hash<string, Program> kinds = {
+            "sandboxed": makeSandboxed(),
+            "tenant": makeSandboxed(sub (SandboxManager sm) {
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("parse-option-logger-tenant-" + gettid());
+            }),
+            "code-safety": makeSandboxed(sub (SandboxManager sm) { sm.setEnforcementLevel(QSEL_CODE_SAFETY); }),
+            "PO_NO_EXTERNAL_INFO": makeBorrower(PO_NO_EXTERNAL_INFO),
+        };
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestClient rc = makeClient(logger);
+            hash<auto> r = i.value.callFunction("paths", rc);
+            assertEq("restricted", r.getLogger, i.key + " getLogger()");
+            assertEq("restricted", r.options, i.key + " options");
+            assertEq((i.key == "sandboxed" || i.key == "tenant") ? "SANDBOX-OBJECT-ACCESS-ERROR" : "PERMISSION-DENIED", r.setLevel,
+                i.key + " setLevel()");
+            assertEq("INFO", logger.getLevel().getStr(), i.key + " left the level of the logger");
+        }
+    }
+
+    validatorTest() {
+        # the host sets a validator: it gets the logger itself
+        {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestClient rc = makeClient(logger);
+            RecordingValidator v();
+            rc.setValidator(v);
+            rc.setLogger(logger);
+            assertTrue(v.seen === logger, "a validator that the host set gets the logger itself");
+            rc.setUrlPathMask(string sub (string path) { return path; });
+            assertTrue(exists v.seen, "after the URL path mask");
+            assertFalse(v.seen instanceof RestrictedLogger, "not a RestrictedLogger");
+        }
+        # sandboxed code cannot set a validator on a client that its sandbox did not create (a client that the host
+        # shares), and the validator is not set
+        foreach hash<auto> i in ({
+                "sandboxed": makeSandboxed(),
+                "tenant": makeSandboxed(sub (SandboxManager sm) {
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain("parse-option-validator-tenant-" + gettid());
+                }),
+            }.pairIterator()) {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestClient rc = makeClient(logger);
+            GlobalRecordingValidator gv();
+            last_seen = NOTHING;
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", i.value.callFunction("plant", rc, gv), i.key);
+            assertFalse(rc.getValidator() === gv, i.key + " the validator was not set");
+            rc.setLogger(logger);
+            assertNothing(last_seen, i.key + " the validator never ran");
+        }
+        # sandboxed code that created the client sets a validator on it: the validator gets the logger of the client
+        # only in a RestrictedLogger, also when the host sets the logger or the URL path mask later
+        Program op(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager osm();
+        osm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        op.setSandboxManager(osm);
+        op.parse("%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "object sub makeOwn(object v) { RestClient rc({'url': 'http://127.0.0.1:1'}, True); rc.setValidator(v); return rc; }\n",
+            "own-client");
+        Logger ologger("host", LoggerLevel::getLevelInfo());
+        GlobalRecordingValidator ov();
+        last_seen = NOTHING;
+        object orc = op.callFunction("makeOwn", ov);
+        assertTrue(orc.getValidator() === ov, "the validator was set on the client that the sandboxed code created");
+        orc.setLogger(ologger);
+        assertTrue(last_seen instanceof RestrictedLogger, "own client: setLogger() gives the validator a RestrictedLogger");
+        assertFalse(last_seen === ologger, "own client: not the logger itself");
+        last_seen = NOTHING;
+        orc.setUrlPathMask(string sub (string path) { return path; });
+        assertTrue(last_seen instanceof RestrictedLogger, "own client: setUrlPathMask() gives it a RestrictedLogger");
+        # code that a sandbox governs but that may set a validator on the client (code-safety) gets nothing but a
+        # RestrictedLogger into it, also when the host sets the logger, the URL path mask or the logger of the
+        # connection later
+        {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestClient rc = makeClient(logger);
+            Program p = makeSandboxed(sub (SandboxManager sm) { sm.setEnforcementLevel(QSEL_CODE_SAFETY); });
+            RecordingValidator v();
+            *string err = p.callFunction("plant", rc, v);
+            assertNothing(err, "code-safety sets a validator");
+            rc.setLogger(logger);
+            assertTrue(v.seen instanceof RestrictedLogger, "the host's setLogger() gives the validator a RestrictedLogger");
+            assertFalse(v.seen === logger, "not the logger itself");
+            v.seen = NOTHING;
+            rc.setUrlPathMask(string sub (string path) { return path; });
+            assertTrue(v.seen instanceof RestrictedLogger, "the host's setUrlPathMask() gives it a RestrictedLogger");
+            # the validator cannot change the logger of the host
+            assertThrows("RESTRICTED-LOGGER-ERROR", \v.seen.setLevel(), LoggerLevel::getLevelAll());
+            assertEq("INFO", logger.getLevel().getStr(), "the level of the host's logger");
+            # the host sets a validator itself afterwards: it gets the logger itself again
+            RecordingValidator hv();
+            rc.setValidator(hv);
+            rc.setLogger(logger);
+            assertFalse(hv.seen instanceof RestrictedLogger, "a validator that the host set gets no RestrictedLogger");
+            assertTrue(exists hv.seen, "it gets a logger");
+            hv.seen = NOTHING;
+            Logger plain("plain", LoggerLevel::getLevelInfo());
+            RestClient prc = makeClient(plain);
+            RecordingValidator pv();
+            prc.setValidator(pv);
+            prc.setLogger(plain);
+            assertTrue(pv.seen === plain, "a validator that the host set on a client without a path mask gets the logger itself");
+        }
+    }
+
+    constructorValidatorTest() {
+        # a validator that a client is created with by code that may not receive the host's loggers
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        p.setSandboxManager(sm);
+        p.parse("%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "object sub make(object v) { return new RestClient({'url': 'http://127.0.0.1:1', 'validator': v}, True); }\n",
+            "ctor-validator");
+        GlobalRecordingValidator v();
+        object rc = p.callFunction("make", v);
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        rc.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the host's setLogger() gives the constructor's validator a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+        # the host's own constructor validator gets the logger itself
+        RecordingValidator hv();
+        RestClient hrc({"url": "http://127.0.0.1:1", "validator": hv}, True);
+        hrc.setLogger(logger);
+        assertTrue(hv.seen === logger, "the host's validator gets the logger itself");
+        # the host's connection gives the host's own validator the logger itself
+        RecordingValidator cv();
+        RestConnection conn({"name": "c", "desc": "c", "url": "http://127.0.0.1:1", "opts": {"validator": cv}});
+        conn.setLogger(logger);
+        assertTrue(cv.seen === logger, "the host's connection gives the host's validator the logger itself");
+        # a validator in the options of a connection that code which may not receive the logger made gets a
+        # RestrictedLogger from the host's setLogger() too
+        Program cp(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager csm();
+        csm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        cp.setSandboxManager(csm);
+        cp.parse("%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "object sub makeConn(object v) { return new RestConnection({'name': 'c', 'desc': 'c', "
+            "'url': 'http://127.0.0.1:1', 'opts': {'validator': v}}); }\n", "ctor-conn-validator");
+        GlobalRecordingValidator gcv();
+        last_seen = NOTHING;
+        object gconn = cp.callFunction("makeConn", gcv);
+        gconn.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the validator of a connection made by restricted code gets a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+        # a client that the host gets from that connection holds the connection's logger only in a RestrictedLogger,
+        # which it gives the restricted code's validator
+        object gcl = gconn.get(False);
+        assertTrue(gcl.getLogger() instanceof RestrictedLogger, "the connection's client holds a RestrictedLogger");
+        last_seen = NOTHING;
+        gcl.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the client of the connection gives the validator a RestrictedLogger");
+        # a copy of a client whose validator restricted code set gives the validator a RestrictedLogger too
+        Program wp(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager wsm();
+        wsm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        wp.setSandboxManager(wsm);
+        wp.parse("%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "object sub makeOwn(object v) { RestClient rc({'url': 'http://127.0.0.1:1'}, True); rc.setValidator(v); return rc; }\n"
+            "object sub makeOwnCtor(object v) { return new RestClient({'url': 'http://127.0.0.1:1', 'validator': v}, True); }\n"
+            "object sub makeOwnBoth(object v1, object v2) { RestClient rc({'url': 'http://127.0.0.1:1', 'validator': v1}, True); "
+            "rc.setValidator(v2); return rc; }\n",
+            "copy-client");
+        GlobalRecordingValidator wv();
+        object wrc = wp.callFunction("makeOwn", wv);
+        object wcopy = wrc.copyWithUrl("http://127.0.0.1:2");
+        assertTrue(wcopy.getValidator() === wv, "the copy has the validator");
+        last_seen = NOTHING;
+        wcopy.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the copy gives the validator a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+        # a client of restricted code that took its validator in the constructor: its copy has the same validator
+        GlobalRecordingValidator wv1();
+        object wctor = wp.callFunction("makeOwnCtor", wv1);
+        object wctorcopy = wctor.copyWithUrl("http://127.0.0.1:6");
+        assertTrue(wctorcopy.getValidator() === wv1, "the copy has the validator of the constructor");
+        last_seen = NOTHING;
+        wctorcopy.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the copy of a constructor validator gives it a RestrictedLogger");
+        # a validator set after the constructor one replaces it in the copy, which has the validator of the constructor
+        GlobalRecordingValidator wv2();
+        object wboth = wp.callFunction("makeOwnBoth", wv1, wv2);
+        object wbothcopy = wboth.copyWithUrl("http://127.0.0.1:7");
+        assertTrue(wbothcopy.getValidator() === wv2, "the copy has the validator that restricted code set last");
+        last_seen = NOTHING;
+        wbothcopy.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the copy gives that validator a RestrictedLogger");
+        # a copy for another origin (the copy of a ping) too, and a copy of the copy
+        object wother = wrc.copyForOtherOrigin("http://127.0.0.1:3");
+        assertTrue(wother.getValidator() === wv, "the copy for another origin has the validator");
+        last_seen = NOTHING;
+        wother.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the copy for another origin gives the validator a RestrictedLogger");
+        last_seen = NOTHING;
+        wcopy.copyWithUrl("http://127.0.0.1:4").setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "a copy of the copy gives the validator a RestrictedLogger");
+        # a client of the host with a validator of its own is copied with that validator and the raw logger
+        GlobalRecordingValidator hv2();
+        RestClient hostrc({"url": "http://127.0.0.1:1", "validator": hv2}, True);
+        last_seen = NOTHING;
+        hostrc.copyWithUrl("http://127.0.0.1:5").setLogger(logger);
+        assertTrue(last_seen === logger, "a copy of the host's client gives its validator the logger itself");
+        # a client that a connection of a qlib subclass creates (getClientCreationOptions()) gives a validator that
+        # restricted code supplied the logger only in a RestrictedLogger, and the host's own validator the logger itself
+        Program op(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager osm();
+        osm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        op.setSandboxManager(osm);
+        op.parse("%modern\n%requires AftershipRestClient\n%requires RestSchemaValidator\n"
+            "object sub makeOptConn(object v) { return new AftershipRestConnection('c', 'c', 'https://127.0.0.1:1', {}, "
+            "{'apikey': 'k', 'validator': v}); }\n", "opt-conn");
+        GlobalRecordingValidator ov();
+        object oconn = op.callFunction("makeOptConn", ov);
+        oconn.setLogger(logger);
+        object oclient = oconn.get(False);
+        assertTrue(oclient.getLogger() instanceof RestrictedLogger, "the client of the connection holds a RestrictedLogger");
+        last_seen = NOTHING;
+        oclient.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the client of the connection gives the validator a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+        # code that may not receive the logger sets the logger of the host's connection: it is refused
+        Program sp = makeSandboxed();
+        RecordingValidator sv();
+        RestConnection sconn({"name": "c2", "desc": "c2", "url": "http://127.0.0.1:1", "opts": {"validator": sv}});
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", sp.callFunction("setConnLogger", sconn, logger),
+            "a sandboxed caller cannot set the logger of the host's connection");
+        assertEq(0, sv.calls, "the host's validator was not given the logger");
+    }
+
+    connectionLoggerTest() {
+        # a lent connection gives its logger itself to code restricted only by parse options (also PO_NO_NETWORK), the
+        # same from getLogger() and from getConnectionOptions(), and a RestrictedLogger to code that may not receive it
+        foreach hash<auto> i in ({
+                "PO_NO_NETWORK": makeBorrower(PO_NO_NETWORK),
+                "PO_NO_FILESYSTEM": makeBorrower(PO_NO_FILESYSTEM),
+                "sandboxed": makeSandboxed(),
+                "PO_NO_EXTERNAL_INFO": makeBorrower(PO_NO_EXTERNAL_INFO),
+            }.pairIterator()) {
+            Logger logger("host", LoggerLevel::getLevelInfo());
+            RestConnection conn({"name": "c3", "desc": "c3", "url": "http://127.0.0.1:1"});
+            conn.setLogger(logger);
+            string want = (i.key == "sandboxed" || i.key == "PO_NO_EXTERNAL_INFO") ? "restricted" : "logger";
+            assertEq({"getLogger": want, "options": want}, i.value.callFunction("connPaths", conn), i.key);
+        }
+    }
+
+    oauth2RestoreTest() {
+        # the validator that a client is restored with after an OAuth2 token request (a validator that is not a
+        # NullRestSchemaValidator is swapped out for the request) gets the logger only in a RestrictedLogger when
+        # code that may not receive the logger supplied it
+        const string Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+        const string Opts = "'url': 'http://127.0.0.1:1', 'oauth2_grant_type': 'client_credentials', "
+            "'oauth2_token_url': 'http://127.0.0.1:1/token', 'oauth2_client_id': 'id', 'oauth2_client_secret': 'secret'";
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        p.setSandboxManager(sm);
+        # the validator is made by the code that supplies it: the objects of a sandbox are not shared
+        p.parse("%modern\n%requires RestClient\n%requires OpenApi3\n"
+            "object sub make() { return new RestClient({" + Opts + ", 'validator': OpenApi3Loader::fromString('"
+            + Spec + "', True)}, True); }\n", "oauth2-validator");
+        object rc = p.callFunction("make");
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        rc.setLogger(logger);
+        rc.getValidator().setLogger(NOTHING);
+        # the token request cannot connect: the validator is restored all the same
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(exists ex.err, "the token request failed: " + ex.err);
+        }
+        # a RestrictedLogger refuses to change the level of the logger of the host; the logger itself does not
+        assertThrows("RESTRICTED-LOGGER-ERROR", \rc.getValidator().setLevel(), LoggerLevel::getLevelWarn());
+        assertEq("INFO", logger.getLevel().getStr(), "the level of the host's logger");
+        # a validator of the host is restored with the logger itself
+        object hv = OpenApi3Loader::fromString(Spec, True);
+        RestClient hrc({"url": "http://127.0.0.1:1", "validator": hv, "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": "http://127.0.0.1:1/token", "oauth2_client_id": "id", "oauth2_client_secret": "secret"}, True);
+        hrc.setLogger(logger);
+        hv.setLogger(NOTHING);
+        try {
+            hrc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(exists ex.err, "the token request failed: " + ex.err);
+        }
+        hv.setLevel(LoggerLevel::getLevelWarn());
+        assertEq("WARN", logger.getLevel().getStr(), "the host's validator is restored with the logger itself");
+    }
+
+    oauth2RaceTest() {
+        # the host replaces the validator of a client while a token request of the same client runs: the validator of
+        # the host is kept and the one that restricted code set is not restored over it; nothing is waited for by
+        # time: a server holds the token connection until the host has set its validator
+        const string Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        p.setSandboxManager(sm);
+        p.parse("%modern\n%requires RestClient\n%requires OpenApi3\n"
+            "object sub plant(object rc, string spec) { object v = OpenApi3Loader::fromString(spec, True); "
+            "rc.setValidator(v); return v; }\n", "oauth2-race");
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        int port = server.getSocketInfo().port;
+        Queue accepted();
+        Queue release();
+        Counter server_done(1);
+        Counter req_done();
+        Queue result();
+        # both threads end in every case: the release queue is always given a value before this test ends
+        on_exit {
+            release.push(True);
+            req_done.waitForZero();
+            server_done.waitForZero();
+        }
+        background sub () {
+            on_exit server_done.dec();
+            try {
+                Socket s = server.accept(30s);
+                accepted.push(True);
+                release.get();
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(False);
+            }
+        }();
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        RestClient rc({"url": "http://127.0.0.1:" + port, "logger": logger, "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": "http://127.0.0.1:" + port + "/token", "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret", "timeout": 20s, "connect_timeout": 5s}, True);
+        object rv = p.callFunction("plant", rc, Spec);
+        assertTrue(rc.getValidator() === rv, "the restricted code's validator is set");
+        req_done.inc();
+        background sub () {
+            on_exit req_done.dec();
+            try {
+                rc.get("/x");
+                result.push("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        # the token request is connected and waits: the host sets its own validator now
+        assertTrue(accepted.get(), "the token request connected");
+        RecordingValidator hv();
+        rc.setValidator(hv);
+        release.push(True);
+        string req_err = result.get();
+        assertTrue(req_err != "no error", "the token request failed: " + req_err);
+        assertTrue(rc.getValidator() === hv, "the host's validator was kept");
+        # a later logger change reaches the host's validator as the host's own: the logger itself
+        rc.setLogger(logger);
+        assertTrue(hv.seen === logger, "the host's validator gets the logger itself");
+    }
+
+    oauth2RestoreFailureTest() {
+        # the validator that a client had before an OAuth2 token request is back after the request also when its
+        # setLogger() fails: the client is not left with the placeholder, and the failure is reported with the one of
+        # the token request
+        const string Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        ArmedSchema av(Spec, SpecHash);
+        RestClient rc({"url": "http://127.0.0.1:1", "validator": av, "logger": logger,
+            "oauth2_grant_type": "client_credentials", "oauth2_token_url": "http://127.0.0.1:1/token",
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret"}, True);
+        assertTrue(rc.getValidator() === av, "the validator is set");
+        # a control: the token request alone fails, and the validator is back
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(!exists ex.next, "only the failure of the request: " + ex.err);
+        }
+        assertTrue(rc.getValidator() === av, "the validator is back after a failed token request");
+        # the validator refuses its logger when it is put back
+        av.armed = True;
+        list<string> errs;
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                errs += e.err;
+            }
+        }
+        assertTrue(inlist("ARMED-SETLOGGER", errs), "the failure of the validator is reported: " + errs.join(","));
+        assertTrue(rc.getValidator() === av, "the validator is back although its logger was refused");
+        # the client works again with the validator
+        av.armed = False;
+        try {
+            rc.get("/x");
+            assertTrue(False, "the token request must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(!exists ex.next, "only the failure of the request: " + ex.err);
+        }
+        assertTrue(rc.getValidator() === av, "the validator is still the client's");
+    }
+
+    connectionValidatorLoggerTest() {
+        # the logger that a connection gives the validator of its options depends on the code that calls setLogger():
+        # code restricted from external information gets a RestrictedLogger given, the host the logger itself
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        p.parse("%modern\n%requires RestClient\n%requires RestSchemaValidator\n"
+            "object sub makeConn(object v) { return new RestConnection({'name': 'c', 'desc': 'c', "
+            "'url': 'http://127.0.0.1:1', 'opts': {'validator': v}}); }\n", "po-conn-validator");
+        GlobalRecordingValidator gv();
+        object conn = p.callFunction("makeConn", gv);
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        last_seen = NOTHING;
+        conn.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger,
+            "a connection of restricted code gives its validator a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+        # the host's own connection is not affected
+        RecordingValidator hv();
+        RestConnection hconn({"name": "c", "desc": "c", "url": "http://127.0.0.1:1", "opts": {"validator": hv}});
+        hconn.setLogger(logger);
+        assertTrue(hv.seen === logger, "the host's connection gives the host's validator the logger itself");
+    }
+
+    copyValidatorLoggerTest() {
+        # a copy of a client that code restricted from external information created with a validator option (the
+        # copy's constructor takes the same validator from the saved options) gives the validator a RestrictedLogger
+        # when the host sets the logger of the copy
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        p.parse("%modern\n%requires RestClient\n"
+            "object sub make(object v) { return new RestClient({'url': 'http://127.0.0.1:1', 'validator': v}, True); }\n",
+            "po-copy-validator");
+        GlobalRecordingValidator gv();
+        object rc = p.callFunction("make", gv);
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        object cp = rc.copyWithUrl("http://127.0.0.1:2");
+        assertTrue(cp.getValidator() === gv, "the copy has the validator of the original");
+        last_seen = NOTHING;
+        cp.setLogger(logger);
+        assertTrue(last_seen instanceof RestrictedLogger, "the copy gives the validator a RestrictedLogger");
+        assertFalse(last_seen === logger, "not the logger itself");
+    }
+
+    parseOptionValidatorTest() {
+        # code restricted only by parse options is refused nothing: it sets a validator and the validator gets the logger
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        RestClient rc = makeClient(logger);
+        Program p = makeBorrower(PO_NO_FILESYSTEM);
+        RecordingValidator v();
+        assertNothing(p.callFunction("plant", rc, v), "PO_NO_FILESYSTEM sets a validator");
+        rc.setLogger(logger);
+        assertTrue(v.seen === logger, "its validator gets the logger itself");
+    }
+}

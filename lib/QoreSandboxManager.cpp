@@ -5593,13 +5593,14 @@ constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
 //! Returns true if the private data of the builtin class \a cid, which declares no rule for the walks, holds no
 //! values: no Qore value, object or code that the check of a restricted origin would have to read (qore#8245)
 /** The check of a restricted origin (QoreDetachedValueCheck::setRestrictedOrigin()) accepts such private data, and
-    refuses the private data of every other class with no rule, which can hold what restricted code created (fails
-    closed).  A class is listed here only if its private data holds only scalars, strings, handles of the operating
-    system, its own object or the private data of other classes listed here; the classes whose private data declares
-    a rule (\c noQoreValues or a visitor, such as Mutex, Counter, Queue or File) are not listed, as their rule
-    decides, and neither is Program, which the check judges by its own restrictions.  The rest of the builtin classes
-    with private data and no rule (the iterators of lists and hashes, the streams that wrap other streams, Socket,
-    Datasource and the poll operations, for example) can hold values and are refused.
+    refuses the private data of every other class with no rule, which can hold values that the check cannot read
+    (fails closed).  A class is listed here only if its private data holds only scalars, strings, handles of the
+    operating system, its own object or the private data of other classes listed here; the classes whose private data
+    declares a rule (\c noQoreValues or a visitor, such as Mutex, Counter, Queue or File) are not listed, as their rule
+    decides, and neither are Program and ProgramControl, which the check accepts on their own: their values are their
+    global state, which no walk follows.  The rest of the builtin classes with private data and no rule (the
+    iterators of lists and hashes, the streams that wrap other streams, Socket, Datasource and the poll operations,
+    for example) can hold values and are refused.
 */
 static bool qore_private_data_holds_no_values(qore_classid_t cid) {
     return cid == CID_EVENTNOTIFIER || cid == CID_SANDBOXMANAGER || cid == CID_SANDBOXNETWORKLEASE
@@ -5707,17 +5708,17 @@ public:
 
     //! Makes the check the check of the restricted origin of a value that trusted code registers to run later as its
     //! own code (qore_check_unrestricted_origin_intern(); qore#8245)
-    /** It answers only whether the value reaches anything that restricted code created, whatever sandbox provenance
-        the value has: an object or callback is refused only for the restrictions of the code that created it, that
-        declared its class or whose code it runs (also the creator of a sandboxed Program, whose restrictions the
-        Program keeps), or for the provenance of restricted code; the provenance of a sandbox and the code of a
-        sandboxed Program are accepted.  The walk reaches everything that the value can run with: references (also
-        those that a closure captured) and weak references to lists and hashes are followed, the contents of a Queue
-        are read, and the objects that closures and method references are bound to are walked, the host's own
-        included.  The private data of a builtin class with no rule is accepted only for a class that holds no values
-        (qore_private_data_holds_no_values()).  It fails closed: a value nested too deeply or holding too many values,
-        a stopped check, a lock that another thread holds and data that cannot be read now refuse it.  No lock is
-        waited for, and the cancellation and the interrupts of the thread are checked every 4096 values.
+    /** It refuses no value for its origin: the restrictions (parse options) of the code that created an object or
+        callback, that declared its class or whose code it runs, are recorded but need no protection without a
+        sandbox, and the provenance of a sandbox and the code of a sandboxed Program are accepted, as such code is
+        checked as itself when it runs (qore#8245).  It answers only whether the value can be checked to the end.
+        The walk reaches everything that the value can run with: references (also those that a closure captured) and
+        weak references to lists and hashes are followed, the contents of a Queue are read, and the objects that
+        closures and method references are bound to are walked, the host's own included.  The private data of a
+        builtin class with no rule is accepted only for a class that holds no values
+        (qore_private_data_holds_no_values()).  It fails closed: a value nested too deeply or holding too many
+        values, a stopped check, a lock that another thread holds and data that cannot be read now refuse it.  No
+        lock is waited for, and the cancellation and the interrupts of the thread are checked every 4096 values.
     */
     void setRestrictedOrigin() {
         no_wait = true;

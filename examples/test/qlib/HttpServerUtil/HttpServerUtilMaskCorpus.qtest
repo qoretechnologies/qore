@@ -49,6 +49,49 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
             "jdbcUrl", "session", "X-Session", "sid", "user_session", "PHPSESSID",
         );
 
+        #! names of qore#9193: the names of the issue, and the names that join a stem with key or pw
+        const SensitiveKeys9193 = (
+            "secret_key", "aws_secret_access_key", "access_key", "client_key", "key", "pw", "sessionid", "signature",
+            "clientkey", "clientKey", "ClientKeys", "auth_key", "authkey", "AuthKey", "shared_key", "sharedkey",
+            "license_key", "licensekey", "service_key", "sas_key", "storage_key", "account_key", "user_key",
+            "ssh_key", "gpg_key", "hmac_key", "bucket_key", "userpw", "user_pw", "dbpw", "db_pw", "admin_pw",
+            "rootpw", "login-pw", "app.pw", "api pw", "svcpw", "secretkey", "apikey", "api_key", "private_key",
+            "session_id", "passwd", "cookie", "authorization", "auth", "pwd", "client_secret", "x_api_key",
+        );
+
+        #! names of qore#9193 whose key or pw is followed by a capitalized word, sensitive in their own case only (in
+        #! lower case, the stem continues into a word)
+        const CamelKeys9193 = (
+            "clientkeyValue", "CLIENTKEYValue", "userpwHash", "dbpwValue", "authkeyData", "CLIENTKEY_ID", "USERPW",
+        );
+
+        #! names that only contain the letters of a sensitive name and are not sensitive
+        const PlainKeys9193 = (
+            "keyboard", "monkey", "donkey", "turkey", "hockey", "clientkeyboard", "clientKeyboard", "authkeyword",
+            "userkeyspace", "licensekeyword", "userpwned", "apwned", "sessionstore", "primary_key",
+            "public_key", "sort_key", "partition_key", "signal", "design", "authority", "author", "passenger",
+            "CLIENTKEYBOARD", "USERPWNED", "AUTHKEYWORD", "USERKEYSPACE", "clientKeyboard",
+        );
+
+        #! connection strings without a scheme and what mask_datasource() makes of them (the password of each is a fake
+        #! value; the encoding and the options are not shown)
+        const ConnStrings9193 = (
+            ("pgsql:fakeu9193/FakePw9193@fakedb", "pgsql:****/****@****"),
+            ("oracle:fakeu9193/FakePw9193@fakedb(utf8)", "oracle:****/****@****"),
+            ("mysql:fakeu9193/FakePw9193@fakedb%db.example.invalid", "mysql:****/****@****%db.example.invalid"),
+            ("mysql:fakeu9193/FakePw9193@fakedb%db.example.invalid:3306",
+                "mysql:****/****@****%db.example.invalid:3306"),
+            ("pgsql:fakeu9193/FakePw9193@fakedb(utf8)%db.example.invalid:5432",
+                "pgsql:****/****@****%db.example.invalid:5432"),
+            ("pgsql:fakeu9193/FakePw9193@fakedb%[::1]:5432", "pgsql:****/****@****%::1:5432"),
+            ("pgsql:fakeu9193/FakePw9193@fakedb{timeout=5}", "pgsql:****/****@****"),
+            ("sqlite3:fakeu9193/Fake@Pw9193@fakedb", "sqlite3:****/****@****"),
+            ("fakeu9193/FakePw9193@fakedb(utf8)", "****:****/****@****"),
+            ("fakeu9193/FakePw9193@fakedb%db.example.invalid:1521", "****:****/****@****%db.example.invalid:1521"),
+            ("fakeu9193/FakePw9193@fakedb{timeout=5}", "****:****/****@****"),
+            ("fakeu9193/FakePw9193@fakedb", "****:****/****@****"),
+        );
+
         #! names that are not sensitive: token counts, data keys and words that only contain a stem's letters
         const PlainKeys = (
             "max_tokens", "maxOutputTokens", "prompt_tokens", "total_tokens", "promptTokenCount", "token_type",
@@ -75,6 +118,12 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         addTestCase("linear time", \linearTime());
         addTestCase("encoded pairs that the masking before #9192 hid", \encodedPairDifferential());
         addTestCase("names in irregular mixed case", \irregularCaseNames());
+        addTestCase("sensitive names of qore#9193 in each case", \sensitiveNames9193());
+        addTestCase("names that only look like sensitive names of qore#9193", \plainNames9193());
+        addTestCase("names of qore#9193 with a capitalized word after key or pw", \camelNames9193());
+        addTestCase("connection strings without a scheme", \connectionStrings());
+        addTestCase("connection strings with any character around them", \connectionStringBoundaries());
+        addTestCase("text that is not a connection string", \notConnectionStrings());
         set_return_value(main());
     }
 
@@ -278,6 +327,133 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
 
     # a name in any mix of case is sensitive if its name ends in a stem that the masking before #9192 took as
     # sensitive
+    sensitiveNames9193() {
+        foreach string name in (SensitiveKeys9193) {
+            # lower case, upper case and mixed case (the case of every other character changes)
+            string mixed;
+            for (int i = 0; i < name.size(); ++i) {
+                mixed += (i % 2) ? name[i].lwr() : name[i].upr();
+            }
+            foreach string key in (name, name.lwr(), name.upr(), mixed) {
+                assertTrue(http_is_sensitive_key(key), key);
+                string secret = Tag + "N" + $#;
+                assertEq({key: "<masked>", "page": 2}, http_mask_value({key: secret, "page": 2}), key);
+                string text = http_mask_data(sprintf("%s=%s&page=2", key, secret));
+                assertEq(-1, text.find(secret), key + ": " + text);
+                text = http_mask_data(sprintf("{\"%s\": \"%s\", \"page\": 2}", key, secret));
+                assertEq(-1, text.find(secret), key + ": " + text);
+            }
+        }
+    }
+
+    plainNames9193() {
+        foreach string name in (PlainKeys9193) {
+            # a stem that only starts a word matches only where no letter follows it, or a capitalized word, so the
+            # look-alikes are checked in their own case, in lower case and in upper case
+            foreach string key in (name, name.lwr(), name.upr()) {
+                assertFalse(http_is_sensitive_key(key), key);
+                assertEq({key: "visible"}, http_mask_value({key: "visible"}), key);
+            }
+        }
+    }
+
+    camelNames9193() {
+        foreach string key in (CamelKeys9193) {
+            assertTrue(http_is_sensitive_key(key), key);
+            assertEq({key: "<masked>", "page": 2}, http_mask_value({key: Tag + "C" + $#, "page": 2}), key);
+        }
+    }
+
+    connectionStrings() {
+        foreach list<auto> cc in (ConnStrings9193) {
+            string cs = cc[0];
+            string masked = cc[1];
+            assertEq(-1, masked.find("FakePw9193"), cs);
+            # alone, and in text after white space, a quote, a bracket, a comma and an equals sign
+            assertEq(masked, http_mask_url(cs), cs);
+            if (cs =~ /^[a-z0-9]+:/) {
+                foreach string fmt in ("connecting to %s now", "ds=\"%s\"", "(%s)", "a,%s,b", "datasource=%s",
+                        "[%s]", "'%s'") {
+                    string text = sprintf(fmt, cs);
+                    string out = http_mask_url(text);
+                    assertEq(-1, out.find("FakePw9193"), text + ": " + out);
+                    assertEq(-1, out.find("fakeu9193"), text + ": " + out);
+                    assertEq(sprintf(fmt, masked), out, text);
+                }
+            }
+            # the user name and the password are masked in lower, upper and mixed case of the driver
+            assertEq(-1, http_mask_url(cs.upr()).find("FAKEPW9193"), cs);
+        }
+        # a URL and a connection string in one string are both masked
+        assertEq("https://<masked>@x.invalid/a?k=<masked> pgsql:****/****@****",
+            http_mask_url("https://fakeu9193:FakePw9193@x.invalid/a?k=v pgsql:fakeu9193/FakePw9193@fakedb"));
+        # an option with a sensitive name has its value masked as mask_datasource() does
+        string opt = http_mask_url("pgsql:fakeu9193/FakePw9193@fakedb{password=FakeOpt9193}");
+        assertEq(-1, opt.find("FakeOpt9193"), opt);
+        # a connection string with a password with a "&", ";" or "#"
+        foreach string pw in ("Fake&Pw9193", "Fake;Pw9193", "Fake#Pw9193", "Fake?Pw9193") {
+            string out = http_mask_url("pgsql:fakeu9193/" + pw + "@fakedb");
+            assertEq("pgsql:****/****@****", out, pw);
+        }
+        # at most 32 different connection strings are masked; with more, the string is not given (fails closed)
+        list<string> css = map sprintf("pgsql:fakeu9193/FakePw9193x%d@fakedb", $1), xrange(32);
+        string out = http_mask_url(css.join(" "));
+        assertEq(-1, out.find("FakePw9193"), out);
+        assertEq(32, (out =~ x/(pgsql:\*\*\*\*\/\*\*\*\*@\*\*\*\*)/g).size());
+        push css, "pgsql:fakeu9193/FakePw9193x32@fakedb";
+        string text = css.join(" ");
+        assertEq(sprintf("<masked: string of %d bytes>", text.size()), http_mask_url(text));
+    }
+
+    notConnectionStrings() {
+        foreach string text in ("plain text", "see docs/readme@now for it", "a/b@c d", "user@example.invalid",
+                "path/to/file", "https://example.invalid/a/b@c", "key: v/w@x y",
+                # a token without a driver does not start in a URL path (it is not the whole string)
+                "https://example.invalid/u/p@db(utf8)", "https://example.invalid/u/p@db%host:1",
+                "scott/tiger@orcl is a name", "name:a/b", "git@example.invalid:org/repo.git", "pkg/1.2@latest-x y",
+                "a:b/c d@e") {
+            assertEq(text, http_mask_url(text), text);
+        }
+        # text of the form of a connection string with a driver is masked also in a URL path (documented)
+        assertEq("https://example.invalid/x:****/****@****", http_mask_url("https://example.invalid/x:y/z@w"));
+        assertEq("http://example.invalid/p/q:****/****@****", http_mask_url("http://example.invalid/p/q:r/s@t"));
+    }
+
+    #! a connection string with a driver is masked whatever character follows or precedes it (qore#9193)
+    connectionStringBoundaries() {
+        list<string> forms = (
+            "pgsql:fakeu9193/FakePw9193@fakedb",
+            "pgsql:fakeu9193/FakePw9193@fakedb%db.example.invalid:5432",
+            "pgsql:fakeu9193/FakePw9193@fakedb(utf8)",
+            "pgsql:fakeu9193/FakePw9193@fakedb{a=b}",
+        );
+        foreach string cs in (forms) {
+            string masked = http_mask_url(cs);
+            assertEq(-1, masked.find("FakePw9193"), cs);
+            # any character after the last part of the token, as in "...@db: connection refused"
+            foreach string c in (":", "!", "?", "|", "}", "`", "*", "+", "~", "^", "=", "/", "\\", "#", "&", "%", "(",
+                    "{", ".", ",", ";", ")", "]", "'", "\"", ">", "-", "@", "[", "$") {
+                string text = sprintf("error connecting to %s%s refused", cs, c);
+                string out = http_mask_url(text);
+                assertEq(-1, out.find("FakePw9193"), text + ": " + out);
+                assertEq(-1, out.find("fakeu9193"), text + ": " + out);
+            }
+            # any character before the driver, as in "error:pgsql:..."
+            foreach string c in (":", "@", "/", "-", "_", "9", ".", "%", "$", "\\", "|", "!") {
+                string text = sprintf("error%s%s", c, cs);
+                string out = http_mask_url(text);
+                assertEq(-1, out.find("FakePw9193"), text + ": " + out);
+                assertEq(-1, out.find("fakeu9193"), text + ": " + out);
+            }
+        }
+        assertEq("error connecting to pgsql:****/****@****: connection refused",
+            http_mask_url("error connecting to pgsql:fakeu9193/FakePw9193@fakedb: connection refused"));
+        assertEq("error:pgsql:****/****@****", http_mask_url("error:pgsql:fakeu9193/FakePw9193@fakedb"));
+        # a driver name longer than 32 characters glued to a word: its last 32 characters are taken as the driver
+        string long = strmul("a", 40) + "pgsql:fakeu9193/FakePw9193@fakedb";
+        assertEq(-1, http_mask_url(long).find("FakePw9193"), long);
+    }
+
     irregularCaseNames() {
         int n = 0;
         foreach string stem in ("pass", "password", "passwd", "passphrase", "pwd", "secret", "token", "apikey",

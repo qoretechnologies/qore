@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -103,6 +103,11 @@ public:
     }
 
     DLLLOCAL bool next(ExceptionSink* xsink) {
+        // an iterator whose construction raised an exception has no reader (qore#9542)
+        if (!reader) {
+            xsink->raiseException("ITERATOR-ERROR", "the line iterator could not be created");
+            return false;
+        }
         // Make sure to use a new string if the iterator was already valid.
         if (validp && line && !line->empty()) {
             line.discard();
@@ -150,6 +155,9 @@ public:
     }
 
     DLLLOCAL StreamReader* getStreamReader() {
+        // only an iterator whose construction raised an exception has no reader, and such an iterator is never
+        // returned to Qore code (qore#9542)
+        assert(reader);
         return *reader;
     }
 
@@ -163,6 +171,7 @@ public:
 
     //! returns what a line that is not valid in the encoding gives (the encoding_errors option of the reader)
     DLLLOCAL qore_encoding_errors_t getEncodingErrors() const {
+        assert(reader);
         return reader->getEncodingErrors();
     }
 

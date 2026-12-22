@@ -809,7 +809,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
-    constructor(string name, string desc, string url, hash<auto> attributes, hash<auto> options, *Logger logger)
+    constructor(string name, string desc, string url, hash<auto> attributes, hash<auto> options,
+            *LoggerInterface logger)
             : AbstractConnectionWithInfo(name, desc, url, attributes, options, logger) {
         # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);

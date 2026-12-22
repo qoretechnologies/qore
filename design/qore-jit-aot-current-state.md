@@ -397,6 +397,28 @@ the reference's Program, that is the runtime's fast call through the reference, 
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
 
+### Direct calls without a parse-time variant
+
+Parsing commits no variant for a call of a function whose argument has a type that it does not know: the
+implicit argument of map, select, foldl or the hash version of map over an untyped list or an iterator (such as
+`xrange()`), or an `auto` local; the call is matched at run time, which takes the function's only variant for
+arguments that its parameters accept, binding a value that has the exact type of its parameter as it is.  The IR
+lowering gives such a `CallDirect` instruction the function's only variant
+(`QoreIRCallDirectInstruction::runtime_variant`, qore#9525) when it is a user variant that takes exactly the
+call's positional arguments, none by reference, has no type parameters, that the fast call paths make
+(`UserVariantBase::isStaticallyFastCallEligible()`: not synchronized, reading no implicit arguments, declaring no
+functional domain, without default arguments), and whose parameters all have plain types (`int`, `float`, `string`,
+`bool`, `number`, `date`, `binary`; `qore_ir_runtime_typed_variant()`).  The IR
+interpreter makes the call with it, by the paths of a call that parsing resolved (a native leaf, the callee's IR
+inline, `qore_rt_call_fast()`), when each argument has the type of its parameter and is not a value of an enum
+type, and the function still has that variant alone (`qore_ir_runtime_typed_call_accepted()`); any other call is
+matched at run time as before.  The instruction's `variant` stays null, so the JIT and AOT code make the call as
+before; the field is not serialized.  A call in a try block (an `Invoke`) and calls of methods and static methods
+are not affected.  `QORE_DISABLE_IR_RUNTIME_TYPED_CALLS` disables it (testing only); debug builds count its calls
+(`dbg_ir_runtime_typed_calls()`) and the calls evaluated as native leaves (`dbg_ir_native_leaf_calls()`).
+`ir/map-direct-call-inline/IRMapDirectCall.qtest` compares the results, exceptions and call stacks with the AST
+interpreter in every execution mode and checks which calls take it.
+
 ### Binding of parameters at the fast entry
 
 A call that takes the fast entry of compiled code binds no parameter on the thread's local variable stack: the entry

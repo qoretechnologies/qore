@@ -27,6 +27,9 @@ class Calls {
         #! The thread of each call, per app/action, in call order
         static hash<string, list<int>> tids = {};
 
+        #! What an operation of a functional domain gave in each call, per app/action, in call order (see tryDomain())
+        static hash<string, list<string>> domain_results = {};
+
         #! The time of the clock that the catalog's retries are measured by, in microseconds (see setClock())
         static int clock_us = 1000000000;
     }
@@ -45,6 +48,39 @@ class Calls {
             Calls::tids{key} += gettid();
             return new HashDataType();
         };
+    }
+
+    #! Returns an output-type callback that also performs an operation of the domain that \a po restricts
+    static code getUsingDomain(string app, string action, int po) {
+        string key = app + "/" + action;
+        return AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            Calls::tids{key} += gettid();
+            Calls::domain_results{key} += Calls::tryDomain(po);
+            return new HashDataType();
+        };
+    }
+
+    #! Performs an operation of the functional domain that the parse option \a po restricts
+    /** @return what the operation gave: its result, or the error that it raised; the error of a refused domain differs
+        from what the operation gives for code that may use the domain
+    */
+    static string tryDomain(int po) {
+        try {
+            switch (po) {
+                case PO_NO_DATABASE: {
+                    # a database operation: the driver does not exist, so nothing is connected
+                    Datasource ds("qore_test_no_such_driver:user/pass@db");
+                    return "constructed " + ds.getDriverName();
+                }
+                case PO_NO_UNCONTROLLED_APIS:
+                    return SandboxManager::callWithSystemPolicy(string sub () { return "ran"; });
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        throw "TEST-ERROR", sprintf("no operation for parse option 0x%x", po);
     }
 
     #! Returns an output-type callback that fails the first \a failures times and then builds a type
@@ -634,10 +670,9 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertPublishedByHost(app);
     }
 
-    #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS has the worker resolve the output type
-    /** No sandbox governs it, but the type that the callback would build on its thread would record its restrictions,
-        and could not be registered for every reader (SandboxManager::isProcessWideRegistrationAllowedFor())
-        (qore#8804)
+    #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS and no sandbox has the worker resolve its type
+    /** No sandbox governs it, and it needs no protection (qore#8245), but the trusted callback must not run with its
+        restrictions (qore#8804): the worker runs it, and the type that it builds is published (GM fix-forward decision)
     */
     restrictedReaderTest() {
         string app = registerFixture();
@@ -650,6 +685,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         # the published type records no restriction of the reader
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
+        # a trusted callback never runs with the reader's restrictions (qore#8804), also when only parse options
+        # restrict it (GM fix-forward decision)
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
 
         # a later read gets the published type, without calling the callback again
@@ -671,6 +708,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         # the published type records no restriction of the reader
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
+        # a trusted callback never runs with the reader's restrictions (qore#8804), also when only parse options
+        # restrict it (GM fix-forward decision)
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
     }
 
@@ -715,7 +754,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
             "a type that the restricted registrar registered itself is not refused for its restrictions either");
 
-        # a reader that may not publish gets the catalog worker to run it
+        # a reader that only parse options restrict gets the catalog worker to run it (qore#8804, GM fix-forward
+        # decision)
         Program r2 = getRestrictedRegistrar();
         string app2 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
         registerApp(app2);
@@ -783,27 +823,39 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertFalse(rv.callback, "the restricted reader gets no callback");
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
+        # a trusted callback never runs with the reader's restrictions (qore#8804), also when only parse options
+        # restrict it (GM fix-forward decision)
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
     }
 
-    #! Checks that host code called by a restricted Program has the worker resolve the output type
+    #! Checks that host code called by a Program restricted with PO_NO_UNCONTROLLED_APIS resolves the output type
     hostCodeForRestrictedProgramTest() {
         hostCodeForProgramTest(PO_NO_UNCONTROLLED_APIS);
     }
 
-    #! Checks that host code called by a Program restricted with another domain has the worker resolve the type
+    #! Checks that host code called by a Program restricted with PO_NO_DATABASE resolves the output type
     hostCodeForOtherDomainProgramTest() {
         hostCodeForProgramTest(PO_NO_DATABASE);
     }
 
-    #! Host code (a closure of this Program) that a restricted Program calls reads the catalog
-    /** The host code is not restricted itself, and nor is the DataProvider code that it calls; what it creates while
-        the restricted Program is on the stack records the Program's restrictions, though, so the worker builds what is
-        published (qore#8804)
+    #! Host code (a closure of this Program) that a Program restricted only with parse options calls reads the catalog
+    /** The host code is not restricted itself, and nor is the DataProvider code that it calls: the calling code is the
+        host's (see SandboxManager::isCallerRestricted()), and since #8245 Part 2 what code that no sandbox governs
+        creates records no restrictions.  The trusted callback runs on the reader's thread without the Program's
+        restrictions, so it may use the domain that the Program may not use, and the type that it builds is published
+        for every reader: the rule of qore#8804 holds, as the callback does not run with any reader's restrictions
+        (GM fix-forward decision; a reader whose own code is restricted has the worker run it, see
+        restrictedOtherDomainReaderTest())
     */
     private hostCodeForProgramTest(int po) {
-        string app = registerFixture();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, Calls::getUsingDomain(app, "act", po));
+        string key = app + "/act";
+        # what the operation gives for code that may use the domain
+        string allowed = Calls::tryDomain(po);
+        assertNRegex("ACCESS|DENIED|ILLEGAL|INVALID", allowed, "the domain is allowed to the host");
 
         Program reader = getRestrictedReader(po);
         code read = hash<auto> sub () {
@@ -814,8 +866,14 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(rv.resolved, "the host code gets the output type");
         assertFalse(rv.callback, "the host code gets no callback");
         assertPublishedByHost(app);
-        assertEq(1, Calls::tids{app + "/act"}.size());
-        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+        assertEq(1, Calls::tids{key}.size(), "the callback ran once");
+        assertEq(gettid(), Calls::tids{key}[0], "the callback ran on the reader's thread");
+        assertEq((allowed,), Calls::domain_results{key}, "the callback used the domain that the Program may not use");
+
+        # another reader of the same restricted kind gets the published type, without calling the callback again
+        rv = getRestrictedReader(po).callFunction("call_host", read);
+        assertTrue(rv.resolved, "another reader gets the published type");
+        assertEq(1, Calls::count{key}, "the callback was not called again");
 
         # host code that no restricted Program calls reads the published type
         rv = read();

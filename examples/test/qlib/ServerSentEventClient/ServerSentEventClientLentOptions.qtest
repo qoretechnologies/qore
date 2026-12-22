@@ -34,7 +34,7 @@ hash<auto> sub readOptions(object c) {
 
 class ServerSentEventClientLentOptionsTest inherits QUnit::Test {
     constructor() : QUnit::Test("ServerSentEventClientLentOptions", "1.0", \ARGV) {
-        addTestCase("a borrower gets the constructor options of a lent client without its logger", \optionsTest());
+        addTestCase("a borrower gets the logger of a lent client in a RestrictedLogger", \optionsTest());
         addTestCase("the asynchronous client of a client has its options", \asyncClientTest());
         set_return_value(main());
     }
@@ -85,7 +85,9 @@ class ServerSentEventClientLentOptionsTest inherits QUnit::Test {
         assertTrue(host_opts.logger == logger, "the host gets the logger");
         foreach hash<auto> i in (getBorrowers().pairIterator()) {
             hash<auto> opts = i.value.callFunction("readOptions", client);
-            assertFalse(opts.hasKey("logger"), i.key + ": no logger");
+            # the logger only in a RestrictedLogger (A2)
+            assertTrue(opts.logger instanceof RestrictedLogger && opts.logger != logger,
+                i.key + ": the logger in a RestrictedLogger");
             # what the client holds is still given
             assertEq("sse://127.0.0.1:1/events", opts.url, i.key + ": URL");
             assertEq(Token, opts.token, i.key + ": token");

@@ -1,0 +1,29 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+%no-database
+
+module RcRestricted {
+    version = "1.0";
+    desc = "a module with a restriction of its own that constructs a class of RcTarget by reflection";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RcRestricted {
+#! constructs a class of another module by reflection and returns its label
+public string sub create(Class cls, *hash<auto> opts) {
+    *ConstructorMethodVariant con = cls.getConstructorVariantArgs((AutoHashOrNothingType,));
+    if (!con) {
+        throw "RC-ERROR", sprintf("class %y has no option hash constructor", cls.getName());
+    }
+    return con.call(opts).label;
+}
+
+public int sub getRuntimeOptions() {
+    return get_parse_options();
+}
+}

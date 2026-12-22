@@ -26,9 +26,9 @@
 
 %allow-weak-references
 
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.14
+%requires(reexport) RestClient >= 2.15
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.8
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.6";
+    version = "1.7";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,14 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_7 Version 1.7
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" now gives code that was lent
+      the client the \c update_options option, which it may call to change the options that the creator of the
+      connection stores (see @ref sandbox_lending_policy); it gives it the \c logger option only in a \c Logger::RestrictedLogger, and
+      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" still raises
+      \c PERMISSION-DENIED for code that is not the code that the client's options are of and that is sandboxed,
+      restricted from external information or restricted from the \c NETWORK functional domain
 
     @subsection restclientio_v1_6 Version 1.6
     - @ref RestClientIo::RestClientSyncSseStream::close() "RestClientSyncSseStream::close()" closes the stream's
@@ -2139,14 +2147,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager; the \c logger and \c update_options options are given only to the code of a library
-                module that is not restricted (see
-                @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
-                creates clients from them, and to code that may receive the host's secrets and is not restricted
-                from the \c NETWORK functional domain (as
-                @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it):
-                the logger and the callback that persists the options that the creator of a connection stores are
-                not given to code that was lent the client
+                manager; code that is sandboxed or restricted from external information gets
+                the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
+                but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
+                "LoggerWrapper::getLoggerForCaller()"); \c update_options is given to borrowers as well
         */
         hash<auto> getConstructorOptions() {
             # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
@@ -2154,10 +2158,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             hash<auto!> rv = saved_opts;
             # the immediate caller is read in this method, as the check needs the frame of its caller
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-            if ((!caller || !caller.library || caller.restricted)
-                && (!SandboxManager::callerMayReceiveHostSecrets()
-                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
-                rv -= ("logger", "update_options");
+            # restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to borrowers
+            # as well (Option C)
+            if (rv.logger) {
+                rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
             }
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;
@@ -2677,19 +2681,24 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return cast<RestClient::AbstractRestClient>(Class::getClass(self).newObject(opts, mgr));
         }
 
-        #! Returns the logger of the client, or @ref nothing "NOTHING" to code that does not own the client
-        /** The logger is returned to trusted code and to sandboxed code whose sandbox created the client; code that is
-            sandboxed or acts for sandboxed code, under tenant isolation, whose sandbox did not create the client gets
-            @ref nothing "NOTHING" (see @ref Qore::SandboxManager::isObjectOwnedByCaller()
-            "SandboxManager::isObjectOwnedByCaller()"), so that it cannot log into the logger of another owner or read
-            its configuration.  The logging of the client itself is not affected.
+        #! Returns the logger of the client, in a @ref Logger::RestrictedLogger "RestrictedLogger" to restricted code
+        /** The logger itself is returned to code that may receive it (see
+            @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()"); code that is
+            sandboxed, also code of a tenant whose sandbox did not create the client, or restricted from external information
+            gets it in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger,
+            also from the clients that a lent connection creates and from the copies of a lent client (see
+            @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()").  The logging of the
+            client itself is not affected.
 
             @note other code that the owner lends the client to can still make the client log through its operations:
             a message logged that way reveals nothing of the logger to that code
         */
         *LoggerInterface getLogger() {
-            # the logger only to the owner of the client (issue 7034)
-            return SandboxManager::isObjectOwnedByCaller(self) ? logger : NOTHING;
+            # the immediate caller is read in this method, as the check needs the frame of its caller
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            # code that is sandboxed (also code of another tenant than the owner, issue 7034) or restricted from any
+            # functional domain gets the logger only in a RestrictedLogger, with which it can log but not change it
+            return Logger::LoggerWrapper::getLoggerForCaller(logger, caller);
         }
 
         #! Sets the logger for this client

@@ -467,9 +467,10 @@ string sub load_it(string path) {
         return p;
     }
 
-    #! a trusted deferred registration that a reader with restricting parse options needs runs on the catalog worker
-    /** On the reader's own thread, what the registration creates would record the reader's restrictions, so its
-        publication would be refused and the app would fail for every caller (qore#8245)
+    #! a trusted deferred registration that a reader with restricting parse options (no sandbox) needs runs on the
+    #! catalog worker
+    /** The reader needs no protection (qore#8245), but a trusted registration must never run with its restrictions
+        (qore#8804, GM fix-forward decision)
     */
     restrictedReaderTest() {
         string app = new_name("q8245-ppending");
@@ -518,6 +519,7 @@ string sub load_it(string path) {
         int reader_tid = p.callFunction("tid");
         assertEq("False", p.callFunction("read_app", app));
         assertEq(1, init_tids.size());
+        # the worker runs it, not the reader (qore#8804, GM fix-forward decision)
         assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
         list<hash<DataProviderInitializationFailureInfo>> failures =
             DataProviderActionCatalog::getInitializationFailures((app,));
@@ -527,7 +529,8 @@ string sub load_it(string path) {
 
     #! a reader with restricting parse options that loads a module cannot run a trusted deferred registration or wait
     #! for the worker (the module that it loads cannot be loaded by another thread meanwhile): it is refused, and the
-    #! registration stays pending for the next reader
+    #! registration stays pending for the next reader (a trusted registration never runs with the reader's
+    #! restrictions: qore#8804, GM fix-forward decision)
     restrictedReaderModuleLoadTest() {
         string app = new_name("q8245-pmpending");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);

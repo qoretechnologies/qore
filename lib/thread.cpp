@@ -18369,6 +18369,11 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
 }
 
 bool qore_creation_records_provenance() {
+    // restrictions alone, with no sandbox, refuse nothing: only the provenance of a sandbox is recorded for the
+    // decisions that depend on it (qore#8245); fails closed: sandboxed if the governing sandbox cannot be resolved
+    if (!qore_caller_is_sandboxed()) {
+        return false;
+    }
     // as qore_capture_sandbox_provenance() for an object of a module's class (code_pgm a module's Program, !spans):
     // the origin restrictions are those of the creating code, whatever Program's code creates it (see
     // qore_creation_origin_for())
@@ -21948,6 +21953,11 @@ const QoreProgram* runtime_get_module_call_program() {
 const QoreProgram* runtime_get_module_call_program(const ThreadData* td) {
     assert(td == thread_data.get());
     return td->runtime_po_state.module_pgm;
+}
+
+QoreParseOptions runtime_get_module_call_caller_restrictions(const ThreadData* td) {
+    assert(td == thread_data.get());
+    return td->runtime_po_state.module_pgm ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
 }
 
 ThreadData* qore_get_thread_data() {

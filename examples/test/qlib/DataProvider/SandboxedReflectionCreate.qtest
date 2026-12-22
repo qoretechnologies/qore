@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - sandbox domain restrictions and functional-domain checks of reflection into module Programs
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/sandboxed-reflection-create"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires DataProvider
+%requires CsvUtil
+%requires RcTarget
+%requires RcFactory
+%requires RcRestricted
+
+%exec-class SandboxedReflectionCreateTest
+
+#! a class of the host Program, which is not a module's
+class HostTarget {
+    public {
+        string label;
+    }
+
+    constructor(*hash<auto> opts) {
+        label = opts.label ?? "none";
+    }
+}
+
+#! Tests that library module code that constructs a class of another module with the reflection API for a sandboxed
+#! caller is not refused for the restrictions that it has only from that caller
+/** A data provider factory constructs its provider class with the reflection API
+    (AbstractDataProviderFactory::findConstructorVariant()).  For a caller that a SandboxManager governs, the factory's
+    code runs with the caller's restrictions; a restriction that the provider's module does not have (as
+    PO_NO_DATABASE for CsvUtil) made the reflection check take the factory's code for code with fewer privileges than
+    the module and refuse the construction with REFLECTION-ACCESS-ERROR, although the module's code that it calls runs
+    with the same restrictions.  The restrictions must still apply to the constructed object's code, and code of the
+    caller's own Program keeps the check that it had.
+*/
+class SandboxedReflectionCreateTest inherits QUnit::Test {
+    private {
+        const Restrictions = (
+            PO_NO_DATABASE,
+            PO_NO_NETWORK,
+            PO_NO_DATABASE | PO_NO_NETWORK,
+            PO_NO_DATABASE | PO_NO_FILESYSTEM,
+            PO_NO_PROCESS_CONTROL,
+        );
+
+        string tmp_dir;
+    }
+
+    constructor() : Test("SandboxedReflectionCreateTest", "1.0", \ARGV) {
+        addTestCase("library code constructs another module's class for a sandboxed caller",
+            \testModuleConstructsForSandboxedCaller());
+        addTestCase("the restrictions of the sandboxed caller apply to the constructed object",
+            \testRestrictionsApplyToTarget());
+        addTestCase("the sandboxed code's own reflection into the module and its direct construction",
+            \testSandboxedOwnAccess());
+        addTestCase("a caller that is not sandboxed", \testUnsandboxedCaller());
+        addTestCase("library code for a sandboxed caller cannot construct a class of the host Program",
+            \testHostClassRefused());
+        addTestCase("library code for a sandboxed caller cannot construct a class of a Program of the same sandbox",
+            \testPeerProgramRefused());
+        addTestCase("library code with a restriction of its own is compared with it, not only the caller's",
+            \testModuleOwnRestrictionKept());
+        addTestCase("code of a helper Program that library code creates has no relief",
+            \testHelperProgramRefused());
+        addTestCase("the CSV data provider in a sandbox restricted from databases", \testCsvProviderNoDatabase());
+        addTestCase("the CSV data provider in a sandbox restricted from the filesystem",
+            \testCsvProviderNoFilesystem());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (tmp_dir) {
+            remove_tree(tmp_dir);
+        }
+    }
+
+    #! returns a Program with the given restrictions that a new SandboxManager governs, which allows reading
+    #! \a read_path if given
+    private static Program sandbox(int po, *string read_path) {
+        Program pgm(PO_NEW_STYLE | po, True);
+        SandboxManager sm();
+        if (read_path) {
+            sm.addFilesystemAllowedPath(read_path, QSEC_READ);
+        }
+        pgm.setSandboxManager(sm);
+        return pgm;
+    }
+
+    #! runs code in a sandboxed Program and returns the result or the error code
+    private static auto runIn(Program pgm, string body) {
+        pgm.parse("%requires reflection\n%requires RcTarget\n%requires RcFactory\n%requires RcRestricted\n%requires DataProvider\n"
+            "%requires CsvUtil\nauto sub t() { try { " + body + " } catch (hash<ExceptionInfo> ex) { "
+            "return \"ERR:\" + ex.err + \": \" + ex.desc; } }", "rc-sandbox");
+        return pgm.callFunction("t");
+    }
+
+    testModuleConstructsForSandboxedCaller() {
+        foreach int po in (Restrictions) {
+            auto res = runIn(sandbox(po), "object o = RcFactory::create(RcTarget::getTargetClass(), "
+                "{\"label\": \"made\"}); return o.label;");
+            assertEq("made", res, sprintf("the target is constructed for a sandbox with options 0x%x", po));
+        }
+    }
+
+    testRestrictionsApplyToTarget() {
+        foreach int po in (Restrictions) {
+            auto res = runIn(sandbox(po), "object o = RcFactory::create(RcTarget::getTargetClass()); "
+                "return {\"no_database\": o.no_database, \"no_process_control\": o.no_process_control};");
+            assertEq(Type::Hash, res.type(), sprintf("the target is constructed (0x%x): %y", po, res));
+            # the network and filesystem restrictions are not among them: module code takes those from its own
+            # Program, and the sandbox governs its file and network access (testCsvProviderNoFilesystem())
+            assertEq(boolean(po & PO_NO_DATABASE), res.no_database,
+                sprintf("the constructor has the caller's database restriction (0x%x)", po));
+            assertEq(boolean(po & PO_NO_PROCESS_CONTROL), res.no_process_control,
+                sprintf("the constructor has the caller's process control restriction (0x%x)", po));
+        }
+    }
+
+    testSandboxedOwnAccess() {
+        Program pgm = sandbox(PO_NO_DATABASE);
+        pgm.parse("%requires reflection\n%requires RcTarget\n%requires RcFactory\n"
+            "string sub make() { return RcTarget::getTargetClass().getConstructorVariantArgs("
+            "(AutoHashOrNothingType,)).call({\"label\": \"own\"}).label; }\n"
+            "auto sub direct() { try { return make(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+            "auto sub callback() { try { return RcFactory::callBack(\\make()); } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } }\n"
+            "hash<auto> sub construct() { RcTarget::Target t({\"label\": \"new\"}); "
+            "return {\"label\": t.label, \"no_database\": t.no_database}; }", "rc-own");
+        # the sandboxed code's own reflection into the module's Program is decided by its own options, also when
+        # library code calls it back: the relief is only for the restrictions that library code borrows
+        assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("direct"), "the sandboxed code's own reflection");
+        assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("callback"),
+            "the sandboxed code's own reflection in a call back from library code");
+        # what the library code constructs for it, the sandboxed code can construct itself without reflection
+        assertEq({"label": "new", "no_database": True}, pgm.callFunction("construct"),
+            "the sandboxed code constructs the class of the module that it imports");
+    }
+
+    testUnsandboxedCaller() {
+        Program pgm(PO_NEW_STYLE | PO_NO_DATABASE, True);
+        auto res = runIn(pgm, "object o = RcFactory::create(RcTarget::getTargetClass(), "
+            "{\"label\": \"plain\"}); return o.label;");
+        assertEq("plain", res, "a caller without a sandbox manager constructs the target");
+    }
+
+    testHostClassRefused() {
+        # the host Program is not a module: the restrictions of the library code are compared with its options
+        Program pgm = sandbox(PO_NO_DATABASE);
+        pgm.parse("%requires reflection\n%requires RcFactory\nauto sub t(Class c) { try { "
+            "return RcFactory::create(c, {\"label\": \"host\"}).label; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } }", "rc-host");
+        assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("t", Class::forName("HostTarget")),
+            "the sandbox's restrictions still make the library code less privileged than the host Program");
+        assertEq("host", RcFactory::create(Class::forName("HostTarget"), {"label": "host"}).label,
+            "the host's own call constructs the class");
+    }
+
+    testPeerProgramRefused() {
+        # a Program that is not a module's, with the caller's sandbox manager and the options of the library code
+        # without the caller's restriction: the restrictions that the library code has only from its caller are
+        # left out of the comparison only for the Program of a module, whose code runs with them too
+        SandboxManager sm();
+        int lib_po = RcFactory::getRuntimeOptions();
+        assertTrue(boolean(lib_po & PO_IN_MODULE), "the options of the library code are a module's");
+        Program peer(PO_NEW_STYLE | (lib_po & ~PO_IN_MODULE & ~PO_NO_DATABASE), True);
+        peer.setSandboxManager(sm);
+        peer.parse("%requires reflection\nclass PeerTarget { public { string label; } constructor(*hash<auto> o) { "
+            "label = o.label ?? \"none\"; } }\nClass sub peer_class() { return Class::forName(\"PeerTarget\"); }",
+            "rc-peer");
+        Program pgm(PO_NEW_STYLE | PO_NO_DATABASE, True);
+        pgm.setSandboxManager(sm);
+        pgm.parse("%requires reflection\n%requires RcFactory\nauto sub t(Class c) { try { "
+            "return RcFactory::create(c, {\"label\": \"peer\"}).label; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } }", "rc-peer-caller");
+        assertEq("REFLECTION-ACCESS-ERROR", pgm.callFunction("t", peer.callFunction("peer_class")),
+            "the caller's restriction makes the library code less privileged than a Program that is not a module's");
+    }
+
+    testModuleOwnRestrictionKept() {
+        # RcRestricted restricts databases itself, which RcTarget does not: its own restriction makes it less
+        # privileged than RcTarget's Program, also when the sandboxed caller has the restriction as well and has
+        # another one that the module does not (the relief is for the restrictions that the module has only from its
+        # caller: PO_NO_PROCESS_CONTROL)
+        int own = RcRestricted::getRuntimeOptions();
+        assertTrue(boolean(own & PO_NO_DATABASE), "the module has its own database restriction");
+        foreach int po in ((PO_NO_PROCESS_CONTROL, PO_NO_DATABASE | PO_NO_PROCESS_CONTROL, PO_NO_NETWORK,
+                PO_NO_DATABASE | PO_NO_NETWORK, 0)) {
+            auto res = runIn(sandbox(po), "return RcRestricted::create(RcTarget::getTargetClass(), "
+                "{\"label\": \"restricted\"});");
+            assertEq("ERR:REFLECTION-ACCESS-ERROR", substr(res, 0, 27),
+                sprintf("the module's own restriction is compared (0x%x): %y", po, res));
+        }
+        # the module that has no restriction of its own constructs it for the same callers
+        foreach int po in ((PO_NO_PROCESS_CONTROL, PO_NO_DATABASE | PO_NO_PROCESS_CONTROL, PO_NO_NETWORK)) {
+            assertEq("made", runIn(sandbox(po), "return RcFactory::create(RcTarget::getTargetClass(), "
+                "{\"label\": \"made\"}).label;"), sprintf("a module without a restriction of its own (0x%x)", po));
+        }
+    }
+
+    testHelperProgramRefused() {
+        # the code of a helper Program that library code created is not the code of the module: the relief of the
+        # restrictions that the module has only from its caller is for the module's own code
+        foreach int po in (Restrictions) {
+            auto res = runIn(sandbox(po), "return RcFactory::createInHelper(RcTarget::getTargetClass(), "
+                "{\"label\": \"helper\"});");
+            assertEq("ERR:REFLECTION-ACCESS-ERROR", substr(res, 0, 27),
+                sprintf("the helper Program's code is compared with its own restrictions (0x%x): %y", po, res));
+        }
+        assertEq("helper", runIn(sandbox(0), "return RcFactory::createInHelper("
+            "RcTarget::getTargetClass(), {\"label\": \"helper\"});"), "a caller without restrictions");
+    }
+
+    testCsvProviderNoDatabase() {
+        string path = writeCsv();
+        auto res = runIn(sandbox(PO_NO_DATABASE, tmp_dir), sprintf("AbstractDataProvider p = "
+            "DataProvider::getFactoryObject(\"csvread\", {\"path\": %y, \"header_names\": True, "
+            "\"fields\": {\"id\": \"int\", \"amount\": \"int\"}}); list<auto> l = (); "
+            "AbstractDataProviderRecordIterator i = p.searchRecords(); "
+            "while (i.next()) { l += i.getValue(); } return l;", path));
+        assertEq((
+            {"id": 1, "region": "US", "amount": 300},
+            {"id": 2, "region": "EU", "amount": 150},
+        ), res, "a sandbox without databases reads a CSV file through the data provider API");
+    }
+
+    testCsvProviderNoFilesystem() {
+        string path = writeCsv();
+        # the path is allowed by the sandbox manager; the parse option refuses it
+        auto res = runIn(sandbox(PO_NO_FILESYSTEM, tmp_dir), sprintf("AbstractDataProvider p = "
+            "DataProvider::getFactoryObject(\"csvread\", {\"path\": %y, \"header_names\": True}); "
+            "AbstractDataProviderRecordIterator i = p.searchRecords(); return i.next();", path));
+        assertEq(Type::String, res.type(), "a sandbox without filesystem access is refused");
+        assertRegex("^ERR:", res, "the refusal is an error");
+        assertFalse(res =~ /REFLECTION-ACCESS-ERROR/, "the refusal is the filesystem restriction, not reflection");
+    }
+
+    private string writeCsv() {
+        if (!tmp_dir) {
+            tmp_dir = make_tmp_dir();
+        }
+        string path = join_paths(tmp_dir, "orders.csv");
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("id,region,amount\n1,US,300\n2,EU,150\n");
+        f.close();
+        return path;
+    }
+}

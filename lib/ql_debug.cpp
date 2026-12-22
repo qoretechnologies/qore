@@ -50487,6 +50487,19 @@ static QoreValue f_dbg_ir_funcref_descriptor_derivations(const QoreListNode* par
     return qore_dbg_ir_funcref_descriptor_derivations.load(std::memory_order_relaxed);
 }
 
+//! returns the number of CallDirect calls that parsing left without a variant, as the type of an argument was not known,
+//! and that the IR interpreter made with the function's only variant, as their arguments had the types of its
+//! parameters (qore#9525; see QoreIRCallDirectInstruction::runtime_variant)
+static QoreValue f_dbg_ir_runtime_typed_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_ir_runtime_typed_calls.load(std::memory_order_relaxed);
+}
+
+//! returns the number of CallDirect calls that the IR interpreter evaluated as native leaves, without entering the
+//! callee (see qore_ir_try_execute_native_leaf())
+static QoreValue f_dbg_ir_native_leaf_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_ir_native_leaf_calls.load(std::memory_order_relaxed);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
@@ -51527,6 +51540,15 @@ static QoreValue f_dbg_get_scan_edge_count(const QoreListNode* params, RuntimeCo
 static QoreValue f_dbg_get_regex_utf_check_bytes(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return q_get_regex_utf_check_bytes();
+}
+
+//! returns the number of PCRE2 JIT compilations performed by the current thread
+/** Tests use this to verify that short one-shot splitRegex() calls skip upfront pcre2_jit_compile() and only
+    compile lazily on interpreter resource-limit fallback (qore#9534).
+*/
+static QoreValue f_dbg_get_regex_jit_compile_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return q_get_regex_jit_compile_count();
 }
 
 //! returns the number of regions whose dependencies scans in the current thread have walked
@@ -53811,6 +53833,10 @@ DerefPointHold& closure_var_collected_hold = closure_var_collected_hold_storage.
 static QoreNeverDestroyed<DerefPointHold> closure_call_hold_storage;
 DerefPointHold& closure_call_hold = closure_call_hold_storage.value;
 #ifdef DEBUG
+//! the hold of dbg_hold_weak_source_copy(); its class name is the type of the container ("list" or "hash")
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> weak_source_copy_hold_storage;
+DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
 //! the hold of dbg_hold_container_free(); its class name is the type of the container ("list" or "hash")
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
@@ -53881,6 +53907,11 @@ void dbg_hold_closure_call_hook(const char* class_name) {
 }
 
 #ifdef DEBUG
+void dbg_hold_weak_source_copy_hook(const char* type_name) {
+    dbg_run_deref_point_hold(weak_source_copy_hold, qore_dbg_weak_source_copy_hook, type_name,
+        "dbg_hold_weak_source_copy");
+}
+
 void dbg_hold_container_free_hook(const char* type_name) {
     dbg_run_deref_point_hold(container_free_hold, qore_dbg_container_free_hook, type_name,
         "dbg_hold_container_free");
@@ -54094,6 +54125,46 @@ static QoreValue f_dbg_weak_reference_reads(const QoreListNode* params, RuntimeC
 #endif
 }
 
+//! returns the count of the weak references that designate the list or hash of the weak reference in the first entry
+//! of a list, given as it is held, and the marks of its designation through a variable (QoreWeakSourceWord, qore#9615)
+/** The count includes the weak reference in \a holder and the count that a weak assignment in progress holds
+    (QoreWeakSourceHold); a test reads it after its weak assignments have completed to check that each of them
+    released the count that it held.
+
+    @param holder a list whose first entry is a weak reference to a list or a hash
+
+    @return a hash: \c count: the count; \c designated, \c copied, \c window: the marks
+
+    @throw DBG-ARGUMENT-ERROR the first entry is not a weak reference to a list or a hash
+    @throw DEBUG-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    const QoreListNode* holder = get_hard_value_param(params, 0).get<const QoreListNode>();
+    QoreValue v = holder->retrieveEntry(0);
+    const AbstractQoreNode* n;
+    if (v.getType() == NT_WEAKREF_LIST) {
+        n = v.get<const WeakListReferenceNode>()->borrow();
+    } else if (v.getType() == NT_WEAKREF_HASH) {
+        n = v.get<const WeakHashReferenceNode>()->borrow();
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the first entry is a value of type '%s', not a weak reference to "
+            "a list or a hash", v.getFullTypeName());
+        return QoreValue();
+    }
+    unsigned word = qore_dbg_weak_source_word(n);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("count", static_cast<int64>(word & ~QoreWeakSourceWord::Marks), xsink);
+    rv->setKeyValue("designated", static_cast<bool>(word & QoreWeakSourceWord::Designated), xsink);
+    rv->setKeyValue("copied", static_cast<bool>(word & QoreWeakSourceWord::Copied), xsink);
+    rv->setKeyValue("window", static_cast<bool>(word & QoreWeakSourceWord::Window), xsink);
+    return rv.release();
+#else
+    xsink->raiseException("DEBUG-ERROR", "dbg_weak_source_word() is available in debug builds only");
+    return QoreValue();
+#endif
+}
+
 #ifdef DEBUG
 namespace {
 //! the access to the members of a hash during its release that dbg_hash_access_during_release() makes
@@ -54223,6 +54294,75 @@ static QoreValue f_dbg_hold_container_free(const QoreListNode* params, RuntimeCo
         params, xsink);
 #else
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_container_free() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! holds the next thread that decides whether the source of a weak assignment is copied (qore#9615)
+/** The hold is taken once, in LValueHelper::pinWeakSource() with the source lvalue locked, or for a local variable
+    that keeps its IR storage in qore_ir_unique_container() (only the designated, unique and designating points), at
+    one of four points:
+    - \c "list" or \c "hash": the weak assignment has found the list or hash that the lvalue holds shared and not
+      designated, and is about to copy it; a container that weak references made from a variable designate does not
+      reach the point
+    - \c "designated list" or \c "designated hash": the weak assignment has found the container designated by weak
+      references made from a variable, and is about to make its weak reference to it as it is
+    - \c "unique list" or \c "unique hash": the weak assignment has found the container held by the variable alone
+      in the window of its designation, and is about to pin it; a new owner that takes a reference to it meanwhile
+      (a store with the share test, which gives a copy while the weak assignment holds its count, or a shallow copy of
+      a container that holds it) keeps it from being marked
+    - \c "designating list" or \c "designating hash": the weak assignment has found the container held by the
+      variable alone in the window of its designation (or made it as a copy of its own), and is about to mark it as
+      designated (qore_weak_source_close(), qore_weak_source_designate_copy()); a new owner that a shallow copy of a
+      container that holds it, made in another thread meanwhile, gives it keeps it from being marked, a reader that
+      takes a reference to it meanwhile does not
+
+    Another thread can take a reference to the container through a weak reference to it, release the last weak
+    reference to it or share it meanwhile, and tests use the hold to make that deterministic.  A hold that is not taken
+    is disarmed with dbg_hold_weak_source_copy_disarm().
+
+    @param type_name the point: \c "list", \c "hash", \c "designated list", \c "designated hash",
+    \c "unique list", \c "unique hash", \c "designating list" or \c "designating hash"
+    @param held decremented once the thread is held
+    @param release the thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_weak_source_copy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(weak_source_copy_hold, qore_dbg_weak_source_copy_hook,
+        dbg_hold_weak_source_copy_hook, params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_source_copy() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! disarms the hold of dbg_hold_weak_source_copy() if no thread has taken it
+/** @return true if the hold was armed and not taken (it is disarmed and its Counters are released), false if a thread
+    took it
+
+    @throw DBG-ARGUMENT-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_hold_weak_source_copy_disarm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    ReferenceHolder<Counter> held(xsink);
+    ReferenceHolder<Counter> release(xsink);
+    {
+        std::lock_guard<std::mutex> l(weak_source_copy_hold.m);
+        if (!weak_source_copy_hold.held) {
+            return false;
+        }
+        held = weak_source_copy_hold.held;
+        release = weak_source_copy_hold.release;
+        weak_source_copy_hold.held = nullptr;
+        weak_source_copy_hold.release = nullptr;
+        qore_dbg_weak_source_copy_hook.store(nullptr);
+    }
+    return true;
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_source_copy_disarm() requires a debug build");
     return QoreValue();
 #endif
 }
@@ -63801,6 +63941,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_ir_funcref_descriptor_derivations", f_dbg_ir_funcref_descriptor_derivations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_runtime_typed_calls", f_dbg_ir_runtime_typed_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_native_leaf_calls", f_dbg_ir_native_leaf_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_direct_user_constructor_calls", f_dbg_direct_user_constructor_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_user_variant_reads_implicit_args", f_dbg_user_variant_reads_implicit_args,
@@ -63868,6 +64012,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_scan_count", f_dbg_get_scan_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo,
         1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_get_regex_utf_check_bytes", f_dbg_get_regex_utf_check_bytes, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_regex_jit_compile_count", f_dbg_get_regex_jit_compile_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_region_walk_count", f_dbg_get_region_walk_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -64095,9 +64241,17 @@ void init_debug_functions(QoreNamespace& qns) {
         "release");
     qns.addBuiltinVariant("dbg_weak_reference_reads", f_dbg_weak_reference_reads, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
+    qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
     qns.addBuiltinVariant("dbg_hash_access_during_release", f_dbg_hash_access_during_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "access", boolTypeInfo,
         QORE_PARAM_NO_ARG, "deep");
+    qns.addBuiltinVariant("dbg_hold_weak_source_copy", f_dbg_hold_weak_source_copy,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_hold_weak_source_copy_disarm", f_dbg_hold_weak_source_copy_disarm,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_hold_container_free", f_dbg_hold_container_free,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,

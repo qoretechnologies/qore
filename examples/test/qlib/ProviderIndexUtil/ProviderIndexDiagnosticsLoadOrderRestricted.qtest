@@ -92,19 +92,21 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
         TmpDir tmp("provider-index-load-order-");
 
         # the host's build in an inspection gets the records of the build; the fixture, which the module loads by its
-        # path for the build, takes the restrictions of the module, so its pending registrations run at once and the
-        # error of its failing app fails its load (see DataProviderActionCatalog::registerPendingApp()): the build
-        # reports the fixture's load and its apps that were not registered, not the unavailable action of a deferred
-        # registration, until the sandbox-only registration rules (qore#8245 sandbox-only Part 2)
+        # path for the build, takes the restrictions of the module, which only parse options restrict: its pending
+        # registrations are deferred as those of unrestricted code (the sandbox-only registration rules, qore#8245
+        # Part 2), so the build reports the unavailable action of its failing app, as after an unrestricted first
+        # load (see ProviderIndexDiagnosticsLoadOrder.qtest)
         Program host(PO_NEW_STYLE);
         host.parse(BuildSrc, "host-build");
         hash<auto> result = host.callFunction("build", tmp.path, Apps);
         assertEq("DATA-PROVIDER-DISCOVERY-ERROR", result.err);
         assertEq(True, (select result.reasons, $1 == "discovery-failed").size() > 0, "the build's own record");
         assertEq(True, (select result.modules, $1 == missing).size() > 0);
+        assertEq(True, (select result.reasons, $1 == "action-unavailable").size() > 0,
+            "the fixture's deferred registration reported its unavailable action");
         assertEq(True, (select result.modules, $1 == "ProviderIndexDiagnosticsFixture").size() > 0,
-            "the fixture's load failed");
-        assertEq(2, (select result.reasons, $1 == "expected-identity-missing").size(),
-            "the fixture's apps were not registered");
+            "the record of the fixture");
+        assertEq(0, (select result.reasons, $1 == "expected-identity-missing").size(),
+            "the fixture's apps were registered");
     }
 }

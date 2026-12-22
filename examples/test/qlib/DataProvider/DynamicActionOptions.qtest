@@ -117,9 +117,11 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("a sandboxed caller gets the options that the catalog worker built", \sandboxedTest());
         addTestCase("a trusted governed caller gets the options that the catalog worker built",
             \trustedGovernedTest());
-        addTestCase("a caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker built",
-            \restrictedTest());
-        addTestCase("a caller restricted with PO_NO_DATABASE gets the options that the catalog worker built",
+        addTestCase("a sandboxed caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker "
+            "built", \restrictedTest());
+        addTestCase("a caller that only parse options restrict gets the options that the catalog worker built",
+            \parseOptionsOnlyTest());
+        addTestCase("a sandboxed caller restricted with PO_NO_DATABASE gets the options that the catalog worker built",
             \otherDomainTest());
         addTestCase("the host's code that a restricted Program calls gets the options that the catalog worker built",
             \hostCodeForRestrictedTest());
@@ -178,14 +180,25 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     restrictedTest() {
-        workerTest(getReader(PO_NO_UNCONTROLLED_APIS));
+        workerTest(getSandboxedReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that a caller that only parse options restrict (no sandbox) gets the options that the catalog worker built
+    /** The callback that trusted code registered must never run with the caller's restrictions (qore#8804): such a
+        caller needs no protection (qore#8245), but the callback would be refused on its thread what its parse options
+        forbid, so the worker builds the options for it (GM fix-forward decision)
+    */
+    parseOptionsOnlyTest() {
+        foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_DATABASE)) {
+            workerTest(getReader(po));
+        }
     }
 
     #! Checks that a caller restricted in another functional domain gets the options that the catalog worker built
     /** What the callback creates on the caller's thread would record the caller's restrictions (qore#8804)
     */
     otherDomainTest() {
-        workerTest(getReader(PO_NO_DATABASE));
+        workerTest(getSandboxedReader(PO_NO_DATABASE));
     }
 
     #! Checks that the host's code that a restricted Program calls gets the options that the catalog worker built
@@ -193,7 +206,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         Program's restrictions (qore#8804)
     */
     hostCodeForRestrictedTest() {
-        workerTest(getReader(PO_NO_DATABASE), True);
+        workerTest(getSandboxedReader(PO_NO_DATABASE), True);
     }
 
     #! Checks that a sandboxed caller that is loading a module is refused, and that nothing is built
@@ -410,7 +423,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     restrictedFailureTest() {
-        failureTest(getReader(PO_NO_UNCONTROLLED_APIS));
+        failureTest(getSandboxedReader(PO_NO_UNCONTROLLED_APIS));
     }
 
     #! Checks that the catalog worker calls a failing callback once for callers that may not publish what they build
@@ -459,7 +472,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         registerApp(app);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         registerAction(app, \FailingOptions::run());
-        Program reader = getReader(PO_NO_UNCONTROLLED_APIS);
+        Program reader = getSandboxedReader(PO_NO_UNCONTROLLED_APIS);
 
         hash<auto> rv = reader.callFunction("get_error", app);
         assertEq("call 1", rv.desc);
@@ -488,7 +501,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         registerApp(app);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         registerAction(app, \FailingOptions::run());
-        Program reader = getReader(PO_NO_UNCONTROLLED_APIS);
+        Program reader = getSandboxedReader(PO_NO_UNCONTROLLED_APIS);
 
         # the first call registers the action again before it fails
         FailingOptions::reregister{app} = True;
@@ -532,7 +545,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
                 results.get(60s);
             }
         }
-        list<Program> readers = (getReader(PO_NO_UNCONTROLLED_APIS), getReader());
+        list<Program> readers = (getSandboxedReader(PO_NO_UNCONTROLLED_APIS), getReader());
         readers[1].setSandboxManager(new SandboxManager());
         background results.push(readers[0].callFunction("get", app));
         ++started;
@@ -585,6 +598,13 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
         assertEq("options built for trusted code", info.desc);
         assertEq(1, Calls::count{key});
+    }
+
+    #! Returns a reader that a sandbox governs, with the given parse options too (qore#8245)
+    private Program getSandboxedReader(int po = 0) {
+        Program reader = getReader(po);
+        reader.setSandboxManager(new SandboxManager());
+        return reader;
     }
 
     #! Returns a Program that reads the dynamic options of an action

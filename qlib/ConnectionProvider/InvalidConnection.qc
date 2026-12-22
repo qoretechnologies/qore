@@ -61,7 +61,7 @@ public class InvalidConnection inherits AbstractConnection {
             - \c error a custom error string
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
-            *Logger logger) : AbstractConnection({
+            *LoggerInterface logger) : AbstractConnection({
                 "name": name,
                 "desc": description,
                 "url": url,

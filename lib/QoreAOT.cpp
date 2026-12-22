@@ -995,6 +995,49 @@ extern void qoreAOTCollectBackgroundHelperParams(const QoreIRFunction& func, std
 
 static constexpr const char* AOT_CLASS_REF_MODULE_PREFIX = "@qore-module:";
 
+//! Decodes any embedded "@qore-module:<module>\n" prefixes in an AOT variant key so diagnostics stay on one line
+//! with readable class paths (qore#9336)
+static std::string qore_aot_format_variant_key_for_display(const std::string& key) {
+    std::string out;
+    out.reserve(key.size());
+    const size_t prefix_len = strlen(AOT_CLASS_REF_MODULE_PREFIX);
+    size_t pos = 0;
+    while (pos < key.size()) {
+        size_t found = key.find(AOT_CLASS_REF_MODULE_PREFIX, pos);
+        if (found == std::string::npos) {
+            out.append(key, pos, std::string::npos);
+            break;
+        }
+        out.append(key, pos, found - pos);
+        size_t nl = key.find('\n', found + prefix_len);
+        if (nl == std::string::npos) {
+            out.append(key, found, std::string::npos);
+            break;
+        }
+        pos = nl + 1;
+    }
+    return out;
+}
+
+//! Emits a single-line AOT IR-size advisory with decoded class paths and source location when available (qore#9336)
+static void qore_aot_emit_large_ir_advisory(const char* kind, const std::string& variant_key,
+        const UserSignature* sig, size_t total_ir_insts) {
+    std::string display_key = qore_aot_format_variant_key_for_display(variant_key);
+    const QoreProgramLocation* loc = sig ? sig->getParseLocation() : nullptr;
+    const char* file = loc ? loc->getFile() : nullptr;
+    if (file && *file && loc->start_line > 0) {
+        fprintf(stderr, "%s:%d: warning: %s '%s' has %zu IR instructions; "
+            "LLVM compilation may take a long time; consider breaking this "
+            "%s into smaller %ss\n",
+            file, loc->start_line, kind, display_key.c_str(), total_ir_insts, kind, kind);
+    } else {
+        fprintf(stderr, "warning: %s '%s' has %zu IR instructions; "
+            "LLVM compilation may take a long time; consider breaking this "
+            "%s into smaller %ss\n",
+            kind, display_key.c_str(), total_ir_insts, kind, kind);
+    }
+}
+
 //! true while the code of a per-file object is generated in this thread; see QoreAOTPerFileObjectGuard
 static thread_local bool qore_aot_per_file_object = false;
 
@@ -24610,10 +24653,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             variant_key.c_str(), ir_func->blocks.size(), total_ir_insts);
                     }
                     if (total_ir_insts > 5000 && !fn_outliner.active()) {
-                        fprintf(stderr, "warning: function '%s' has %zu IR instructions; "
-                            "LLVM compilation may take a long time; consider breaking this "
-                            "function into smaller functions\n",
-                            variant_key.c_str(), total_ir_insts);
+                        qore_aot_emit_large_ir_advisory("function", variant_key, uvb->getUserSignature(),
+                            total_ir_insts);
                     }
 
                     // Lower outlined helpers first so the coordinator's
@@ -25175,10 +25216,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             fprintf(stderr, "=================\n");
                         }
                         if (total_ir_insts > 5000 && !fn_outliner.active()) {
-                            fprintf(stderr, "warning: method '%s' has %zu IR instructions; "
-                                "LLVM compilation may take a long time; consider breaking this "
-                                "method into smaller methods\n",
-                                variant_key.c_str(), total_ir_insts);
+                            qore_aot_emit_large_ir_advisory("method", variant_key, uvb->getUserSignature(),
+                                total_ir_insts);
                         }
 
                         // Lower outlined helpers first (see the function path

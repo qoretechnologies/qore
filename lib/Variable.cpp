@@ -3079,7 +3079,30 @@ void LValueHelper::markRegisteredPathValue() noexcept {
     }
 }
 
-void LValueHelper::pinWeakSource() {
+#ifdef DEBUG
+void qore_dbg_weak_source_designated_point(const AbstractQoreNode* n) {
+    // see dbg_hold_weak_source_copy()
+    if (qore_dbg_weak_source_copy_hook_t hook = qore_dbg_weak_source_copy_hook.load()) [[unlikely]] {
+        hook(n->getType() == NT_LIST ? "designated list" : "designated hash");
+    }
+}
+
+void qore_dbg_weak_source_unique_point(const AbstractQoreNode* n) {
+    // see dbg_hold_weak_source_copy()
+    if (qore_dbg_weak_source_copy_hook_t hook = qore_dbg_weak_source_copy_hook.load()) [[unlikely]] {
+        hook(n->getType() == NT_LIST ? "unique list" : "unique hash");
+    }
+}
+
+void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n) {
+    // see dbg_hold_weak_source_copy()
+    if (qore_dbg_weak_source_copy_hook_t hook = qore_dbg_weak_source_copy_hook.load()) [[unlikely]] {
+        hook(n->getType() == NT_LIST ? "designating list" : "designating hash");
+    }
+}
+#endif
+
+QoreWeakSourceHold LValueHelper::pinWeakSource() {
     // a pinned list or hash of a registered graph that the path reached through the copy of its parent (see
     // WeakRegisteredWrite) is held by the original and by that copy only: it is the container that a weak reference to
     // it designates, and making it unique here would copy it into the copy of its parent, which the commit discards
@@ -3095,13 +3118,77 @@ void LValueHelper::pinWeakSource() {
                 && qore_weak_target_is_pinned(n);
         }
     }
-    if (!designates_original) {
-        ensureUnique();
+    QoreWeakSourceHold hold;
+    bool designated = false;
+    bool copied = false;
+    // a container that is only read is left as it is, as ensureUnique() leaves it (see ensureUniqueImpl())
+    if (!designates_original && !(read_only_resolution | read_value_only | weak_target_view)) {
+        // as ensureUnique() does
+        member_lvalue_modified = true;
+        AbstractQoreNode* n = getNodeValue();
+        assert(n && (n->getType() == NT_LIST || n->getType() == NT_HASH));
+        // a container that weak references made from a variable that held it alone have designated continuously is
+        // designated as it is: the references to it besides the lvalue's are held by its readers (the value of another
+        // weak assignment from the lvalue, a read through a weak reference to it or to a container that holds it, an
+        // iterator), also in other threads, and a copy for the lvalue would leave the weak references made to it with
+        // the container that a reader holds, which is freed when the reader releases it (qore#9615).  The count of its
+        // weak references is raised first, in the same step as the mark is read, and held until the caller has made
+        // the weak reference: the release of the last weak reference to it in another thread meanwhile cannot clear
+        // the mark and let another owner share it as any other value before the weak reference designates it.  The
+        // count is also held before the reference count is read, so that a container that the lvalue holds alone is
+        // not shared without a copy afterwards
+        designated = hold.take(n);
+        // the mark is set only on a pinned container (qore_weak_source_close())
+        assert(!designated || qore_weak_target_is_pinned(n));
+#ifdef DEBUG
+        // the point between the decision that it is designated and the weak reference
+        if (designated) {
+            qore_dbg_weak_source_designated_point(n);
+        }
+#endif
+        if (!designated) {
+            // the window of the designation, opened before the reference count is read: a new owner that takes a
+            // reference after the read keeps the window from designating the container, a reader does not
+            // (QoreWeakSourceWord)
+            hold.open();
+            // the references that the helper itself holds to a container that it reached through a weak reference
+            // earlier on its path do not make the container shared (see ensureUniqueNode(), qore#7352)
+            bool shared = !n->is_unique() && !((cold_flags & ColdHoldsWeakLocks) && releaseOwnWeakLocks(n));
+#ifdef DEBUG
+            if (!shared) {
+                // the point between the read of the reference count and the pin
+                qore_dbg_weak_source_unique_point(n);
+            }
+#endif
+            if (shared) {
+#ifdef DEBUG
+                // the point between the decision and the copy; see dbg_hold_weak_source_copy()
+                if (qore_dbg_weak_source_copy_hook_t hook = qore_dbg_weak_source_copy_hook.load()) [[unlikely]] {
+                    hook(n->getType() == NT_LIST ? "list" : "hash");
+                }
+#endif
+                // another owner or a reader holds it: not designated
+                hold.close(false);
+                // a copy of its own for the lvalue, whose count is taken before it is stored and replaces the
+                // count held for the original; the helper keeps the original until it releases its temporaries
+                copyOnWriteNode(n, &hold);
+                copied = true;
+            }
+        }
     }
     const QoreValue v = getValue();
     // the weak reference designates it: it is pinned, and the helper writes the change of its state up the path
-    // (qore#7318)
+    // (qore#7318); pinned before it is marked, as the mark is only set on a pinned container
     qore_weak_target_pin(v);
+    if (hold.get() && !designated) {
+        // the lvalue holds it alone, and the count has been held since that was found
+        if (copied) {
+            hold.designateCopy();
+        } else {
+            hold.close(true);
+        }
+    }
+    return hold;
 }
 
 int LValueHelper::viewWeakContainer() {
@@ -3302,7 +3389,7 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
     return h;
 }
 
-void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
+void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value, QoreWeakSourceHold* hold) {
     qore_trace_cow_copy(current_value);
     // the copy of a container of a registered graph that a weak reference changes (qore#8936): a pinned container in
     // it is recorded, so that the change is applied to the original (see WeakRegisteredWrite)
@@ -3314,7 +3401,20 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
         // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
         // room for the save first: the copy replaces the value in the slot before it is saved (qore#8081)
         reserveTemp();
-        saveTemp(qore_value_copy_on_write(*qv));
+        if (hold) {
+            // the copy of a weak assignment: its count is held before it is stored, so that a new owner that takes it
+            // from the slot (a shallow copy of the container of the slot in another thread) is seen by its
+            // designation (qore#9615)
+            AbstractQoreNode* copy = current_value->realCopy();
+            QoreWeakSourceHold copy_hold;
+            copy_hold.take(copy);
+            QoreValue old = *qv;
+            *qv = qore_value_with_copy(old, copy);
+            saveTemp(old);
+            *hold = std::move(copy_hold);
+        } else {
+            saveTemp(qore_value_copy_on_write(*qv));
+        }
         // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
         qore_weak_target_pin_copy(current_value, qv->getInternalNode(), reg);
         if (record) [[unlikely]] {
@@ -3327,12 +3427,21 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
     // room for the save first: the copy replaces the node before it is saved (qore#8081)
     reserveTemp();
     AbstractQoreNode* old = current_value;
-    assignNodeIntern(current_value->realCopy());
+    AbstractQoreNode* copy = current_value->realCopy();
+    // the copy of a weak assignment: its count is held before it is stored (see above, qore#9615)
+    QoreWeakSourceHold copy_hold;
+    if (hold) {
+        copy_hold.take(copy);
+    }
+    assignNodeIntern(copy);
     qore_weak_target_pin_copy(old, val->getValue().getInternalNode(), reg);
     if (record) [[unlikely]] {
         noteWeakRegisteredCopy(old, val->getValue().getInternalNode());
     }
     saveTemp(old);
+    if (hold) {
+        *hold = std::move(copy_hold);
+    }
 }
 
 void LValueTempVec::grow(size_t n) {
@@ -6810,10 +6919,12 @@ QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink
             if (!source) {
                 return QoreValue();
             }
+            // the count of the weak references to the container, held until the weak reference is made (qore#9615)
+            QoreWeakSourceHold hold;
             if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
                 // the weak reference designates it: it is pinned, as by the step of any other source (qore#7318), and
                 // marked if it is part of a registered graph (qore#8936)
-                source.pinWeakSource();
+                hold = source.pinWeakSource();
             }
             return qore_weak_assignment_source(source.getReferencedValue(), xsink);
         }
@@ -9709,6 +9820,7 @@ void ClosureVarValue::ref() const {
 std::atomic<ClosureVarValue::dbg_after_rescan_t> ClosureVarValue::dbg_after_rescan{nullptr};
 std::atomic<qore_dbg_closure_var_decide_hook_t> qore_dbg_closure_var_decide_hook{nullptr};
 std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook{nullptr};
+std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_weak_source_copy_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_decided_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collected_hook{nullptr};

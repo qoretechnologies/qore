@@ -197,9 +197,16 @@
     every frame (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
-    A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its
-    secrets, options and datasource, while functional domains, the sandbox's own policies, masking and pinning still
-    apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
+    A lent connection, client, data provider or SqlUtil object gives restricted code its secrets, options (with the
+    \c update_options callback of a REST connection, which the borrower may call to change the options that the host
+    stores) and datasource, while functional domains, the sandbox's own policies, masking and pinning still apply
+    (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
+
+    @par Restricted Code Gets the Logger of a Client or Connection Only in a RestrictedLogger
+    Sandboxed code and code restricted from external information get the logger of a REST client or connection
+    (also one it supplied) only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (declare it as
+    \c LoggerInterface, not \c Logger), and the level methods of the object refuse it
+    (see @ref sandbox_host_wide_objects).
 
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
@@ -378,11 +385,11 @@
     \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
-    @par The Deferred Data Provider Registrations of Restricted Code Run at Once
+    @par The Deferred Data Provider Registrations Check the Code of a Sandbox
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
-    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
-    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
-    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+    registrations of code that only parse options restrict stay deferred, as those of any code that no sandbox governs,
+    and run as trusted code; the code of a sandboxed %Program that they call is checked as itself (see
+    @ref sandbox_deferred_registrations; <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
@@ -3631,8 +3638,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
       - see @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
         @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
-        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
-        @ref dataprovider_v3_12 for all changes
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3938,7 +3944,11 @@
       - @ref Qore::Logger::RestrictedLogger "RestrictedLogger" gives code that may not change a logger only its logging
         methods (see @ref sandbox_logger_restricted; <a href="https://github.com/qoretechnologies/qore/issues/9040">issue
         9040</a>)
-      - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3 and @ref logger_v1_4 for all changes
+      - optimized @ref Logger::log_mask_data() "log_mask_data()" and
+        @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" for large HTTP bodies with right-to-left key
+        scanning and prefiltered regex passes (see @ref logger_v1_5;
+        <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3, @ref logger_v1_4 and @ref logger_v1_5 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -4133,8 +4143,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - under tenant isolation the clients give their logger only to their owner
-        (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - restricted code, also a tenant that holds a client of another tenant, gets the logger of a client only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", which can log and read but not change the logger
+        (see @ref sandbox_host_wide_objects; <a href="https://github.com/qoretechnologies/qore/issues/7034">issue
+        7034</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -4150,9 +4162,17 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client
+        (see @ref restclientv2_15)
+      - see @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
+
+    - @ref resthandlerintro "RestHandler" module
+      - cached masked request argument log strings across multi-hop REST class dispatch so large bodies are not
+        re-masked at every path segment (see @ref rh_1_9;
+        <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4778,6 +4798,10 @@
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - a @ref weak_assignment_operator "weak assignment" from a variable whose hash or list weak references made from
+      it designate no longer copies it while another holder reads it, unless a copy of a container that holds it
+      shared it since, which left the earlier weak references, also of other threads, with a freed, empty container
+      (<a href="https://github.com/qoretechnologies/qore/issues/9615">issue 9615</a>)
 
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
@@ -4807,6 +4831,9 @@
       @ref Qore::ML::Tensor "Tensor" views bound as ONNX outputs) now raise \c SHARED-OBJECT-ERROR for restricted
       callers, and a restricted caller's zero-copy Tensor or DataFrame column keeps a buffer only if nothing else
       holds it (<a href="https://github.com/qoretechnologies/qore/issues/9576">issue 9576</a>)
+    - a @ref Qore::DataLineIterator "DataLineIterator" whose read raised an exception (invalid text in a stateful
+      encoding such as \c ISO-2022-JP) no longer crashes at the next read, which starts again at the first line
+      (<a href="https://github.com/qoretechnologies/qore/issues/9542">issue 9542</a>)
 
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)

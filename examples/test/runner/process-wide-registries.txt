@@ -126,6 +126,7 @@ gate - lib/thread.cpp qore_caller_sandbox_state_intern
 gate - lib/thread.cpp qore_caller_tenant_isolated
 gate - lib/thread.cpp qore_calling_code_is_restricted
 gate - lib/thread.cpp qore_check_process_control
+gate - lib/thread.cpp qore_creation_records_provenance
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
@@ -246,6 +247,7 @@ getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc C
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getScheme
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeEx
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeImpl
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::isSandboxRestricted
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runUnlocked
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
@@ -376,7 +378,6 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initMatchingApps
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPending
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
-helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isRestrictedRegistrant
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayPublishBuiltValue
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
@@ -401,7 +402,6 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
-gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runRegistrationNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
@@ -434,6 +434,7 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inTrustedDeferredInit
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::isSandboxRestricted
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayPublishShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
@@ -575,7 +576,7 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetControllerStopW
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWaitHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
-gate - qlib/HttpServer.qm HttpServer::handleRequest
+gate - qlib/HttpServer.qm HttpServer::handleRoutedRequest
 gate - qlib/HttpServer.qm HttpServer::init
 gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
@@ -613,6 +614,7 @@ gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter
 entry data-only qlib/HttpServerUtil.qm HttpServerDispatchCapability::registerStreamViewClass
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::startHandler  # sandboxed code cannot start a handler with the server's context (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerValueAccess::claim  # the capability of trusted module code, never claimed by sandboxed code (qore#9161)
+entry never-handed-out+code qlib/HttpServerUtil.qm HttpServerValueAccess::dbgSetRestrictionCheckHook
 entry never-handed-out+code qlib/HttpServerUtil.qm ServerFrameMarker::dbgSetEnterHook
 entry never-handed-out+code qlib/HuggingFaceDataProvider/HuggingFaceDataProvider.qc HuggingFaceDataProvider::registerChild
 entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataProvider::registerChild

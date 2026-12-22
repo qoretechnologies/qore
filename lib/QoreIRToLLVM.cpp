@@ -3659,9 +3659,16 @@ llvm::Value* QoreIRToLLVM::emitWeakSharedTest(llvm::Module& module, llvm::Functi
         llvm::Value* priv = builder->CreateLoad(ptr_type, builder->CreateGEP(i8, ptr,
             pick(offsetof(QoreValueLayout, hash_priv_offset), l.hash_priv_offset,
                 offsetof(QoreValueLayout, list_priv_offset), l.list_priv_offset)));
-        llvm::Value* holders = builder->CreateLoad(i32_type, builder->CreateGEP(i8, priv,
+        // a sequentially consistent load, as qore_weak_shared() reads the word: the owner's reference was taken
+        // before (qore_rt_refself(), a sequentially consistent increment), and a weak assignment that designates the
+        // container raises the word before it reads the reference count (QoreWeakSourceWord, qore#9615), so either
+        // the designation sees the reference or this test sees the count; a plain load could be satisfied before the
+        // increment is visible on a weakly ordered CPU (AArch64), and both could miss the other.  It is a plain mov
+        // on x86-64 and LDAR on AArch64 (not LDAPR, which valgrind cannot run)
+        llvm::LoadInst* holders = builder->CreateAlignedLoad(i32_type, builder->CreateGEP(i8, priv,
             pick(offsetof(QoreValueLayout, hash_holders_offset), l.hash_holders_offset,
-                offsetof(QoreValueLayout, list_holders_offset), l.list_holders_offset)));
+                offsetof(QoreValueLayout, list_holders_offset), l.list_holders_offset)), llvm::MaybeAlign(4));
+        holders->setAtomic(llvm::AtomicOrdering::SequentiallyConsistent);
         llvm::Value* shared = builder->CreateICmpNE(holders, llvm::ConstantInt::get(i32_type, 0));
         builder->CreateBr(done_bb);
 
@@ -50663,9 +50670,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // raw local cache: the value that the local holds is replaced by a unique copy of it
                 llvm::Value* storage = cache_it->second.storage();
                 llvm::Value* old_bits = builder->CreateLoad(i64_type, storage);
+                // with a result, the weak assignment source step follows, which releases the count of the weak
+                // references of the container that the step takes (qore#9615)
                 auto unique_fn = module.getOrInsertFunction("qore_rt_unique_container",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-                llvm::Value* new_bits = builder->CreateCall(unique_fn, {old_bits});
+                    llvm::FunctionType::get(i64_type, {i64_type, i32_type}, false));
+                llvm::Value* new_bits = builder->CreateCall(unique_fn,
+                    {old_bits, llvm::ConstantInt::get(i32_type, inst->result.isValid() ? 1 : 0)});
                 llvm::BasicBlock* replace_bb = llvm::BasicBlock::Create(ctx, "unique_replace", llvm_func);
                 llvm::BasicBlock* unique_done_bb = llvm::BasicBlock::Create(ctx, "unique_done", llvm_func);
                 builder->CreateCondBr(builder->CreateICmpNE(new_bits, old_bits), replace_bb, unique_done_bb,
@@ -50713,28 +50723,36 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && current_ir_func->hasIRStorage(local_key) && aot_body_locals.count(local_key)
                     && !native_int_locals.count(local_key) && !native_float_locals.count(local_key)
                     && !native_bool_locals.count(local_key)) {
+                // with a result, the weak assignment source step follows, which releases the count of the weak
+                // references of the container that the step takes (qore#9615)
                 auto unique_local_fn = module.getOrInsertFunction("qore_rt_unique_local_aot",
-                    llvm::FunctionType::get(void_type, {ptr_type, i32_type, ptr_type}, false));
+                    llvm::FunctionType::get(void_type, {ptr_type, i32_type, i32_type, ptr_type}, false));
                 int32_t unique_slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(local_key);
                 builder->CreateCall(unique_local_fn,
-                    {aot_ctx_arg, llvm::ConstantInt::get(i32_type, unique_slot), xsink_arg});
+                    {aot_ctx_arg, llvm::ConstantInt::get(i32_type, unique_slot),
+                    llvm::ConstantInt::get(i32_type, inst->result.isValid() ? 1 : 0), xsink_arg});
+                llvm::Value* source_bits = nullptr;
+                if (inst->result.isValid()) {
+                    // the operand of the weak assignment, read from the variable (qore#7405), at once: the step
+                    // releases the count that the unique step took, so nothing that can branch to an exception
+                    // handler comes between them (qore#9615); it reads the variable, not the cache that the reload
+                    // below refreshes
+                    auto source_fn = module.getOrInsertFunction("qore_rt_weak_assignment_source_local_aot",
+                        llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
+                    source_bits = builder->CreateCall(source_fn,
+                        {aot_ctx_arg, llvm::ConstantInt::get(i32_type, unique_slot), xsink_arg});
+                }
                 if (canReloadLocalFromRuntime(local_key, false)) {
                     reloadLocalFromRuntime(local_key, module, llvm_func, false);
                 } else {
                     reloadAllLocalsFromRuntime(module, llvm_func);
                 }
-                emitExceptionCheck(module, llvm_func, inst);
-                if (inst->result.isValid()) {
-                    // the operand of the weak assignment, read from the variable (qore#7405)
-                    auto source_fn = module.getOrInsertFunction("qore_rt_weak_assignment_source_local_aot",
-                        llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
-                    llvm::Value* source_bits = builder->CreateCall(source_fn,
-                        {aot_ctx_arg, llvm::ConstantInt::get(i32_type, unique_slot), xsink_arg});
+                if (source_bits) {
                     values[inst->result.id] = source_bits;
                     nanboxed_values.insert(inst->result.id);
                     trackResultForCleanup(source_bits, inst->result.id, llvm_func);
-                    emitExceptionCheck(module, llvm_func, inst);
                 }
+                emitExceptionCheck(module, llvm_func, inst);
                 return true;
             }
 

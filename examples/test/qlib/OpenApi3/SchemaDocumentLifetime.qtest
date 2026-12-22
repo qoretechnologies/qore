@@ -11,6 +11,23 @@
 %requires json
 %exec-class SchemaDocumentLifetimeTest
 
+#! A schema object that writes and reads its field cache directly, as a subclass can
+class CacheWriter inherits OpenApi3::SchemaObject {
+    constructor(OpenApi3Schema doc) : OpenApi3::SchemaObject("CacheWriter", {"type": "object"}, doc, NOTHING,
+            NOTHING, NOTHING, NOTHING, {"type": True}) {
+    }
+
+    #! Writes a field into the cache of the fields
+    writeField() {
+        setCachedField(False, "f", "Y", new QoreDataField({"name": "f", "type": AbstractDataProviderTypeMap."string"}));
+    }
+
+    #! Returns the field in the cache of the fields, if any
+    *AbstractDataField readField() {
+        return getCacheField(False, "f", "Y");
+    }
+}
+
 #! A type built from a REST schema works after its document is gone; a schema object needs its document
 class SchemaDocumentLifetimeTest inherits QUnit::Test {
     public {
@@ -45,6 +62,7 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         addTestCase("a Swagger schema object needs its document", \swaggerSchemaTest());
         addTestCase("an OpenAPI schema object knows that its document was destroyed", \openApiDestroyedTest());
         addTestCase("a Swagger schema object knows that its document was destroyed", \swaggerDestroyedTest());
+        addTestCase("a shared schema object whose document was destroyed writes no cache", \orphanCacheWriteTest());
         set_return_value(main());
     }
 
@@ -123,6 +141,32 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         assertNothing(owner.getTypeBuildSchema());
         assertThrows("SCHEMA-DOCUMENT-DESTROYED", "can no longer build types or resolve references, because its "
             "document has been destroyed", \owner.getSchemaType(), ("/x", "string", NOTHING, NOTHING, True));
+    }
+
+    # every public path to a cache write of an orphaned shared schema object refuses it before it reaches
+    # setCachedField(); a subclass calls it directly, which must be refused too (qore#6843, qore#9601)
+    orphanCacheWriteTest() {
+        {
+            # code that no sandbox governs creates shared schema objects; with its document, one writes its cache
+            OpenApi3Schema doc = openApi();
+            CacheWriter live(doc);
+            assertTrue(SandboxManager::isSharedObject(live));
+            assertFalse(live.isOrphanedSharedObject(), "a live document");
+            live.writeField();
+            assertEq("f", live.readField().getName());
+        }
+        CacheWriter orphan = getCacheWriter();
+        assertTrue(SandboxManager::isSharedObject(orphan));
+        assertTrue(orphan.isOrphanedSharedObject());
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", "can no longer build types or resolve references, because its "
+            "document has been destroyed", \orphan.writeField());
+        assertNothing(orphan.readField());
+    }
+
+    #! Returns a schema object that writes its cache directly, whose document is destroyed when the function returns
+    private static CacheWriter getCacheWriter() {
+        OpenApi3Schema doc = openApi();
+        return new CacheWriter(doc);
     }
 
     #! Returns the type of an owner, built from a document that is destroyed when the function returns

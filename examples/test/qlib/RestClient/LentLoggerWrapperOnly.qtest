@@ -1,0 +1,865 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires ServerSentEventClient
+%requires EmpathicBuildingDataProvider
+%requires DiscordDataProvider
+%requires FhirRestDataProvider
+%requires ServiceNowRestDataProvider
+%requires CdsRestDataProvider
+%requires reflection
+
+%exec-class LentLoggerWrapperOnlyTest
+
+#! Restricted code gets the logger of a connection or client only in a RestrictedLogger
+/** The logger of a lent object is a host-wide object (see sandbox_host_wide_objects): code that is sandboxed or
+    restricted from any functional domain gets it only in a RestrictedLogger, from the connection, from the clients
+    that the connection creates, from the copies of a lent client (also those that a data provider makes) and from
+    their options, also for a logger that it created itself; it logs into the logger through the RestrictedLogger, and
+    cannot change its level, appenders, additivity or parent, nor get the logger itself out of it.  The clients that
+    library code creates for it from a lent client hold the logger in a RestrictedLogger.  The host and unrestricted
+    code still get the logger itself, and the rules of the update_options callback (given to borrowers, replaced only
+    by unrestricted code) are unchanged.
+*/
+
+#! records the messages that it is given
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires ServerSentEventClient
+%requires EmpathicBuildingDataProvider
+%requires DiscordDataProvider
+%requires FhirRestDataProvider
+%requires ServiceNowRestDataProvider
+%requires CdsRestDataProvider
+%requires ProducerClose
+%requires reflection
+
+#! runs a path; returns what it gave, or the error
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! tries to change the logger that a path gave; returns the errors of the attempts
+string sub reconfigure(auto v) {
+    list<string> rv = ();
+    foreach code c in ((
+            sub () { v.setLevel(LoggerLevel::getLevelAll()); },
+            sub () { v.incLevel(); },
+            sub () { v.addAppender(new LoggerAppenderNull(\"borrower\")); },
+            sub () { v.removeAllAppenders(); },
+            sub () { v.setAdditivity(False); },
+            sub () { v.getAppenders(); },
+        )) {
+        try {
+            c();
+            push rv, \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            push rv, ex.err;
+        }
+    }
+    return (foldl $1 + \",\" + $2, rv);
+}
+
+#! every path to the logger of the lent objects; returns path -> the value that the path gave or the error
+#! a connection of a class of the code's own, created with the constructor that takes a logger
+class BorrowerHttpBasedConnection inherits HttpBasedConnection {
+    constructor(string name, string desc, string url, hash<auto> attributes, hash<auto> options,
+            *LoggerInterface logger) : HttpBasedConnection(name, desc, url, attributes, options, logger) {
+    }
+
+    string getType() {
+        return \"borrowerhttp\";
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return <ConnectionSchemeInfo>{
+            \"display_name\": \"Borrower HTTP\",
+            \"short_desc\": \"a test connection\",
+            \"desc\": \"a test connection\",
+            \"cls\": Class::forName(\"BorrowerHttpBasedConnection\"),
+            \"schemes\": {\"borrowerhttp\": True},
+            \"base_scheme_map\": {\"http\": \"borrowerhttp\"},
+            \"options\": HttpConnection::ConnectionScheme.options,
+        };
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new Mutex();
+    }
+}
+
+#! the connections that the code creates with the logger that it got from a lent connection, with the constructor of
+#! each connection class that takes a logger; class -> the logger given, or the error
+hash<auto> sub new_connections(object conn) {
+    auto l = conn.getLogger();
+    return {
+        \"HttpConnection\": run(auto sub () {
+            HttpConnection c(\"c\", \"d\", \"http://127.0.0.1:1\", {}, {}, l); return l; }),
+        \"FtpConnection\": run(auto sub () {
+            FtpConnection c(\"c\", \"d\", \"ftp://127.0.0.1:1/x\", {}, {}, l); return l; }),
+        \"FilesystemConnection\": run(auto sub () {
+            FilesystemConnection c(\"c\", \"d\", \"file:///x\", {}, {}, l); return l; }),
+        \"InvalidConnection\": run(auto sub () {
+            InvalidConnection c(\"c\", \"d\", \"x://y\", {}, {}, l); return l; }),
+        \"HttpBasedConnection\": run(auto sub () {
+            BorrowerHttpBasedConnection c(\"c\", \"d\", \"http://127.0.0.1:1\", {}, {}, l); return l; }),
+    };
+}
+
+hash<auto> sub paths(object conn, object dsconn, object sseconn, object rc, object rci) {
+    hash<auto> rv = {
+        \"conn.getLogger\": run(auto sub () { return conn.getLogger(); }),
+        \"conn.getConnectionOptions\": run(auto sub () { return conn.getConnectionOptions().logger; }),
+        \"conn.get.getLogger\": run(auto sub () { return conn.get(False).getLogger(); }),
+        \"conn.get.getConstructorOptions\": run(auto sub () {
+            return conn.get(False).getConstructorOptions().logger; }),
+        \"conn.get.copyWithUrl.getLogger\": run(auto sub () {
+            return conn.get(False).copyWithUrl(\"http://127.0.0.1:2/x\").getLogger(); }),
+        \"conn.getAsync.getLogger\": run(auto sub () { return conn.getAsync(False).getLogger(); }),
+        \"conn.getAsync.getConstructorOptions\": run(auto sub () {
+            return conn.getAsync(False).getConstructorOptions().logger; }),
+        \"conn.getAsync.copyWithUrl.getLogger\": run(auto sub () {
+            return conn.getAsync(False).copyWithUrl(\"http://127.0.0.1:2/x\").getLogger(); }),
+        \"conn.getAsync.copyForOtherOrigin.getLogger\": run(auto sub () {
+            return conn.getAsync(False).copyForOtherOrigin(\"http://127.0.0.2:3/x\").getLogger(); }),
+        \"conn.getPollImpl.getLogger\": run(auto sub () { return conn.getPollImpl().getLogger(); }),
+        \"rc.getLogger\": run(auto sub () { return rc.getLogger(); }),
+        \"rc.getConstructorOptions\": run(auto sub () { return rc.getConstructorOptions().logger; }),
+        \"rc.copyWithUrl.getLogger\": run(auto sub () {
+            return rc.copyWithUrl(\"http://127.0.0.1:2/x\").getLogger(); }),
+        \"rc.copyWithUrl.getConstructorOptions\": run(auto sub () {
+            return rc.copyWithUrl(\"http://127.0.0.1:2/x\").getConstructorOptions().logger; }),
+        \"rc.copyForOtherOrigin.getLogger\": run(auto sub () {
+            return rc.copyForOtherOrigin(\"http://127.0.0.2:3/x\").getLogger(); }),
+        # library code that runs a call reference of the code is restricted library code: it acts for the code
+        \"rc.callref.getLogger\": run(auto sub () { return (new ProducerCloseRun()).call(\\rc.getLogger()); }),
+        \"rc.callref.getConstructorOptions\": run(auto sub () {
+            return (new ProducerCloseRun()).call(\\rc.getConstructorOptions()).logger; }),
+        \"rci.getLogger\": run(auto sub () { return rci.getLogger(); }),
+        \"rci.getConstructorOptions\": run(auto sub () { return rci.getConstructorOptions().logger; }),
+        \"rci.copyWithUrl.getLogger\": run(auto sub () {
+            return rci.copyWithUrl(\"http://127.0.0.1:2/x\").getLogger(); }),
+        \"dsconn.getLogger\": run(auto sub () { return dsconn.getLogger(); }),
+        \"dsconn.getConnectionOptions\": run(auto sub () { return dsconn.getConnectionOptions().logger; }),
+        \"dsconn.getAsync.getLogger\": run(auto sub () { return dsconn.getAsync(False).getLogger(); }),
+        \"sse.get.getConstructorOptions\": run(auto sub () {
+            return sseconn.get(False).getConstructorOptions().logger; }),
+        \"empathic.getRestClient.getLogger\": run(auto sub () {
+            return create_object(\"EmpathicBuildingDataProvider\", {\"restclient\": rci,
+                \"url\": \"http://127.0.0.1:4/api\"}).getRestClient().getLogger(); }),
+        \"empathic.getAsyncClient.getLogger\": run(auto sub () {
+            return call_static_method(\"EmpathicBuildingDataProviderBase\", \"getAsyncClient\", rc)
+                .getLogger(); }),
+    };
+    # the borrower logs through every logger that it got, and tries to change it
+    hash<auto> recon = {};
+    foreach hash<auto> i in (rv.pairIterator()) {
+        if (i.value instanceof LoggerInterface) {
+            i.value.info(\"p:%s\", i.key);
+            recon{i.key + \" (reconfigure)\"} = reconfigure(i.value);
+        }
+    }
+    return rv + recon;
+}
+
+#! what the asynchronous client that a lent SSE client creates for the code holds, as the host's code given tells,
+#! and the code logs a message through the client
+auto sub sse_async(object sseconn, code check) {
+    return run(auto sub () {
+        object c = sseconn.get(False).createAsyncClient();
+        c.info(\"sse async\");
+        return check(c);
+    });
+}
+
+#! tries to change the level of the logger through the lent objects; returns the errors
+hash<auto> sub set_levels(object conn, object rc, object rci) {
+    return {
+        \"conn.setLevel\": run(auto sub () { conn.setLevel(LoggerLevel::getLevelAll()); return \"ok\"; }),
+        \"rc.incLevel\": run(auto sub () { rc.incLevel(); return \"ok\"; }),
+        \"rc.decLevel\": run(auto sub () { rc.decLevel(); return \"ok\"; }),
+    };
+}
+
+#! logs through the lent objects
+sub log_through(object conn, object rc, object dsconn) {
+    conn.info(\"conn %s\", \"msg\");
+    rc.info(\"rc msg\");
+    dsconn.error(\"dsconn msg\");
+}
+
+#! the update_options option and callback that the borrower gets
+hash<auto> sub update_options(object conn, object rc) {
+    return {
+        \"conn\": run(auto sub () { return exists conn.getConnectionOptions().update_options; }),
+        \"rc\": run(auto sub () { return exists rc.getConstructorOptions().update_options; }),
+        \"set\": run(auto sub () { rc.setUpdateOptionsCode(sub (hash<auto> h) {}); return \"ok\"; }),
+    };
+}
+
+#! sends a request with the asynchronous client that a data provider creates for the caller from a lent client;
+#! returns the error of the request, which cannot connect
+string sub created_client_request(object rc) {
+    object c = call_static_method(\"EmpathicBuildingDataProviderBase\", \"getAsyncClient\", rc);
+    try {
+        c.doRequest(\"GET\", \"/\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+
+#! what a logger that a path gave is: \"raw\" for the given logger itself, \"restricted\" for a RestrictedLogger
+string sub kind(auto v, Logger logger) {
+    if (v === logger) {
+        return \"raw\";
+    }
+    return (v instanceof RestrictedLogger) ? \"restricted\" : sprintf(\"%y\", v);
+}
+
+#! a client of the code's own with its own logger
+hash<auto> sub own() {
+    Logger own(\"own\", LoggerLevel::getLevelInfo());
+    object c = create_object(\"RestClient\", {\"url\": \"http://127.0.0.1:1\", \"logger\": own}, True);
+    object oc = create_object(\"RestConnection\", {\"name\": \"o\", \"desc\": \"o\", \"url\": \"http://127.0.0.1:1\",
+        \"logger\": own});
+    return {
+        \"client\": kind(c.getLogger(), own),
+        \"conn\": kind(oc.getLogger(), own),
+        \"options\": kind(c.getConstructorOptions().logger, own),
+        \"setLevel\": run(auto sub () { c.setLevel(LoggerLevel::getLevelWarn()); return own.getLevel().getStr(); }),
+        # the code changes its own logger with its own reference
+        \"direct\": run(auto sub () { own.setLevel(LoggerLevel::getLevelWarn()); return own.getLevel().getStr(); }),
+    };
+}
+
+#! a client of the code's own with its own logger, for another tenant
+object sub own_client() {
+    return create_object(\"RestClient\", {\"url\": \"http://127.0.0.1:1\",
+        \"logger\": new Logger(\"tenant-a\", LoggerLevel::getLevelInfo())}, True);
+}
+
+#! what the code gets from a client of another tenant, and whether it can change the logger in it
+hash<auto> sub other_client(object c) {
+    auto l = c.getLogger();
+    auto o = c.getConstructorOptions().logger;
+    return {
+        \"getLogger\": l instanceof RestrictedLogger,
+        \"options\": o instanceof RestrictedLogger,
+        \"getLogger.setLevel\": run(auto sub () { l.setLevel(LoggerLevel::getLevelAll()); return \"ok\"; }),
+        \"options.setLevel\": run(auto sub () { o.setLevel(LoggerLevel::getLevelAll()); return \"ok\"; }),
+        \"client.setLevel\": run(auto sub () { c.setLevel(LoggerLevel::getLevelAll()); return \"ok\"; }),
+    };
+}
+
+#! tries to get the logger itself out of a RestrictedLogger; returns, for each way, the logger that it got or the
+#! error
+hash<auto> sub unwrap(object w) {
+    return {
+        \"member\": run(auto sub () { return w.logger; }),
+        \"reflection\": run(auto sub () {
+            return cast<Reflection::NormalMember>(Reflection::Class::forName(\"Logger::RestrictedLogger\")
+            .getMember(\"logger\")).getValue(w);
+        }),
+        \"copy\": run(auto sub () { return w.copy(); }),
+        \"serialize\": run(auto sub () { return Serializable::deserialize(w.serialize()); }),
+        \"equals\": run(auto sub () { return w; }),
+    };
+}
+
+#! the clients that the provider helpers create for the code from a lent client, and the logger in their options,
+#! through which the code logs a message
+hash<auto> sub provider_paths(hash<auto> clients) {
+    hash<auto> rv;
+    foreach hash<auto> i in (clients.pairIterator()) {
+        rv{i.key} = run(auto sub () {
+            object c;
+            switch (i.key) {
+                case \"Discord\": c = DiscordDataProvider::DiscordDataProviderBase::getAsyncClient(i.value); break;
+                case \"Fhir\": c = FhirRestDataProvider::FhirRestDataProviderBase::getAsyncClient(i.value); break;
+                case \"ServiceNow\":
+                    c = ServiceNowRestDataProvider::ServiceNowRestDataProviderBase::getAsyncClient(i.value);
+                    break;
+                case \"Cds\": c = CdsRestDataProvider::CdsRestDataProviderBase::getAsyncClient(i.value); break;
+                case \"Empathic\":
+                    c = EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase::getAsyncClient(i.value);
+                    break;
+                # the provider that the code creates converts the client: its code runs for the code that created
+                # it (restricted library code)
+                case \"EmpathicProvider\":
+                    c = (new EmpathicBuildingDataProvider::EmpathicBuildingDataProvider(i.value)).getRestClient();
+                    break;
+                default: throw \"UNKNOWN\", i.key;
+            }
+            auto l = c.getConstructorOptions().logger;
+            l.info(\"provider:%s\", i.key);
+            return {\"client\": c, \"logger\": l};
+        });
+    }
+    return rv;
+}
+";
+
+class LentLoggerWrapperOnlyTest inherits QUnit::Test {
+    public {
+        #! the paths that give the logger to code that may receive it (the control)
+        const ControlPaths = (
+            "conn.getLogger", "conn.getConnectionOptions", "conn.get.getLogger", "conn.get.getConstructorOptions",
+            "conn.get.copyWithUrl.getLogger", "conn.getAsync.getLogger", "conn.getAsync.getConstructorOptions",
+            "conn.getAsync.copyWithUrl.getLogger", "conn.getAsync.copyForOtherOrigin.getLogger",
+            "conn.getPollImpl.getLogger", "rc.getLogger", "rc.getConstructorOptions", "rc.copyWithUrl.getLogger",
+            "rc.copyWithUrl.getConstructorOptions", "rc.copyForOtherOrigin.getLogger", "rc.callref.getLogger",
+            "rc.callref.getConstructorOptions", "rci.getLogger", "rci.getConstructorOptions",
+            "rci.copyWithUrl.getLogger", "dsconn.getLogger", "dsconn.getConnectionOptions",
+            "dsconn.getAsync.getLogger", "sse.get.getConstructorOptions", "empathic.getRestClient.getLogger",
+            "empathic.getAsyncClient.getLogger",
+        );
+
+        #! the paths that every borrower can run (the others are refused to a borrower restricted from NETWORK)
+        const CorePaths = (
+            "conn.getLogger", "conn.getConnectionOptions", "conn.getAsync.getLogger",
+            "conn.getAsync.getConstructorOptions", "conn.getAsync.copyWithUrl.getLogger", "rc.getLogger",
+            "rc.getConstructorOptions", "rc.copyWithUrl.getLogger", "rc.copyForOtherOrigin.getLogger",
+            "rc.callref.getLogger", "rc.callref.getConstructorOptions", "rci.getLogger",
+            "rci.getConstructorOptions", "rci.copyWithUrl.getLogger", "dsconn.getLogger",
+            "dsconn.getAsync.getLogger",
+        );
+
+        #! the error of a borrower that creates a connection of a functional domain it is restricted from
+        const Denied = "PERMISSION-DENIED";
+
+        #! the result of every attempt of reconfigure() on a RestrictedLogger
+        const Refused = "RESTRICTED-LOGGER-ERROR,RESTRICTED-LOGGER-ERROR,METHOD-DOES-NOT-EXIST,"
+            "METHOD-DOES-NOT-EXIST,METHOD-DOES-NOT-EXIST,METHOD-DOES-NOT-EXIST";
+
+        #! the methods of LoggerInterface that change the logger, which a RestrictedLogger refuses
+        const Mutators = ("setLevel", "incLevel", "decLevel");
+
+        #! the methods of Logger that change the logger, reach its appenders or return an object of the host, which a
+        #! RestrictedLogger does not have
+        const Absent = ("setParent", "setAdditivity", "addAppender", "removeAppender", "removeAllAppenders",
+            "callAppenders", "getAppenders", "getParent", "getAdditivity");
+
+        #! the other methods of Logger and LoggerInterface, which a RestrictedLogger delegates
+        const Delegated = (
+            "getName", "getLevel", "log", "logArgs", "logPreformatted", "logEvent",
+            "trace", "debug", "detail", "info", "warn", "error", "fatal", "assertLog", "traceVar", "debugVar",
+            "isEnabledFor", "isTraceEnabled", "isDebugEnabled", "isDetailEnabled", "isInfoEnabled", "isWarnEnabled",
+            "isErrorEnabled", "isFatalEnabled", "isLogger",
+        );
+    }
+
+    constructor() : QUnit::Test("LentLoggerWrapperOnlyTest", "1.0", \ARGV) {
+        addTestCase("borrowers get the logger only in a RestrictedLogger", \borrowerTest());
+        addTestCase("unrestricted code and the host get the logger", \controlTest());
+        addTestCase("restricted code's own logger", \ownTest());
+        addTestCase("a tenant on the client of another tenant", \twoTenantTest());
+        addTestCase("the provider helpers", \providerTest());
+        addTestCase("connections created with the logger", \newConnectionTest());
+        addTestCase("RestrictedLogger methods", \wrapperTest());
+        addTestCase("the logger cannot be taken out of a RestrictedLogger", \unwrapTest());
+        addTestCase("update_options unchanged", \updateOptionsTest());
+        addTestCase("the clients created for a borrower log through a RestrictedLogger", \createdClientTest());
+        set_return_value(main());
+    }
+
+    #! the borrowers: every kind of restricted code
+    private hash<string, Program> borrowers() {
+        hash<string, Program> rv;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.0/8");
+            p.setSandboxManager(sm);
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("lent-logger-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+            p.setSandboxManager(sm);
+            rv."code-safety" = p;
+        }
+        rv.PO_NO_EXTERNAL_INFO = new Program(PO_NO_EXTERNAL_INFO | PO_NO_CHILD_PO_RESTRICTIONS);
+        # code restricted only by parse options from other functional domains is not sandboxed and gets the logger
+        # itself: see Logger/ParseOptionRestrictedLogger.qtest
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(BorrowerCode, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! the host's lent objects, all with the given logger
+    private hash<auto> lent(Logger logger, *code update_cb) {
+        RestConnection conn({"name": "x", "desc": "d", "url": "http://127.0.0.1:1", "logger": logger});
+        if (update_cb) {
+            conn.setUpdateOptionsCode(update_cb);
+        }
+        return {
+            "conn": conn,
+            "dsconn": new DataStreamConnection({"name": "ds", "desc": "d", "url": "http://127.0.0.1:1",
+                "logger": logger}),
+            "sseconn": new ServerSentEventConnection({"name": "s", "desc": "d", "url": "sse://127.0.0.1:1/events",
+                "logger": logger}),
+            "rc": new RestClient({"url": "http://127.0.0.1:1", "logger": logger, "update_options": update_cb}, True),
+            "rci": new RestClientIo({"url": "http://127.0.0.1:1", "logger": logger}),
+        };
+    }
+
+    private Logger hostLogger(Recorder rec) {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        return logger;
+    }
+
+    #! checks that a value that restricted code got is a RestrictedLogger for the given logger; returns the problem
+    private *string checkRestricted(auto v, Logger logger) {
+        if (v === logger) {
+            return "the logger itself";
+        }
+        if (!(v instanceof RestrictedLogger)) {
+            return sprintf("not a RestrictedLogger: %y", v);
+        }
+        if (v.getName() != logger.getName()) {
+            return sprintf("a RestrictedLogger for another logger: %y", v.getName());
+        }
+    }
+
+    #! the logger that an asynchronous REST client holds in its options, read with the reflection API
+    private auto heldLogger(object c) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("saved_opts")).getValue(c).logger;
+    }
+
+
+    borrowerTest() {
+        # every row that gives a borrower the logger itself, or lets it change the logger, is collected, so that a
+        # failure lists them all
+        list<string> leaks = ();
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            Recorder rec();
+            Logger logger = hostLogger(rec);
+            hash<auto> o = lent(logger);
+            hash<auto> r = b.value.callFunction("paths", o.conn, o.dsconn, o.sseconn, o.rc, o.rci);
+            foreach hash<auto> i in (r.pairIterator()) {
+                if (i.key =~ /\(reconfigure\)$/) {
+                    if (i.value != Refused) {
+                        push leaks, sprintf("%s %s: %s", b.key, i.key, i.value);
+                    }
+                    continue;
+                }
+                # a path that the borrower cannot run gives an error
+                if (i.value.typeCode() == NT_STRING) {
+                    continue;
+                }
+                *string err = checkRestricted(i.value, logger);
+                if (err) {
+                    push leaks, sprintf("%s %s: %s", b.key, i.key, err);
+                } else if (!inlist("p:" + i.key, rec.msgs)) {
+                    push leaks, sprintf("%s %s: the borrower's message did not reach the logger", b.key, i.key);
+                }
+            }
+            # every borrower gets a RestrictedLogger on the core paths
+            foreach string path in (CorePaths) {
+                if (!(r{path} instanceof RestrictedLogger)) {
+                    push leaks, sprintf("%s %s: not a RestrictedLogger: %y", b.key, path, r{path});
+                }
+            }
+            # the borrower's asynchronous SSE client holds a RestrictedLogger, through which it logs
+            rec.msgs = ();
+            # (the host's code tells whether the client holds the logger itself)
+            auto a = b.value.callFunction("sse_async", o.sseconn, bool sub (object c) { return c.isLogger(logger); });
+            if (a !== "PERMISSION-DENIED") {
+                *string err = a !== False ? sprintf("holds the logger itself: %y", a) : NOTHING;
+                if (err) {
+                    push leaks, sprintf("%s SSE createAsyncClient(): %s", b.key, err);
+                } else if (rec.msgs != ("sse async",)) {
+                    push leaks, sprintf("%s SSE createAsyncClient() logging: %y", b.key, rec.msgs);
+                }
+            }
+            # the level methods of the lent objects refuse the borrower
+            foreach hash<auto> i in (b.value.callFunction("set_levels", o.conn, o.rc, o.rci).pairIterator()) {
+                if (i.value != "PERMISSION-DENIED" && i.value != "SANDBOX-OBJECT-ACCESS-ERROR") {
+                    push leaks, sprintf("%s %s: %y", b.key, i.key, i.value);
+                }
+            }
+            # the host's logger is unchanged
+            if (logger.getLevel().getStr() != "INFO") {
+                push leaks, sprintf("%s level: %s", b.key, logger.getLevel().getStr());
+            }
+            list<string> appenders = map $1.getName(), logger.getAppenders();
+            if (appenders != ("rec",)) {
+                push leaks, sprintf("%s appenders: %y", b.key, appenders);
+            }
+            if (!logger.getAdditivity()) {
+                push leaks, sprintf("%s additivity changed", b.key);
+            }
+            # the borrower's logging through the lent objects goes to the logger
+            rec.msgs = ();
+            b.value.callFunction("log_through", o.conn, o.rc, o.dsconn);
+            assertEq(("conn msg", "rc msg", "dsconn msg"), rec.msgs, b.key + " logging");
+        }
+        assertEq((), leaks, "the rows that give a borrower the logger");
+    }
+
+    controlTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        hash<auto> o = lent(logger);
+        # unrestricted code that is lent the objects gets the logger itself on every path
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "unrestricted");
+        hash<auto> r = p.callFunction("paths", o.conn, o.dsconn, o.sseconn, o.rc, o.rci);
+        foreach string path in (ControlPaths) {
+            assertTrue(r{path} === logger, sprintf("unrestricted %s: %y", path, r{path}));
+            # so the unrestricted code changed the logger itself
+            assertEq("ok,ok,ok,ok,ok,ok", r{path + " (reconfigure)"}, "unrestricted " + path + " (reconfigure)");
+        }
+        assertTrue(p.callFunction("sse_async", o.sseconn, bool sub (object c) { return c.isLogger(logger); }),
+            "unrestricted SSE createAsyncClient()");
+        # the host itself
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        assertTrue(o.conn.getLogger() === logger, "host conn.getLogger()");
+        assertTrue(o.conn.getConnectionOptions().logger === logger, "host conn.getConnectionOptions()");
+        assertTrue(o.conn.get(False).getLogger() === logger, "host conn.get().getLogger()");
+        assertTrue(o.rc.getLogger() === logger, "host rc.getLogger()");
+        assertTrue(o.rc.getConstructorOptions().logger === logger, "host rc.getConstructorOptions()");
+        assertTrue(o.rc.copyWithUrl("http://127.0.0.1:2/x").getLogger() === logger, "host rc copy");
+        assertTrue(o.rci.getLogger() === logger, "host rci.getLogger()");
+        assertTrue(o.sseconn.get(False).getConstructorOptions().logger === logger, "host SSE options");
+        o.conn.setLevel(LoggerLevel::getLevelWarn());
+        assertEq("WARN", logger.getLevel().getStr(), "host conn.setLevel()");
+    }
+
+    ownTest() {
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            # code restricted from NETWORK cannot create a REST client of its own
+            if (b.key == "PO_NO_NETWORK") {
+                continue;
+            }
+            # restricted code gets a logger that it gave the object itself only in a RestrictedLogger as well, and
+            # changes it with its own reference
+            assertEq({"client": "restricted", "conn": "restricted", "options": "restricted",
+                "setLevel": "PERMISSION-DENIED", "direct": "WARN"}, b.value.callFunction("own"), b.key);
+        }
+    }
+
+    twoTenantTest() {
+        Program a = borrowers().tenant;
+        Program b;
+        {
+            b = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("lent-logger-tenant-b-" + gettid());
+            b.setSandboxManager(sm);
+            b.parse(BorrowerCode, "borrower-tenant-b");
+        }
+        object c = a.callFunction("own_client");
+        hash<auto> r = b.callFunction("other_client", c);
+        assertEq({"getLogger": True, "options": True, "getLogger.setLevel": "RESTRICTED-LOGGER-ERROR",
+            "options.setLevel": "RESTRICTED-LOGGER-ERROR"}, r - "client.setLevel", "tenant B on tenant A's client");
+        assertNeq("ok", r."client.setLevel", "tenant B cannot change the level of tenant A's client");
+        # tenant A's logger is unchanged; the trusted host reads it from the client
+        assertEq("INFO", c.getConstructorOptions().logger.getLevel().getStr(), "tenant A's logger");
+    }
+
+    providerTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        hash<auto> clients = {
+            "Discord": new DiscordRestClient({"url": "http://127.0.0.1:1", "logger": logger, "token": "x"}, True),
+            "Fhir": new FhirRestClient({"url": "http://127.0.0.1:1", "logger": logger}, True),
+            "ServiceNow": new ServiceNowRestClient({"url": "http://127.0.0.1:1", "logger": logger,
+                "username": "u", "password": "p"}, True),
+            "Cds": new CdsRestClient({"url": "http://127.0.0.1:1", "logger": logger, "token": "x",
+                "oauth2_client_id": "c", "oauth2_client_secret": "s", "tenant": "t"}, True),
+            "Empathic": new RestClient({"url": "http://127.0.0.1:1", "logger": logger}, True),
+            "EmpathicProvider": new RestClient({"url": "http://127.0.0.1:1", "logger": logger}, True),
+        };
+        list<string> leaks = ();
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            # code restricted from NETWORK cannot create the asynchronous clients
+            if (b.key != "PO_NO_NETWORK") {
+                rec.msgs = ();
+                hash<auto> r = b.value.callFunction("provider_paths", clients);
+                foreach hash<auto> i in (r.pairIterator()) {
+                    if (i.value.typeCode() != NT_HASH) {
+                        push leaks, sprintf("%s %s getAsyncClient(): %y", b.key, i.key, i.value);
+                        continue;
+                    }
+                    # the client created for the borrower holds the logger in a RestrictedLogger, which it gives the
+                    # borrower in its options
+                    *string err = checkRestricted(heldLogger(i.value.client), logger)
+                        ?? checkRestricted(i.value.logger, logger);
+                    if (err) {
+                        push leaks, sprintf("%s %s getAsyncClient(): %s", b.key, i.key, err);
+                    } else if (!inlist("provider:" + i.key, rec.msgs)) {
+                        push leaks, sprintf("%s %s getAsyncClient(): the borrower's message did not reach the logger",
+                            b.key, i.key);
+                    }
+                }
+            }
+        }
+        assertEq((), leaks, "the provider rows that give a borrower the logger");
+        # the host gets the logger itself
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "unrestricted");
+        foreach hash<auto> i in (p.callFunction("provider_paths", clients).pairIterator()) {
+            assertTrue(i.value.logger === logger, "unrestricted " + i.key);
+            assertTrue(heldLogger(i.value.client) === logger, "unrestricted " + i.key + " client");
+        }
+    }
+
+    #! the constructors of the connection classes that take a logger accept the RestrictedLogger that the code got
+    newConnectionTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        hash<auto> o = lent(logger);
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            hash<auto> r = {} + b.value.callFunction("new_connections", o.conn);
+            # each value: the error of the constructor, or the result of the check of the logger that it accepted
+            foreach hash<auto> i in (r.pairIterator()) {
+                if (i.value.typeCode() != NT_STRING) {
+                    r{i.key} = checkRestricted(i.value, logger) ?? "RestrictedLogger";
+                }
+            }
+            # code restricted from a functional domain cannot create a connection of that domain
+            hash<auto> expected = map {$1: "RestrictedLogger"}, keys r;
+            if (b.key == "PO_NO_NETWORK") {
+                expected += {"HttpConnection": Denied, "FtpConnection": Denied, "HttpBasedConnection": Denied};
+            } else if (b.key == "PO_NO_FILESYSTEM") {
+                expected.FilesystemConnection = Denied;
+            }
+            assertEq(expected, r, b.key);
+        }
+        # unrestricted code passes the logger itself
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "unrestricted");
+        foreach hash<auto> i in (p.callFunction("new_connections", o.conn).pairIterator()) {
+            assertTrue(i.value === logger, "unrestricted " + i.key);
+        }
+    }
+
+    wrapperTest() {
+        Recorder rec();
+        Logger parent("parent", LoggerLevel::getLevelInfo());
+        Logger logger = hostLogger(rec);
+        logger.setParent(parent);
+        RestrictedLogger w(logger);
+        # every method of Logger and LoggerInterface is either delegated or refused
+        hash<string, bool> names;
+        foreach string cls in ("Qore::Logger::Logger", "Qore::Logger::LoggerInterface") {
+            foreach Reflection::NormalMethod m in (Reflection::Class::forName(cls).getAllNormalMethods()) {
+                names{m.getName()} = True;
+            }
+        }
+        # the serialization methods of Serializable, which refuse to serialize the RestrictedLogger
+        list<string> unclassified = select keys names, !inlist($1, Mutators) && !inlist($1, Delegated)
+            && !inlist($1, Absent) && !inlist($1, ("serialize", "serializeToData"));
+        assertEq((), unclassified, "the methods of Logger that the test does not classify");
+        foreach string name in (keys names) {
+            if (inlist(name, Absent)) {
+                assertFalse(w.hasCallableMethod(name), "RestrictedLogger::" + name + "() does not exist");
+            } else {
+                assertTrue(w.hasCallableMethod(name), "RestrictedLogger::" + name + "()");
+            }
+        }
+        # every mutator is refused or does not exist, and the logger is unchanged
+        LoggerAppenderNull app("other");
+        LoggerEvent ev(logger, LoggerLevel::getLevelInfo(), "event");
+        hash<string, list<auto>> args = {
+            "setLevel": (LoggerLevel::getLevelAll(),),
+            "setParent": (NOTHING,),
+            "setAdditivity": (False,),
+            "addAppender": (app,),
+            "removeAppender": (rec,),
+            "callAppenders": (ev,),
+        };
+        foreach string name in (Mutators) {
+            assertThrows("RESTRICTED-LOGGER-ERROR", sub () { call_object_method_args(w, name, args{name}); }, NOTHING,
+                "RestrictedLogger::" + name + "()");
+        }
+        foreach string name in (Absent) {
+            assertThrows("METHOD-DOES-NOT-EXIST", sub () { call_object_method_args(w, name, args{name}); }, NOTHING,
+                "RestrictedLogger::" + name + "()");
+        }
+        foreach string lvl in ("ALL", "TRACE") {
+            assertThrows("RESTRICTED-LOGGER-ERROR", \w.setLevel(), lvl, "setLevel(string)");
+        }
+        assertThrows("RESTRICTED-LOGGER-ERROR", \w.setLevel(), LoggerLevel::ALL, "setLevel(int)");
+        assertEq("INFO", logger.getLevel().getStr(), "the level is unchanged");
+        assertEq(("rec",), (map $1.getName(), logger.getAppenders()), "the appenders are unchanged");
+        assertTrue(logger.getAdditivity(), "the additivity is unchanged");
+        assertTrue(logger.getParent() === parent, "the parent is unchanged");
+        # the reads
+        assertEq("host", w.getName(), "getName()");
+        assertEq("INFO", w.getLevel().getStr(), "getLevel()");
+        assertEq("INFO", w.getLevel(False).getStr(), "getLevel(False)");
+        assertTrue(w.isInfoEnabled() && w.isWarnEnabled() && w.isErrorEnabled() && w.isFatalEnabled(),
+            "the enabled levels");
+        assertFalse(w.isTraceEnabled() || w.isDebugEnabled() || w.isDetailEnabled(), "the disabled levels");
+        assertTrue(w.isEnabledFor(LoggerLevel::getLevelWarn()) && w.isEnabledFor(LoggerLevel::WARN)
+            && w.isEnabledFor("WARN"), "isEnabledFor()");
+        assertFalse(w.isEnabledFor("DEBUG"), "isEnabledFor() of a disabled level");
+        # the logging methods log into the logger
+        rec.msgs = ();
+        w.log(LoggerLevel::getLevelInfo(), "log %d", 1);
+        w.log(LoggerLevel::INFO, "log %d", 2);
+        w.log("INFO", "log %d", 3);
+        w.logArgs(LoggerLevel::getLevelInfo(), "logArgs %d", 1);
+        w.logArgs(LoggerLevel::INFO, "logArgs %d", 2);
+        w.logArgs("INFO", "logArgs %d", 3);
+        w.logPreformatted(LoggerLevel::getLevelInfo(), "pre %d");
+        w.logPreformatted(LoggerLevel::INFO, "pre 2");
+        w.logPreformatted("INFO", "pre 3");
+        w.logEvent(ev);
+        w.info("info");
+        w.warn("warn");
+        w.error("error");
+        w.fatal("fatal");
+        w.assertLog(False, "assert");
+        w.assertLog(True, "not logged");
+        assertEq(("log 1", "log 2", "log 3", "logArgs 1", "logArgs 2", "logArgs 3", "pre %d", "pre 2", "pre 3",
+            "event", "info", "warn", "error", "fatal", "assert"), rec.msgs, "the logging methods");
+        logger.setLevel(LoggerLevel::getLevelAll());
+        rec.msgs = ();
+        w.trace("trace");
+        w.debug("debug");
+        w.detail("detail");
+        w.traceVar("v", 1);
+        w.debugVar("v", 2);
+        assertEq(5, rec.msgs.size(), "the lower levels");
+        assertEq(("trace", "debug", "detail"), rec.msgs[0..2], "the lower levels");
+        # a RestrictedLogger for a RestrictedLogger logs into the logger
+        rec.msgs = ();
+        RestrictedLogger w2(w);
+        w2.info("w2");
+        assertEq(("w2",), rec.msgs, "a RestrictedLogger for a RestrictedLogger");
+        # the RestrictedLogger is not the logger
+        assertFalse(w == logger, "the RestrictedLogger is not the logger");
+        assertFalse(w.isLogger(logger), "isLogger()");
+    }
+
+    unwrapTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        RestrictedLogger w(logger);
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            hash<auto> r = b.value.callFunction("unwrap", w);
+            foreach hash<auto> i in (r.pairIterator()) {
+                assertFalse(i.value === logger, b.key + " " + i.key + " gives the logger");
+                if (i.value instanceof LoggerInterface) {
+                    assertTrue(i.value instanceof RestrictedLogger, b.key + " " + i.key + " gives a RestrictedLogger");
+                }
+            }
+            # the member and its reflection are refused
+            assertEq("string", r.member.type(), b.key + " member");
+            assertEq("string", r.reflection.type(), b.key + " reflection");
+            # a copy is refused, or logs into the logger and refuses the mutators
+            if (r.copy instanceof RestrictedLogger) {
+                rec.msgs = ();
+                r.copy.info("copy");
+                assertEq(("copy",), rec.msgs, b.key + " copy logs into the logger");
+                assertThrows("RESTRICTED-LOGGER-ERROR", \r.copy.setLevel(), LoggerLevel::getLevelAll(), b.key + " copy");
+            } else {
+                assertEq("string", r.copy.type(), b.key + " copy");
+            }
+            # a RestrictedLogger cannot be serialized (the logger is not serialized)
+            assertEq("SERIALIZATION-ERROR", r.serialize, b.key + " serialization");
+            assertTrue(r.equals === w, b.key + " the RestrictedLogger");
+        }
+    }
+
+    updateOptionsTest() {
+        code cb = sub (hash<auto> h) {};
+        # the update_options callback is given to every borrower in the options (Option C), and only code that may
+        # receive the host's secrets and is not restricted from NETWORK may replace it; the logger rule changes
+        # neither
+        hash<string, bool> may = {
+            "sandboxed": False,
+            "tenant": False,
+            "code-safety": False,
+            "PO_NO_EXTERNAL_INFO": False,
+            "PO_NO_NETWORK": False,
+            "PO_NO_FILESYSTEM": True,
+            "PO_NO_DATABASE": True,
+        };
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            Recorder rec();
+            hash<auto> o = lent(hostLogger(rec), cb);
+            hash<auto> r = b.value.callFunction("update_options", o.conn, o.rc);
+            assertTrue(r.conn, b.key + " conn update_options");
+            assertTrue(r.rc, b.key + " rc update_options");
+            assertEq(may{b.key} ? "ok" : "PERMISSION-DENIED", r.set, b.key + " setUpdateOptionsCode()");
+        }
+    }
+
+    createdClientTest() {
+        # the request of a client that holds the logger, or a RestrictedLogger for it, logs debug messages into it;
+        # PO_NO_NETWORK cannot send a request
+        Program control(PO_NO_CHILD_PO_RESTRICTIONS);
+        control.parse(BorrowerCode, "created-control");
+        hash<string, Program> bs = borrowers() - "PO_NO_NETWORK";
+        bs.unrestricted = control;
+        foreach hash<auto> b in (bs.pairIterator()) {
+            Recorder rec();
+            Logger logger = hostLogger(rec);
+            hash<auto> o = lent(logger);
+            # only the messages of the request are recorded
+            logger.setLevel(LoggerLevel::getLevelAll());
+            rec.msgs = ();
+            string err = b.value.callFunction("created_client_request", o.rc);
+            # the request was sent and failed to connect
+            assertNeq("PERMISSION-DENIED", err, b.key + " request");
+            assertNeq("no error", err, b.key + " request");
+            assertTrue(rec.msgs.size() > 0, b.key + ": the client created for the code logs into the logger");
+            assertEq("ALL", logger.getLevel().getStr(), b.key + " level");
+        }
+    }
+}

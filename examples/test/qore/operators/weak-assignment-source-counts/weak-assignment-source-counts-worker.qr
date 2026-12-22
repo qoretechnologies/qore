@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the checks of weak-assignment-source-counts.qtest: prints one "name=result" line per check
+
+%allow-weak-references
+
+#! makes weak references from untyped locals (which the compiled modes can keep in storage of their own) and returns
+#! the counts of the weak references to their list and hash (dbg_weak_source_word()), with two weak references and the
+#! holder's, then with the holder's alone
+hash<auto> sub weak_count_untyped() {
+    auto l = (1, "s") + (2,);
+    auto h = {"a": 1} + {"b": 2};
+    list<auto!> lholder = (NOTHING,);
+    list<auto!> hholder = (NOTHING,);
+    lholder[0] := l;
+    hholder[0] := h;
+    list<int> lc;
+    list<int> hc;
+    {
+        auto w1 := l;
+        auto w2 := l;
+        auto hw1 := h;
+        auto hw2 := h;
+        push lc, call_function("dbg_weak_source_word", lholder).count;
+        push hc, call_function("dbg_weak_source_word", hholder).count;
+        # the weak references are used, so that they are kept until the end of the block
+        if (w1.size() != 3 || w2.size() != 3 || hw1.size() != 2 || hw2.size() != 2) {
+            throw "WEAK-ERROR", "a weak reference does not designate the container";
+        }
+    }
+    push lc, call_function("dbg_weak_source_word", lholder).count;
+    push hc, call_function("dbg_weak_source_word", hholder).count;
+    return {"list": lc, "hash": hc};
+}
+
+# the counts of every call; the same in each call
+hash<string, int> seen;
+for (int i = 0; i < 3; ++i) {
+    hash<auto> c = weak_count_untyped();
+    seen{sprintf("list:%s,hash:%s", c.list.join(","), c.hash.join(","))} = 1;
+}
+printf("counts=%s\n", (keys seen).join(";"));

@@ -27,6 +27,7 @@ class DataLineIteratorTest inherits QUnit::Test {
     constructor() : QUnit::Test("DataLineIterator test", "1.0") {
         addTestCase("Basic tests", \basicTests());
         addTestCase("Reset test", \resetTest());
+        addTestCase("Reads after an exception", \errorThenNextTest());
 
         addTestCase("LF Explicit tests", sub() {doTestsExplicit("\n");});
         addTestCase("LF Auto tests", sub() {doTestsAuto("\n");});
@@ -241,5 +242,62 @@ class DataLineIteratorTest inherits QUnit::Test {
         string dataEncoded = convert_encoding(data, enc);
         DataLineIterator di(dataEncoded);
         doTestsIntern(di);
+    }
+
+    #! a read that raised an exception leaves the iterator to start again at the next read, after reset() and in a
+    #! copy (qore#9542)
+    errorThenNextTest() {
+        hash<string, binary> cases = {
+            # a stateful encoding: its text is decoded by a convertor of its own
+            "ISO-2022-JP": binary("a\n") + <1b2442ffff0a>,
+            # an encoding that is not ASCII-compatible: an unpaired surrogate
+            "UTF-16LE": <61000a0000d80a00>,
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            string str = binary_to_string(c.value, c.key);
+            foreach *string eol in ((NOTHING, "\n")) {
+                string label = c.key + (eol ? " with \\n" : "");
+                DataLineIterator i(str, eol);
+                for (int pass = 0; pass < 3; ++pass) {
+                    assertThrows("INVALID-ENCODING", sub () { while (i.next()) {} }, NOTHING, label + " read " + pass);
+                    assertFalse(i.valid(), label + " not valid after read " + pass);
+                    assertEq(0, i.index(), label + " no line after read " + pass);
+                    assertThrows("ITERATOR-ERROR", \i.getValue(), NOTHING, label + " no value after read " + pass);
+                }
+                i.reset();
+                assertEq(0, i.index(), label + " no line after reset()");
+                assertThrows("INVALID-ENCODING", sub () { while (i.next()) {} }, NOTHING, label + " after reset()");
+                DataLineIterator copy = i.copy();
+                assertFalse(copy.valid(), label + " copy not valid before a read");
+                assertEq(0, copy.index(), label + " copy has no line before a read");
+                assertThrows("INVALID-ENCODING", sub () { while (copy.next()) {} }, NOTHING, label + " copy");
+            }
+        }
+        # lines read before the exception: the read after it starts again at the first line (qore#9542)
+        foreach hash<auto> c in ({"ISO-2022-JP": <1b2442ffff0a>, "UTF-16LE": <00d80a00>}.pairIterator()) {
+            string str = binary_to_string(binary(convert_encoding(strmul("x\n", 5000), c.key)) + c.value, c.key);
+            DataLineIterator i(str);
+            for (int pass = 0; pass < 2; ++pass) {
+                int n = 0;
+                assertThrows("INVALID-ENCODING", sub () { while (i.next()) { ++n; } }, NOTHING,
+                    c.key + " lines then an error " + pass);
+                assertGt(0, n, c.key + " lines read before the error " + pass);
+                assertEq(0, i.index(), c.key + " no line after the error " + pass);
+                assertTrue(i.next(), c.key + " a line after the error " + pass);
+                assertEq(1, i.index(), c.key + " the first line after the error " + pass);
+                assertEq("x", convert_encoding(i.getValue(), "UTF-8"), c.key + " the first line's value " + pass);
+            }
+        }
+        # valid text in the same encodings is read again in full after its end
+        foreach string enc in (keys cases) {
+            DataLineIterator i(convert_encoding("a\nb\n", enc));
+            for (int pass = 0; pass < 2; ++pass) {
+                list<string> lines = ();
+                while (i.next()) {
+                    lines += convert_encoding(i.getValue(), "UTF-8");
+                }
+                assertEq(("a", "b"), lines, enc + " pass " + pass);
+            }
+        }
     }
 }

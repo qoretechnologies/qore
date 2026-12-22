@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.27";
+    version = "3.28";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -772,9 +772,12 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     Qore::SandboxManager::isRestricted()), so sandboxed code cannot get around it by using the catalog directly:
     - @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
       "DataProviderActionCatalog::getDataProviderForAction()" refuses the provider of an action of such an app, and of
-      an app that is not registered; the caller passes the action, so the class that it creates must be the one that
-      the catalog registered for the action, or its own class hierarchy decides as for a factory, and an action hash
-      that names an allowed app with the class of another app is refused like that app
+      an app that is not registered; the caller passes the action, so sandboxed code (also one whose sandbox allows
+      uncontrolled APIs) is given only a class that the catalog registered for the app (any action name, the class and
+      its module as registered), refused with \c APP-SANDBOX-ACCESS-DENIED before the class is looked up, and no
+      caller is given a class that does not inherit @ref DataProvider::AbstractDataProvider "AbstractDataProvider"
+      publicly: it is refused with \c PROVIDER-ERROR before its constructor runs; a class registered for the app under
+      another action name is still checked by its class hierarchy as for a factory (qore#9526)
     - every factory method that creates a provider (@ref DataProvider::AbstractDataProviderFactory::create()
       "AbstractDataProviderFactory::create()", \c createWithTemplate(), \c getProviderFromExample() and
       \c getExampleProviderRecordOutput()) refuses a factory whose class belongs to a module that registers such an
@@ -2307,6 +2310,30 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_28 DataProvider v3.28
+    - security fix: @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
+      "DataProviderActionCatalog::getDataProviderForAction()" gives sandboxed code, also code whose sandbox allows
+      uncontrolled APIs, only a class that the catalog registered for the app of the action, and gives no caller a class
+      that does not inherit the data provider base class publicly, and it does both before the class is constructed:
+      it raises \c APP-SANDBOX-ACCESS-DENIED or \c PROVIDER-ERROR instead of running the constructor of the class of
+      another module with the options of the caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
+    - only code that a sandbox governs is refused or treated as restricted by the registries of the module: code that
+      only parse options restrict (no sandbox) is treated as unrestricted code, so its deferred registrations
+      (@ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
+      @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()" and
+      @ref DataProvider::DataProvider::registerStaticInitializer() "registerStaticInitializer()") stay deferred and run
+      as trusted code instead of running at once; the code of a sandboxed %Program that a trusted initialization calls
+      is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - code that only parse options restrict records no restrictions in what it creates, and may register and publish
+      as code that no sandbox governs; as a reader it is still served by the catalog worker, which runs the deferred
+      registrations, output types and dynamic option callbacks that trusted code registered for it, as the 3.21 entry
+      for <a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a> says, so that they never run
+      with its restrictions
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_27 DataProvider v3.27
     - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs

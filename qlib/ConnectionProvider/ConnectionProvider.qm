@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.11";
+    version = "3.12";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -366,6 +366,22 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_12 ConnectionProvider 3.12
+    - only code that a sandbox governs is treated as restricted by the connection scheme cache:
+      @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" defers the
+      initialization of code that only parse options restrict (no sandbox), which runs later as trusted code instead of
+      at once, and such code can change the cache as unrestricted code can; the code of a sandboxed %Program that a
+      trusted initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the documented contract of
+      @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+      "AbstractConnection::callerMayUpdateStoredOptions()" and of
+      @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()" changed: code
+      that is lent a connection may call the \c update_options callback that it receives (see
+      @ref sandbox_lending_policy), and the method decides only who may change the stored options through the
+      methods of the connection, replace or clear the callback, and get the host's logger with the options of a REST
+      connection
 
     @section connectionprovider_3_11 ConnectionProvider 3.11
     - security fix: the safe URL of a connection
