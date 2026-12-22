@@ -25,7 +25,7 @@
 %requires qore >= 1.0
 %requires Mime >= 1.0
 %requires(reexport) Util >= 3.1
-%requires Logger >= 1.3
+%requires Logger >= 1.8
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
 
@@ -521,6 +521,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     - added @ref HttpServer::HttpWebSocketPollOperationHandle::getSendQueueBytes()
       "HttpWebSocketPollOperationHandle::getSendQueueBytes()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
+    - security fix: @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" and
+      @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" also find sensitive names
+      with brackets, dots, \c "+" characters or spaces, names without a value and names in nested and encoded values, by
+      the rule of the safe connection URLs (see @ref Logger::log_mask_url_query_values() "log_mask_url_query_values()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
 
     @section httputil1_16 HttpServerUtil 1.16
     - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold

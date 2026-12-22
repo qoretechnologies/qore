@@ -1883,8 +1883,9 @@ l50Xb2GWQesIt9k5jF5IOw==
     maskedPathDataMaskTest() {
         Program t = tenantProgram();
         code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("token",)); };
-        # a kept value that is decoded to text that the mask of log messages masks
-        string kept = "keep=x%20password%3Dabc";
+        # a kept value that is decoded to text that the mask of log messages masks, and that the mask of the query
+        # keeps: it has no "=" after a sensitive name
+        string kept = "keep=x%20Authorization%3A%20Bearer%20abc";
         HttpQueryLogMask mask();
         string target = mask.maskTarget("/probe?" + kept);
         hash<string, hash<auto>> cases = {
@@ -1904,7 +1905,7 @@ l50Xb2GWQesIt9k5jF5IOw==
                 "expected": sprintf("<masked: request path of %d bytes>", decode_url(target).size()),
             },
         };
-        assertEq("/probe?keep=x password=<masked>...", cases."default".expected);
+        assertEq("/probe?keep=x Authorization: <masked>...", cases."default".expected);
         foreach hash<auto> c in (cases.pairIterator()) {
             foreach string proto in (Protocols) {
                 *hash<auto> plain = call(t.callFunction("masked_path_handler", NOTHING), proto, NOTHING, kept,
@@ -1921,23 +1922,23 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         # the filter alone: the mask of the request context, or http_mask_data() without one; the mask is never given
         hash<auto!> cx = {
-            "raw_path": "/probe?q=a%20password%3Dabc&zq=S",
-            "masked_path": "/probe?q=a password=<masked>...&zq=S",
+            "raw_path": "/probe?q=a%20Authorization%3A%20Bearer%20abc&zq=S",
+            "masked_path": "/probe?q=a Authorization: <masked>...&zq=S",
             "query_log_mask": {"mode": "name-masked", "names": ()},
         };
         hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{"platform_query_params": "zq"};
         hash<auto> rv = AbstractStreamRequest::filterRequest(cx, {}, opts).cx;
-        assertEq("/probe?q=a password=<masked>...", rv.masked_path, "no mask: http_mask_data()");
+        assertEq("/probe?q=a Authorization: <masked>...", rv.masked_path, "no mask: http_mask_data()");
         cx.mask_data = string sub (string msg) { return replace(msg, "abc", "<c>"); };
         rv = AbstractStreamRequest::filterRequest(cx, {}, opts).cx;
-        assertEq("/probe?q=a password=<c>", rv.masked_path, "mask of the context");
+        assertEq("/probe?q=a Authorization: Bearer <c>", rv.masked_path, "mask of the context");
         assertFalse(rv.hasKey("mask_data"), "the mask is not given");
         opts.platform_context_keys = "mask_data";
         assertFalse(AbstractStreamRequest::filterRequest(cx, {}, opts).cx.hasKey("mask_data"),
             "the mask is not given as a platform context key");
         remove opts.platform_context_keys;
         cx.mask_data = "not code";
-        assertEq("/probe?q=a password=<masked>...", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
+        assertEq("/probe?q=a Authorization: <masked>...", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
             "a mask that is not code: http_mask_data()");
         # the shared function
         assertEq("/a?b=c d", http_mask_request_path("/a?b=c%20d"));
