@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class IRMapDirectCallTest
+
+#! Direct calls of user functions whose arguments have no type known to parsing (qore#9525)
+/** Parsing commits no variant for a call whose argument has a type it does not know: the implicit argument of map,
+    select and foldl over an untyped list or an iterator (such as \c xrange()), or an \c auto local; such a call is
+    matched at run time.  The IR interpreter makes it with the function's only variant when each argument has the exact
+    plain type of its parameter, as the same call with typed arguments is made: as a native leaf or with the callee's
+    IR inline.
+
+    MapDirectCall.q calls functions so from map (over an untyped list, \c xrange(), a list iterator, with a select
+    expression, nested), foldl, select, the hash version of map and foreach, with arguments of every plain type, with
+    two arguments, with a value of another type (an error of the run-time match, a conversion of an int to a float, a
+    value of an enum type, which the parameter takes as its base value), with NOTHING, with an empty list, from a closure, in a try block, in a background thread,
+    of a function that raises an exception, and calls that the run-time match must still make: of a function with a
+    reference parameter, a default argument, a synchronized function, a function that reads its implicit
+    arguments, a generic function, a \c softint and a \c *int parameter, an overloaded function, a static method and
+    a method; its output must be MapDirectCall.expected (the AST interpreter's) in every execution mode, on the IR
+    tier and with QORE_DISABLE_IR_RUNTIME_TYPED_CALLS, which turns the calls off.
+
+    In a debug build, its report gives the numbers of calls that the interpreter made with the function's only variant
+    (dbg_ir_runtime_typed_calls()), that it evaluated as native leaves (dbg_ir_native_leaf_calls()) and that bound
+    their arguments to the parameter slots of the callee (dbg_ir_direct_param_calls()), which only an inline call does.
+*/
+class IRMapDirectCallTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = realpath(get_script_dir());
+        string fixture = dir + "/MapDirectCall.q";
+        string expected = ReadOnlyFile::readTextFile(dir + "/MapDirectCall.expected");
+        #! True if the library has the debug functions of the report
+        bool can_report;
+
+        #! the switch that turns the calls off, which must leave the output unchanged
+        const Switch = "QORE_DISABLE_IR_RUNTIME_TYPED_CALLS";
+
+        #! the report of the IR mode: 10 elements per case
+        const ReportIR = "untyped: typed 10 leaf 10 direct 0\n"
+            # parsing resolves the variant of the call over the typed list: its calls are native leaves already
+            "typed: typed 0 leaf 10 direct 0\n"
+            # h() is not a leaf: it runs inline
+            "non-leaf: typed 10 leaf 0 direct 10\n"
+            "xrange: typed 10 leaf 10 direct 0\n"
+            "iterator: typed 10 leaf 10 direct 0\n"
+            # the 8 elements greater than 2 are selected
+            "map select: typed 8 leaf 8 direct 0\n"
+            # foldl calls g() for the 9 elements after the first
+            "foldl: typed 9 leaf 9 direct 0\n"
+            "hash map: typed 10 leaf 10 direct 0\n"
+            "select: typed 10 leaf 10 direct 0\n"
+            # 10 x 10 calls of the inner map
+            "nested: typed 100 leaf 100 direct 0\n"
+            "foreach auto: typed 10 leaf 10 direct 0\n"
+            # g2() is not a leaf: it runs inline
+            "two arguments: typed 10 leaf 0 direct 10\n"
+            "empty: typed 0 leaf 0 direct 0\n"
+            # 1, "2", 3, "4", ...: the run-time match raises an exception for "2"
+            "mixed: typed 1 leaf 1 direct 0\n"
+            # thrower() runs inline and raises an exception for 3
+            "throws: typed 3 leaf 0 direct 3\n"
+            # a generic function, a softint parameter and a default argument: the run-time match makes the calls
+            "generic: typed 0 leaf 0 direct 0\n"
+            "softint: typed 0 leaf 0 direct 0\n"
+            "default argument: typed 0 leaf 0 direct 0\n"
+            # a synchronized function is not made by the fast call paths
+            "synchronized: typed 0 leaf 0 direct 0\n"
+            # callees that change their parameters in place; the caller's values stay unchanged.  "in place": the 4
+            # string, binary and number calls run inline with boxed parameters, only the 10 imod() calls are direct;
+            # "in place auto": direct 2 = the in_place_auto() call itself (as with the switch) and imod(i), which is
+            # made direct only when IR is lowered at once (the harness's QORE_IR_THRESHOLD=1; 1 without it)
+            "in place: typed 14 leaf 0 direct 10\n"
+            "in place auto: typed 4 leaf 0 direct 2\n"
+            # a function that reads argv runs in a frame of its own: the runtime's fast call makes the call
+            "implicit arguments: typed 10 leaf 0 direct 0\n"
+            # only the int is not an enum value
+            "enum: typed 1 leaf 0 direct 1\n"
+            # a reference parameter and an overloaded function: the run-time match makes the calls
+            "by reference: typed 0 leaf 0 direct 0\n"
+            "overloaded: typed 0 leaf 0 direct 0\n";
+        #! the report of the IR mode with QORE_DISABLE_IR_RUNTIME_TYPED_CALLS: only the calls over the typed list are
+        #! native leaves
+        const ReportIRSwitch = "untyped: typed 0 leaf 0 direct 0\n"
+            "typed: typed 0 leaf 10 direct 0\n"
+            "non-leaf: typed 0 leaf 0 direct 0\n"
+            "xrange: typed 0 leaf 0 direct 0\n"
+            "iterator: typed 0 leaf 0 direct 0\n"
+            "map select: typed 0 leaf 0 direct 0\n"
+            "foldl: typed 0 leaf 0 direct 0\n"
+            "hash map: typed 0 leaf 0 direct 0\n"
+            "select: typed 0 leaf 0 direct 0\n"
+            "nested: typed 0 leaf 0 direct 0\n"
+            "foreach auto: typed 0 leaf 0 direct 0\n"
+            "two arguments: typed 0 leaf 0 direct 0\n"
+            "empty: typed 0 leaf 0 direct 0\n"
+            "mixed: typed 0 leaf 0 direct 0\n"
+            "throws: typed 0 leaf 0 direct 0\n"
+            "generic: typed 0 leaf 0 direct 0\n"
+            "softint: typed 0 leaf 0 direct 0\n"
+            "default argument: typed 0 leaf 0 direct 0\n"
+            "synchronized: typed 0 leaf 0 direct 0\n"
+            "in place: typed 0 leaf 0 direct 0\n"
+            # a call of in_place_auto() runs inline by the paths that precede qore#9525
+            "in place auto: typed 0 leaf 0 direct 1\n"
+            "implicit arguments: typed 0 leaf 0 direct 0\n"
+            "enum: typed 0 leaf 0 direct 0\n"
+            "by reference: typed 0 leaf 0 direct 0\n"
+            "overloaded: typed 0 leaf 0 direct 0\n";
+        #! the report of the AST interpreter
+        const ReportAST = "untyped: typed 0 leaf 0 direct 0\n"
+            "typed: typed 0 leaf 0 direct 0\n"
+            "non-leaf: typed 0 leaf 0 direct 0\n"
+            "xrange: typed 0 leaf 0 direct 0\n"
+            "iterator: typed 0 leaf 0 direct 0\n"
+            "map select: typed 0 leaf 0 direct 0\n"
+            "foldl: typed 0 leaf 0 direct 0\n"
+            "hash map: typed 0 leaf 0 direct 0\n"
+            "select: typed 0 leaf 0 direct 0\n"
+            "nested: typed 0 leaf 0 direct 0\n"
+            "foreach auto: typed 0 leaf 0 direct 0\n"
+            "two arguments: typed 0 leaf 0 direct 0\n"
+            "empty: typed 0 leaf 0 direct 0\n"
+            "mixed: typed 0 leaf 0 direct 0\n"
+            "throws: typed 0 leaf 0 direct 0\n"
+            "generic: typed 0 leaf 0 direct 0\n"
+            "softint: typed 0 leaf 0 direct 0\n"
+            "default argument: typed 0 leaf 0 direct 0\n"
+            "synchronized: typed 0 leaf 0 direct 0\n"
+            "in place: typed 0 leaf 0 direct 0\n"
+            "in place auto: typed 0 leaf 0 direct 0\n"
+            "implicit arguments: typed 0 leaf 0 direct 0\n"
+            "enum: typed 0 leaf 0 direct 0\n"
+            "by reference: typed 0 leaf 0 direct 0\n"
+            "overloaded: typed 0 leaf 0 direct 0\n";
+    }
+
+    constructor() : QUnit::Test("IR map direct call", "1.0", \ARGV) {
+        can_report = backquote(sprintf("%s --enable-debug -e 'printf(\"%%y\", "
+            "exists_function(\"dbg_ir_runtime_typed_calls\"));' 2>/dev/null", shellQuote(qore_bin))) == "True";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode)));
+            });
+            addTestCase(sprintf("execution mode %s, %s", mode, Switch), sub () {
+                assertEq(expected, runWith(command(execution_mode), Switch));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("report", \checkReport());
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, *string arg) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s%s", shellQuote(qore_bin), mode, shellQuote(fixture),
+            arg ? " " + arg : "");
+    }
+
+    #! runs a command as ExecModeHarness::run() does, with the switch \a env_name set
+    private string runWith(string cmd, string env_name) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING,
+            ExecModeHarness::TraceEnv + " " + env_name + "=1");
+        ExecModeHarness::check_loader_warnings(r);
+        ExecModeHarness::check_native(r);
+        return r.out;
+    }
+
+    private checkReport() {
+        if (!can_report) {
+            testSkip("the library has no debug functions");
+        }
+        assertEq(ReportAST, ExecModeHarness::run(command("ast", "report")), "ast");
+        assertEq(ReportIR, ExecModeHarness::run(command("ir", "report")), "ir");
+        assertEq(ReportIRSwitch, runWith(command("ir", "report"), Switch), "ir, " + Switch);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

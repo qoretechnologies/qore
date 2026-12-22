@@ -50263,6 +50263,19 @@ static QoreValue f_dbg_ir_direct_param_calls(const QoreListNode* params, Runtime
     return qore_dbg_ir_direct_param_calls.load(std::memory_order_relaxed);
 }
 
+//! returns the number of CallDirect calls that parsing left without a variant, as the type of an argument was not known,
+//! and that the IR interpreter made with the function's only variant, as their arguments had the types of its
+//! parameters (qore#9525; see QoreIRCallDirectInstruction::runtime_variant)
+static QoreValue f_dbg_ir_runtime_typed_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_ir_runtime_typed_calls.load(std::memory_order_relaxed);
+}
+
+//! returns the number of CallDirect calls that the IR interpreter evaluated as native leaves, without entering the
+//! callee (see qore_ir_try_execute_native_leaf())
+static QoreValue f_dbg_ir_native_leaf_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_ir_native_leaf_calls.load(std::memory_order_relaxed);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
@@ -63520,6 +63533,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_ir_generic_arith_node_evals", f_dbg_ir_generic_arith_node_evals, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_ir_direct_param_calls", f_dbg_ir_direct_param_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_runtime_typed_calls", f_dbg_ir_runtime_typed_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_native_leaf_calls", f_dbg_ir_native_leaf_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_direct_user_constructor_calls", f_dbg_direct_user_constructor_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);

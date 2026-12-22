@@ -3984,8 +3984,25 @@ public:
         expr.discard(&xsink);
     }
 
+    //! Returns the variant that the interpreter's direct call paths make the call with: \a variant, else
+    //! \a runtime_variant, which they are given only for a call whose arguments it takes (qore#9525)
+    DLLLOCAL const AbstractQoreFunctionVariant* callVariant() const {
+        return variant ? variant : runtime_variant;
+    }
+
     const QoreFunction* func = nullptr;     //!< The resolved function pointer
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant (may be null)
+    //! The only variant of a user function that parsing left the call without a variant for, as the type of an
+    //! argument was not known (the implicit argument of map over an untyped list or an iterator, an \c auto local), or
+    //! nullptr (qore#9525)
+    /** The IR interpreter makes the call with it, as a call with \a variant, when each argument is a value of the
+        exact type of its parameter (runtime_variant_arg_types), which the run-time match takes for the variant without
+        a conversion; any other call is matched at run time, as before.  \a variant stays null, so the other tiers make
+        the call as before.  Set by the lowering only; not serialized.
+    */
+    const AbstractQoreFunctionVariant* runtime_variant = nullptr;
+    //! The type of each parameter of runtime_variant: a plain type (int, float, string, bool, number, date, binary)
+    std::vector<qore_type_t> runtime_variant_arg_types;
     QoreProgram* pgm = nullptr;             //!< The program context
     QoreValue expr;                         //!< Original AST expression (for AOT)
     const QoreTypeParamInstantiation* explicit_type_param_inst = nullptr;

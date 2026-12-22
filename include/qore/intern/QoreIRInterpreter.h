@@ -375,6 +375,11 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_fast_evals;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_node_evals;
 //! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_direct_param_calls;
+//! the CallDirect calls that parsing left without a variant and that the interpreter made with the function's only
+//! variant, as their arguments had the types of its parameters (qore#9525)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_runtime_typed_calls;
+//! the CallDirect calls that the interpreter evaluated as native leaves (qore_ir_try_execute_native_leaf())
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_native_leaf_calls;
 #endif
 
 #endif

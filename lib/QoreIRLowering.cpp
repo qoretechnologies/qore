@@ -19440,6 +19440,85 @@ static bool qore_ir_parse_fixed_sprintf_int(const QoreValue& format_value,
     return true;
 }
 
+//! Returns the type code of a plain parameter type, whose values the run-time match accepts as they are only when they
+//! have that type, or NT_NOTHING for any other type
+static qore_type_t qore_ir_plain_param_type(const QoreTypeInfo* ti) {
+    if (ti == bigIntTypeInfo) {
+        return NT_INT;
+    }
+    if (ti == floatTypeInfo) {
+        return NT_FLOAT;
+    }
+    if (ti == stringTypeInfo) {
+        return NT_STRING;
+    }
+    if (ti == boolTypeInfo) {
+        return NT_BOOLEAN;
+    }
+    if (ti == numberTypeInfo) {
+        return NT_NUMBER;
+    }
+    if (ti == dateTypeInfo) {
+        return NT_DATE;
+    }
+    if (ti == binaryTypeInfo) {
+        return NT_BINARY;
+    }
+    return NT_NOTHING;
+}
+
+//! Returns the only variant of \a func for a call that parsing left without a variant, which the IR interpreter makes
+//! the call with when each argument has the type of its parameter (QoreIRCallDirectInstruction::runtime_variant,
+//! qore#9525), or nullptr
+/** Parsing commits no variant for an argument whose type it does not know (\c auto: the implicit argument of map,
+    select or foldl over an untyped list or an iterator, an \c auto local), as the value could have a type that the
+    parameter does not take; the call is then matched at run time, which takes the only variant of the function for
+    arguments that its parameters accept, without converting a value that has the exact type of its parameter.  Only a
+    user variant whose parameters all have plain types (qore_ir_plain_param_type()) and that takes exactly the call's
+    positional arguments, none by reference, that has no type parameters and that the fast call paths make
+    (UserVariantBase::isStaticallyFastCallEligible()) qualifies.
+
+    @param arg_types set to the type of each parameter
+*/
+static const AbstractQoreFunctionVariant* qore_ir_runtime_typed_variant(const FunctionCallNode* call,
+        const QoreFunction* func, std::vector<qore_type_t>& arg_types) {
+    arg_types.clear();
+    if (call->getVariant() || call->hasExplicitTypeArgs() || call->getRuntimeArgNames()
+            || !func || func->numVariants() != 1 || QORE_ENV_IS_SET("QORE_DISABLE_IR_RUNTIME_TYPED_CALLS")) {
+        return nullptr;
+    }
+    const QoreParseListNode* parse_args = call->getParseArgs();
+    const QoreListNode* args = call->getArgs();
+    const qore_list_private* args_priv = !parse_args && args ? qore_list_private::get(args) : nullptr;
+    if (qore_ir_call_args_have_named_holes(args) || (args_priv && args_priv->hasCallArgEvalMap())) {
+        return nullptr;
+    }
+    const AbstractQoreFunctionVariant* variant = func->first();
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    // a builtin variant has no user signature: it is reported as taking references; a variant that the fast call
+    // paths do not make (synchronized, reading the implicit arguments, declaring a functional domain, which its entry
+    // checks against the calling code) is matched at run time
+    if (!uvb || !uvb->isStaticallyFastCallEligible() || qore_ir_direct_variant_has_reference_params(variant)) {
+        return nullptr;
+    }
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    size_t nargs = qore_ir_get_call_arg_count(parse_args, args);
+    if (!sig || !nargs || nargs != sig->numParams() || sig->needsTypeParameterSubstitution()) {
+        return nullptr;
+    }
+    std::vector<qore_type_t> types;
+    types.reserve(nargs);
+    for (size_t i = 0; i < nargs; ++i) {
+        qore_type_t t = qore_ir_plain_param_type(sig->getParamTypeInfo(static_cast<unsigned>(i)));
+        if (t == NT_NOTHING) {
+            return nullptr;
+        }
+        types.push_back(t);
+    }
+    arg_types = std::move(types);
+    return variant;
+}
+
 QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string& error) {
     const AbstractQoreNode* node = expr.getInternalNode();
     auto* call = qore_get_function_call_node(node);
@@ -19938,6 +20017,14 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                         call->getProgram(), expr, operands, call->loc);
                 inst->explicit_type_param_inst =
                     call->getExplicitTypeParamInstantiation();
+                // a call that parsing left without a variant, as the type of an argument was not known, is made by
+                // the interpreter with the function's only variant when the arguments have the types of its
+                // parameters (qore#9525)
+                if (!call->getVariant() && operands.size() == qore_ir_get_call_arg_count(call->getParseArgs(),
+                        call->getArgs())) {
+                    inst->runtime_variant = qore_ir_runtime_typed_variant(call, func,
+                        inst->runtime_variant_arg_types);
+                }
                 result = inst->result;
             }
         }
