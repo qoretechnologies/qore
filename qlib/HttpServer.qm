@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.14";
+    version = "1.15";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,17 +541,25 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_13 HttpServer 1.13
-    - the Server-Sent Events streams of a listener whose handler sets no minimum send rate of its own are bounded by
-      the listener's \c stream_send_min_rate and \c stream_send_min_rate_window options on HTTP/1.x, HTTP/2 and
-      HTTP/3 (see @ref httpserverasyncio_sse_send_rate;
-      <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
+    @section http1_15 HttpServer 1.15
+    - QUIC/HTTP/3 listeners (added directly with @ref HttpServer::HttpServer::addQuicListener() "addQuicListener()"
+      or auto-created as the HTTP/3 partner of a TLS listener) now trigger
+      @ref HttpServer::HttpServer::listenerStarted() "listenerStarted()" once started, consistent with TCP/TLS
+      listeners; an exception raised by an @ref HttpServer::HttpServer::addQuicListener() "addQuicListener()"
+      override after starting a QUIC listener now stops and deregisters that listener cleanly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9183">issue 9183</a>)
 
     @section http1_14 HttpServer 1.14
     - split large internal request-handling methods (\c handleRequest(), \c sendReply(), and
       \c handleQueuedPersistentConnection()) into focused private helpers so \c qcc compiles \c HttpServer.qmod
       with no AOT IR-size advisories
       (<a href="https://github.com/qoretechnologies/qore/issues/9336">issue 9336</a>)
+
+    @section http1_13 HttpServer 1.13
+    - the Server-Sent Events streams of a listener whose handler sets no minimum send rate of its own are bounded by
+      the listener's \c stream_send_min_rate and \c stream_send_min_rate_window options on HTTP/1.x, HTTP/2 and
+      HTTP/3 (see @ref httpserverasyncio_sse_send_rate;
+      <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @section http1_12 HttpServer 1.12
     - a server that restricted code creates, and to which only the code of its own %Program adds listeners and
@@ -3270,6 +3278,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         logIntern("QUIC/HTTP/3 listener started on UDP port %d (name: %s)",
             actual_port, name);
 
+        # Notify that the QUIC listener is now accepting connections, matching TCP/TLS listeners in
+        # addListenerIntern().  Wrapped so a notification handler error cannot tear down a started listener
+        # (qore#9183).
+        try {
+            listenerStarted(lid, http_listener.getListenerSocketInfo());
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorIntern("error in listenerStarted() notification for listener %d (%s): %s: %s", lid,
+                http_listener.getListenerSocketInfo().desc, ex.err, log_get_masked_exception_desc(ex));
+        }
+
         return {
             "port": actual_port,
             "name": name,
@@ -3591,11 +3609,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! called when a listener has been registered with the async I/O controller and is accepting connections
-    /** Issued synchronously from addListenerIntern() right after the listener is added to the async I/O
-        controller; with the event-driven async I/O model there are no per-listener accept threads.
+    /** Issued synchronously from addListenerIntern() (for TCP/TLS listeners) and addQuicListenerIntern() (for
+        direct and paired QUIC/HTTP/3 listeners) right after the listener is added to the async I/O controller;
+        with the event-driven async I/O model there are no per-listener accept threads.  For a paired HTTP/3
+        listener, the notification is issued before its TCP listener starts; a failure of the TCP listener stops
+        it again.
 
         @param id the listener ID
-        @param sinfo a socket information hash as returned by @ref Qore::Socket::getSocketInfo()
+        @param sinfo a socket information hash as returned by @ref Qore::Socket::getSocketInfo() (or the UDP socket
+        info merged with \c ext_info for QUIC listeners)
 
         @since HttpServer 0.3.11
      */
@@ -7133,6 +7155,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the system error number of the failure, if the exception gives one
             *int h3_errno;
             if (needs_h3) {
+                hash<string, bool> listeners_before_quic = map {$1: True}, keys listeners;
                 try {
                     # Use the actual listener socket info to get the resolved address
                     # and family, since the original info may have AF_UNSPEC / no node
@@ -7205,6 +7228,52 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     h3_desc = ex.desc;
                     if (ex.arg.typeCode() == NT_INT) {
                         h3_errno = ex.arg;
+                    }
+                    # If an addQuicListener() override threw after calling HttpServer::addQuicListener(), stop and
+                    # deregister any QUIC listener(s) started during that call that were not yet recorded in
+                    # quic_listener_map{id} (removeFailedListener() stops any already-paired QUIC listener)
+                    # (qore#9183).
+                    *int paired_quic_id = quic_listener_map{id};
+                    foreach string qk in (keys listeners) {
+                        if (!listeners_before_quic{qk} && (!exists paired_quic_id || qk != string(paired_quic_id))) {
+                            int qid = qk.toInt();
+                            HttpListener ql = listeners{qk};
+                            {
+                                # pinned for the scope: see @ref httpserver_lock_pin
+                                Mutex fast_routes_lock_pin = fast_routes_lock;
+                                AutoLock al(fast_routes_lock_pin);
+                                remove quic_udp_sockets{qk};
+                            }
+                            try {
+                                ql.stop();
+                            } catch (hash<ExceptionInfo> ex1) {
+                                logErrorIntern("could not stop orphaned QUIC listener %d after addQuicListener() "
+                                    "override failed: %s: %s: %s", qid, get_ex_pos(ex1), ex1.err,
+                                    log_get_masked_exception_desc(ex1));
+                                try {
+                                    removeAsyncListener(ql);
+                                } catch (hash<ExceptionInfo> ex2) {
+                                    logErrorIntern("could not remove orphaned QUIC listener %d from async I/O "
+                                        "controller: %s: %s: %s", qid, get_ex_pos(ex2), ex2.err,
+                                        log_get_masked_exception_desc(ex2));
+                                }
+                            }
+                            remove listeners{qk};
+                            foreach string nk in (keys nmap) {
+                                if (nmap{nk} == qid) {
+                                    remove nmap{nk};
+                                }
+                            }
+                            if (unregisterOwnListener(qid)) {
+                                try {
+                                    c.done();
+                                } catch (hash<ExceptionInfo> ex1) {
+                                    if (ex1.err != "WAITGROUP-ERROR") {
+                                        rethrow;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
