@@ -8668,6 +8668,11 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
         switch (v.getType()) {
             case NT_FUNCREF: {
                 const AbstractQoreNode* n = v.getInternalNode();
+                // a binding that confers no privilege answers as its callback: a lent call reference that the host
+                // wrapped (HostAttestation::untrusted(), SandboxManager::bindCall()) is still a lent call (qore#8862)
+                while (const ResolvedCallReferenceNode* inner = qore_get_unprivileged_bound_callback(n)) {
+                    n = inner;
+                }
                 // a reference that a Program object gave is called as a lent call, which answers as the code that
                 // calls it (qore#7678); one that carries the record of a lent call answers as the borrower of that
                 // call, so it is given only to that borrower (qore#8690)
