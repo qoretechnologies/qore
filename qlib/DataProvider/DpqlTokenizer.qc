@@ -275,6 +275,8 @@ public class DpqlTokenizer {
             @ref isBareFieldName()), read a whole character at a time with @ref currentCodePoint(); UTF-8 inside
             string literals is preserved byte-for-byte through the scan. */
         int pos = 0;
+        #! The offset after the last binary literal, if any
+        *int binary_end;
         #! Current line number (1-based)
         int line = 1;
         #! Current column number (1-based), in characters: a UTF-8 continuation byte does not count
@@ -453,6 +455,29 @@ public class DpqlTokenizer {
             return chr(b);
         }
         return "";
+    }
+
+    #! Returns True if the text before the current position, whitespace skipped, ends a value
+    /** After a value \c - is a subtraction and \c / a division.  A byte of a multi-byte character can only end a name
+        there, and a \c > ends a value only if it closes a binary literal; otherwise it is the operator
+    */
+    private bool followsValue() {
+        # "" at the start of the text matches nothing here
+        string prev = prevNonWhitespaceChar();
+        return !prev.isDataAscii() || asc(prev) =~ /[a-zA-Z0-9_"'\)\]\}]/ || (prev == ">" && followsBinaryLiteral());
+    }
+
+    #! Returns True if only whitespace is between the last binary literal and the current position
+    private bool followsBinaryLiteral() {
+        if (!exists binary_end) {
+            return False;
+        }
+        for (int i = binary_end; i < pos; ++i) {
+            if (!isWhitespaceByte(input.getByte(i))) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Returns a character of the input for a test of an ASCII character class
@@ -720,8 +745,7 @@ public class DpqlTokenizer {
 
         # / is division after a value, regex otherwise
         if (c == "/") {
-            string prev = prevNonWhitespaceChar();
-            if (asc(prev) =~ /[a-zA-Z0-9_"'\)\]\}]/) {
+            if (followsValue()) {
                 in_field_ref_context = False;
                 advance();
                 return makeToken(DPQL_TOK_OP_DIVIDE, "/", start_line, start_column);
@@ -736,8 +760,7 @@ public class DpqlTokenizer {
 
         # - is subtraction after a value, negative number prefix otherwise
         if (c == "-") {
-            string prev = prevNonWhitespaceChar();
-            if (asc(prev) =~ /[a-zA-Z0-9_"'\)\]\}]/) {
+            if (followsValue()) {
                 in_field_ref_context = False;
                 advance();
                 return makeToken(DPQL_TOK_OP_MINUS, "-", start_line, start_column);
@@ -1808,6 +1831,7 @@ public class DpqlTokenizer {
                         start_line, start_column, line, column);
                     return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
                 }
+                binary_end = pos;
                 return makeToken(DPQL_TOK_BINARY, value, start_line, start_column);
             }
             if (asc(c) !~ /[0-9A-Fa-f]/) {

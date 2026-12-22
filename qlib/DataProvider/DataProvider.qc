@@ -1577,7 +1577,7 @@ class MyProvider {
             # left-nested rather than anything about the expression.
             if (exp.args.size() == 1) {
                 string rendered = renderExpressionArg(exp.args[0], emap, info.arg_info[0],
-                    DpqlSerializer::getArgumentContext(exp.exp, 0));
+                    DpqlSerializer::getOperandContext(exp.exp, 0, exp.args[0]));
                 # no symbol, no separator: a prefix operator that has nothing to prefix with must
                 # not announce itself with a space
                 str = info.symbol.val() ? sprintf("%s %s", info.symbol, rendered) : rendered;
