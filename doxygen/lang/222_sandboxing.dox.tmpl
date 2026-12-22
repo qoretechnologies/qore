@@ -2529,11 +2529,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
     - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
       registry publishes without the strict check or the check of its values (a non-strict
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily
-      shared value): the data provider factory registry, the factory registries of the LLM providers
-      (\c QoreLlmTypes), of the RAG chunkers, embedders, rerankers and vector stores (\c QoreRagTypes), of the image
-      and video generators (\c QoreMediaUtils) and of the speech synthesizers and transcribers (\c QoreSpeechUtils),
-      and the setters of the process-wide async I/O loggers publish without it; the other registries of this
-      repository publish strictly or check their values with
+      shared value): the data provider factory registry and the setters of the process-wide async I/O loggers publish
+      without it; the other registries of this repository (including the LLM, RAG, media and speech provider factory
+      registries, <a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>) publish strictly or
+      check their values with
       @ref Qore::SandboxManager::checkPublishedObjects() "checkPublishedObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
     - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
