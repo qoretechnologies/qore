@@ -21,7 +21,10 @@ SequencePreTokenizer::SequencePreTokenizer(
 }
 
 SequencePreTokenizer::SequencePreTokenizer(const QoreHashNode* config, ExceptionSink* xsink,
-        const std::string& path) {
+        const std::string& path, unsigned depth) {
+    if (checkSequenceDepth(depth, "PRETOKENIZER-CONFIG-ERROR", "pre-tokenizer", xsink)) {
+        return;
+    }
     if (!config) {
         xsink->raiseException("PRETOKENIZER-CONFIG-ERROR",
             "Sequence pre-tokenizer config is null");
@@ -53,7 +56,7 @@ SequencePreTokenizer::SequencePreTokenizer(const QoreHashNode* config, Exception
         }
 
         auto pt = AbstractPreTokenizer::fromConfig(elem_hash, xsink,
-            path + ".pretokenizers[" + std::to_string(i) + "]");
+            path + ".pretokenizers[" + std::to_string(i) + "]", depth + 1);
         if (*xsink) {
             return;
         }

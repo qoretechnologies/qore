@@ -95,10 +95,11 @@ public:
 
         @param config the Qore hash from the tokenizer.json "post_processor" key
         @param xsink exception sink
+        @param depth the number of \c Sequence components around the configuration
         @return the post-processor, or nullptr on error
     */
     static std::unique_ptr<AbstractPostProcessor> fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink, unsigned depth = 0);
 };
 
 } // namespace QoreTokenizer

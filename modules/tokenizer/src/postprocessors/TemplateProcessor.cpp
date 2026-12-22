@@ -464,7 +464,10 @@ EncodingResult ByteLevelPostProcessor::process(
 
 // --- SequencePostProcessor ---
 
-SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink) {
+SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
+    if (checkSequenceDepth(depth, "TOKENIZER-POSTPROCESSOR-ERROR", "post-processor", xsink)) {
+        return;
+    }
     assert(config);
 
     const QoreListNode* proc_list = safeGetListKey(config, "processors");
@@ -482,7 +485,7 @@ SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, Excepti
             return;
         }
 
-        auto proc = AbstractPostProcessor::fromConfig(proc_config, xsink);
+        auto proc = AbstractPostProcessor::fromConfig(proc_config, xsink, depth + 1);
         if (*xsink) {
             return;
         }

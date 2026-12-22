@@ -54,11 +54,17 @@ qclass HFTokenizer [arg=QoreHFTokenizer* tok; ns=Qore::Tokenizer; flags=final,no
     @throw PRETOKENIZER-CONFIG-ERROR the configuration of the pre-tokenizer is invalid, ex: the \c pattern of a \c Split
     pre-tokenizer is neither a string nor a hash (<tt>"pre_tokenizer.pretokenizers[0].pattern must be a string or a
     hash; got type 'integer' instead"</tt>)
+    @throw TOKENIZER-NORMALIZER-ERROR the configuration of the normalizer is invalid
+    @throw TOKENIZER-POSTPROCESSOR-ERROR the configuration of the post-processor is invalid
+    @throw TOKENIZER-DECODER-ERROR the configuration of the decoder is invalid
+    @throw STACK-LIMIT-EXCEEDED the thread's stack would be exhausted by the nesting of \c Sequence components
     @throw INVALID-ENCODING the content of an added token, or a string or token key of the configuration of the model,
     normalizer, pre-tokenizer, post-processor or decoder, is not valid in its encoding (ex:
     <tt>"HFTokenizer::constructor(): the added token content at index 0 is not valid UTF-8: invalid byte sequence at
     byte offset 3"</tt>, <tt>"HFTokenizer::constructor(): the merge is not valid UTF-8: ..."</tt>)
     @throw ENCODING-CONVERSION-ERROR a string or token key of the configuration cannot be converted to UTF-8
+
+    @note \c Sequence pre-tokenizers, normalizers, post-processors and decoders can be nested up to 100 levels deep
 
     @note the strings of the configuration (vocabulary tokens, merges, patterns, replacement strings, special tokens)
     are converted to UTF-8 from their encodings, and the token keys (the vocabulary keys of a \c BPE or

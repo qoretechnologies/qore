@@ -101,8 +101,7 @@ QoreHFTokenizer::QoreHFTokenizer(const QoreHashNode* config, ExceptionSink* xsin
         ConstListIterator li(at_list);
         while (li.next()) {
             const QoreHashNode* at;
-            if (getElementHash(li.getValue(), "added_tokens[" + std::to_string(li.index()) + "]", ConfigWhere, at,
-                    xsink)) {
+            if (getElementHash(li.getValue(), li.index(), "added_tokens[", "]", ConfigWhere, at, xsink)) {
                 return;
             }
             if (!at) {
@@ -1992,7 +1991,7 @@ int chatRender(const ChatNodes& nodes, const ChatContext& ctx, const std::string
                         return -1;
                     }
                     const QoreHashNode* msg;
-                    if (getElementHash(ctx.messages->retrieveEntry(i), "the message at index " + std::to_string(i),
+                    if (getElementHash(ctx.messages->retrieveEntry(i), i, "the message at index ", "",
                             "HFTokenizer::applyChatTemplate()", msg, ctx.xsink)) {
                         return -1;
                     }
@@ -2050,7 +2049,7 @@ QoreStringNode* QoreHFTokenizer::applyChatTemplate(const QoreListNode* messages,
                 return nullptr;
             }
             const QoreHashNode* msg;
-            if (getElementHash(messages->retrieveEntry(i), "the message at index " + std::to_string(i),
+            if (getElementHash(messages->retrieveEntry(i), i, "the message at index ", "",
                     "HFTokenizer::applyChatTemplate()", msg, xsink)) {
                 return nullptr;
             }

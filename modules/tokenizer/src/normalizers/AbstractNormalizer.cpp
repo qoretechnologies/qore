@@ -78,7 +78,7 @@ private:
 };
 
 std::unique_ptr<AbstractNormalizer> AbstractNormalizer::fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, unsigned depth) {
     if (!config) {
         xsink->raiseException("TOKENIZER-NORMALIZER-ERROR", "normalizer config is null");
         return nullptr;
@@ -110,7 +110,7 @@ std::unique_ptr<AbstractNormalizer> AbstractNormalizer::fromConfig(const QoreHas
     } else if (type == "StripAccents") {
         return std::make_unique<UnicodeNormalizer>(UnicodeNormalizer::Form::NFD, true);
     } else if (type == "Sequence") {
-        return std::make_unique<SequenceNormalizer>(config, xsink);
+        return std::make_unique<SequenceNormalizer>(config, xsink, depth);
     } else if (type == "Replace") {
         return std::make_unique<ReplaceNormalizer>(config, xsink);
     } else if (type == "Prepend") {

@@ -28,6 +28,7 @@ class TokenizerElementTypesTest inherits QUnit::Test {
         addTestCase("Split pattern", \testSplit());
         addTestCase("decodeBatch()", \testDecodeBatch());
         addTestCase("applyChatTemplate()", \testChat());
+        addTestCase("nested sequences", \testNesting());
         set_return_value(main());
     }
 
@@ -37,6 +38,34 @@ class TokenizerElementTypesTest inherits QUnit::Test {
             s = replace(s, c, "\\" + c);
         }
         return "^" + s + "$";
+    }
+
+    testNesting() {
+        # without a limit, a deep configuration exhausted the stack
+        foreach hash<auto> i in ((
+            {"key": "pre_tokenizer", "list": "pretokenizers", "what": "pre-tokenizer",
+                "err": "PRETOKENIZER-CONFIG-ERROR"},
+            {"key": "decoder", "list": "decoders", "what": "decoder", "err": "TOKENIZER-DECODER-ERROR"},
+            {"key": "normalizer", "list": "normalizers", "what": "normalizer", "err": "TOKENIZER-NORMALIZER-ERROR"},
+            {"key": "post_processor", "list": "processors", "what": "post-processor",
+                "err": "TOKENIZER-POSTPROCESSOR-ERROR"},
+        )) {
+            code nested = hash<auto> sub (int levels) {
+                hash<auto> h = {"type": "Sequence", i.list: ()};
+                while (--levels > 0) {
+                    h = {"type": "Sequence", i.list: (h,)};
+                }
+                return Config + {i.key: h};
+            };
+            HFTokenizer t(nested(100));
+            assertEq((1,), t.encode("a").input_ids, i.key);
+            foreach int levels in (101, 8000, 60000) {
+                hash<auto> config = nested(levels);
+                assertThrows(i.err,
+                    exact(sprintf("Sequence %s components are nested more than 100 levels deep", i.what)),
+                    sub () { HFTokenizer t1(config); }, NOTHING, sprintf("%s: %d levels", i.key, levels));
+            }
+        }
     }
 
     testAddedTokens() {

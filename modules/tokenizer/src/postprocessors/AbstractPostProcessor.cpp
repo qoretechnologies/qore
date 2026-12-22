@@ -17,7 +17,7 @@ using namespace QoreTokenizer;
 namespace QoreTokenizer {
 
 std::unique_ptr<AbstractPostProcessor> AbstractPostProcessor::fromConfig(
-        const QoreHashNode* config, ExceptionSink* xsink) {
+        const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
     if (!config) {
         xsink->raiseException("TOKENIZER-POSTPROCESSOR-ERROR",
             "post_processor config is null");
@@ -43,7 +43,7 @@ std::unique_ptr<AbstractPostProcessor> AbstractPostProcessor::fromConfig(
     } else if (type == "ByteLevel") {
         return std::make_unique<ByteLevelPostProcessor>();
     } else if (type == "Sequence") {
-        return std::make_unique<SequencePostProcessor>(config, xsink);
+        return std::make_unique<SequencePostProcessor>(config, xsink, depth);
     } else {
         xsink->raiseException("TOKENIZER-POSTPROCESSOR-ERROR",
             "unknown post_processor type '%s'", type.c_str());
