@@ -199,6 +199,8 @@ string sub program_parse() {
             \walkKindsTest());
         addTestCase("a registration of a cyclic graph that holds a pinned Program refuses it at once",
             \cyclicGraphTest());
+        addTestCase("a check of another thread that marks nothing refuses a Program that tenant code imports into "
+            "meanwhile", \checkOnlyRaceTest());
         addTestCase("a write never waits for a parse whose constant initializer waits for the writer (B-1)",
             \b1Test());
         set_return_value(main());
@@ -794,6 +796,31 @@ string sub program_parse() {
             register("kind-cell", auto sub () { return c; });
             walkKind("cell", sub (string key, auto obj) { c = obj; }, auto sub () { return c; });
         }
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! a check that marks nothing (SandboxManager::isProcessWideRegistrationAllowedFor()) reads the Program in its
+    #! check walk only, which refuses a Program that a tenant of another thread is importing a function into, as one
+    #! that the import has ended for (qore#9569)
+    checkOnlyRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(hp), "accepted before the import");
+        *string store;
+        *bool allowed;
+        hash<auto> r = registerDuringCall("check-only", hp, sub () { store = t.callFunction("program_import_fn"); },
+            1, NOTHING, sub (string key, auto obj) {
+                allowed = SandboxManager::isProcessWideRegistrationAllowedFor(obj);
+            });
+        assertTrue(r.hooked, "the import made a pinned check");
+        assertEq("\"done\"", store, "the import was made, as the Program was not registered");
+        assertEq(NOTHING, r.reg_ex, "the check raises nothing");
+        assertFalse(allowed, "refused while the import runs");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(hp), "refused after the import");
+        assertFalse(SandboxManager::isRegisteredObject(hp), "nothing marked");
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
