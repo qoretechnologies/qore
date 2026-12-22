@@ -325,7 +325,7 @@ module UnstructuredDataProvider {
     Both @c partition-file and @c partition-text return @c elt_list and an optional @c page_count.
     Hosted connections request elements with <tt>POST /api/v2/parse</tt> and read the count from
     <tt>metadata.page_count</tt>. See @ref unstructuredtransformparse "Transform formats and supported options".
-    Plain text requires TXT support on the deployment. Self-hosted connections use
+    Self-hosted connections use
     <tt>POST /general/v0/general</tt>, accept the full partition option set and read the count from
     <tt>x-num-pages</tt>.
 

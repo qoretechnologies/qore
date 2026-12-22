@@ -377,6 +377,7 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         if (conn_name) {
             addTestCase("live: connection ping", \livePingTest());
             addTestCase("live: partitionText round trip", \livePartitionTextTest());
+            addTestCase("live: parse and job follow-up", \liveParseJobTest());
         }
         set_return_value(main());
     }
@@ -1431,10 +1432,45 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         # live-provider-optin: the connection name comes from LiveProvider
         AbstractConnection conn = get_connection(conn_name);
         object client = conn.getAsync();
-        list<hash<auto>> elt_list = client.partitionText(
-            "Section One\n\nHello world, this is a test document.", {"strategy": "fast"});
+        list<hash<auto>> elt_list = client.partitionText("Section One\n\nHello world, this is a test document.");
         assertTrue(elt_list.size() >= 1, "Unstructured returned at least one element");
         assertTrue(elt_list[0]."type".val(), "Unstructured element has a type");
         assertTrue(elt_list[0].text.val(), "Unstructured element has text");
+    }
+
+    #! Follows a job whose parse was given too little time, with one small document (qore#9257)
+    private liveParseJobTest() {
+        # live-provider-optin: the connection name comes from LiveProvider
+        AbstractConnection conn = get_connection(conn_name);
+        UnstructuredRestClientIo client = cast<UnstructuredRestClientIo>(conn.getAsync());
+        if (!client.isHosted()) {
+            testSkip("only the hosted Transform API has jobs");
+        }
+        hash<auto> request = {
+            "file_data": "Section One\n\nHello world, this is a test document.",
+            "filename": "live.txt",
+        };
+        # either the parse ends within the bound, or the exception names the job, which is then followed
+        hash<auto> result;
+        try {
+            result = client.parseData(request, {"max_wait": 3s, "poll_interval": 1s});
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", ex.err, ex.desc);
+            if (!ex.arg.job_id.val()) {
+                testSkip("the request ended before the service accepted the job");
+            }
+            assertEq(ex.arg.job_id, client.getJob(ex.arg.job_id).id, "the job is known");
+            result = client.waitJob(ex.arg.job_id, {"max_wait": 5m, "poll_interval": 3s});
+            assertEq(ex.arg.job_id, result.job_id, "the result names its job");
+            assertEq(202, client.deleteJob(ex.arg.job_id), "the job's deletion is accepted");
+        }
+        assertEq("completed", result.status);
+        assertRegex("Hello world", result.markdown);
+        assertEq(204, client.deleteUpload(result.source.file_id), "the document is deleted");
+
+        assertThrows("UNSTRUCTURED-UNSUPPORTED-FILE-TYPE", \client.parseData(), {
+            "file_data": "a,b\n1,2\n",
+            "filename": "live.csv",
+        });
     }
 }

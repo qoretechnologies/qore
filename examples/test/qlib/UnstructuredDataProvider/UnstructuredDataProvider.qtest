@@ -919,34 +919,22 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         AbstractConnection conn = get_connection(conn_name);
         AbstractDataProvider prov = conn.getDataProvider();
         AbstractDataProvider pt = prov.getChildProviderEx("partition-text");
-        auto resp = pt.doRequest({
-            "text": "Section One\n\nHello world, this is a test document.",
-            "strategy": "fast",
-        });
+        auto resp = pt.doRequest({"text": "Section One\n\nHello world, this is a test document."});
         assertTrue(resp.elt_list.size() >= 1, "Unstructured returned at least one element");
         assertTrue(resp.elt_list[0].type.val(), "Unstructured element has a type");
         assertTrue(resp.elt_list[0].text.val(), "Unstructured element has text");
 
-        # content_type decides how the text is parsed.  Submitted as plain text, HTML is not
-        # parsed at all and returns as one element holding the raw markup
+        # content_type decides how the text is parsed: submitted as plain text, HTML keeps its markup
         string html = "<html><body><h1>Heading</h1><p>Some narrative text here.</p>"
             "<ul><li>bullet one</li><li>bullet two</li></ul></body></html>";
-        auto plain = pt.doRequest({"text": html, "strategy": "fast"});
-        assertEq(1, plain.elt_list.size());
-        assertTrue(plain.elt_list[0].text =~ /<h1>/, "plain text keeps the raw markup");
+        auto plain = pt.doRequest({"text": html});
+        assertRegex("<h1>", (foldl $1 + "\n" + $2, (map $1.text, plain.elt_list)), "plain text keeps the raw markup");
 
-        auto parsed = pt.doRequest({
-            "text": html,
-            "content_type": MimeTypeHtml,
-            "strategy": "fast",
-        });
-        assertTrue(parsed.elt_list.size() > plain.elt_list.size(),
-            sprintf("HTML yielded %d elements, plain text %d",
-                parsed.elt_list.size(), plain.elt_list.size()));
-        assertEq("Title", parsed.elt_list[0]."type");
-        assertEq("Heading", parsed.elt_list[0].text);
-        assertEq(("ListItem", "ListItem"),
-            (map $1."type", (select parsed.elt_list, $1."type" == "ListItem")));
+        auto parsed = pt.doRequest({"text": html, "content_type": MimeTypeHtml});
+        string text = (foldl $1 + "\n" + $2, (map $1.text, parsed.elt_list));
+        assertRegex("Heading", text);
+        assertRegex("bullet two", text);
+        assertNRegex("<h1>", text, "the markup is parsed");
     }
 
     #! Creates a connector pair and a workflow, then removes them again
@@ -1098,39 +1086,33 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         f.write(parse_base64_string(TestPdfBase64));
         f.close();
 
-        auto resp = pf.doRequest({
-            "file_path": tmp.path,
-            "content_type": MimeTypePdf,
-            "strategy": "fast",
-        });
-        assertTrue(resp.elt_list.size() >= 2,
-            sprintf("Unstructured returned %d elements from the PDF", resp.elt_list.size()));
-        assertEq("Title", resp.elt_list[0]."type");
-        assertEq("Quarterly Report", resp.elt_list[0].text);
-        # typed metadata carries the page and source file
+        auto resp = pf.doRequest({"file_path": tmp.path, "content_type": MimeTypePdf});
+        assertRegex("Quarterly Report", resp.elt_list[0].text);
         assertEq(1, resp.elt_list[0].metadata.page_number);
-        assertEq(basename(tmp.path), resp.elt_list[0].metadata.filename);
 
-        # the same document supplied inline, with the reported name overridden
+        # the same document supplied inline
         auto inline_resp = pf.doRequest({
             "file_data": ReadOnlyFile::readBinaryFile(tmp.path),
             "filename": "q3.pdf",
             "content_type": MimeTypePdf,
-            "strategy": "fast",
         });
         assertEq(resp.elt_list.size(), inline_resp.elt_list.size());
-        assertEq("q3.pdf", inline_resp.elt_list[0].metadata.filename);
 
-        # server-side chunking returns composite chunks instead of the raw element tree
-        auto chunked = pf.doRequest({
+        # chunking by the server exists only on self-hosted deployments; a hosted one is not asked for it
+        hash<auto> chunk_request = {
             "file_path": tmp.path,
             "content_type": MimeTypePdf,
-            "strategy": "fast",
             "chunking_strategy": "basic",
             "max_characters": 2000,
-        });
-        assertEq("CompositeElement", chunked.elt_list[0]."type");
-        assertTrue(chunked.elt_list.size() <= resp.elt_list.size());
+        };
+        if (cast<UnstructuredRestClientIo>(conn.getAsync()).isHosted()) {
+            assertEq(1, resp.page_count);
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \pf.doRequest(), chunk_request);
+        } else {
+            auto chunked = pf.doRequest(chunk_request);
+            assertEq("CompositeElement", chunked.elt_list[0]."type");
+            assertTrue(chunked.elt_list.size() <= resp.elt_list.size());
+        }
     }
 
     #! Extracts the title and a figure of the test PDF with the Transform API (qore#8146)

@@ -40,9 +40,9 @@ class RecordingUnstructuredRestClientIo inherits UnstructuredRestClient::Unstruc
 
     constructor() : UnstructuredRestClientIo({"apikey": "fake-key"}) {}
 
-    list<hash<auto>> partition(string filename, string content_type, data body, *hash<auto> options) {
+    hash<auto> partitionWithInfo(string filename, string content_type, data body, *hash<auto> options) {
         last_body = body;
-        return ({"type": "NarrativeText", "text": "x"},);
+        return {"elements": ({"type": "NarrativeText", "text": "x"},)};
     }
 }
 

@@ -274,6 +274,32 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Gives access to the search for a deployment that accepts the key
+class KnownUrlProbe inherits UnstructuredRestConnection {
+    constructor(string url) : UnstructuredRestConnection("known-url-probe", "known-url-probe", url, {},
+            {"apikey": "test-key"}) {
+    }
+
+    bool adopt(UnstructuredRestClientIo client) {
+        return adoptWorkingApiUrl(client);
+    }
+}
+
+#! Counts the clients that are made for other deployments, and makes none
+class OtherOriginProbe inherits UnstructuredRestClientIo {
+    public {
+        int copies = 0;
+    }
+
+    constructor(string url) : UnstructuredRestClientIo({"url": url, "apikey": "test-key"}) {
+    }
+
+    RestClient::AbstractRestClient copyForOtherOrigin(string new_url) {
+        ++copies;
+        throw "OTHER-ORIGIN", new_url;
+    }
+}
+
 class PingProbe inherits UnstructuredRestClient::UnstructuredRestConnection {
     static check(UnstructuredRestClient::UnstructuredRestClientIo client) {
         UnstructuredRestConnection::pingApi(client);
@@ -563,11 +589,115 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertEq("UNSTRUCTURED-INVALID-REQUEST", getException(sub () {
             client.partitionText("Report", {"strategy": "ocr_only"});
         }).err);
+        # Transform takes the type of a document from the extension of its name, not from its MIME type
+        foreach hash<auto> i in ({
+            "": "input.txt",
+            "text/plain": "input.txt",
+            "text/html": "input.html",
+            "Text/HTML; charset=utf-8": "input.html",
+            "text/markdown": "input.md",
+            "text/x-markdown": "input.md",
+            "application/xhtml+xml": "input.html",
+            "text/csv": "input.csv",
+            "text/x-unknown": "input.txt",
+        }.pairIterator()) {
+            handler.configure("parse");
+            *hash<auto> opts = i.key ? {"content_type": i.key} : NOTHING;
+            client.partitionText("Report", opts);
+            client.partitionTextWithInfo("Report", opts);
+            dp.doRequest({"text": "Report"} + opts);
+            assertEq(3, handler.getRequests().size());
+            foreach hash<auto> req in (handler.getRequests()) {
+                hash<auto> parts = getParts(req);
+                assertEq(i.value, parts.filename.body.toString(), i.key);
+                assertRegex("filename=\"" + i.value + "\"", parts.input.hdr."content-disposition", i.key);
+            }
+        }
+        # a document whose name has no extension gets that of its MIME type or of its content
+        UnstructuredDataProvider::UnstructuredPartitionFileDataProvider file_dp(client);
+        binary docx = binary("PK");
+        foreach hash<auto> i in ((
+            {"name": "document.pdf", "req": {"file_data": Pdf}},
+            {"name": "document.pdf", "req": {"file_data": Pdf, "content_type": "application/pdf"}},
+            {"name": "report.pdf", "req": {"file_data": Pdf, "filename": "report"}},
+            {"name": "Report v1.2.pdf", "req": {"file_data": Pdf, "filename": "Report v1.2"}},
+            {"name": "report.dat", "req": {"file_data": Pdf, "filename": "report.dat"}},
+            {"name": "document.docx", "req": {"file_data": docx, "content_type":
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}},
+            {"name": "document.html", "req": {"file_data": docx, "content_type": "text/html;charset=utf-8"}},
+            {"name": "document", "req": {"file_data": docx, "content_type": "application/x-unknown"}},
+        )) {
+            handler.configure("parse");
+            file_dp.doRequest(i.req);
+            client.parseData(i.req);
+            assertEq(2, handler.getRequests().size());
+            foreach hash<auto> req in (handler.getRequests()) {
+                assertRegex("filename=\"" + i.name + "\"", getParts(req).input.hdr."content-disposition",
+                    sprintf("%y", i.req - "file_data"));
+            }
+        }
+        # all known deployments have the same Transform host, which has rejected the key already (qore#9257)
+        foreach string url in (UnstructuredRestConnection::KnownApiUrls) {
+            KnownUrlProbe probe(url);
+            OtherOriginProbe origin(url);
+            assertTrue(origin.isHosted(), url);
+            assertFalse(probe.adopt(origin), url);
+            assertEq(0, origin.copies, "the rejected key is not sent to the same host again");
+        }
+
+        handler.configure("success");
+        client.extractData({"schema": Schema, "file_data": Pdf, "filename": "report"});
+        assertRegex("filename=\"report.pdf\"", getParts(handler.getRequests()[0]).input.hdr."content-disposition");
+
+        handler.configure("parse");
+        hash<auto> source = client.parseData({"file_data": Pdf}).source;
+        assertTrue(source.file_id.val(), "the document can be deleted");
+        assertEq(source, client.partitionWithInfo("report.pdf", "application/pdf", Pdf).source);
+
+        # a client that is lent to sandboxed code reaches only the origin of its own URL, which Transform is not: a
+        # limit that qore#9737 removes
+        {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("%requires UnstructuredRestClient
+string sub parse_doc(object c) {
+    try {
+        c.partition('a.txt', 'text/plain', 'x');
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}", "borrower");
+            # nothing leaves the host: the proxy is a server of this test
+            UnstructuredRestClientIo lent({"url": UnstructuredRestClientBase::DefaultUrl, "apikey": "test-key",
+                "proxy": url});
+            handler.configure("parse");
+            assertRegex("^PERMISSION-DENIED: .*does not create connections to https://transform.unstructured.io",
+                p.callFunction("parse_doc", lent));
+            assertEq(0, handler.getRequests().size());
+            # a lent client of a self-hosted deployment, whose URL is the only origin, can be used
+            handler.configure("general");
+            assertEq("ok", p.callFunction("parse_doc", getClient()));
+            assertEq(1, handler.getRequests().size());
+        }
+
+        # an option without a value is not given
+        handler.configure("parse");
+        assertEq("Report", client.partitionText("Report", {"languages": NOTHING})[0].text);
+
         handler.configure("error-415-unsupported_file_type");
         assertEq("UNSTRUCTURED-UNSUPPORTED-FILE-TYPE", getException(sub () { client.partitionText("a"); }).err);
         handler.configure("general");
-        assertEq(7, getClient().partitionTextWithInfo("text").page_count);
+        assertEq(7, getClient().partitionTextWithInfo("text", {"content_type": "text/html"}).page_count);
         assertEq("/general/v0/general", handler.getRequests()[0].path);
+        assertRegex("filename=\"input.txt\"", getParts(handler.getRequests()[0]).files.hdr."content-disposition",
+            "a self-hosted deployment gets the MIME type");
+        handler.configure("general");
+        getClient().partition("report", "application/pdf", Pdf);
+        assertRegex("filename=\"report\"", getParts(handler.getRequests()[0]).files.hdr."content-disposition",
+            "and the name as it is");
     }
 
     jobsTest() {

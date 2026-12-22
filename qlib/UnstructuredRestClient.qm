@@ -70,20 +70,18 @@ module UnstructuredRestClient {
 
     @par Choosing the URL
 
-    An Unstructured API key is issued for exactly one deployment and is
-    rejected with a <tt>401</tt> by all the others, and no Unstructured API
-    reports which deployment a key belongs to.  A key sent to the wrong
+    An Unstructured API key is issued for one deployment, and no Unstructured
+    API reports which deployment a key belongs to.  A key sent to the wrong
     deployment is reported as <tt>API key is invalid</tt> and one of the wrong
     shape entirely as <tt>API key is malformed</tt>, so an authentication error
-    here usually means the URL is wrong rather than the key.
+    can mean that the URL is wrong rather than the key.
 
     The default is <tt>https://api.transform.unstructured.io</tt>, Unstructured's
-    current deployment.  A connection does not have to be configured for
-    an account on the older <tt>https://api.unstructuredapp.io</tt> deployment:
-    @ref UnstructuredRestClient::UnstructuredRestConnection "UnstructuredRestConnection"
-    tries the alternatives when the configured deployment rejects the key
-    and moves itself to whichever one accepts it — see
-    @ref UnstructuredRestClient::UnstructuredRestConnection::KnownApiUrls "KnownApiUrls".
+    current deployment.  Documents of this deployment and of the older
+    <tt>https://api.unstructuredapp.io</tt> are parsed by the same Transform API,
+    so for them the URL only selects the host of the Platform API (see below):
+    configure the older URL for an account of that deployment that uses the
+    Platform API.
     Self-hosted deployments are configured by URL as usual and are never
     moved, as there is nowhere else to try.  Connections use the
     <tt>unstructured://</tt> scheme for HTTPS (including Unstructured's
@@ -104,8 +102,7 @@ module UnstructuredRestClient {
     derives the Platform host from the configured partition host and
     returns an
     @ref UnstructuredRestClient::UnstructuredPlatformRestClientIo "UnstructuredPlatformRestClientIo"
-    that carries the same API key and the <tt>/api/v1</tt> base path — including
-    when the connection has moved itself to another deployment.  A
+    that carries the same API key and the <tt>/api/v1</tt> base path.  A
     deployment whose Platform host cannot be derived (a self-hosted one,
     say) is configured explicitly with the <tt>platform_url</tt> connection
     option.
@@ -126,10 +123,13 @@ module UnstructuredRestClient {
     <tt>UNSTRUCTURED-INVALID-REQUEST</tt>. Self-hosted deployments continue to receive multipart uploads
     with their partition options at <tt>POST /general/v0/general</tt>.
 
-    Transform accepts BMP, DOCX, HEIC, JPEG/JPG, PDF, PNG, PPTX and TIFF. HTML, TXT, MD and XLSX depend on
-    deployment support. Until TXT is enabled, <tt>partitionText()</tt> and the Unstructured chunker can
-    receive HTTP 415 (<tt>UNSTRUCTURED-UNSUPPORTED-FILE-TYPE</tt>) for plain text. Email and CSV are
-    outside the supported Transform formats.
+    Transform accepts BMP, DOCX, HEIC, HTML, JPEG/JPG, MD, PDF, PNG, PPTX, TIFF and TXT (as of December 2026),
+    so <tt>partitionText()</tt> and the Unstructured chunker can submit plain text. It answers any other type,
+    such as email and CSV, with HTTP 415 (<tt>UNSTRUCTURED-UNSUPPORTED-FILE-TYPE</tt>), whose message lists the
+    types that it accepts.  Sandboxed code cannot use a hosted client or connection that was lent to it for this (see
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl() "getTransformUrl()").
+    Transform takes the type from the extension of the document's name: a name without one gets the extension of the document's MIME type or of the type recognized in its first bytes, and
+    <tt>partitionText()</tt> names text by its \c content_type (text of an unknown type is sent as TXT).
 
     Both parse and extract wait for accepted jobs. After a timeout, use the exception argument's
     <tt>job_id</tt> with <tt>getJob()</tt> for one status check or <tt>waitJob()</tt> to resume polling.
@@ -198,7 +198,8 @@ printf("%y\n", result.extracted_data[0].data);
     @subsection UnstructuredRestClientv1_4 UnstructuredRestClient v1.4
     - hosted deployments parse documents with the Transform API, also in the \c partition methods, and the ping of a
       hosted connection lists jobs instead of submitting a document; added \c parseData(), \c getJob(), \c waitJob(),
-      \c deleteJob() and \c deleteUpload(), and methods that also return the page count (see
+      \c deleteJob() and \c deleteUpload(), and methods that also return the page count; sandboxed code cannot parse
+      with or ping a hosted client or connection that was lent to it (see
       @ref unstructuredtransformparse; <a href="https://github.com/qoretechnologies/qore/issues/9257">issue 9257</a>)
 
     @subsection UnstructuredRestClientv1_3 UnstructuredRestClient v1.3
@@ -360,6 +361,29 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         #! File name used for the multipart part synthesized by @ref partitionText()
         const TextFilename = "input.txt";
 
+        #! The file name extensions of the types of documents that Transform parses, by MIME type
+        /** Transform takes the type of a document from the extension of its name, so a document whose name has none is
+            sent with the extension of its type
+
+            @since %UnstructuredRestClient 1.4
+        */
+        const DocumentTypeExtensions = {
+            "application/pdf": "pdf",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+            "application/xhtml+xml": "html",
+            "image/bmp": "bmp",
+            "image/heic": "heic",
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/tiff": "tiff",
+            "text/csv": "csv",
+            "text/html": "html",
+            "text/markdown": "md",
+            "text/plain": "txt",
+            "text/x-markdown": "md",
+        };
+
         #! The path of the Transform extract API, relative to the Transform API URL
         /** @since %UnstructuredRestClient 1.0
         */
@@ -513,7 +537,15 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
     }
 
     #! Returns the URL of the Transform API that serves @ref extractData()
-    /** @return the \c transform_url option if it was given, otherwise the URL paired with the client's URL in
+    /** Requests to a Transform API with another origin than the client's URL are made with a copy of the client for that
+        origin (see @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()").  Code in a
+        sandbox, or restricted from the \c NETWORK functional domain, cannot make them with a client that was lent to
+        it, which reaches only the origin of its own URL there: parsing, extraction, jobs and the ping of a hosted
+        deployment are refused with \c PERMISSION-DENIED, and a connection that such code pings has the refusal as its
+        status until the next ping (see
+        <a href="https://github.com/qoretechnologies/qore/issues/9737">issue 9737</a>).
+
+        @return the \c transform_url option if it was given, otherwise the URL paired with the client's URL in
         @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", or the client's own URL
 
         @since %UnstructuredRestClient 1.0
@@ -1178,9 +1210,9 @@ printf("%y\n", result.extracted_data[0].data);
                 throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the document is %d bytes long; the Transform API accepts "
                     "at most %d", request.file_data.size(), ExtractMaxFileSize);
             }
-            string filename = request.filename.val()
+            string filename = UnstructuredRestClientIo::getDocumentFilename(request.filename.val()
                 ? request.filename
-                : UnstructuredRestClientIo::getExtractFilename(request.file_data);
+                : DefaultExtractFilename, request.content_type, request.file_data);
             if (output) {
                 msg.addPart(filename, "filename");
             }
@@ -1328,6 +1360,9 @@ printf("%y\n", result.extracted_data[0].data);
     }
 
     #! Returns the elements and the page count when reported by the service
+    /** A hosted deployment also gives \c source, whose \c file_id can be used to delete the document before it expires
+        (see @ref deleteUpload())
+    */
     hash<auto> partitionWithInfo(string filename, string content_type, data body, *hash<auto> options) {
         if (isHosted()) {
             hash<auto!> request = {
@@ -1337,7 +1372,8 @@ printf("%y\n", result.extracted_data[0].data);
                 "output": "elements",
             };
             foreach string key in (keys options) {
-                if (!inlist(key, ("strategy", "coordinates", "pdf_infer_table_structure", "content_type"))) {
+                if (exists options{key}
+                        && !inlist(key, ("strategy", "coordinates", "pdf_infer_table_structure", "content_type"))) {
                     throw "UNSTRUCTURED-INVALID-REQUEST", sprintf("Transform does not support partition option '%s'",
                         key);
                 }
@@ -1362,7 +1398,11 @@ printf("%y\n", result.extracted_data[0].data);
                 request.include = include;
             }
             hash<auto> result = parseData(request);
-            return {"elements": result.elements, "page_count": result.metadata.page_count ?? result.page_count};
+            return {
+                "elements": result.elements,
+                "page_count": result.metadata.page_count ?? result.page_count,
+                "source": result.source,
+            };
         }
         Mime::MultiPartFormDataMessage msg();
         msg.addPart(body, "files", filename, content_type);
@@ -1407,12 +1447,42 @@ printf("%y\n", result.extracted_data[0].data);
         @return list of element hashes
     */
     list<hash<auto>> partitionText(string text, *hash<auto> options) {
-        return partition(TextFilename, options.content_type ?? MimeTypeText, text, options);
+        return partition(getTextFilename(options.content_type), options.content_type ?? MimeTypeText, text, options);
     }
 
     #! Partitions text and reports the page count when available
     hash<auto> partitionTextWithInfo(string text, *hash<auto> options) {
-        return partitionWithInfo(TextFilename, options.content_type ?? MimeTypeText, text, options);
+        return partitionWithInfo(getTextFilename(options.content_type), options.content_type ?? MimeTypeText, text,
+            options);
+    }
+
+    #! Returns the name that text of the given MIME type is sent with
+    /** Text of a type that is not in @ref DocumentTypeExtensions is sent as plain text
+    */
+    private string getTextFilename(*string content_type) {
+        *string ext = isHosted() ? UnstructuredRestClientIo::getTypeExtension(content_type) : NOTHING;
+        return ext ? "input." + ext : TextFilename;
+    }
+
+    #! Returns the extension for a MIME type, which can have parameters, or @ref nothing for an unknown one
+    private static *string getTypeExtension(*string content_type) {
+        return content_type.val()
+            ? DocumentTypeExtensions{trim((content_type =~ x/^([^;]*)/)[0]).lwr()}
+            : NOTHING;
+    }
+
+    #! Returns the name to send a document with to Transform: a name without an extension gets that of its type
+    /** The type is that of \a content_type or, if it is unknown, the one recognized in the document's first bytes (see
+        @ref getExtractFilename()); if neither is known, the name is returned as it is
+    */
+    private static string getDocumentFilename(string filename, *string content_type, data body) {
+        # digits alone are no extension, as in "Report v1.2"
+        if (filename =~ /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/) {
+            return filename;
+        }
+        *string ext = UnstructuredRestClientIo::getTypeExtension(content_type)
+            ?? (UnstructuredRestClientIo::getExtractFilename(body) =~ x/\.([a-z]+)$/)[0];
+        return ext ? filename + "." + ext : filename;
     }
 
     #! Partitions a file on disk (reads the file, then calls @ref partition())
@@ -1544,10 +1614,9 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         const DefaultUrl = "unstructured://api.transform.unstructured.io";
 
         #! Every known public Unstructured partition API deployment, in probe order
-        /** An API key is issued for exactly one deployment and is rejected with a \c 401 by all
-            the others, and no Unstructured API reports which deployment a key belongs to, so the
-            only way to identify it is to try each one; @ref pingImpl() does that when the
-            configured deployment rejects the key.
+        /** The documents of all of them are parsed by the same Transform host (see
+            @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap"), so @ref pingImpl() cannot tell which
+            of them an API key belongs to; the URL selects the host of the Platform API.
 
             Self-hosted deployments are not listed here: their URLs are unknowable, and a
             self-hosted connection that fails to authenticate has nowhere else to be tried.
@@ -1686,9 +1755,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         Transform host. This submits no document and incurs no processing charge. Self-hosted connections
         send an empty document to the partition endpoint to check authentication.
 
-        When the configured deployment is one of @ref KnownApiUrls and rejects the key, the other
-        deployments in @ref KnownApiUrls are tried, and the connection moves to whichever one
-        accepts it; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g.,
+        When the configured deployment is one of the known ones (see @ref getKnownApiUrls()) and rejects the key,
+        the others are tried, and the connection moves to whichever one accepts it, except those that the same
+        Transform host serves, as all of @ref KnownApiUrls are; the ping therefore does not tell which of these an
+        account belongs to; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g.,
         self-hosted) URL are never retried against or moved to another deployment.
 
         Set both the \c ping_method and \c ping_path options to use the standard
@@ -1830,6 +1900,12 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             string candidate_norm = UnstructuredRestConnection::normalizeEndpointUrl(candidate_url);
             if (candidate_norm == current_norm) {
                 is_known = True;
+                continue;
+            }
+            # Transform has already rejected the key: a deployment that is served by the same Transform host cannot
+            # accept it (qore#9257)
+            if (client.isHosted() && UnstructuredRestClientBase::getTransformUrlFor(candidate_url)
+                    == UnstructuredRestClientBase::getTransformUrlFor(client.getUrl())) {
                 continue;
             }
             candidates += {
