@@ -53625,6 +53625,139 @@ static QoreValue f_dbg_rset_scan_locked(const QoreListNode* params, RuntimeConfi
     return dbg_rset_scan_intern(params, false, xsink);
 }
 
+//! Tests qore_dgc_drain_retry_list() under DGC allocation failure without intermediate arg-list derefs (qore#9652)
+static QoreValue f_dbg_dgc_test_drain_alloc_failure(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* a = get_param_value(params, 0).get<QoreObject>();
+    QoreObject* b = get_param_value(params, 1).get<QoreObject>();
+    bool use_null_xsink = get_param_value(params, 2).getAsBool();
+    int64 fail_n = get_param_value(params, 3).getAsBigInt();
+    if (a) {
+        qore_dbg_dgc_enqueue_retry(qore_object_private::get(*a));
+    }
+    if (b) {
+        qore_dbg_dgc_enqueue_retry(qore_object_private::get(*b));
+    }
+    bool bad_alloc_escaped = false;
+    qore_dbg_fail_dgc_allocation(fail_n);
+    try {
+        qore_dgc_drain_retry_list(use_null_xsink ? nullptr : xsink);
+    } catch (const std::bad_alloc&) {
+        bad_alloc_escaped = true;
+    }
+    qore_dbg_fail_dgc_allocation(0);
+    int64 remaining_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(use_null_xsink ? nullptr : xsink);
+    int64 remaining_after_recovery = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("remaining_after_oom", remaining_after_oom, xsink);
+    rv->setKeyValue("remaining_after_recovery", remaining_after_recovery, xsink);
+    return rv.release();
+}
+
+//! Pops the sole external reference to l[0] and derefs it via customDeref() while retry_obj is queued on the DGC
+//! retry list, returning whether tDeref() freed l[0] before qore_dgc_drain_retry_list() ran (qore#9652)
+static QoreValue f_dbg_dgc_test_drain_order(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreListNode* l = get_param_value(params, 0).get<QoreListNode>();
+    QoreObject* retry_obj = get_param_value(params, 1).get<QoreObject>();
+    if (!l || l->empty() || !retry_obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected non-empty list and retry object");
+        return QoreValue();
+    }
+    QoreValue v = l->pop();
+    if (v.getType() != NT_OBJECT) {
+        v.discard(xsink);
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "list element is not an object");
+        return QoreValue();
+    }
+    QoreObject* target = v.get<QoreObject>();
+    qore_dbg_dgc_enqueue_retry(qore_object_private::get(*retry_obj));
+    qore_dbg_dgc_watch_drain_order(qore_object_private::get(*target));
+    target->deref(xsink);
+    bool drain_ran = false;
+    bool deleted_before_drain = false;
+    qore_dbg_dgc_drain_order_result(drain_ran, deleted_before_drain);
+    int64 remaining = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("drain_ran", drain_ran, xsink);
+    rv->setKeyValue("deleted_before_drain", deleted_before_drain, xsink);
+    rv->setKeyValue("remaining", remaining, xsink);
+    return rv.release();
+}
+
+//! Pops a watched container node from holder and releases it with deref(nullptr) while DGC allocation failure is
+//! armed, exercising qore_dgc_node_dereferenced()'s OOM retry-list fallback (kills M3; qore#9652)
+static QoreValue f_dbg_dgc_test_node_deref_oom(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreListNode* holder = get_param_value(params, 0).get<QoreListNode>();
+    int64 fail_n = get_param_value(params, 1).getAsBigInt();
+    if (!holder || holder->empty()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected non-empty holder list");
+        return QoreValue();
+    }
+    QoreValue v = holder->pop();
+    if (!v.hasNode()) {
+        v.discard(xsink);
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "holder element must be a reference-counted node");
+        return QoreValue();
+    }
+    AbstractQoreNode* node = v.getInternalNode();
+    bool bad_alloc_escaped = false;
+    qore_dbg_fail_dgc_allocation(fail_n);
+    try {
+        node->deref(nullptr);
+    } catch (const std::bad_alloc&) {
+        bad_alloc_escaped = true;
+    }
+    qore_dbg_fail_dgc_allocation(0);
+    int64 retry_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(xsink);
+    int64 retry_after_drain = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
+    return rv.release();
+}
+
+//! Exercises RSetHelper::recheckOrphans() with xsink == nullptr under DGC allocation failure (qore#9652)
+static QoreValue f_dbg_dgc_test_recheck_orphans_oom(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* orphan = get_param_value(params, 0).get<QoreObject>();
+    int64 fail_n = get_param_value(params, 1).getAsBigInt();
+    if (!orphan) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected orphan object");
+        return QoreValue();
+    }
+    bool bad_alloc_escaped = false;
+    int64 retry_after_oom = 0;
+    int64 retry_after_drain = 0;
+    qore_dbg_dgc_test_recheck_orphans_oom(qore_object_private::get(*orphan), fail_n, bad_alloc_escaped,
+        retry_after_oom, retry_after_drain, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
+    return rv.release();
+}
+
+//! Exercises RSetHelper::releaseHeld() with non-null xsink under DGC allocation failure (qore#9652)
+static QoreValue f_dbg_dgc_test_release_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    QoreValue node_val = get_param_value(params, 1);
+    int64 fail_n = get_param_value(params, 2).getAsBigInt();
+    if (!obj || !node_val.hasNode()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected object and node");
+        return QoreValue();
+    }
+    bool bad_alloc_escaped = false;
+    qore_dbg_dgc_test_release_held(qore_object_private::get(*obj), node_val.getInternalNode(), fail_n,
+        bad_alloc_escaped, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    return rv.release();
+}
+
 namespace {
 //! the armed hold of dbg_hold_constant_store(); one at a time
 struct ConstantStoreHold {
@@ -64203,6 +64336,19 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 5, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i",
         boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive", objectTypeInfo, QORE_PARAM_NO_ARG, "lock_obj",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "locked");
+    qns.addBuiltinVariant("dbg_dgc_test_drain_alloc_failure", f_dbg_dgc_test_drain_alloc_failure, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "a", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "b", boolTypeInfo, QORE_PARAM_NO_ARG, "use_null_xsink", bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_drain_order", f_dbg_dgc_test_drain_order, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "holder", objectTypeInfo, QORE_PARAM_NO_ARG, "retry_obj");
+    qns.addBuiltinVariant("dbg_dgc_test_node_deref_oom", f_dbg_dgc_test_node_deref_oom, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, autoListTypeInfo, QORE_PARAM_NO_ARG, "holder", bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_recheck_orphans_oom", f_dbg_dgc_test_recheck_orphans_oom, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "orphan", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_release_held", f_dbg_dgc_test_release_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", autoTypeInfo, QORE_PARAM_NO_ARG, "node",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
     qns.addBuiltinVariant("dbg_hold_constant_store", f_dbg_hold_constant_store,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
