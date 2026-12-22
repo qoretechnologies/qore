@@ -170,6 +170,13 @@ HostHolder sub host_logger_holder() {
     return h;
 }
 
+#! the host creates an object whose member is a restricted logger of a logger (qore#6948)
+HostHolder sub host_restricted_logger_holder() {
+    HostHolder h();
+    h.v = new RestrictedLogger(new Logger("q6948"));
+    return h;
+}
+
 #! the host creates an object whose member is a socket, whose private data has no visitor yet
 HostHolder sub host_socket_holder() {
     HostHolder h();
@@ -1075,6 +1082,17 @@ string sub logger_member() {
     }
 }
 
+string sub restricted_logger_member() {
+    try {
+        set_app_registry('q6948-restricted-logger-member', SandboxManager::callDetached(sub () {
+            return host_restricted_logger_holder();
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub lazy_private_closure() {
     return run(sub () {
         LazySharedValue v(sub () {
@@ -1210,7 +1228,7 @@ string sub check_no_value() {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
                 "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_internal_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap", "host_unmarked_channel",
-                "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
+                "host_mutex_holder", "host_logger_holder", "host_restricted_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
                 "host_logger_appender", "host_locked_appender", "host_open_locked",
                 "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
                 "host_file_holder", "host_file_event_arg", "host_file_event_queue", "host_logger_file",
@@ -1485,6 +1503,7 @@ string sub check_no_value() {
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
         assertEq("registered", p.callFunction("logger_member"));
+        assertEq("registered", p.callFunction("restricted_logger_member"));
         assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
         # an object with a socket, whose visitor is not registrable: refused, naming the class (qore#6948)
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",

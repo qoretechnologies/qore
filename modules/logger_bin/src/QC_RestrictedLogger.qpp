@@ -160,7 +160,7 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 */
-qclass RestrictedLogger [ns=Qore::Logger; arg=QoreRestrictedLogger* rl; vparent=LoggerInterface; flags=final; serializer=reinterpret_cast<q_serializer_t>(RestrictedLogger_serializer); deserializer=RestrictedLogger_deserializer; internal_members=*LoggerInterface logger; values_visitor=qore_restricted_logger_check_values];
+qclass RestrictedLogger [ns=Qore::Logger; arg=QoreRestrictedLogger* rl; vparent=LoggerInterface; flags=final,registrable; serializer=reinterpret_cast<q_serializer_t>(RestrictedLogger_serializer); deserializer=RestrictedLogger_deserializer; internal_members=*LoggerInterface logger; values_visitor=qore_restricted_logger_check_values];
 
 //! Creates the RestrictedLogger of the given logger
 /** @param logger the logger to log through: a @ref Qore::Logger::Logger "Logger", or any other
