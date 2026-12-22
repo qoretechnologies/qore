@@ -16,6 +16,7 @@
 %requires ServerSentEventClient
 %requires DataStreamClientIo
 %requires SmtpClient
+%requires FsUtil
 
 %exec-class ConnectionHeaderRedactionTest
 
@@ -249,8 +250,47 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         addTestCase("The forms on each path of the search of a text are found", \searchPathsTest());
         addTestCase("An unexpected error while the forms are built redacts the header options of one call only",
             \buildFaultTest());
+        addTestCase("Showing a string headers option reads no file and runs no expression (issue 9695)",
+            \stringHeadersLiteralTest());
 
         set_return_value(main());
+    }
+
+    # a string headers option is read with Util::parse_to_qore_literal_value() to be shown: the location of a
+    # placeholder is not read and an expression is not run only to show an option, and the option is redacted as a
+    # whole; a header of literal values is shown as before
+    stringHeadersLiteralTest() {
+        TmpDir tmp("qore-hdr-literal-");
+        string path = tmp.path + "/header.txt";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("file-header-marker");
+        }
+        list<string> texts = (
+            "{X-From-File = $<" + path + ">}",
+            "{X-Safe = visible, X-From-File = $<" + path + ">}",
+            "{X-Bin = $bin<" + path + ">}",
+            "{X-Eval = (%EVAL=\"eval-\" + \"header-marker\")}",
+            "{X-Safe = visible, X-Eval = (%EVAL=\"eval-\" + \"header-marker\")}",
+        );
+        foreach string text in (texts) {
+            RawStringHeaderConnection conn("raw-literal-hdr", "test", "rawhdr://127.0.0.1", {}, {"headers": text});
+            hash<ConnectionInfo> info = conn.getInfo();
+            assertEq("<redacted>", info.opts.headers, text);
+            string shown = sprintf("%y", info);
+            assertEq(-1, shown.find("file-header-marker"), text);
+            assertEq(-1, shown.find("eval-header-marker"), text);
+        }
+        # literal values and inline data are read as before: the option is shown with its names, a string value as it
+        # is and a value that is not a string redacted
+        RawStringHeaderConnection conn("raw-literal-hdr", "test", "rawhdr://127.0.0.1", {}, {
+            "headers": "{X-Safe = visible, X-Data = $hexdata<414243>}",
+        });
+        hash<ConnectionInfo> info = conn.getInfo();
+        assertEq(NT_HASH, info.opts.headers.typeCode());
+        assertEq("visible", info.opts.headers."X-Safe");
+        assertEq("<redacted>", info.opts.headers."X-Data");
     }
 
     globalSetUp() {
