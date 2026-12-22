@@ -380,6 +380,11 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_fills;
 //! the descriptors of calls through function references whose call state the IR interpreter derived from the callee's
 //! IR rather than copied from its template (qore#9524)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_funcref_descriptor_derivations;
+//! the CallDirect calls that parsing left without a variant and that the interpreter made with the function's only
+//! variant, as their arguments had the types of its parameters (qore#9525)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_runtime_typed_calls;
+//! the CallDirect calls that the interpreter evaluated as native leaves (qore_ir_try_execute_native_leaf())
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_native_leaf_calls;
 #endif
 
 #endif
