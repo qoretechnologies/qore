@@ -160,7 +160,20 @@ DLLLOCAL uint32_t qore_pcre2_compile_options();
     to verify that a global match checks its subject once instead of once per match.
 */
 DLLLOCAL int64 q_get_regex_utf_check_bytes();
+
+//! Returns the number of PCRE2 JIT compilations performed by the current thread
+/** Tests use this to verify that short one-shot splitRegex() calls skip upfront pcre2_jit_compile() and only
+    compile lazily when an interpreter resource limit is hit (qore#9534).
+*/
+DLLLOCAL int64 q_get_regex_jit_compile_count();
 #endif
+
+class QoreRegexBase;
+
+//! Lazily compiles PCRE2 JIT code for a one-shot regex whose initial JIT compilation was deferred (qore#9534)
+/** @return true if JIT code was successfully attached and the match should be retried
+*/
+DLLLOCAL bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re);
 
 //! Raises a Qore exception for PCRE2 match errors that do not simply mean "no match".
 /** Must only be called with a return code < 1 from qore_pcre2_match().
@@ -216,9 +229,15 @@ public:
         @param subject the subject (valid UTF-8, which the first match checks)
         @param length the size of the subject in bytes
         @param md the match data block for the results of the matches
+        @param jit_fallback if non-null, a single-threaded one-shot regex whose initial JIT compilation was deferred
+        for a short subject; if the interpreter hits a resource limit (@ref PCRE2_ERROR_MATCHLIMIT,
+        @ref PCRE2_ERROR_DEPTHLIMIT, or @ref PCRE2_ERROR_HEAPLIMIT) or recursion loop (@ref PCRE2_ERROR_RECURSELOOP),
+        JIT code is compiled on demand and the match is retried out of line so results and error codes match the JIT
+        path identically without increasing the hot-path size of next() (qore#9534)
     */
-    DLLLOCAL QoreRegexGlobalMatch(const pcre2_code* code, const char* subject, size_t length, pcre2_match_data* md)
-            : code(code), subject(subject), length(length), md(md) {
+    DLLLOCAL QoreRegexGlobalMatch(const pcre2_code* code, const char* subject, size_t length, pcre2_match_data* md,
+            QoreRegexBase* jit_fallback = nullptr)
+            : code(code), subject(subject), length(length), md(md), jit_fallback(jit_fallback) {
     }
 
     //! Finds the next match
@@ -237,15 +256,15 @@ public:
         // rc == 0 means that the ovector was not large enough, which cannot happen with a match data block from
         // pcre2_match_data_create_from_pattern()
         assert(rc);
-        if (rc < 1) {
-            // no match from the start offset to the end of the subject (after an empty match: none but an empty
-            // match at the start offset, which PCRE2_NOTEMPTY_ATSTART excludes), or an error
-            done = true;
-            if (qore_pcre2_check_match_error(rc, xsink, subject, length)) {
-                assert(!xsink || *xsink);
-                return -1;
+        if (rc < 1) [[unlikely]] {
+            if (qore_pcre2_expected_match_error(rc)) {
+                done = true;
+                return 0;
             }
-            return 0;
+            rc = handleMatchError(rc, xsink);
+            if (rc < 1) {
+                return rc;
+            }
         }
         // a match means that the subject is valid UTF-8
         utf_checked = true;
@@ -317,6 +336,14 @@ public:
     }
 
 private:
+    //! Out-of-line slow path for non-NOMATCH errors in next(): retries deferred JIT on resource-limit and recursion-
+    //! loop errors and reports remaining errors via qore_pcre2_check_match_error(). Kept out of line so next() stays
+    //! small enough to inline into QoreRegex::extractWithPattern() (qore#9534).
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline, cold))
+#endif
+    DLLLOCAL int handleMatchError(int rc, ExceptionSink* xsink);
+
     //! the pattern
     const pcre2_code* code;
     //! the subject
@@ -325,6 +352,8 @@ private:
     size_t length;
     //! the match data block
     pcre2_match_data* md;
+    //! optional one-shot regex eligible for lazy JIT compilation on interpreter resource limits (qore#9534)
+    QoreRegexBase* jit_fallback = nullptr;
     //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
     QorePcre2SubjectScan scan;
     //! the start offset of the next match
@@ -408,6 +437,12 @@ public:
         Failures are ignored on purpose: PCRE2 falls back to the interpreter when a pattern has no
         JIT code attached, so an unsupported platform or pattern construct only costs performance.
 
+        For explicitly anchored patterns (@ref PCRE2_ANCHORED), PCRE2 JIT can retry past the required
+        start offset after \c (*SKIP) or \c (*SKIP:NAME) (qore#9259, qore#9534).  When @a pattern is
+        unavailable (\c nullptr) or contains the literal prefix \c (*SKIP within its @a len compiled
+        bytes (length-aware to cover embedded NULs), JIT compilation is skipped so the interpreter runs
+        the pattern; ordinary anchored patterns keep using PCRE2 JIT.
+
         PCRE2's interpreter switches off its required-code-unit start-of-match optimization once the
         remaining subject reaches REQ_CU_MAX * 1000 (5,000,000) code units for unanchored patterns
         (see the "HOWEVER" comment in pcre2_match.c); qore_pcre2_match() does that search itself for
@@ -415,16 +450,36 @@ public:
         while the JIT is enabled does not take @ref PCRE2_USE_OFFSET_LIMIT, so when the interpreter
         runs it (the JIT could not compile it, or the retry after the JIT stack limit), the search
         only fails at once a match on a subject without the required code unit after the start offset.
+
+        @param pattern the compiled UTF-8 pattern bytes, or \c nullptr if unavailable
+        @param len the length of @a pattern in bytes
      */
-    DLLLOCAL void jitCompile();
+    DLLLOCAL void jitCompile(const char* pattern = nullptr, size_t len = 0);
+
+    //! Returns true if PCRE2 JIT is enabled and allowed for this pattern and options
+    DLLLOCAL bool canJitCompile(const char* pattern, size_t len) const;
+
+    //! Returns true if a short one-shot splitRegex() pattern must compile JIT upfront rather than deferring to the
+    //! interpreter (e.g. patterns containing PCRE2 (*...) backtracking control or limit verbs, qore#9534)
+    DLLLOCAL static bool patternRequiresUpfrontJit(const char* pattern, size_t len);
+
+    //! Compiles deferred PCRE2 JIT code on demand for a single-threaded one-shot regex (qore#9534)
+    /** @return true if JIT code was successfully attached to @a p
+    */
+    DLLLOCAL bool jitCompileDeferred();
 
 protected:
+    //! Compiles PCRE2 JIT code unconditionally onto @a p; returns true on success
+    DLLLOCAL bool compileJitNow();
+
     pcre2_code* p = nullptr;
     QoreString* str = nullptr;
     int options = PCRE2_UTF;
     std::string pattern_cache;  //!< preserved for AOT serialization
     //! true if \a pattern_cache holds the pattern, which can be empty
     bool has_pattern_cache = false;
+    //! true if a single-threaded one-shot regex deferred JIT compilation and may compile lazily on limit errors
+    bool jit_deferred = false;
 };
 
 #endif

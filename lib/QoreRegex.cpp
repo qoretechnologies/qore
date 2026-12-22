@@ -31,6 +31,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 
+#include <cstring>
 #include <memory>
 
 QoreStringNode* qore_regex_subject_result(QoreStringNode* utf8, const QoreEncoding* encoding, ExceptionSink* xsink) {
@@ -57,14 +58,15 @@ void qore_regex_set_named_capture(QoreHashNode& groups, const char* utf8_name, Q
 QoreRegex::QoreRegex() : QoreRegexBase(new QoreString(QCS_UTF8)) {
 }
 
-QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink) : QoreRegexBase(PCRE2_UTF | (int)opts),
-        global(opts & QRE_GLOBAL ? true : false) {
+QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, JitPolicy jit_policy)
+        : QoreRegexBase(PCRE2_UTF | (int)opts),
+          global(opts & QRE_GLOBAL ? true : false) {
     if (check_re_options(options)) {
         xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
         options = 0;
     }
     setPatternCache(s.c_str());  // preserve pattern for AOT serialization
-    parseRT(&s, xsink);
+    parseRT(&s, xsink, jit_policy);
 }
 
 QoreRegex::QoreRegex(const char* s, int64 opts, ExceptionSink* xsink) : QoreRegexBase(PCRE2_UTF | (int)opts),
@@ -86,17 +88,17 @@ void QoreRegex::concat(char c) {
    str->concat(c);
 }
 
-void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink) {
+void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
     // convert to UTF-8 if necessary
     TempEncodingHelper t(pattern, QCS_UTF8, xsink);
     if (*xsink) {
         return;
     }
 
-    parseRT(t->c_str(), xsink);
+    parseRT(t->c_str(), xsink, jit_policy);
 }
 
-void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
+void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
     int errorcode;
     PCRE2_SIZE eo;
 
@@ -114,7 +116,15 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
             eo, pattern, buffer);
         return;
     }
-    jitCompile();
+    if (jit_policy == JitPolicy::Disabled) {
+        return;
+    }
+    size_t pat_len = pattern ? std::strlen(pattern) : 0;
+    if (jit_policy == JitPolicy::Upfront || patternRequiresUpfrontJit(pattern, pat_len)) {
+        jitCompile(pattern, pat_len);
+    } else {
+        jit_deferred = canJitCompile(pattern, pat_len);
+    }
 }
 
 void QoreRegex::parse(q_get_loc_t get_loc) {
@@ -233,7 +243,7 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
 
 // return type: list<string>
 QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool include_pattern,
-        ExceptionSink* xsink, int limit) const {
+        ExceptionSink* xsink, int limit) {
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         assert(*xsink);
@@ -245,8 +255,9 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     // the separators are the matches as PCRE2's global match loop finds them (qore#8957); the first match checks
-    // the subject for valid UTF-8, and the others do not check it again
-    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
+    // the subject for valid UTF-8, and the others do not check it again; a short one-shot split that deferred JIT
+    // compilation passes itself as fallback so resource-limit errors retry with JIT (qore#9534)
+    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md, jit_deferred ? this : nullptr);
     while (true) {
         if (qore_check_cancel(xsink, "regular expression split")) {
             return nullptr;
