@@ -134,7 +134,7 @@ try {
             "directory of library code takes the restrictions of the code that loads it first, and a %s whose "
             "class restricted code declared cannot be registered for every Program; install the module in a "
             "directory of library code (the module path when the library is initialized, such as QORE_MODULE_DIR), "
-            "or load it first from code that is not restricted", ex.desc, what, mod, path ?? "unknown file", what),
+            "or load it first from code that no sandbox governs", ex.desc, what, mod, path ?? "unknown file", what),
             ex.arg;
     }
 }

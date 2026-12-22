@@ -77,7 +77,7 @@ string sub explain(object value, hash<ExceptionInfo> ex) {
                 "the refusal comes first: " + ex.desc);
             assertTrue(ex.desc.find(sprintf("module %y (%s)", mod, path)) >= 0, "the module and its file: " + ex.desc);
             assertRegex("install the module in a directory of library code", ex.desc, "the remedy");
-            assertRegex("or load it first from code that is not restricted", ex.desc, "the other remedy");
+            assertRegex("or load it first from code that no sandbox governs", ex.desc, "the other remedy");
         }
     }
 
