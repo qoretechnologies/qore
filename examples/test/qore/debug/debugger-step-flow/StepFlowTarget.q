@@ -711,3 +711,89 @@ string sub spin_loop(code started, code running) {
     }
     return sprintf("f=%y total=%y", f, total);
 }
+
+# a closure without captured variables called in a loop with a float local: native code calls its fast entry while no
+# debugger is attached, and the call path once a debugger is (qore#9522)
+auto sub callpath_closure_float_caller(int n, code attach, code detach, code log) {
+    on_exit detach();
+    code c = auto sub (float x) {
+        float v = x * 10.0;                         ### callpath_closure_float
+        return v + 1.0;
+    };
+    float x = 0.0;
+    for (int i = 0; i < n; ++i) {
+        if (i == 2) {
+            attach();
+        }
+        log(sprintf("%y", c(x)));
+        x += 1.0;
+    }
+    return n;
+}
+
+# closures without captured variables with declared int, float and bool return types, called in a loop: native code
+# converts the result of the call path to the declared type once a debugger is attached; and a closure with a captured
+# variable, which has no such fast entry call (qore#9522)
+auto sub callpath_closure_int_caller(int n, code attach, code detach, code log) {
+    on_exit detach();
+    code c = int sub (int i) {
+        int v = i * 10;                             ### callpath_closure_int
+        return v + 1;
+    };
+    for (int i = 0; i < n; ++i) {
+        if (i == 2) {
+            attach();
+        }
+        log(sprintf("%y", c(i)));
+    }
+    return n;
+}
+
+auto sub callpath_closure_typed_float_caller(int n, code attach, code detach, code log) {
+    on_exit detach();
+    code c = float sub (float x) {
+        float v = x * 10.0;                         ### callpath_closure_typed_float
+        return v + 1.0;
+    };
+    float x = 0.0;
+    for (int i = 0; i < n; ++i) {
+        if (i == 2) {
+            attach();
+        }
+        log(sprintf("%y", c(x)));
+        x += 1.0;
+    }
+    return n;
+}
+
+auto sub callpath_closure_bool_caller(int n, code attach, code detach, code log) {
+    on_exit detach();
+    code c = bool sub (int i) {
+        bool v = (i % 2) == 0;                      ### callpath_closure_bool
+        return v;
+    };
+    for (int i = 0; i < n; ++i) {
+        if (i == 2) {
+            attach();
+        }
+        log(sprintf("%y", c(i)));
+    }
+    return n;
+}
+
+auto sub callpath_closure_capture_caller(int n, code attach, code detach, code log) {
+    on_exit detach();
+    int k = 3;
+    code c = int sub (int i) {
+        int v = i * k;                              ### callpath_closure_capture
+        return v + 1;
+    };
+    for (int i = 0; i < n; ++i) {
+        if (i == 2) {
+            attach();
+        }
+        log(sprintf("%y", c(i)));
+        ++k;
+    }
+    return n;
+}
