@@ -4303,8 +4303,8 @@ nothing HTTPClient::setDefaultPath(*string path) [flags=NAMED_ARGS] {
     @endcode
  */
 string HTTPClient::getDefaultPath() [flags=CONSTANT] {
-   // a copy taken under the client's lock: the path can change meanwhile (qore#9516)
-   return qore_httpclient_get_default_path(*client);
+   // a copy taken under the client's lock: the path can change meanwhile (qore#9516, qore#9664)
+   return client->getDefaultPathString();
 }
 
 //! Returns the current connection path set in the URL
@@ -4318,8 +4318,8 @@ string HTTPClient::getDefaultPath() [flags=CONSTANT] {
     @see setConnectionPath()
 */
 *string HTTPClient::getConnectionPath() [flags=CONSTANT] {
-   // a copy taken under the client's lock: the path can change meanwhile (qore#9516)
-   return qore_httpclient_get_connection_path(*client);
+   // a copy taken under the client's lock: the path can change meanwhile (qore#9516, qore#9664)
+   return client->getConnectionPathString();
 }
 
 //! Overrides any connection path set in the URL
