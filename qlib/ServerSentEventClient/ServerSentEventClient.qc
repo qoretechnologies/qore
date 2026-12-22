@@ -59,11 +59,14 @@ public const EVENT_SSE_CONNECTED = "sse-connected-event";
       in its module header, so when it is loaded from the module path, the \c "yield" option is not required in
       @ref ServerSentEventClient::ServerSentEventClient::constructor() "ServerSentEventClient::constructor()"
 */
-#! The record of the event threads of a client that ended without being able to call the client
+#! The record of the ends of the event threads of a client
 /** The event thread holds the client only by a weak reference, and cannot call it once the client's destructor runs in
     another thread (a method call on an object whose destructor runs in another thread is refused, qore#7509); the
     destructor waits for the thread to end, so the thread records its end here, under the client's lock, and wakes the
-    waiting thread
+    waiting thread.
+
+    A thread that ends by calling the client holds a reference to it until the call returns; it is recorded here until
+    then, so that the caller of a disconnect() that waited for the thread can release the last reference (qore#9683)
 */
 class SseClientThreadEnd {
     public {
@@ -71,8 +74,10 @@ class SseClientThreadEnd {
         Mutex m;
         #! the client's condition for the end of its event thread
         Condition tid_cond;
-        #! the TIDs of the event threads that ended without calling the client
+        #! the TIDs of the event threads that ended without clearing the client's TID
         hash<string, bool> ended;
+        #! the TIDs of the event threads that cleared the client's TID and still hold a reference to the client
+        hash<string, bool> releasing;
     }
 
     constructor(Mutex m, Condition tid_cond) {
@@ -80,11 +85,38 @@ class SseClientThreadEnd {
         self.tid_cond = tid_cond;
     }
 
-    #! records the end of the current thread, which could not call the client
+    #! records that the current thread clears the client's TID in a call of the client; the client's lock is held
+    startRelease() {
+        releasing{gettid()} = True;
+    }
+
+    #! records the end of the current thread, which holds no reference to the client; called on every exit path
+    /** Not interrupted by a cancellation of the thread, which would leave the waiting threads waiting forever
+    */
     threadEnded() {
-        AutoLock al(m);
-        ended{gettid()} = True;
-        tid_cond.broadcast();
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            string key = gettid().toString();
+            if (releasing{key}) {
+                remove releasing{key};
+            } else {
+                # the client's TID was not cleared: the client could not be called, or the call failed
+                ended{key} = True;
+            }
+            tid_cond.broadcast();
+        });
+    }
+
+    #! forgets the record of an ended thread that had the TID of a new event thread; the client's lock is held
+    threadStarted(int tid) {
+        remove ended{tid.toString()};
+    }
+
+    #! waits until no other thread that cleared the client's TID holds the client; the client's lock is held
+    waitReleased() {
+        while (releasing - gettid().toString()) {
+            tid_cond.wait(m);
+        }
     }
 
     #! returns True and forgets the record if the thread with \a tid ended without calling the client; the client's
@@ -217,6 +249,9 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
 
         #! The record of the event threads that ended without being able to call this object (qore#7509)
         SseClientThreadEnd thread_end;
+
+        #! the test hook that the event thread calls when it has reported its end (see dbgSetThreadEndHook())
+        static *code<nothing()> dbg_thread_end_hook;
 
         #! the test hook that the event thread calls before each iteration of its loop (see dbgSetLoopHook())
         static *code<nothing()> dbg_loop_hook;
@@ -412,6 +447,18 @@ ServerSentEventClient sse(\event(), {
         SandboxManager::checkProcessWideRegistrationOf("set the connect hook of server-sent event clients", hook);
         ServerSentEventClient::dbgCheckProcessControl("connect hook");
         dbg_connect_hook = hook;
+    }
+
+    #! Sets the test hook that an event thread calls when it has reported its end; a debug build of the library only
+    /** For tests of the release of a client after disconnect() (qore#9683): holds the event thread after disconnect()
+        can return.  Process-wide, with the restrictions of dbgSetLoopHook()
+
+        @param hook the hook, or @ref nothing to remove it
+    */
+    static dbgSetThreadEndHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the thread end hook of server-sent event clients", hook);
+        ServerSentEventClient::dbgCheckProcessControl("thread end hook");
+        dbg_thread_end_hook = hook;
     }
 
     #! Checks that the caller may set a process-wide test hook: process control is not restricted
@@ -963,6 +1010,11 @@ sse.connect();
     private disconnectIntern(*bool destroy) {
         AutoLock al(m);
         disconnectInternUnlocked();
+        # an event thread that has cleared its TID can still hold the client: the caller can release the last reference
+        # once it has not (qore#9683); a callback of the run is not made to wait, as the thread can wait for it
+        if (!close_run || !close_run.inRun()) {
+            thread_end.waitReleased();
+        }
     }
 
     #! Disconnects the event stream; must be called with \c m held
@@ -1425,6 +1477,7 @@ sse.setEventQueue();
     }
 
     private updateTid(int tid) {
+        thread_end.threadStarted(tid);
         self.tid = tid;
     }
 
@@ -1568,6 +1621,16 @@ sse.setEventQueue();
             SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run, SseClientRunState state) {
         # the thread is a thread of its run until it ends; a reconnect thread that it starts is counted before
         on_exit run.threadEnded();
+        # the end of the thread is reported on every exit path, after the last call of the client has returned: a
+        # disconnect() that waits for the thread returns then (qore#9683)
+        on_exit {
+            thread_end.threadEnded();
+            # test hook (a debug build of the library only): the end has been reported, the thread still runs (see
+            # dbgSetThreadEndHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_thread_end_hook) {
+                call_function(dbg_thread_end_hook);
+            }
+        }
         run.threadRunning();
         ServerSentEventClient client := remove client0;
         # Background thread now holds only a weak reference; signal the
@@ -1586,7 +1649,6 @@ sse.setEventQueue();
                 call_function(dbg_loop_hook);
             }
             if (!client) {
-                thread_end.threadEnded();
                 return;
             }
             int rv;
@@ -1595,7 +1657,6 @@ sse.setEventQueue();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
                     # the client is being destroyed, and its destructor waits for this thread
-                    thread_end.threadEnded();
                     return;
                 }
                 # Any other exception: log if possible, then exit.
@@ -1605,7 +1666,6 @@ sse.setEventQueue();
                     }
                 } catch (hash<ExceptionInfo> ex2) {
                     if (ex2.err == "OBJECT-ALREADY-DELETED") {
-                        thread_end.threadEnded();
                         return;
                     }
                 }
@@ -1625,12 +1685,9 @@ sse.setEventQueue();
         try {
             if (client) {
                 client.eventLoopShutdown(run, state);
-            } else {
-                thread_end.threadEnded();
             }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "OBJECT-ALREADY-DELETED") {
-                thread_end.threadEnded();
                 return;
             }
             rethrow;
@@ -1664,6 +1721,8 @@ sse.setEventQueue();
             stopped = stop || state.stop || run != close_run;
             do_reconn = reconnect && !stopped;
             clearTid();
+            # this call holds a reference to the client: disconnect() waits until it has returned (qore#9683)
+            thread_end.startRelease();
         }
         logDebug("SSE I/O thread with TID %d terminating", gettid());
 
