@@ -1930,6 +1930,11 @@
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
     @ref fixedlengthnumericvalues (<a href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par Exceptions at the End of a Thread Are Reported Separately
+    An unhandled exception of a thread's code and an exception raised when the thread's resources and data are released
+    are reported on their own, no longer as one chained exception; see @ref thread_resources
+    (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
+
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
     so it completes, the destructor of a sandboxed class is skipped while a cancellation, an interrupt or a sandbox

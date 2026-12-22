@@ -38,6 +38,9 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
         const LockReleased = "LOCK-ERROR: TID <n> terminated while holding a Mutex lock; the lock will be "
             "automatically released";
 
+        #! the cases that start their threads with builtin functions that only a debug build has
+        const DebugCases = ("foreign-thread", "deleted-code-program");
+
         #! the output of each case that shows what ran, in order: "~": destroyed, "+": started, "ERR: desc": reported
         const Expected = {
             "object": (
@@ -150,6 +153,17 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
                 "EXIT: handler",
                 "~exit handler",
             ),
+            "thread-limit": (
+                "EXIT: handler",
+                "+refused THREAD-CREATION-FAILURE",
+            ),
+            # the deletion of the Program saves data in the thread, which is released under the same sandbox
+            "deleted-code-program": (
+                "+deletion requested",
+                "+kept: sandboxed True",
+                "+data: sandboxed True",
+                "+saved by kept: sandboxed True",
+            ),
             "deleted-program": (
                 "CODE: child",
                 "~child argument",
@@ -216,8 +230,8 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
     #! runs each case with the given command and checks its exit status and what ran
     private checkCases(string command, string label) {
         foreach hash<auto> i in (Expected.pairIterator()) {
-            # only a debug build can run code in a foreign thread
-            if (i.key == "foreign-thread" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            # only a debug build can start these threads
+            if (inlist(i.key, DebugCases) && !Option::HAVE_LIBRARY_DEBUGGING) {
                 continue;
             }
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command + " " + i.key);
@@ -225,8 +239,10 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
             # the exceptions of the main thread at its end give the exit status 3
             assertEq(i.key == "main-thread" ? 3 : 0, r.rc, name + ": exit status: " + r.stderr);
             assertEq("end\n", r.stdout, name + ": the main thread ended");
+            # the report of a thread that a debug builtin started names its caller Program
+            string output = regex_subst(r.stderr, "^\\[caller Program [0-9]+\\] ", "", RE_Global | RE_MultiLine);
             list<string> events = map regex_subst($1.split(", arg: ")[0], "TID [0-9]+", "TID <n>"),
-                r.stderr.split("\n"), $1 =~ /^([~+]|caught |[A-Z-]+: )/;
+                output.split("\n"), $1 =~ /^([~+]|caught |[A-Z-]+: )/;
             assertEq(i.value, events, name);
         }
     }

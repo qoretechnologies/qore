@@ -61,6 +61,31 @@ class Saver {
     }
 }
 
+#! writes if the sandbox of the code that started the thread governs its destructor
+class Governed {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        stderr.printf("+%s: sandboxed %y\n", name, SandboxManager::isSandboxed());
+    }
+}
+
+#! does so too, and saves another one in the thread-local data
+class GovernedSaver inherits Governed {
+    constructor(string name) : Governed(name) {
+    }
+
+    destructor() {
+        save_thread_data("late", new Governed("saved by " + name));
+    }
+}
+
 #! starts a thread from its destructor
 class Starter {
     destructor() {
@@ -232,6 +257,25 @@ sub start(*code get_data, Counter ready, *Counter go) {
 }
 ";
 
+# the Program of the case "thread-limit"
+our *Program limited;
+
+# the code of a child Program that can have one thread
+const LimitedCode = "
+class Starter {
+    destructor() {
+        try {
+            background sub () {}();
+            stderr.printf(\"+started\\n\");
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf(\"+refused %s\\n\", ex.err);
+        }
+    }
+}
+Starter sub make() { return new Starter(); }
+sub start() { background sub () {}(); }
+";
+
 const Cases = {
     "object": sub () {
         background sub () { throw "CODE", "object", new Named("argument"); }();
@@ -358,6 +402,41 @@ const Cases = {
             stderr.printf("caught %s\n", ex.err);
         }
         go.dec();
+    },
+    "thread-limit": sub () {
+        # the values of the exit handler's exceptions are destroyed while the thread still counts against its thread
+        # limit; the Program is global, so it is there until the thread has ended
+        limited = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        limited.setSandboxManager(sm);
+        limited.parse(LimitedCode, "child");
+        int tid = gettid();
+        int thrown = 0;
+        limited.setThreadEntryHandler(auto sub () { return 1; }, sub (auto v) {
+            # once, and not for the calls from this thread; the destructor enters the Program again
+            if (gettid() != tid && !thrown++) {
+                throw "EXIT", "handler", limited.callFunction("make");
+            }
+        });
+        limited.callFunction("start");
+    },
+    "deleted-code-program": sub () {
+        # only a debug build can start a thread for code that runs in another Program than the one that compiled it
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("our auto kept; sub keep(auto v) { kept = v; }", "child");
+        p.callFunction("keep", new GovernedSaver("kept"));
+        # the thread inherits the sandbox of the Program that compiled its code, and holds that Program: the deletion
+        # takes effect at the thread's end
+        call_function("dbg_start_foreign_code_thread", p, sub () {
+            save_thread_data("k", new Governed("data"));
+            delete p;
+            stderr.printf("+deletion requested\n");
+        });
     },
     "deleted-program": sub () {
         Counter inside(1);

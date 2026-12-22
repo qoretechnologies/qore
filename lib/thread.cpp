@@ -2945,6 +2945,13 @@ public:
         releaseThreadLocalVars(xsink);
     }
 
+#ifdef DEBUG
+    //! Returns true if releaseProgramData() has nothing to release
+    DLLLOCAL bool programDataEmpty() const {
+        return tlvmap.empty() && tpd && tpd->empty();
+    }
+#endif
+
     //! Drops the thread's Program data, which releaseProgramData() emptied; the thread can run no Qore code after it
     DLLLOCAL void del() {
         if (tpd) {
@@ -24273,10 +24280,6 @@ constexpr unsigned QORE_THREAD_END_LAST_ROUND = 16;
     code: they are refused before they are taken (see qore_check_set_thread_resource()).  The others, the locks, are
     still tracked and released: their cleanup cannot set them again.
 
-    This bounds the rounds only.  Within a round, the release of the data (ThreadProgramData::del()), the report of the
-    exceptions (ExceptionSink::handleExceptions()) and the cleanup of the resources (purge_thread_resources(),
-    ThreadResourceList::purge()) go on as long as the code that they run leaves something new for them.
-
     @param td the data of the calling thread
     @param xsink the thread's exception sink; it is empty on return
     @param before_report called before each report
@@ -24308,6 +24311,13 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
 static void end_thread_data(ThreadData* td, ExceptionSink& xsink) {
     end_thread_data(td, xsink, []() {});
 }
+
+#ifdef DEBUG
+//! Returns true if end_thread_data() has nothing to do
+static bool thread_data_ended(ThreadData* td, const ExceptionSink& xsink) {
+    return !xsink.isException() && td->trlist->empty() && !td->trlist->prev && td->programDataEmpty();
+}
+#endif
 
 int q_deregister_foreign_thread() {
     ThreadData* td = thread_data.get();
@@ -25069,6 +25079,9 @@ namespace {
                 purge_thread_resources(&xsink);
                 xsink.handleExceptions();
 
+                // release the Program that compiled the thread's code, if it runs in another one, before the data, as
+                // op_background_thread() does
+                runtime_po_helper.releaseProgram();
                 // delete any thread data
                 ThreadData* td = thread_data.get();
                 end_thread_data(td, xsink);
@@ -25090,11 +25103,11 @@ namespace {
                 // reference can delete it
                 caller_scope.reset();
                 caller.reset();
-                // a Program that was deleted above ran its destructors in this thread, which can have left data
-                end_thread_data(td, xsink);
                 sandbox_helper.reset();
                 sandbox.reset();
-                end_thread_data(td, xsink);
+                // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
+                // more: what is released holds its Programs with dependency references
+                assert(thread_data_ended(td, xsink));
 
                 // the thread is joined by the reaper, not detached, if it is counted in thread_counter (issue #6412)
                 if (!(ta_flags & QTF_EXTERNAL_LIFECYCLE)) {
@@ -25347,9 +25360,12 @@ namespace {
                 leave_background_thread_program(td);
                 // dereference current Program object
                 btp->del();
-                // delete any thread data, after the Program has been released: the deletion of a Program waits for its
-                // threads, and a destructor of the data can wait for a thread that deletes the Program.  A destructor
-                // enters its Program as any thread enters a Program, and is not run if that has been deleted
+                // and the Program that compiled the thread's code, if it runs in another one
+                runtime_po_helper.releaseProgram();
+                // delete any thread data, after the Programs have been released: the deletion of a Program waits for
+                // its threads, and a destructor of the data can wait for a thread that deletes the Program.  A
+                // destructor enters its Program as any thread enters a Program, and is not run if that has been
+                // deleted
                 end_thread_data(td, xsink, note_cleanup_error);
 
                 assert(!td->active_exceptions);
@@ -25367,11 +25383,11 @@ namespace {
                 thread_po = QoreThreadRuntimeParseOptions();
                 caller_scope.reset();
                 caller.reset();
-                // a Program that was deleted above ran its destructors in this thread, which can have left data
-                end_thread_data(td, xsink, note_cleanup_error);
                 sandbox_helper.reset();
                 sandbox.reset();
-                end_thread_data(td, xsink, note_cleanup_error);
+                // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
+                // more: what is released holds its Programs with dependency references
+                assert(thread_data_ended(td, xsink));
 
                 // the thread has ended: it publishes FINISHED while it still holds its TID, so a thread that reuses
                 // the TID cannot publish STARTED first

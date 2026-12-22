@@ -146,7 +146,8 @@ are reported in `cleanup_error` and do not change the outcome.
 ### Finish
 
 `op_background_thread()` ends with: thread resource handlers (`purge_thread_resources()`), exit handler
-(`entry_frame.exit()`), sandbox slot release, Program deregistration (`btp->del()`), thread-local data destruction
+(`entry_frame.exit()`), sandbox slot release, Program deregistration (`btp->del()`), release of the Program that
+compiled the thread's code, if it is another one (`releaseProgram()`, see below), thread-local data destruction
 (`end_thread_data()`), thread cleanup functions, and TID release (`thread_list.deleteDataRelease()`).
 
 The exceptions of each step are reported (`handleExceptions()`) before the next step, not once at the end: reporting an
@@ -162,28 +163,30 @@ can run Qore code are refused with an exception before they are taken (`qore_che
 function `set_thread_resource()`, in `ConnectionPool::acquire()` (`resetResource()`), and where an action that uses a
 connection takes the transaction lock of a `Datasource` or a connection of a `DatasourcePool` that the thread does not
 hold already (the rollback runs the mutation observer); an action that needs none, such as the close of a statement, is
-not refused. The
-C++ function `set_thread_resource()` never refuses: a lock that is taken but not tracked would stay held with a pointer
-to the deleted `ThreadData`. A class whose cleanup can run Qore code must therefore call the check first.
+not refused. The C++ function `set_thread_resource()` never refuses: a lock that is taken but not tracked would stay
+held with a pointer to the deleted `ThreadData`. A class of the library whose cleanup can run Qore code must therefore
+call the check first; the check is not exported to modules.
 
-The steps inside a round are not bounded by this. `ThreadProgramData::del()`, `ExceptionSink::handleExceptions()`,
-`purge_thread_resources()` and `ThreadResourceList::purge()` go on as long as the code that they run leaves something new
-for them (data, an exception whose value throws again, a list of `mark_thread_resources()`, another resource).
-
-The data is released after `btp->del()`: the deletion of a Program waits for its threads, so a destructor of the data
-that waits for the deletion of the thread's Program would never return while the thread counts there. That does apply
-to the values of the exceptions of the thread's code, its resource handlers and the exit handler, which are destroyed
-before `btp->del()`, as they were part of the code's work in the Program: their destructors must not wait for the
-deletion of the thread's Program.
+The data is released after `btp->del()`, so the thread does not count in its Program any more when the destructors of
+the data run. The values of the exceptions of the thread's code, its resource handlers and the exit handler are
+destroyed before `btp->del()`, as they were part of the code's work in the Program.
 
 The other thread ends (`q_run_thread()`, foreign threads, the main thread, the signal handling thread) use
 `end_thread_data()` in the same way. The threads that run the thread cleanup functions while they have their data
-(`tclist`; not the main thread and the signal handling thread) call it again after them, and `op_background_thread()`
-and `q_run_thread()` also after they release the values captured from the starting code and the sandbox, as each of these
-steps can release the last reference to an object or a Program.
+(`tclist`; not the main thread and the signal handling thread) call it again after them. `op_background_thread()` and
+`q_run_thread()` then release what they captured from the starting code: its caller Program, its run-time parse options
+and its sandbox. No Qore code may run there, as the options and the sandbox do not govern the thread any more: the
+captures hold their Programs with dependency references only (debug builds assert that nothing is left). A Program that
+compiled the thread's code, but is not the one that it runs in, is held with a thread count
+(`QoreForeignCodeProgramHold`), whose release can complete a deletion and run destructors. It is therefore released
+before the thread's data (`QoreThreadRuntimeParseOptionsHelper::releaseProgram()`), like the Program of the thread.
+
+As the exceptions of each step are reported separately, a thread whose code raises an exception and that also holds a
+lock at its end writes two reports, not one with a chained exception.
 
 `cleanup_error` is the first exception that a step added to the thread's sink. An exception raised by the destructor of
-a value of another exception is reported by the sink that clears that one (`clearIntern()`), and is not in the event.
+a value of another exception is reported by the sink that clears that one (`clearIntern()`), and is not in the event;
+nor is one raised by the release of the Program that compiled the thread's code.
 
 `FINISHED` is published after the thread's data has been released and before `deleteDataRelease()`:
 

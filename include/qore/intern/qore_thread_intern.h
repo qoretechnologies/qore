@@ -4026,6 +4026,16 @@ public:
         foreign_hold.reset();
     }
 
+    //! releases the Program that compiled the code that the options were captured for, if it is held; the options stay
+    //! in effect
+    /** For the end of a thread, before its data is released: this completes a deletion of that Program that the thread
+        made while it held it, whose destructors run Qore code and can leave data and thread resources in the thread
+        (qore#9699)
+    */
+    DLLLOCAL void releaseProgram() {
+        foreign_hold.reset();
+    }
+
     //! returns true if the options name code compiled in another Program than the one it runs in (see
     //! QoreRuntimePoState::code_pgm) whose Program could not be held (its deletion has started): the code that the
     //! options were captured for must not run (qore#7202)
@@ -8770,6 +8780,14 @@ public:
    */
    DLLLOCAL bool saveProgram(bool runtime, bool* first_entry = nullptr);
    DLLLOCAL void del(ExceptionSink* xsink);
+
+#ifdef DEBUG
+   //! returns true if del() has nothing to release
+   DLLLOCAL bool empty() {
+      AutoLocker al(pslock);
+      return pgm_set.empty() && tld_map.empty();
+   }
+#endif
    DLLLOCAL bool canRunDebugCallbacks() const;
 
    //! Clears the thread's thread-local data in all Program families without unregistering the thread
