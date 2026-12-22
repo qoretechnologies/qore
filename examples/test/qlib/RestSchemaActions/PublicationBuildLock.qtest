@@ -262,9 +262,9 @@ hash<auto> sub rd(string app, *string action) {
         addTestCase("a refused walk of an owner before the last stores the app and runs no later walk",
             \refusedFirstGroupTest());
         addTestCase("the listeners run after the owner's lock is released", \listenerOutsideLockTest());
-        addTestCase("a value that a group releases is destroyed after the owner's lock is released",
+        addTestCase("the object of a failed callback is destroyed when the failure is recorded, without the lock",
             \keptValueTest());
-        addTestCase("a group that raises delivers its changes and releases its values before the exception",
+        addTestCase("a group that raises delivers its changes before the exception, after the owner's lock",
             \raisingGroupTest());
         addTestCase("sandboxed code cannot change a thread's record of its schema locks", \schemaLockRecordTest());
         addTestCase("a resolution in a type build of another schema collects no batch", \nestedBuildTest());
@@ -1506,20 +1506,24 @@ hash<auto> sub rd(string app, *string action) {
         OpenApi3Schema schema = PublicationBuildLockTest::schema();
         string app = registerApp("PblKept");
         Queue destroyed();
-        # the first call of the callback fails with an exception whose argument the catalog keeps with the failure;
-        # the second defers a value with the schema as its owner, and the catalog releases the failure when it stores
-        # the output type, in the group of the schema
+        # the first call of the callback fails with an exception whose argument has a destructor; the catalog retains
+        # the failure as plain data (qore#9682), so it holds no object of the exception, which is destroyed when the
+        # failure is recorded, without the schema's lock; the second call defers a value with the schema as its owner,
+        # which the resolution publishes in the group of the schema
         registerFailingOnceAction(app, "k1", schema, destroyed);
         registerDeferringAction(app, "k2", schema, NOTHING);
         assertThrows("ACTION-OUTPUT-TYPE-ERROR", "PBL-KEPT-ERROR", \DataProviderActionCatalog::getAppActionEx(),
             (app, "k1"));
-        assertEq(0, destroyed.size(), "the catalog keeps the failure");
-        RecordingOwner::take();
-        assertEq(("k1", "k2"), sort(map $1.action, DataProviderActionCatalog::getActions(app, False)));
-        assertEq(1, destroyed.size(), "the failure was released by the resolution");
+        assertEq(1, destroyed.size(), "the catalog holds no object of the error: it is destroyed when the failure is "
+            "recorded");
+        assertEq(("<object of class KeptValue>",), map $1.argument,
+            DataProviderActionCatalog::getInitializationFailures((app,)), "the failure holds the object as text");
         hash<auto> d = destroyed.get(Deadline);
         assertFalse(d.held, "the destructor runs without the schema's type build lock");
         assertEq("built", d.other, "a type build of the schema in another thread ran while the destructor waited");
+        RecordingOwner::take();
+        assertEq(("k1", "k2"), sort(map $1.action, DataProviderActionCatalog::getActions(app, False)));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "the resolution drops the failure");
         assertFalse(schema.isTypeBuildActive(), "the publication released the schema's lock");
     }
 
@@ -1532,19 +1536,20 @@ hash<auto> sub rd(string app, *string action) {
         registerDeferringAction(app, "k2", schema, NOTHING, False, sub () { throw "PBL-COMMIT-ERROR"; });
         assertThrows("ACTION-OUTPUT-TYPE-ERROR", "PBL-KEPT-ERROR", \DataProviderActionCatalog::getAppActionEx(),
             (app, "k1"));
+        # the failure holds no object of its exception (qore#9682): that was destroyed when the failure was recorded,
+        # without the schema's lock
+        assertEq(1, destroyed.size(), "the object of the failure was destroyed when the failure was recorded");
+        assertFalse(destroyed.get(Deadline).held, "the destructor runs without the schema's type build lock");
         BuildWaitListener listener(schema);
         int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         RecordingOwner::take();
         assertThrows("PBL-COMMIT-ERROR", \DataProviderActionCatalog::getActions(), (app, False));
-        # when the exception reaches the caller, the changes of the group were delivered and its values released,
-        # after the owner's lock
+        # when the exception reaches the caller, the changes of the group were delivered, after the owner's lock
         assertTrue(listener.getCalls().size() > 0, "the listener was told of the change");
         foreach hash<auto> call in (listener.getCalls()) {
             assertFalse(call.held, "the listener runs without the schema's type build lock");
         }
-        assertEq(1, destroyed.size(), "the failure was released before the exception reached the caller");
-        assertFalse(destroyed.get(Deadline).held, "the destructor runs without the schema's type build lock");
         assertFalse(schema.isTypeBuildActive(), "the schema's lock is released");
         assertFalse(PublicationBuildLockTest::holdsSchemaLock(), "no lock record is left");
     }

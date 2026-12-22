@@ -17,6 +17,7 @@
 %requires ./ProviderIndexAppFailureConstants.qm
 
 %requires yaml
+%requires reflection
 
 %try-module msgpack
 %define NoMsgPack
@@ -101,8 +102,10 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             \qdpCreateIndexSanitizationTest());
         addTestCase("colliding invalid UTF-8 keys keep valid keys intact and scale linearly",
             \collidingKeysTest());
-        addTestCase("normalizeHashKeys plain_data flag preserves values in single-process and stringifies in worker",
-            \plainDataFlagTest());
+        addTestCase("a single-process failure argument holds the catalog's plain data and a worker's holds strings, "
+            "under normalized keys", \plainDataFlagTest());
+        addTestCase("the string normalization of the index keeps objects and closures under normalized keys",
+            \objectPreservingNormalizationTest());
 
         set_return_value(main());
     }
@@ -1076,8 +1079,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
     }
 
     plainDataFlagTest() {
-        # 1. Single-process path (normalizeValueStrings -> normalizeHashKeys(value, False)):
-        #    objects and closures under both valid and invalid-UTF-8 keys must be preserved, not stringified.
+        # 1. Single-process path (normalizeValueStrings -> normalizeHashKeys(value, False)): the catalog keeps the
+        #    argument of a retained failure as plain data (qore#9682), so objects and closures arrive as their plain
+        #    text, and the index keeps it as it is under valid keys and under normalized invalid-UTF-8 keys.
         checkModules();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
@@ -1111,12 +1115,13 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             $1.app == single_app && $1.phase == "registration";
         assertEq(1, single_entries.size(), "single-process plain_data=False failure recorded");
         hash<auto> sarg = single_entries[0].argument;
-        assertTrue(sarg.obj instanceof StringOutputStream,
-            "single-process normalizeHashKeys(False) preserves object under valid key");
-        assertEq(NT_CLOSURE, sarg.fn.typeCode(),
-            "single-process normalizeHashKeys(False) preserves closure under valid key");
-        assertTrue(sarg{"\uFFFD"} instanceof StringOutputStream,
-            "single-process normalizeHashKeys(False) preserves object under normalized invalid-UTF-8 key");
+        assertEq("<object of class StringOutputStream>", sarg.obj,
+            "single-process failure keeps the catalog's plain text of an object under a valid key");
+        assertEq("<code>", sarg.fn,
+            "single-process failure keeps the catalog's plain text of a closure under a valid key");
+        assertEq("<object of class StringOutputStream>", sarg{"\uFFFD"},
+            "single-process failure keeps the catalog's plain text of an object under a normalized invalid-UTF-8 key");
+        assertEq(3, sarg.size(), "no key lost or added");
 
         # 2. Worker path (toPlainData -> normalizeHashKeys(value, True)):
         #    objects and closures under both valid and invalid-UTF-8 keys must be converted to plain strings
@@ -1145,8 +1150,35 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(NT_STRING, warg{"\uFFFD"}.typeCode(),
             "worker converts StringOutputStream under normalized invalid-UTF-8 key to plain string");
         assertEq("<object of class StringOutputStream>", warg.obj);
-        assertEq("<call reference>", warg.fn);
+        # the catalog retains the argument as plain data before the worker serializes it (qore#9682)
+        assertEq("<code>", warg.fn);
         assertEq("<object of class StringOutputStream>", warg{"\uFFFD"});
+    }
+
+    #! the single-process normalization of a failure record (normalizeValueStrings(), which calls
+    #! normalizeHashKeys(value, False)) changes strings and hash keys only: it keeps objects and closures as they are,
+    #! under valid keys and under invalid UTF-8 keys that it normalizes.  The arguments of the failures that the
+    #! catalog retains are plain data (qore#9682), so this is called directly
+    objectPreservingNormalizationTest() {
+        StringOutputStream o1();
+        StringOutputStream o2();
+        code fn = sub () {};
+        string inv_key = binary_to_string(<ff>, "UTF-8");
+        hash<auto> arg = {
+            "obj": o1,
+            "fn": fn,
+            inv_key: o2,
+            "nested": {inv_key: (o1, "text")},
+        };
+        hash<auto> rv = cast<Reflection::StaticMethod>(Reflection::Class::forName("ProviderIndex::ProviderIndex")
+            .getMethod("normalizeValueStrings")).call(arg);
+        assertEq(("obj", "fn", "nested", "\uFFFD"), keys rv, "valid keys first, then the normalized key");
+        assertTrue(rv.obj == o1, "the object under a valid key is kept");
+        assertEq(NT_CLOSURE, rv.fn.typeCode(), "the closure under a valid key is kept");
+        assertTrue(rv{"\uFFFD"} == o2, "the object under a normalized invalid UTF-8 key is kept");
+        assertTrue(rv.nested{"\uFFFD"}[0] == o1, "an object in a nested list is kept");
+        assertEq("text", rv.nested{"\uFFFD"}[1]);
+        assertEq((), (select (keys rv), !$1.isEncodingValid()), "every key is valid UTF-8");
     }
 
     repeatTest() {
