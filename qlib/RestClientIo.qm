@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.9";
+    version = "1.10";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,12 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_10 Version 1.10
+    - the token signer of a client also gets the \c url of the token request, and can return no value, so that the
+      request is sent without the header; see
+      @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
     - a client no longer sets the base path of its options in its schema validator, which can be shared or published
@@ -4963,10 +4969,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
                 string body_str = mime_get_form_urlencoded_string(login);
-                auth_hdr{alt_token_signer_header} = alt_token_signer({
+                *string signature = alt_token_signer({
                     "method": "POST", "path": req_path,
+                    "url": RestClient::RestClient::getTokenRequestUrl(base_url_str, token_url_str),
                     "body": body_str, "hdr": auth_hdr,
                 });
+                if (exists signature) {
+                    auth_hdr{alt_token_signer_header} = signature;
+                }
             }
 
             # Serialize body as form-urlencoded
@@ -6697,7 +6707,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             for sandboxed code, sets or clears it only on a client that its sandbox created.  A copy of a lent client
             belongs to no sandbox, so such code gives a signer to a client that it creates itself.
 
-            @param signer the signer callback; receives a hash with \c method, \c path, \c body, and \c hdr keys
+            @param signer the signer callback; receives a hash with \c method, \c url, \c path, \c body, and \c hdr
+            keys, where \c url is the URL that this request is sent to, without a user name or a password, and returns
+            the value of the header, or no value to send the request without the header; see
+            @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
             @param signer_header the header name for the signature
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
@@ -7075,12 +7088,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             # Include signed request header if necessary (for proxy-based token requests)
             if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
                 string body_str = mime_get_form_urlencoded_string(login);
-                hdr{alt_token_signer_header} = alt_token_signer({
+                *string signature = alt_token_signer({
                     "method": "POST",
+                    "url": RestClient::RestClient::getTokenRequestUrl(base_url, token_url),
                     "path": req_path,
                     "body": body_str,
                     "hdr": hdr,
                 });
+                if (exists signature) {
+                    hdr{alt_token_signer_header} = signature;
+                }
             }
 
             # Serialize body as form-urlencoded

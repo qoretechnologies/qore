@@ -358,6 +358,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       it creates a signer without giving the connection to the sandbox; added
       @ref RestClient::AbstractRestConnection::hasAltTokenSigner() "AbstractRestConnection::hasAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the token signer of a client or a connection also gets the \c method and the \c url of the token request, and
+      can return no value, so that the request is sent without the header; see
+      @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -7541,6 +7545,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         - \c path: the URI path that will be used for the request
         - \c body: the serialized message body string
         - \c hdr: the headers used for the request (without the header identified by \a shdr)
+        \n
+        if it returns no value, the request is sent without the header
         @param m the HTTP method to be used; case is ignored (if not a valid method an \c HTTP-CLIENT-METHOD-ERROR
         exception is raised)
         @param path the URI path to add (will be appended to any root path given in the constructor)
@@ -8005,10 +8011,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** The code runs in the token requests of every user of the object, so code that is sandboxed, or that acts for
         sandboxed code, sets or clears it only on an object that its sandbox created.
 
+        @param signer the code that signs the token requests to the \c oauth2_alt_token_url; it is called for each
+        request with a hash with the following keys:
+        - \c method: the HTTP method
+        - \c url: the URL that this request is sent to (scheme, host, port if it is not the default one, path and
+          query), without a user name or a password, so that the code can sign only for the servers that it knows
+        - \c path: the path of the request; it can be empty when the token endpoint is on another server than the
+          client's; \c url always has it
+        - \c body: the serialized message body
+        - \c hdr: the headers of the request
+        \n
+        and returns the value of the header, or no value to send the request without the header
+        @param signer_header the header for the signature
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
+        @since %RestClient 2.19 the \c url key and a signer that returns no value
     */
     setAltTokenSigner(code signer, string signer_header) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
@@ -8594,6 +8614,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
+        string token_url = path;
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
         # methods of HTTPClient) are not used for it (qore#9124)
@@ -8609,16 +8630,40 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         # include signed request header if necessary
         if (as.alt_token_signer) {
-            auth_hdr{as.alt_token_signer_header} = as.alt_token_signer({
+            *string signature = as.alt_token_signer({
                 "method": "POST",
+                "url": RestClient::getTokenRequestUrl(getURL(), token_url),
                 "path": path,
                 "body": request_body,
                 "hdr": auth_hdr,
             });
+            if (exists signature) {
+                auth_hdr{as.alt_token_signer_header} = signature;
+            }
         }
         return token_client
             ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
             : startPollSendRecv("POST", path, request_body, auth_hdr);
+    }
+
+    #! Returns the URL that a token request is sent to, without user information, for its signer
+    /** @param client_url the URL of the client that sends the request
+        @param token_url the token URL as configured: a URL, or a path on the server of the client
+
+        @return the scheme, host, port (if it is not the default one of the scheme), path and query
+
+        @throw PARSE-URL-ERROR the URL cannot be parsed
+
+        @since %RestClient 2.19
+    */
+    static string getTokenRequestUrl(string client_url, string token_url) {
+        if (token_url =~ /^https?:\/\//i) {
+            return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(token_url))
+                + get_http_request_target(token_url);
+        }
+        # a token path is a complete target on the server, not one below the path of the client's URL
+        return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(client_url))
+            + rest_request_path(<RestRequestTarget>{"path": token_url});
     }
 
     #! Returns a client for a token request to another origin
@@ -9556,7 +9601,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<auto> as;
         if (oauth2_alt_token_url) {
             as = self{"alt_token_signer", "alt_token_signer_header"};
-            if (!as.alt_token_signer) {
+            if (as.alt_token_signer) {
+                # the signer gets the method and the target of this token request too
+                code signer = as.alt_token_signer;
+                string token_url = real_url ?? url;
+                RestClient sender = token_client ?? self;
+                as.alt_token_signer = *string sub (hash<auto> req) {
+                    return signer(req + {
+                        "method": "POST",
+                        "url": RestClient::getTokenRequestUrl(sender.getURL(), token_url),
+                    });
+                };
+            } else {
                 remove as;
             }
         } else {
@@ -9872,11 +9928,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (signer && shdr.val()) {
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
-                    hdr{shdr} = signer({
+                    *string signature = signer({
                         "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,
                         "hdr": hdr - shdr,
                     });
+                    if (exists signature) {
+                        hdr{shdr} = signature;
+                    } else {
+                        # not signed: also no signature of a request made before in this loop
+                        remove hdr{shdr};
+                    }
                     if (isDebugEnabled()) {
                         debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
                             body.size(), RestDiagnostics::headers(hdr, diag));
