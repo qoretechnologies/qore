@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - refused loopback TCP connects and socket error descriptions
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
+%requires ../../TestConnectionCount.qm
+
+%exec-class HttpClientRefusedConnectNoRetryTest
+
+#! Refused TCP connects are not retried immediately, do not carry a "connection closed:" prefix, and
+#! withRetriedError() does not nest identical consecutive errors while keeping distinct error chains (qore#9656)
+class HttpClientRefusedConnectNoRetryTest inherits QUnit::Test {
+    private {
+        const Apis = ("request", "requestAsync", "submitRequestAsync", "acquireAndStartStreaming");
+        const AttemptBefore = "; the attempt before failed with ";
+        const Timeout = 20s;
+    }
+
+    constructor() : QUnit::Test("HttpClientRefusedConnectNoRetry", "1.0", \ARGV) {
+        addTestCase("refused TCP connect is not retried immediately and has no 'connection closed:' prefix",
+            \testRefusedConnectNotRetried());
+        addTestCase("withRetriedError() deduplicates identical consecutive errors while keeping distinct causes",
+            \testDeduplicateIdenticalKeepDistinct());
+        addTestCase("distinct-error chain is still reported across a real retry (closed -> refused)",
+            \testDistinctErrorChainLive());
+        set_return_value(main());
+    }
+
+    testRefusedConnectNotRetried() {
+        RefusedTcpPort target();
+        on_exit target.close();
+        string url = sprintf("http://127.0.0.1:%d", target.port);
+
+        foreach string api in (Apis) {
+            int attempts = 0;
+%ifdef QoreDebug
+            HttpClientConnectionManager::dbgSetAttemptFailedHook(sub (hash<ExceptionInfo> ex, *int deadline_us) {
+                ++attempts;
+            });
+            on_exit HttpClientConnectionManager::dbgSetAttemptFailedHook(NOTHING);
+%endif
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 3,
+                "request_timeout": 20000,
+            });
+            on_exit mgr.closeAll();
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": error code");
+            assertRegex("^SOCKET-CONNECT-ERROR: .*Connection refused", err.desc,
+                api + ": description names connect failure without 'connection closed:' prefix: " + err.desc);
+            assertEq(-1, err.desc.find("connection closed:"),
+                api + ": no 'connection closed:' prefix: " + err.desc);
+            assertEq(-1, err.desc.find(AttemptBefore),
+                api + ": refused connect was not retried / nested: " + err.desc);
+            assertFalse(err.arg.typeCode() == NT_HASH && exists err.arg.last_attempt_error,
+                api + ": no last_attempt_error for non-retried refused connect");
+            assertEq("SOCKET-CONNECT-ERROR", err.arg.err, api + ": underlying SOCKET-CONNECT-ERROR preserved");
+%ifdef QoreDebug
+            # request(), requestAsync(), submitRequestAsync(), acquireAndStartStreaming() invoke the hook once per
+            # failed attempt (0 for requestAsync when poll op fails before loop, <= 1 always)
+            assertLe(1, attempts, api + ": at most 1 attempt made (no immediate retries)");
+%endif
+        }
+    }
+
+    testDeduplicateIdenticalKeepDistinct() {
+        hash<ExceptionInfo> same = <ExceptionInfo>{
+            "err": "SOCKET-CLOSED",
+            "desc": "remote end closed the connection",
+            "arg": {"n": 1},
+        };
+        hash<ExceptionInfo> first = <ExceptionInfo>{
+            "err": "HTTP3-PEER-CLOSE",
+            "desc": "peer closed session",
+            "arg": {"code": 7},
+        };
+        hash<ExceptionInfo> third = <ExceptionInfo>{
+            "err": "HTTPCLIENT-TIMEOUT",
+            "desc": "request timed out",
+            "arg": {"timeout_ms": 500},
+        };
+
+        # Identical consecutive errors are not nested
+        hash<ExceptionInfo> dedup = HttpClientConnectionManager::withRetriedError(same, same);
+        assertEq("SOCKET-CLOSED", dedup.err);
+        assertEq("remote end closed the connection", dedup.desc);
+        assertEq(-1, dedup.desc.find(AttemptBefore), "identical error not repeated in desc");
+        assertFalse(exists dedup.arg.last_attempt_error, "identical error not nested in arg");
+
+        # Distinct earlier error is preserved
+        hash<ExceptionInfo> chained = HttpClientConnectionManager::withRetriedError(same, first);
+        assertEq("SOCKET-CLOSED", chained.err);
+        assertEq("remote end closed the connection" + AttemptBefore + "HTTP3-PEER-CLOSE: peer closed session",
+            chained.desc);
+        assertEq("HTTP3-PEER-CLOSE", chained.arg.last_attempt_error.err);
+        assertEq({"code": 7}, chained.arg.last_attempt_error.arg);
+
+        # Repeating `same` on top of `same -> first` collapses the duplicate `same` while keeping `first`
+        hash<ExceptionInfo> collapsed = HttpClientConnectionManager::withRetriedError(same, chained);
+        assertEq("remote end closed the connection" + AttemptBefore + "HTTP3-PEER-CLOSE: peer closed session",
+            collapsed.desc);
+        assertEq("HTTP3-PEER-CLOSE", collapsed.arg.last_attempt_error.err);
+        assertFalse(exists collapsed.arg.last_attempt_error.arg.last_attempt_error,
+            "duplicate middle error collapsed without dropping distinct first error");
+
+        # Distinct 3-error chain keeps all 3
+        hash<ExceptionInfo> three = HttpClientConnectionManager::withRetriedError(third, chained);
+        assertEq(2, three.desc.split(AttemptBefore).size() - 1, "3 distinct errors produce 2 AttemptBefore links");
+        assertEq("SOCKET-CLOSED", three.arg.last_attempt_error.err);
+        assertEq("HTTP3-PEER-CLOSE", three.arg.last_attempt_error.arg.last_attempt_error.err);
+    }
+
+    testDistinctErrorChainLive() {
+        # Accept one connection, read the request, close it (SOCKET-CLOSED), then close the listener so the retry
+        # fails with refused connect (HTTPCLIENT-CONNECT-ERROR) -> distinct errors are chained and no further retry
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        int port = server.getSocketInfo().port;
+        string url = sprintf("http://127.0.0.1:%d", port);
+
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                *Socket s = TestConnectionCount::acceptOwn(server, Timeout);
+                if (s) {
+                    try {
+                        s.recv(-1, Timeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                    # Close the listening socket BEFORE closing the client socket so the retry immediately hits
+                    # ECONNREFUSED
+                    server.close();
+                    s.close();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit {
+            try { server.close(); } catch () {}
+            done.waitForZero();
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "max_request_retries": 3,
+            "request_timeout": 20000,
+        });
+        on_exit mgr.closeAll();
+        hash<ExceptionInfo> err = getError(mgr, "request", url);
+        done.waitForZero();
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, "second attempt failed with refused connect");
+        assertRegex("^SOCKET-CONNECT-ERROR: .*Connection refused" + AttemptBefore + "SOCKET-CLOSED: ", err.desc,
+            "distinct errors chained without 'connection closed:' prefix: " + err.desc);
+        assertEq(1, err.desc.split(AttemptBefore).size() - 1, "exactly 1 earlier attempt named");
+        assertEq("SOCKET-CLOSED", err.arg.last_attempt_error.err, "distinct earlier SOCKET-CLOSED preserved in arg");
+    }
+
+    private hash<ExceptionInfo> getError(HttpClientConnectionManager mgr, string api, string url) {
+        try {
+            switch (api) {
+                case "request":
+                    mgr.request(url, "GET", "/");
+                    break;
+                case "requestAsync":
+                    mgr.requestAsync(url, "GET", "/").get();
+                    break;
+                case "submitRequestAsync":
+                    mgr.submitRequestAsync(url, "GET", "/").future.get();
+                    break;
+                case "acquireAndStartStreaming":
+                    mgr.acquireAndStartStreaming(url, "GET", "/");
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertTrue(False, api + ": expected exception");
+        throw "TEST-ERROR", api + ": no error";
+    }
+}

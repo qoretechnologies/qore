@@ -1168,7 +1168,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             proxy_connect_answered = True;
             return;
         }
-        if (++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {
+        if (!http_is_refused_connect_error(err)
+                && ++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {
             # the error of every earlier attempt is kept, so that the request names the first cause (qore#9114)
             retried_error = retried_error
                 ? HttpClientRequestPollOperation::withRetriedError(<ExceptionInfo>{
@@ -1179,7 +1180,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 : err;
             return;
         }
-        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err ?? "UNKNOWN",
+        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", err.err ?? "UNKNOWN",
             err.desc ?? "unknown"), err;
     }
 

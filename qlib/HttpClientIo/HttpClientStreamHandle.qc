@@ -403,7 +403,7 @@ public class HttpClientStreamHandle {
         }
         if (err) {
             throw "HTTPCLIENT-CONNECT-ERROR",
-                sprintf("connection closed: %s: %s", err.err ?? "UNKNOWN", err.desc ?? "unknown"), err;
+                sprintf("%s: %s", err.err ?? "UNKNOWN", err.desc ?? "unknown"), err;
         }
         if (ready_wait_deadline_bound) {
             request_deadline_expired = True;

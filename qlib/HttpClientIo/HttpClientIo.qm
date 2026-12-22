@@ -2683,6 +2683,25 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
     }
 
+    #! Returns @ref True if the error is a TCP connection refusal (\c SOCKET-CONNECT-ERROR / \c ECONNREFUSED)
+    /** A refused connect (no listener on the target port, no request bytes sent) is not retried immediately:
+        nothing can have changed between immediate back-to-back attempts (qore#9656).
+    */
+    bool sub http_is_refused_connect_error(*hash<auto> err) {
+        if (!err) {
+            return False;
+        }
+        *hash<auto> inner = err;
+        if (err.err == "HTTPCLIENT-CONNECT-ERROR" && err.arg.typeCode() == NT_HASH) {
+            inner = err.arg;
+        }
+        if (inner.err != "SOCKET-CONNECT-ERROR") {
+            return False;
+        }
+        return (inner.arg.typeCode() == NT_INT && inner.arg == Err::ECONNREFUSED)
+            || (inner.desc.typeCode() == NT_STRING && inner.desc =~ /Connection refused/i);
+    }
+
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
     /** The values of the query parameters with sensitive names are masked as with
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
