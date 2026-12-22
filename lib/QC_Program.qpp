@@ -5440,8 +5440,9 @@ hash<auto> h = pgm.getThreadVars();
 
     @see @ref Qore::get_thread_vars()
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 3.0
  */
@@ -5483,8 +5484,9 @@ pgm.setThreadVarValue("counter", 1);
 
     @see @ref Qore::set_thread_var_value()
 
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
+    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
+    %Qore 3.0)
 
     @since %Qore 3.0
  */

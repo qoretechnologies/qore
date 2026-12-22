@@ -141,7 +141,8 @@ carry it.
 Only the DEBUGGER checks read a debugger-only record: `qore_lent_program_refuses_debugger_builtin()` (which finds the
 record of the code's Program with `qore_find_lent_program_info(..., true)`), `qore_lent_call_check_debugger_class()` and
 `qore_lent_call_positive_options()` (both through `qore_lent_call_record_applies(td, true)`), each of which then reads
-every record of the thread, both kinds.  Where the chain lacks the domain (a debugger-only record or an information
+every record of the thread, both kinds; and `qore_lent_call_check_program_control()` reads one of a sandboxed borrower
+(below).  Where the chain lacks the domain (a debugger-only record or an information
 record whose borrower lacks it or that carries the bit, or the thread's bit), `qore_lent_call_positive_options()`
 removes both options that make a Program hold the domain (`debuggerDomainOptions()`: `PO_ALLOW_DEBUGGER` and
 `PO_NO_CHILD_PO_RESTRICTIONS`, with which `createsUnrestrictedPrograms()` would let the Programs that the new Program
@@ -153,8 +154,30 @@ be set (`checkSetParseOptions()`, also by `replaceParseOptions()` and `forceRepl
 stay settable, and `createsUnrestrictedPrograms()` is false for it, so that the Programs that it creates are locked as
 for a creator with restrictions (`restrictForCreator()`) or are its locked children.  Every other reader skips it
 (`qore_lent_program_record()`, `qore_find_lent_program_info()` without its flag, `qore_lent_call_record_applies(td,
-false)`): the call answers the requests of information, the imports, the grants, the children and the `ProgramControl`
-operations as the host, as without a record.  The work and the callables of the call carry it as the other records
+false)`): the call answers the requests of information, the imports, the grants and the children as the host, as
+without a record, and, for a borrower that is not sandboxed, the `ProgramControl` operations too.
+
+A debugger-only record of a sandboxed borrower refuses the operations that give the code, the data or the control of a
+Program as well (`qore_lent_call_check_program_control()`, see below; qore#9624): module code that the host's code
+calls in the call, which the DEBUGGER domain of the call does not decide, would otherwise make them for the borrower,
+while the same module called by the sandboxed borrower directly is refused them where it makes them by name
+(`call_static_method()` and the like: a builtin found at run time is decided for the sandboxed caller's DEBUGGER
+domain), so the call would give the borrower more than the module.  A call of the module whose variant was fixed when
+the module was parsed is checked against the caller for the external-information domain only
+(`QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS`), so a module that trusted code gives the sandboxed borrower can make such
+calls for it directly: that module is the trusted code's grant, and the call refuses them all the same.  A borrower
+that is only locked or restricted by its parse options may call such a module directly (module code that acts for it is
+not refused the DEBUGGER domain), so its call refuses nothing more.  Whether the borrower is sandboxed is decided when
+the record is made, while the borrower is alive (`QoreLentProgramRecord::sandboxed_borrower`, by
+`qore_lent_new_record_sandboxed()`: `qore_program_is_sandboxed()` of the borrower, or, for a borrower that is not known,
+or a borrower that is not sandboxed on a thread that carries the decision that it acts for one that does not hold the
+DEBUGGER domain, whether the calling code is sandboxed, `qore_caller_is_sandboxed()`), and is inherited by every record
+made while a record of the thread has it, so
+that a nested call (B, H1, H2) is a part of it; the work and the callables of the call carry it with the record
+(`QoreCarriedLentCall`, `QoreThreadRuntimeParseOptions::lent_sandboxed_borrower` and
+`QoreSandboxContext::lent_sandboxed_borrower`, set when any record of the handing-on thread has it), without reading
+the borrower, which may be gone by then.  A record is not deduped into the record before it that does not have it
+(`qore_push_lent_program_record()`).  The work and the callables of the call carry it as the other records
 (`QoreCarriedLentCall`, `QoreThreadRuntimeParseOptions` and `QoreSandboxContext` keep its flag), taking the record of
 external information first when the code has one (`qore_lent_program_record()`), else the debugger-only record
 (`qore_lent_program_debugger_record()`).  A reference to a method of an object made by name in such a call is made
@@ -257,11 +280,15 @@ debugger.
   that the callback's code makes has its own record, and the code that the callback runs implicitly (the destructors
   of the values that it releases) runs without the records too.  The callbacks of a debugger that a host attached to
   itself so act for the host in a borrower's call: such a debugger must not give the borrower what it reads.
-- No operation that gives the code, the data or the control of a Program runs while a lent record applies to the calling
-  code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is made on and whether the
-  borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`, `getGlobalVars()`, `getDefine()`,
-  `getAllDefines()`, `getSourceFileNames()`, `getScriptDir()`, `getScriptName()`, `getScriptPath()`,
-  `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`,
+- No operation that gives the code, the data or the control of a Program runs while a lent record of a borrower
+  restricted from external information applies to the calling code (`qore_lent_call_check_program_control()`,
+  `PROGRAM-ERROR`), whatever Program it is made on and whether the borrower allows the debugger or not, nor while a
+  debugger-only record of a sandboxed borrower, or of a chain with one, applies to it (`PROGRAM-ERROR` naming sandboxed
+  code that does not hold the DEBUGGER domain; qore#9624); a debugger-only record of a borrower that is not sandboxed
+  refuses none of them, as that borrower may call the module that makes them directly as well:
+  `createEvalProgram()`, `getGlobalVariable()`, `getGlobalVars()`, `getDefine()`, `getAllDefines()`,
+  `getSourceFileNames()`, `getScriptDir()`, `getScriptName()`, `getScriptPath()`, `setGlobalVarValue()`,
+  `getTopLevelLocalVars()`, `cancelThread()`,
   `assignBreakpoint()`, `deleteAllBreakpoints()`, `getBreakpoints()`, `getStatementIdInfo()` (with or without its
   breakpoints: its result has the statement's source label), `getSourceLabels()`,
   `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does, the methods of a
@@ -284,8 +311,9 @@ debugger.
   breakpoint, whose statements are of the Program that it is assigned to, and the methods that get the `ProgramControl`
   of a Program (`getProgram()`, `resolveProgramId()`, `getAllPrograms()`), whose operations are refused as above.
   Unlike the DEBUGGER domain above, the rule also applies to module code that the target's code calls in the call (such
-  as `DebugProgramControl::evaluateExpression()`, which makes an eval Program): the operation is refused whatever code
-  makes it while the record applies.
+  as `DebugProgramControl::evaluateExpression()`, which makes an eval Program), for both kinds of record that refuse
+  them: the operation is refused whatever code makes it while the record applies (with the module-init barrier and the
+  work that only module code runs as above).
 
 ## Work and callables
 
@@ -357,7 +385,11 @@ debugger.
   of the entry of a module-created Program under a debugger-only record, the `ProgramControl` getters of
   defines, source files, source labels, statement information and script paths in a lent call, and a Program created
   in a debugger-only call: neither `PO_ALLOW_DEBUGGER` nor `PO_NO_CHILD_PO_RESTRICTIONS`, for it and for the Programs
-  that it creates, and only those locked (qore#8782)
+  that it creates, and only those locked (qore#8782); the `ProgramControl` operations of module code in a call with a
+  debugger-only record: refused for a sandboxed borrower, which the same module called directly refuses by name, also
+  in a nested call, a thread and a call reference, and not for a borrower restricted by its options only or locked
+  (qore#9624); and the independent Program that a Program created in a debugger-only call for a borrower that is
+  only locked creates: no `PO_ALLOW_DEBUGGER` (`po_debugger_locked`; qore#8782)
 - `examples/test/module-cpp-api/sandbox-capture/capture-lent-debugger.qtest`: the work of a `QoreSandboxCapture` of a
   locked Program in a foreign thread is refused a host's debugger (`ThreadData::thread_lent_lacks_debugger`; qore#8782)
 - `examples/test/qore/security/module-created-program-lent.qtest`: the code of a module-created Program for a restricted
