@@ -16481,9 +16481,21 @@ class Http3HandlerSocket inherits Qore::Socket {
         return real.getQuicSendRateCheckInterval(session_id);
     }
 
+    #! Waits until the send buffer of the handler's stream has room; see @ref Qore::Socket::waitForQuicStreamDrain()
+    /** @return as @ref Qore::Socket::waitForQuicStreamDrain(); also -1, instead of a \c QUIC-ERROR exception, if the
+        stream's connection has ended
+    */
     int waitForQuicStreamDrain(int session_id, int stream_id, timeout timeout_ms = 5s) {
         checkStream(session_id, stream_id);
-        return real.waitForQuicStreamDrain(session_id, stream_id, timeout_ms);
+        try {
+            return real.waitForQuicStreamDrain(session_id, stream_id, timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream's connection has ended: the stream is closed, which is -1 (qore#9740)
+            if (ex.err == "QUIC-ERROR" && ex.desc == sprintf("no QUIC session with id %d on this socket", session_id)) {
+                return -1;
+            }
+            rethrow;
+        }
     }
 
     nothing flushQuicPendingData(int session_id) {
