@@ -130,6 +130,7 @@ string sub push_tags_own() {
                 \registeredMeanwhileClearPushTest(), cls);
             addTestCase(cls + ": the objects deleted after their registration are not kept", \deletedGuardTest(), cls);
             addTestCase(cls + ": a live registered object is kept when the deleted ones are removed", \liveGuardTest(), cls);
+            addTestCase(cls + ": the contents of its event queue are channel data", \eventQueueTest(), cls);
             addTestCase(cls + ": an object of code that only parse options restrict, and what is made from it",
                 \restrictedMakerTest(), cls);
         }
@@ -740,6 +741,49 @@ string sub push_tags_own() {
                     a.clearMutationObserver();
                 }
             }
+        }
+    }
+
+    #! the contents of an event queue are treated as those of a queue that the host stores itself: a store into a
+    #! registered object does not mark them, and a tenant closure among them is only data, which nothing runs
+    eventQueueTest(string cls) {
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        hash<auto> i = classSpec(cls);
+        MutationContextHolder h();
+        assertEq(NOTHING, tryRegister(i.key + "-eq", h), i.key + ": container registered");
+        on_exit h.v = NOTHING;
+        foreach string how in ("queue", "datasource") {
+            string label = i.key + ": " + how;
+            Queue q();
+            object o = q;
+            if (how == "datasource") {
+                o = cls == "Datasource" ? new Datasource(i.value) : new DatasourcePool(i.value, q);
+                if (cls == "Datasource") {
+                    o.setEventQueue(q, "arg");
+                }
+            }
+            MutationContextHolder qo();
+            q.push(qo);
+            h.v = o;
+            assertTrue(SandboxManager::isRegisteredObject(o), label + ": registered by the store");
+            assertFalse(SandboxManager::isRegisteredObject(qo), label + ": element not registered");
+            h.v = NOTHING;
+
+            # a tenant closure among the contents: the store is accepted, and the registered object does not run it
+            q.push(tcode);
+            assertEq(NOTHING, tryCall(sub () { h.v = o; }), label + ": store with a tenant closure in the queue");
+            if (how == "datasource") {
+                assertFalse(o.hasMutationObserver(), label + ": no observer");
+                assertEq(NOTHING, tryCall(sub () {
+                    o.exec("insert into t values (1)");
+                    o.rollback();
+                }), label + ": the closure does not run");
+            }
+            h.v = NOTHING;
+            # a registration of the object itself checks the contents, however they are held
+            assertEq("SANDBOX-REGISTRATION-ERROR", tryRegister(sprintf("%s-eq-%s", i.key, how), o),
+                label + ": registration with a tenant closure in the queue");
         }
     }
 }

@@ -332,6 +332,13 @@ struct SqlMutationEvent {
 */
 DLLLOCAL QoreObject* qore_private_data_visit_object();
 
+//! returns true if the private-data visitor that runs now reads the values for the marking walk of a registration,
+//! not for its check (qore#6948)
+/** The contents of a queue are channel data, which that walk does not mark (qore#7882): a visitor of a class that
+    holds a queue leaves them out then, so that they are treated as those of a queue that the value holds directly
+*/
+DLLLOCAL bool qore_private_data_visit_marks();
+
 //! a change of the mutation observer or of the declarations of a datasource or pool, checked against the registered
 //! objects that read its mutation context through other objects (qore#6948)
 /** A mutation context is shared by the copies of an object, and inherited by the objects made from it with

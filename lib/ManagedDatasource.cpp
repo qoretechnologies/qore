@@ -805,7 +805,8 @@ QoreListNode* ManagedDatasource::getValuesForCheck() const {
             if (p->event_arg) {
                 rv->push(p->event_arg.refSelf(), nullptr);
             }
-            if (p->event_queue) {
+            // the contents of the queue are not marked, as those of any queue (qore#7882)
+            if (p->event_queue && !qore_private_data_visit_marks()) {
                 ReferenceHolder<QoreListNode> qv(qore_queue_check_values(p->event_queue), &xs);
                 if (!qv) {
                     return nullptr;

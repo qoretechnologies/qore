@@ -1365,7 +1365,8 @@ bool DatasourceConfig::appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsi
     if (arg) {
         rv.push(arg.refSelf(), nullptr);
     }
-    if (q) {
+    // the contents of the queue are not marked, as those of any queue (qore#7882)
+    if (q && !qore_private_data_visit_marks()) {
         ReferenceHolder<QoreListNode> qv(qore_queue_check_values(q), xsink);
         if (!qv) {
             return false;

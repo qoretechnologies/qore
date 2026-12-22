@@ -5459,6 +5459,10 @@ QoreObject* qore_private_data_visit_object() {
     return qore_private_data_visit_obj;
 }
 
+bool qore_private_data_visit_marks() {
+    return qore_private_data_visit_for_mark;
+}
+
 namespace {
 
 //! sets the object whose private data a walk reads for the call of a visitor, and restores the previous one
