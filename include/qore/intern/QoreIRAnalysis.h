@@ -545,6 +545,10 @@ DLLLOCAL void qore_ir_build_exception_release_groups(const QoreIRFunction& func,
     in the function (QoreIRInstruction::restore_on_exception_exit) are followed through the control flow, normal and exception edges;
     each recorded instruction has its contexts in \a open, outermost first. Frame exit restores them innermost
     first (qore#5670). A debugger dismissal restores the contexts opened since the statement began.
+
+    The result is complete in every case: the interpreter keeps it with the function, and the native lowering builds
+    the function's exception paths from it (qore#9786).  Each block is visited once; the time and the size of the
+    result are proportional to the number of instructions times the number of contexts open at them.
 */
 DLLLOCAL void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open);
