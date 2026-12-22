@@ -70,6 +70,8 @@ public class ObservableTest inherits QUnit::Test {
         addTestCase("only subscribed observers are notified and counted", \eventIdFilteringTest());
         addTestCase("a failing event filter is reported like an observer", \filterFailureTest());
         addTestCase("a deregistered observer is not notified", \deregistrationTest());
+        addTestCase("the observers are handed over", \handoverTest());
+        addTestCase("a handover without observers", \emptyHandoverTest());
 
         set_return_value(main());
     }
@@ -187,6 +189,59 @@ public class ObservableTest inherits QUnit::Test {
         assertFalse(obs.deregisterObserver(removed), "deregistering twice reports that nothing was removed");
         obs.notifyObservers("evt", {});
         assertEq((), removed.seen, "a deregistered observer cannot fail the notification");
+        assertEq(("evt",), kept.seen);
+    }
+
+    #! One or several observers are notified by the object that they are handed over to, and only by it
+    handoverTest() {
+        foreach int count in ((1, 3)) {
+            string label = sprintf("%d observers", count);
+            list<ScriptedObserver> observers = map new ScriptedObserver("observer-" + $1), xrange(count);
+            ScriptedObserver replaced("replaced");
+            DataProvider::Observable first();
+            DataProvider::Observable second();
+            DataProvider::Observable third();
+            map first.registerObserver($1), observers;
+            second.registerObserver(replaced);
+
+            first.handoverObservers(second);
+            assertEq((0, count), (first.getObserverCount(), second.getObserverCount()), label);
+            first.notifyObservers("old", {});
+            second.notifyObservers("new", {});
+            assertEq((map ("new",), observers), (map $1.seen, observers), label);
+            assertEq((), replaced.seen, label + ": the observers of the other object are replaced");
+
+            # to another object, and to the object itself
+            second.handoverObservers(third);
+            third.handoverObservers(third);
+            third.notifyObservers("newer", {});
+            assertEq((map ("new", "newer"), observers), (map $1.seen, observers), label);
+        }
+    }
+
+    #! An object without observers hands over none, and the other object keeps its own
+    emptyHandoverTest() {
+        ScriptedObserver kept("kept");
+        DataProvider::Observable never();
+        DataProvider::Observable handed();
+        DataProvider::Observable emptied();
+        DataProvider::Observable other();
+        # never had an observer
+        never.handoverObservers(other);
+        assertEq(0, other.getObserverCount());
+        other.registerObserver(kept);
+        never.handoverObservers(other);
+        # handed its observer over before
+        handed.registerObserver(new ScriptedObserver("handed"));
+        handed.handoverObservers(new DataProvider::Observable());
+        handed.handoverObservers(other);
+        # had an observer that was deregistered
+        ScriptedObserver gone("gone");
+        emptied.registerObserver(gone);
+        emptied.deregisterObserver(gone);
+        emptied.handoverObservers(other);
+        assertEq(1, other.getObserverCount());
+        other.notifyObservers("evt", {});
         assertEq(("evt",), kept.seen);
     }
 }

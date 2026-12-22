@@ -2312,6 +2312,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_31 DataProvider v3.31
+    - fixed @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()", which raised
+      \c RUNTIME-TYPE-ERROR for an object without observers, so that a WebSocket data provider without observers could
+      not change its connection
     - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
       shared with every Program and immutable (see
       @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
