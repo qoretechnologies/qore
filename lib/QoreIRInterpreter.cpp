@@ -28371,6 +28371,9 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     // and it is released before a setter of a member held in external storage runs
     ReferenceHolder<QoreObject> holder(o, xsink);
     v.leaveUnchangedLValue();
+    // the object is locked below: not with the lock of the weak container that holds it held (qore#9641); the
+    // reference taken above keeps it
+    v.releaseWeakWrite();
     if (merge) {
         // as for an object that the lvalue holds (doPlusEqualsOnLValueImpl()): the merge is made after the lvalue has
         // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
@@ -28691,6 +28694,30 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 } else {
                     hp->merge(*qore_hash_private::get(**members), sdh, xsink);
                 }
+            } else if (v.holdsWeakWrite()) [[unlikely]] {
+                // the hash is changed through a weak reference: the members of the object are read, with its lock
+                // taken, into a hash of its own while the lock of the changes through weak references is released
+                // (an object lock is never taken with it held), and merged into the hash with it held again
+                // (qore#9641); the hash is kept by the lvalue's reference to it
+                QoreHashNode* h = weak_hash;
+                assert(h);
+                ReferenceHolder<QoreHashNode> members(new QoreHashNode(autoTypeInfo), xsink);
+                v.releaseWeakWrite();
+                if constexpr (Lexical) {
+                    op->mergeDataToHash(*members, sdh, xsink, policy);
+                } else {
+                    op->mergeDataToHash(*members, sdh, xsink);
+                }
+                v.lockWeakWrite(h);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                auto* hp = qore_hash_private::get(*h);
+                if constexpr (Lexical) {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
+                } else {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink);
+                }
             } else {
                 QoreHashNode* h = target_hash();
                 if constexpr (Lexical) {
@@ -28704,6 +28731,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         // a char is added as its one-character string is
         const QoreValue operand = right.isChar() ? qore_plus_equals_replace_char(right_holder) : right;
         QoreObject* o = v.getValue().get<QoreObject>();
+        // the object is locked below: not with the lock of the weak container that holds it held (qore#9641)
+        qore_weak_write_pin weak_pin(v, o);
         // the lock that the lvalue holds: that of the object whose member is the lvalue (qore#7107); the operand's
         // type is needed only with accessor members or such a lock, so a merge into an object in a local variable
         // costs nothing more

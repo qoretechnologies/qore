@@ -234,6 +234,14 @@ DLLLOCAL std::mutex* qore_cache_stripe_dbg_lock(size_t i);
 */
 DLLLOCAL std::recursive_mutex& qore_weak_write_lock(const void* container);
 
+#ifdef DEBUG
+//! true if the calling thread holds the lock of the changes through weak references of a lvalue helper
+/** Debug builds assert that no lock of a variable or an object is taken while it is held: the order of the locks is
+    that of the variable or object lock first, the weak-write lock after it (see qore_weak_write_lock())
+*/
+DLLLOCAL bool qore_thread_holds_weak_write() noexcept;
+#endif
+
 //! returns the TID of the calling thread, or -1 for a thread unknown to Qore; for the fork handlers
 DLLLOCAL int qore_fork_get_tid();
 

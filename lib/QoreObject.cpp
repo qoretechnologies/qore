@@ -3627,6 +3627,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_object_private::takeMemberStoreIntern(E
 }
 
 QoreValue qore_object_private::takeMember(LValueHelper& lvh, const char* key, bool for_delete, bool* exists) {
+    // the lock of the object is taken below: not with the lock of the weak container that holds it held (qore#9641)
+    qore_weak_write_pin weak_pin(lvh, obj);
     lvh.disableMemberWriteBack();
     // the lvalue holds this object's lock for writing when it is a member of the object itself (`t.o = t;
     // remove t.o.a`): the member is taken after the lvalue has released it, as from an object in a local variable,
@@ -3780,6 +3782,7 @@ void qore_object_private::takeExternalMembers(QoreLValueGeneric& rv, LValueHelpe
 
 void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, const QoreListNode* l,
         bool for_delete) {
+    qore_weak_write_pin weak_pin(lvh, obj);
     lvh.disableMemberWriteBack();
     // the members of a shared object cannot be removed by sandboxed code (qore#6843); trusted (governed) code removes
     // members of a registered object only if their values are plain data (qore#7882); the removal from a watched

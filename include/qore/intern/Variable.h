@@ -2801,6 +2801,20 @@ public:
     //! releases the lock of lockWeakWrite(), which the helper holds
     DLLLOCAL __attribute__((cold)) void releaseWeakWriteLocked() noexcept;
 
+    //! true if the helper holds the lock of lockWeakWrite()
+    DLLLOCAL bool holdsWeakWrite() const noexcept {
+        return cold_flags & ColdWeakWriteLocked;
+    }
+
+    //! keeps \a o allocated and releases the lock of lockWeakWrite(), if the helper holds it; returns \a o if it must
+    //! be released with tDeref(), else nullptr
+    /** For an operation that is about to take the lock of the object \a o, which the weak container held by the lvalue
+        keeps: the lock of the container is not held while another lock is taken (the object lock is taken first, the
+        container lock after it), and the container can change once it is released, so the object is kept by a
+        reference until the operation ends (qore#9641).  qore_weak_write_pin does both.
+    */
+    DLLLOCAL QoreObject* pinAndReleaseWeakWrite(QoreObject* o) noexcept;
+
     //! Makes the list or hash that the lvalue holds unique and pins it as the target of a weak reference (qore#7318); if
     //! the path reached it through a registered member or captured variable, or through a list or hash of a registered
     //! graph, it is marked as part of a registered graph, so that a write through the weak reference applies the rule

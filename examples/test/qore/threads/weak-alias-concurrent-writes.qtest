@@ -33,7 +33,7 @@ const N = @N@;
 const T = @T@;
 our list<auto> g_list = ();
 our hash<auto> g_hash = {};
-class W { public { list<auto> lv; hash<auto> hv; int x = 0; } }
+class W { public { list<auto> lv; hash<auto> hv; int x = 0; int y = 0; } }
 list<W> objs = ();
 for (int i = 0; i < T; ++i) {
     W o();
@@ -103,6 +103,88 @@ background run2(objs[1]);
 c.waitForZero();
 printf(\"handoff-hash:%d:%d:%d\\n\", objs[1].x, g_hash.k2, N - 1);
 ",
+            "two-objects": "
+# the review probe of qore#9641 (seat 1): thread 1 holds the lock of the object o1, takes the lock of the weak hash
+# that o1 designates and then the lock of the object o2 that the hash holds; thread 2 holds the lock of o2 and takes
+# the lock of the same hash through the weak reference of o2: the lock of the hash is never held while the lock of
+# an object is taken
+c.dec(); c.dec();
+g_hash = {\"k\": objs[1], \"x\": 0};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k.x = i; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.x = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"two-objects:%d:%d:%d\\n\", objs[1].x, g_hash.x, N - 1);
+",
+            "merge-object": "
+# thread 1 merges the members of the object o2 into the weak hash of o1, which takes the lock of o2; thread 2 holds the
+# lock of o2 and writes the same hash through its own weak reference: the lock of the hash is never held while the
+# lock of an object is taken
+c.dec(); c.dec();
+# a hash of mixed value types, which takes the members of the object whatever their types
+g_hash = {\"k2\": 0, \"s\": \"s\", \"f\": 1.5};
+foreach W o in (objs) { o.hv := g_hash; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv += objs[1]; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.hv.k2 = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"merge-object:%d:%d\\n\", g_hash.k2, N - 1);
+",
+            "take-member": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; remove o.lv[0].x; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"take-member:%d:%d:%d\\n\", objs[1].x ?? -1, g_list[1], N - 1);
+",
+            "take-members": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; o.lv[0].y = i; remove o.lv[0].(\"x\", \"y\"); } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"take-members:%d:%d:%d\\n\", (objs[1].x ?? -1) + (objs[1].y ?? -1), g_list[1], N - 1);
+",
+            "minus": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0].x = i; o.lv[0] -= \"x\"; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"minus:%d:%d:%d\\n\", objs[1].x ?? -1, g_list[1], N - 1);
+",
+            "merge": "
+# thread 1 changes the members of the object that it reaches through the weak list; thread 2 writes the list through
+# the weak reference that the object holds: the object's lock is never taken while the list's lock is held
+c.dec(); c.dec();
+g_list = (objs[1], 0);
+foreach W o in (objs) { o.lv := g_list; }
+sub run1(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[0] += {\"y\": i}; } }
+sub run2(W o) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[1] = i; } }
+background run1(objs[0]);
+background run2(objs[1]);
+c.waitForZero();
+printf(\"merge:%d:%d:%d\\n\", objs[1].y, g_list[1], N - 1);
+",
             "element": "
 sub run(W o, int base) { on_exit fin(); for (int i = 0; i < N; ++i) { o.lv[base * N + i] = i; } }
 for (int i = 0; i < T; ++i) { background run(objs[i], i); }
@@ -120,6 +202,12 @@ printf(\"element:%d:%d:%d\\n\", g_list.size(), sum, T * (N * (N - 1) / 2));
                 Threads * (Count - Count / 3)),
             "handoff-list": sprintf("handoff-list:%d:%d:%d", Count - 1, Count - 1, Count - 1),
             "handoff-hash": sprintf("handoff-hash:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "two-objects": sprintf("two-objects:%d:%d:%d", Count - 1, Count - 1, Count - 1),
+            "merge-object": sprintf("merge-object:%d:%d", Count - 1, Count - 1),
+            "take-member": sprintf("take-member:%d:%d:%d", -1, Count - 1, Count - 1),
+            "take-members": sprintf("take-members:%d:%d:%d", -2, Count - 1, Count - 1),
+            "minus": sprintf("minus:%d:%d:%d", -1, Count - 1, Count - 1),
+            "merge": sprintf("merge:%d:%d:%d", Count - 1, Count - 1, Count - 1),
             "element": sprintf("element:%d:%d:%d", Threads * Count, Threads * (Count * (Count - 1) / 2),
                 Threads * (Count * (Count - 1) / 2)),
         );

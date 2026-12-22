@@ -3232,6 +3232,12 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
     cold_flags |= ColdHoldsWeakLocks;
 }
 
+#ifdef DEBUG
+bool qore_thread_holds_weak_write() noexcept {
+    return !weak_write_table.empty();
+}
+#endif
+
 void LValueHelper::lockWeakWrite(const void* container) {
     releaseWeakWrite();
     // room for the entry first, so that nothing fails after the lock is taken
@@ -3240,6 +3246,15 @@ void LValueHelper::lockWeakWrite(const void* container) {
     m.lock();
     weak_write_table.emplace_back(this, &m);
     cold_flags |= ColdWeakWriteLocked;
+}
+
+QoreObject* LValueHelper::pinAndReleaseWeakWrite(QoreObject* o) noexcept {
+    if (!(cold_flags & ColdWeakWriteLocked)) {
+        return nullptr;
+    }
+    o->tRef();
+    releaseWeakWriteLocked();
+    return o;
 }
 
 void LValueHelper::releaseWeakWriteLocked() noexcept {
