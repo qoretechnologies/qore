@@ -34,8 +34,8 @@ public class EasyPostBatchBuyDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostBatchBuyRequestDataType RequestType();
-        static EasyPostBatchType ResponseType();
+        const EasyPostBatchBuyRequestDataType RequestType = new EasyPostBatchBuyRequestDataType();
+        const EasyPostBatchType ResponseType = new EasyPostBatchType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

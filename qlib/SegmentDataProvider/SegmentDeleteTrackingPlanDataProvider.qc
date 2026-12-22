@@ -64,10 +64,10 @@ public class SegmentDeleteTrackingPlanDataProvider inherits SegmentDataProviderB
         });
 
         #! Request type
-        static SegmentDeleteTrackingPlanRequestDataType RequestType();
+        const SegmentDeleteTrackingPlanRequestDataType RequestType = new SegmentDeleteTrackingPlanRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType();
+        const HashDataType ResponseType = new HashDataType();
     }
 
     #! Creates the object with a REST client

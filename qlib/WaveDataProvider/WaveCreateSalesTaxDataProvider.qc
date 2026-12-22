@@ -41,10 +41,10 @@ public class WaveCreateSalesTaxDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the sales tax data to create
-        static WaveSalesTaxCreateDataType RequestType();
+        const WaveSalesTaxCreateDataType RequestType = new WaveSalesTaxCreateDataType();
 
         #! Response type - the created sales tax
-        static WaveSalesTaxDataType ResponseType();
+        const WaveSalesTaxDataType ResponseType = new WaveSalesTaxDataType();
     }
 
     #! Creates the object with a REST client

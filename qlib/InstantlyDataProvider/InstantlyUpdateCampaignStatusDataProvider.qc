@@ -77,10 +77,11 @@ public class InstantlyUpdateCampaignStatusDataProvider inherits InstantlyDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyUpdateCampaignStatusRequestDataType RequestType();
+        const InstantlyUpdateCampaignStatusRequestDataType RequestType =
+            new InstantlyUpdateCampaignStatusRequestDataType();
 
         #! Response type
-        static InstantlyCampaignDataType ResponseType();
+        const InstantlyCampaignDataType ResponseType = new InstantlyCampaignDataType();
     }
 
     #! Creates the object with a REST client

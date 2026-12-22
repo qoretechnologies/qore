@@ -92,7 +92,7 @@ public class ApolloSearchPeopleDataProvider inherits ApolloDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType RequestType = new ApolloSearchPeopleRequestDataType();
+        const AbstractDataProviderType RequestType = new ApolloSearchPeopleRequestDataType();
     }
 
     constructor(ApolloRestClient::ApolloRestClientIo rest) : ApolloDataProviderBase(rest) {

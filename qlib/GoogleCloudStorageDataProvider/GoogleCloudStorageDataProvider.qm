@@ -41,7 +41,7 @@
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -487,6 +487,11 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_2 GoogleCloudStorageDataProvider v1.2
+    - @ref GoogleCloudStorageDataProvider::GoogleCloudStorageObjectUtil::UtcZone "GoogleCloudStorageObjectUtil::UtcZone"
+      is a constant now, as every %Program of the process shares it
+      (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection googlecloudstoragedataproviderv1_1 GoogleCloudStorageDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

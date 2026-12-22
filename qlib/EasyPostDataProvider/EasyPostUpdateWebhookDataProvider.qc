@@ -47,8 +47,8 @@ public class EasyPostUpdateWebhookDataProvider inherits EasyPostDataProviderBase
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostUpdateWebhookRequestDataType RequestType();
-        static EasyPostWebhookType ResponseType();
+        const EasyPostUpdateWebhookRequestDataType RequestType = new EasyPostUpdateWebhookRequestDataType();
+        const EasyPostWebhookType ResponseType = new EasyPostWebhookType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

@@ -38,8 +38,8 @@ public class CircleSendMessageDataProvider inherits CircleDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static CircleSendMessageRequestDataType RequestType();
-        static CircleMessageResponseDataType ResponseType();
+        const CircleSendMessageRequestDataType RequestType = new CircleSendMessageRequestDataType();
+        const CircleMessageResponseDataType ResponseType = new CircleMessageResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : CircleDataProviderBase(rest) {

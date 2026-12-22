@@ -79,10 +79,10 @@ public class InstantlyDeleteAccountDataProvider inherits InstantlyDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDeleteAccountRequestDataType RequestType();
+        const InstantlyDeleteAccountRequestDataType RequestType = new InstantlyDeleteAccountRequestDataType();
 
         #! Response type
-        static InstantlyDeleteAccountResponseDataType ResponseType();
+        const InstantlyDeleteAccountResponseDataType ResponseType = new InstantlyDeleteAccountResponseDataType();
     }
 
     #! Creates the object with a REST client

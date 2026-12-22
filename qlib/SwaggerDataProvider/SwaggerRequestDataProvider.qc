@@ -102,6 +102,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             "name": getName(),
         });
         rv += getStaticInfoImpl();
+        publishProviderInfoForSandbox(rv);
         return rv;
     }
 

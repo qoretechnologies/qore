@@ -99,10 +99,10 @@ public class ShipStationAddFundsDataProvider inherits ShipStationDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ShipStationAddFundsRequestDataType RequestType();
+        const ShipStationAddFundsRequestDataType RequestType = new ShipStationAddFundsRequestDataType();
 
         #! Response type
-        static ShipStationAddFundsResponseDataType ResponseType();
+        const ShipStationAddFundsResponseDataType ResponseType = new ShipStationAddFundsResponseDataType();
     }
 
     #! Creates the object with a REST client

@@ -76,7 +76,7 @@ public class GorgiasDeleteTagDataProvider inherits GorgiasDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static GorgiasDeleteTagResponseDataType ResponseType();
+        const GorgiasDeleteTagResponseDataType ResponseType = new GorgiasDeleteTagResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : GorgiasDataProviderBase(rest) {

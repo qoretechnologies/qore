@@ -124,8 +124,8 @@ public class ClickFunnelsCreateFulfillmentDataProvider inherits ClickFunnelsData
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "create", "desc": "Create a fulfillment in ClickFunnels", "type": "ClickFunnelsCreateFulfillmentDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsCreateFulfillmentRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsCreateFulfillmentRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "create"; }
@@ -157,8 +157,8 @@ public class ClickFunnelsUpdateFulfillmentDataProvider inherits ClickFunnelsData
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "update", "desc": "Update a fulfillment in ClickFunnels", "type": "ClickFunnelsUpdateFulfillmentDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsUpdateFulfillmentRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsUpdateFulfillmentRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "update"; }
@@ -215,8 +215,8 @@ public class ClickFunnelsCancelFulfillmentDataProvider inherits ClickFunnelsData
     public {
         const ProviderInfo = <DataProviderInfo>{ "name": "cancel", "desc": "Cancel a fulfillment in ClickFunnels", "type": "ClickFunnelsCancelFulfillmentDataProvider", "supports_request": True, "constructor_options": ConstructorOptions };
         const ConstructorOptions = BaseConstructorOptions;
-        static *AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
-        static *AbstractDataProviderType RequestType = new ClickFunnelsCancelFulfillmentRequestDataType();
+        const AbstractDataProviderType ResponseType = new ClickFunnelsFulfillmentDataType();
+        const AbstractDataProviderType RequestType = new ClickFunnelsCancelFulfillmentRequestDataType();
     }
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProviderBase(rest) {}
     string getName() { return "cancel"; }

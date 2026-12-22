@@ -39,7 +39,7 @@ public class CdsRestTablesDataProvider inherits CdsRestDataProviderBase {
         };
 
         #! Provider summary info
-        static hash<DataProviderSummaryInfo> ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+        const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
     }

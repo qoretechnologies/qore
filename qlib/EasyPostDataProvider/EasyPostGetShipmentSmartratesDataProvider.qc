@@ -91,7 +91,8 @@ public class EasyPostGetShipmentSmartratesDataProvider inherits EasyPostDataProv
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostGetShipmentSmartratesRequestDataType RequestType();
+        const EasyPostGetShipmentSmartratesRequestDataType RequestType =
+            new EasyPostGetShipmentSmartratesRequestDataType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

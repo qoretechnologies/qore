@@ -78,10 +78,10 @@ public class SegmentUpdateTrackingPlanDataProvider inherits SegmentDataProviderB
         });
 
         #! Request type
-        static SegmentUpdateTrackingPlanRequestDataType RequestType();
+        const SegmentUpdateTrackingPlanRequestDataType RequestType = new SegmentUpdateTrackingPlanRequestDataType();
 
         #! Response type
-        static SegmentTrackingPlanDataType ResponseType();
+        const SegmentTrackingPlanDataType ResponseType = new SegmentTrackingPlanDataType();
     }
 
     #! Creates the object with a REST client

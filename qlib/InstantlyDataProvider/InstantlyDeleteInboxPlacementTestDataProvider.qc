@@ -61,10 +61,11 @@ public class InstantlyDeleteInboxPlacementTestDataProvider inherits InstantlyDat
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDeleteInboxPlacementTestRequestDataType RequestType();
+        const InstantlyDeleteInboxPlacementTestRequestDataType RequestType =
+            new InstantlyDeleteInboxPlacementTestRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("DeleteInboxPlacementTestResponse");
+        const HashDataType ResponseType = new HashDataType("DeleteInboxPlacementTestResponse");
     }
 
     #! Creates the object with a REST client

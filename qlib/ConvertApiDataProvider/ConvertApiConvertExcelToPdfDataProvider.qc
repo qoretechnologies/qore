@@ -194,7 +194,7 @@ public class ConvertApiConvertExcelToPdfDataProvider inherits ConvertApiConversi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        static ConvertApiConvertExcelToPdfRequestDataType RequestType();
+        const ConvertApiConvertExcelToPdfRequestDataType RequestType = new ConvertApiConvertExcelToPdfRequestDataType();
     }
 
     #! Creates the object with a REST client

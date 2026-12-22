@@ -61,10 +61,11 @@ public class InstantlyDuplicateCampaignSubsequenceDataProvider inherits Instantl
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDuplicateCampaignSubsequenceRequestDataType RequestType();
+        const InstantlyDuplicateCampaignSubsequenceRequestDataType RequestType =
+            new InstantlyDuplicateCampaignSubsequenceRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("DuplicateCampaignSubsequenceResponse");
+        const HashDataType ResponseType = new HashDataType("DuplicateCampaignSubsequenceResponse");
     }
 
     #! Creates the object with a REST client

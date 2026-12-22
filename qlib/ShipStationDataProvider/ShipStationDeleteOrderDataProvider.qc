@@ -85,10 +85,10 @@ public class ShipStationDeleteOrderDataProvider inherits ShipStationDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ShipStationDeleteOrderRequestDataType RequestType();
+        const ShipStationDeleteOrderRequestDataType RequestType = new ShipStationDeleteOrderRequestDataType();
 
         #! Response type
-        static ShipStationDeleteOrderResponseDataType ResponseType();
+        const ShipStationDeleteOrderResponseDataType ResponseType = new ShipStationDeleteOrderResponseDataType();
     }
 
     #! Creates the object with a REST client

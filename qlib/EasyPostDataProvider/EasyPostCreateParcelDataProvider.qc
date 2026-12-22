@@ -65,8 +65,8 @@ public class EasyPostCreateParcelDataProvider inherits EasyPostDataProviderBase 
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostCreateParcelRequestDataType RequestType();
-        static EasyPostParcelType ResponseType();
+        const EasyPostCreateParcelRequestDataType RequestType = new EasyPostCreateParcelRequestDataType();
+        const EasyPostParcelType ResponseType = new EasyPostParcelType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

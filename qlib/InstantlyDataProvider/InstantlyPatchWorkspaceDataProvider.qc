@@ -60,10 +60,10 @@ public class InstantlyPatchWorkspaceDataProvider inherits InstantlyDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyPatchWorkspaceRequestDataType RequestType();
+        const InstantlyPatchWorkspaceRequestDataType RequestType = new InstantlyPatchWorkspaceRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("PatchWorkspaceResponse");
+        const HashDataType ResponseType = new HashDataType("PatchWorkspaceResponse");
     }
 
     #! Creates the object with a REST client

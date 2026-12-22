@@ -41,10 +41,10 @@ public class WaveCreateTransactionDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the transaction data to create
-        static WaveTransactionCreateDataType RequestType();
+        const WaveTransactionCreateDataType RequestType = new WaveTransactionCreateDataType();
 
         #! Response type - the created transaction
-        static WaveTransactionDataType ResponseType();
+        const WaveTransactionDataType ResponseType = new WaveTransactionDataType();
     }
 
     #! Creates the object with a REST client

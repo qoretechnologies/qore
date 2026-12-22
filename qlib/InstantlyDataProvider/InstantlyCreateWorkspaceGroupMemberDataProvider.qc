@@ -73,10 +73,11 @@ public class InstantlyCreateWorkspaceGroupMemberDataProvider inherits InstantlyD
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyCreateWorkspaceGroupMemberRequestDataType RequestType();
+        const InstantlyCreateWorkspaceGroupMemberRequestDataType RequestType =
+            new InstantlyCreateWorkspaceGroupMemberRequestDataType();
 
         #! Response type
-        static InstantlyWorkspaceGroupMemberDataType ResponseType();
+        const InstantlyWorkspaceGroupMemberDataType ResponseType = new InstantlyWorkspaceGroupMemberDataType();
     }
 
     #! Creates the object with a REST client

@@ -61,7 +61,7 @@ public class CustomerIoDownloadExportDataProvider inherits CustomerIoDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoDownloadExportRequestDataType RequestType();
+        const CustomerIoDownloadExportRequestDataType RequestType = new CustomerIoDownloadExportRequestDataType();
     }
 
     #! Creates the object with a REST client

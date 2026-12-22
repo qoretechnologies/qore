@@ -65,9 +65,9 @@ public class WooCommerceDeleteTaxRateDataProvider inherits WooCommerceDataProvid
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static WooCommerceDeleteTaxRateRequestDataType RequestType();
+        const WooCommerceDeleteTaxRateRequestDataType RequestType = new WooCommerceDeleteTaxRateRequestDataType();
 
-        static WooCommerceTaxRateDataType ResponseType();
+        const WooCommerceTaxRateDataType ResponseType = new WooCommerceTaxRateDataType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

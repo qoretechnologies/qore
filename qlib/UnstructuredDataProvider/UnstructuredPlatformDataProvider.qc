@@ -277,9 +277,8 @@ public class UnstructuredConnectorFieldsDataProvider inherits DataProvider::Abst
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static UnstructuredConnectorFieldsRequestDataType RequestType =
-            new UnstructuredConnectorFieldsRequestDataType();
-        static UnstructuredConnectorFieldsResponseDataType ResponseType =
+        const UnstructuredConnectorFieldsRequestDataType RequestType = new UnstructuredConnectorFieldsRequestDataType();
+        const UnstructuredConnectorFieldsResponseDataType ResponseType =
             new UnstructuredConnectorFieldsResponseDataType();
 
         #! Connector types whose schema is not named after the type

@@ -90,10 +90,10 @@ public class MailgunCreateRouteDataProvider inherits MailgunDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static MailgunCreateRouteRequestDataType RequestType();
+        const MailgunCreateRouteRequestDataType RequestType = new MailgunCreateRouteRequestDataType();
 
         #! Response type
-        static MailgunRouteDataType ResponseType();
+        const MailgunRouteDataType ResponseType = new MailgunRouteDataType();
     }
 
     #! Creates the object with a REST client

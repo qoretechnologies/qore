@@ -34,8 +34,8 @@ public class EasyPostRefundShipmentDataProvider inherits EasyPostDataProviderBas
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostRefundShipmentRequestDataType RequestType();
-        static EasyPostShipmentType ResponseType();
+        const EasyPostRefundShipmentRequestDataType RequestType = new EasyPostRefundShipmentRequestDataType();
+        const EasyPostShipmentType ResponseType = new EasyPostShipmentType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

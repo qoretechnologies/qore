@@ -160,6 +160,14 @@ module DiscordDataProvider {
       information, or lent while restricted from the \c NETWORK domain) the \c update_options callback of the
       connection, which the borrower may call to change the options that the creator of the connection stores; it
       still does not forward the host's \c logger (see @ref sandbox_lending_policy)
+    - the \c ProviderInfo and \c ProviderSummaryInfo static members of the providers whose child flags change with
+      child registration (\c DiscordDataProvider, \c DiscordGuildDataProvider, \c DiscordGuildsDataProvider,
+      \c DiscordGuildsByNameDataProvider and \c DiscordUserInfoGetDataProvider) are \c private:internal now, so only
+      \c DiscordGuildDataProvider::registerChild() changes them; read them with \c getProviderInfo() and
+      \c getProviderSummaryInfo() (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
+    - fixed \c DiscordGuildDataProvider::registerChild() to set the message-support flag only for children that
+      support messages, to set it on \c DiscordGuildsByNameDataProvider instead of the observers flag, and to update
+      the child summary information (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection Discorddataprovider_v2_3 DiscordDataProvider v2.3
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

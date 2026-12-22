@@ -41,9 +41,9 @@ public class OllamaEmbedDataProvider inherits OllamaDataProviderCommon {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static OllamaEmbedRequestDataType RequestType = new OllamaEmbedRequestDataType();
+        const OllamaEmbedRequestDataType RequestType = new OllamaEmbedRequestDataType();
 
-        static OllamaEmbedResponseDataType ResponseType = new OllamaEmbedResponseDataType();
+        const OllamaEmbedResponseDataType ResponseType = new OllamaEmbedResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : OllamaDataProviderCommon(rest) {

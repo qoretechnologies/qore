@@ -93,10 +93,10 @@ public class ShipStationAddTagToOrderDataProvider inherits ShipStationDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ShipStationAddTagToOrderRequestDataType RequestType();
+        const ShipStationAddTagToOrderRequestDataType RequestType = new ShipStationAddTagToOrderRequestDataType();
 
         #! Response type
-        static ShipStationAddTagResponseDataType ResponseType();
+        const ShipStationAddTagResponseDataType ResponseType = new ShipStationAddTagResponseDataType();
     }
 
     #! Creates the object with a REST client

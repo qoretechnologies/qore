@@ -326,7 +326,7 @@ public class ConvertApiConvertPdfToImageDataProvider inherits ConvertApiConversi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        static ConvertApiConvertPdfToImageRequestDataType RequestType();
+        const ConvertApiConvertPdfToImageRequestDataType RequestType = new ConvertApiConvertPdfToImageRequestDataType();
     }
 
     #! Creates the object with a REST client

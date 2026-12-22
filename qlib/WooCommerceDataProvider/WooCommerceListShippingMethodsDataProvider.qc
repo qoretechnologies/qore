@@ -61,10 +61,12 @@ public class WooCommerceListShippingMethodsDataProvider inherits WooCommerceData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceListShippingMethodsRequestDataType RequestType();
+        const WooCommerceListShippingMethodsRequestDataType RequestType =
+            new WooCommerceListShippingMethodsRequestDataType();
 
         #! Response type - list of shipping methods
-        static *AbstractDataProviderType ResponseType = new ListDataType("ShippingMethodList", new WooCommerceShippingMethodDataType(), True);
+        const AbstractDataProviderType ResponseType =
+            new ListDataType("ShippingMethodList", new WooCommerceShippingMethodDataType(), True);
     }
 
     #! Creates the object with a REST client

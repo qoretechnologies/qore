@@ -41,10 +41,10 @@ public class UnleashedCompleteCreditNoteDataProvider inherits UnleashedDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static UnleashedCompleteCreditNoteRequestDataType RequestType();
+        const UnleashedCompleteCreditNoteRequestDataType RequestType = new UnleashedCompleteCreditNoteRequestDataType();
 
         #! Response type
-        static UnleashedCreditNoteDataType ResponseType();
+        const UnleashedCreditNoteDataType ResponseType = new UnleashedCreditNoteDataType();
     }
 
     #! Creates the object with a REST client

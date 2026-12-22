@@ -79,8 +79,8 @@ public class SegmentUpdateDestinationDataProvider inherits SegmentDataProviderBa
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static SegmentUpdateDestinationRequestDataType RequestType();
-        static SegmentDestinationDataType ResponseType();
+        const SegmentUpdateDestinationRequestDataType RequestType = new SegmentUpdateDestinationRequestDataType();
+        const SegmentDestinationDataType ResponseType = new SegmentDestinationDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

@@ -202,7 +202,7 @@ public class IntercomReplyConversationDataProvider inherits DataProvider::Abstra
         };
 
         #! The request type
-        static IntercomReplyConversationRequestDataType RequestType();
+        const IntercomReplyConversationRequestDataType RequestType = new IntercomReplyConversationRequestDataType();
 
         #! The option holding the conversation, which travels in the path rather than the body
         const PathOption = "conversation_id";

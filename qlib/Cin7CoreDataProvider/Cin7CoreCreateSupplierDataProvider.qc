@@ -41,10 +41,10 @@ public class Cin7CoreCreateSupplierDataProvider inherits Cin7CoreDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreCreateSupplierRequestDataType RequestType();
+        const Cin7CoreCreateSupplierRequestDataType RequestType = new Cin7CoreCreateSupplierRequestDataType();
 
         #! Response type
-        static Cin7CoreSupplierDataType ResponseType();
+        const Cin7CoreSupplierDataType ResponseType = new Cin7CoreSupplierDataType();
     }
 
     #! Creates the object with a REST client

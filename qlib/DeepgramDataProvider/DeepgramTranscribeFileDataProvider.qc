@@ -35,10 +35,8 @@ public class DeepgramTranscribeFileDataProvider inherits DeepgramDataProviderCom
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static DeepgramTranscribeFileRequestDataType RequestType =
-            new DeepgramTranscribeFileRequestDataType();
-        static DeepgramTranscribeFileResponseDataType ResponseType =
-            new DeepgramTranscribeFileResponseDataType();
+        const DeepgramTranscribeFileRequestDataType RequestType = new DeepgramTranscribeFileRequestDataType();
+        const DeepgramTranscribeFileResponseDataType ResponseType = new DeepgramTranscribeFileResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : DeepgramDataProviderCommon(rest) {}

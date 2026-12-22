@@ -35,9 +35,8 @@ public class AwsTextractAnalyzeDocumentDataProvider inherits AwsTextractDataProv
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static AwsTextractAnalyzeDocumentRequestDataType RequestType =
-            new AwsTextractAnalyzeDocumentRequestDataType();
-        static AwsTextractAnalyzeDocumentResponseDataType ResponseType =
+        const AwsTextractAnalyzeDocumentRequestDataType RequestType = new AwsTextractAnalyzeDocumentRequestDataType();
+        const AwsTextractAnalyzeDocumentResponseDataType ResponseType =
             new AwsTextractAnalyzeDocumentResponseDataType();
     }
 

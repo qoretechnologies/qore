@@ -34,7 +34,7 @@
 module AwsTextractDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for AWS Textract document AI";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -187,6 +187,9 @@ module AwsTextractDataProvider {
     and timestamp/blob conversions. Native requests use signed AWS JSON 1.1 at <tt>/</tt>.
 
     @section AwsTextractDataProviderRelnotes Release Notes
+
+    @subsection AwsTextractDataProviderv1_3 AwsTextractDataProvider v1.3
+    - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
 
     @subsection AwsTextractDataProviderv1_2 AwsTextractDataProvider v1.2
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

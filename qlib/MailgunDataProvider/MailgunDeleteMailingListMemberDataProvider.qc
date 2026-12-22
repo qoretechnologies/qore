@@ -93,10 +93,12 @@ public class MailgunDeleteMailingListMemberDataProvider inherits MailgunDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static MailgunDeleteMailingListMemberRequestDataType RequestType();
+        const MailgunDeleteMailingListMemberRequestDataType RequestType =
+            new MailgunDeleteMailingListMemberRequestDataType();
 
         #! Response type
-        static MailgunDeleteMailingListMemberResponseDataType ResponseType();
+        const MailgunDeleteMailingListMemberResponseDataType ResponseType =
+            new MailgunDeleteMailingListMemberResponseDataType();
     }
 
     #! Creates the object with a REST client

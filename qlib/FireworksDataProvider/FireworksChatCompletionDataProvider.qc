@@ -36,11 +36,9 @@ public class FireworksChatCompletionDataProvider inherits FireworksDataProviderC
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static FireworksChatCompletionRequestDataType RequestType =
-            new FireworksChatCompletionRequestDataType();
+        const FireworksChatCompletionRequestDataType RequestType = new FireworksChatCompletionRequestDataType();
 
-        static FireworksChatCompletionResponseDataType ResponseType =
-            new FireworksChatCompletionResponseDataType();
+        const FireworksChatCompletionResponseDataType ResponseType = new FireworksChatCompletionResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : FireworksDataProviderCommon(rest) {

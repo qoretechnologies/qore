@@ -151,10 +151,10 @@ public class ShipStationCreateLabelForOrderDataProvider inherits ShipStationData
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ShipStationCreateLabelForOrderRequestDataType RequestType();
+        const ShipStationCreateLabelForOrderRequestDataType RequestType = new ShipStationCreateLabelForOrderRequestDataType();
 
         #! Response type
-        static ShipStationShipmentDataType ResponseType();
+        const ShipStationShipmentDataType ResponseType = new ShipStationShipmentDataType();
     }
 
     #! Creates the object with a REST client

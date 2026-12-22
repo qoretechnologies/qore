@@ -107,8 +107,7 @@ public class BgeM3FastApiHealthDataProvider inherits BgeM3FastApiDataProviderCom
         });
 
         #! Response type
-        static BgeM3FastApiHealthResponseDataType ResponseType =
-            new BgeM3FastApiHealthResponseDataType();
+        const BgeM3FastApiHealthResponseDataType ResponseType = new BgeM3FastApiHealthResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

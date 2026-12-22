@@ -52,10 +52,10 @@ public class InstantlyGetWorkspaceDataProvider inherits InstantlyDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetWorkspaceRequestDataType RequestType();
+        const InstantlyGetWorkspaceRequestDataType RequestType = new InstantlyGetWorkspaceRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("GetWorkspaceResponse");
+        const HashDataType ResponseType = new HashDataType("GetWorkspaceResponse");
     }
 
     #! Creates the object with a REST client

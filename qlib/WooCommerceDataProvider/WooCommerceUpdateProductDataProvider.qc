@@ -333,10 +333,10 @@ public class WooCommerceUpdateProductDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceUpdateProductRequestDataType RequestType();
+        const WooCommerceUpdateProductRequestDataType RequestType = new WooCommerceUpdateProductRequestDataType();
 
         #! Response type
-        static WooCommerceProductDataType ResponseType();
+        const WooCommerceProductDataType ResponseType = new WooCommerceProductDataType();
 
         #! Field names that only apply to specific product types or to downloadable products
         const TypeSpecificFields = WooCommerceCreateProductDataProvider::TypeSpecificFields;

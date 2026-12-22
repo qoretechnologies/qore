@@ -41,10 +41,10 @@ public class LinearCreateCycleDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the cycle data to create
-        static LinearCycleCreateDataType RequestType();
+        const LinearCycleCreateDataType RequestType = new LinearCycleCreateDataType();
 
         #! Response type - the created cycle
-        static LinearCycleDataType ResponseType();
+        const LinearCycleDataType ResponseType = new LinearCycleDataType();
     }
 
     #! Creates the object with a REST client

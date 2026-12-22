@@ -3502,7 +3502,7 @@
       - query values are written as OData literals of their type in percent-encoded query options, and fields and
         columns must be OData identifiers
         (<a href="https://github.com/qoretechnologies/qore/issues/6596">issue 6596</a>)
-      - see @ref cdsrestdataprovider_v2_2 for all changes
+      - see @ref cdsrestdataprovider_v2_4, @ref cdsrestdataprovider_v2_3 and @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
@@ -3636,7 +3636,15 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
-      - see @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+      - security fix: @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
+        "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
+        \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
+        <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
+      - shared data provider types are constants and types handed out to sandboxed code are marked as registered
+        (see @ref dataprovider_type_sharing;
+        <a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
+      - see @ref dataprovider_v3_28, @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25,
+        @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
         @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
@@ -3686,7 +3694,11 @@
     - @ref discorddataproviderintro "DiscordDataProvider" module
       - API calls are made with an asynchronous @ref DiscordRestClient::DiscordRestClientIo "DiscordRestClientIo"
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref Discorddataprovider_v2_1 for all changes
+      - provider information static members are \c private:internal with getter methods, and
+        \c DiscordGuildDataProvider::registerChild() updates child flags and summaries accurately
+        (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)
+      - see @ref Discorddataprovider_v2_4, @ref Discorddataprovider_v2_3, @ref Discorddataprovider_v2_2 and
+        @ref Discorddataprovider_v2_1 for all changes
 
     - @ref discordrestclientintro "DiscordRestClient" module
       - an explicit host and port in the connection URL are preserved (see @ref discordrestclientv1_2)
@@ -3972,7 +3984,7 @@
 
     - @ref mapperintro "Mapper" module
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
-      - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
+      - see @ref mapperv1_11, @ref mapperv1_10, @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
     - @ref mewsrestclientintro "MewsRestClient" module
       - the connection URL is not generated automatically and must be supplied by the user
@@ -4191,8 +4203,8 @@
       - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_3, @ref salesforcerestdataprovider_v2_2 and @ref
-        salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_4, @ref salesforcerestdataprovider_v2_3,
+        @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files

@@ -37,8 +37,7 @@ public class OllamaListModelsDataProvider inherits OllamaDataProviderCommon {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static OllamaListModelsResponseDataType ResponseType =
-            new OllamaListModelsResponseDataType();
+        const OllamaListModelsResponseDataType ResponseType = new OllamaListModelsResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : OllamaDataProviderCommon(rest) {

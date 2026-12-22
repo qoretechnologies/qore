@@ -128,10 +128,10 @@ public class WooCommerceCreateTaxRateDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceCreateTaxRateRequestDataType RequestType();
+        const WooCommerceCreateTaxRateRequestDataType RequestType = new WooCommerceCreateTaxRateRequestDataType();
 
         #! Response type
-        static WooCommerceTaxRateDataType ResponseType();
+        const WooCommerceTaxRateDataType ResponseType = new WooCommerceTaxRateDataType();
     }
 
     #! Creates the object with a REST client

@@ -72,10 +72,11 @@ public class ConstantContactUpdateEmailCampaignDataProvider inherits ConstantCon
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Static request type
-        static ConstantContactUpdateEmailCampaignRequestDataType RequestType();
+        const ConstantContactUpdateEmailCampaignRequestDataType RequestType =
+            new ConstantContactUpdateEmailCampaignRequestDataType();
 
         #! Static response type
-        static ConstantContactEmailCampaignDataType ResponseType();
+        const ConstantContactEmailCampaignDataType ResponseType = new ConstantContactEmailCampaignDataType();
     }
 
     #! Creates the object with a REST client

@@ -157,8 +157,8 @@ public class KeapUpdateContactDataProvider inherits KeapDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType ResponseType = new KeapContactDataType();
-        static *AbstractDataProviderType RequestType = new KeapUpdateContactRequestDataType();
+        const AbstractDataProviderType ResponseType = new KeapContactDataType();
+        const AbstractDataProviderType RequestType = new KeapUpdateContactRequestDataType();
     }
 
     constructor(KeapRestClient::KeapRestClientIo rest) : KeapDataProviderBase(rest) {

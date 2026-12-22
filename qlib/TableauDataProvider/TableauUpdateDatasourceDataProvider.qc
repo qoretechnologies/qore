@@ -89,7 +89,7 @@ public class TableauUpdateDatasourceDataProvider inherits TableauDataProviderBas
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type for action registration
-        static TableauDatasourceDataType ResponseType();
+        const TableauDatasourceDataType ResponseType = new TableauDatasourceDataType();
     }
 
     constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProviderBase(rest) {

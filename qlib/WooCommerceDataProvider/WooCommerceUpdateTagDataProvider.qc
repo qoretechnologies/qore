@@ -75,9 +75,9 @@ public class WooCommerceUpdateTagDataProvider inherits WooCommerceDataProviderBa
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static WooCommerceUpdateTagRequestDataType RequestType();
+        const WooCommerceUpdateTagRequestDataType RequestType = new WooCommerceUpdateTagRequestDataType();
 
-        static WooCommerceTagDataType ResponseType();
+        const WooCommerceTagDataType ResponseType = new WooCommerceTagDataType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

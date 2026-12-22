@@ -78,10 +78,11 @@ public class InstantlyPatchWorkspaceMemberDataProvider inherits InstantlyDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyPatchWorkspaceMemberRequestDataType RequestType();
+        const InstantlyPatchWorkspaceMemberRequestDataType RequestType =
+            new InstantlyPatchWorkspaceMemberRequestDataType();
 
         #! Response type
-        static InstantlyWorkspaceMemberDataType ResponseType();
+        const InstantlyWorkspaceMemberDataType ResponseType = new InstantlyWorkspaceMemberDataType();
     }
 
     #! Creates the object with a REST client

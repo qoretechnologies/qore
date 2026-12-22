@@ -68,10 +68,11 @@ public class WooCommerceUpdateOrderStatusDataProvider inherits WooCommerceDataPr
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceUpdateOrderStatusRequestDataType RequestType();
+        const WooCommerceUpdateOrderStatusRequestDataType RequestType =
+            new WooCommerceUpdateOrderStatusRequestDataType();
 
         #! Response type
-        static WooCommerceOrderDataType ResponseType();
+        const WooCommerceOrderDataType ResponseType = new WooCommerceOrderDataType();
     }
 
     #! Creates the object with a REST client

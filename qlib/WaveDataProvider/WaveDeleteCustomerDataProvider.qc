@@ -78,10 +78,10 @@ public class WaveDeleteCustomerDataProvider inherits WaveDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the customer ID to delete
-        static WaveDeleteCustomerRequestDataType RequestType();
+        const WaveDeleteCustomerRequestDataType RequestType = new WaveDeleteCustomerRequestDataType();
 
         #! Response type - success indicator
-        static WaveDeleteCustomerResponseDataType ResponseType();
+        const WaveDeleteCustomerResponseDataType ResponseType = new WaveDeleteCustomerResponseDataType();
     }
 
     #! Creates the object with a REST client

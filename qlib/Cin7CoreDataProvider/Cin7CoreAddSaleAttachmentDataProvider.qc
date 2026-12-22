@@ -41,10 +41,10 @@ public class Cin7CoreAddSaleAttachmentDataProvider inherits Cin7CoreDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static Cin7CoreAddSaleAttachmentRequestDataType RequestType();
+        const Cin7CoreAddSaleAttachmentRequestDataType RequestType = new Cin7CoreAddSaleAttachmentRequestDataType();
 
         #! Response type
-        static Cin7CoreSaleAttachmentDataType ResponseType();
+        const Cin7CoreSaleAttachmentDataType ResponseType = new Cin7CoreSaleAttachmentDataType();
     }
 
     #! Creates the object with a REST client

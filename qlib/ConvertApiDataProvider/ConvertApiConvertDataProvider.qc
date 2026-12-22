@@ -101,10 +101,11 @@ public class ConvertApiConvertDataProvider inherits ConvertApiConversionDataProv
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        static ConvertApiConvertRequestDataType RequestType();
+        const ConvertApiConvertRequestDataType RequestType = new ConvertApiConvertRequestDataType();
 
         #! The request type for checking a request when the converter's parameters cannot be read
-        static ConvertApiConvertAnyParameterRequestDataType AnyParameterRequestType();
+        const ConvertApiConvertAnyParameterRequestDataType AnyParameterRequestType =
+            new ConvertApiConvertAnyParameterRequestDataType();
     }
 
     #! Creates the object with a REST client

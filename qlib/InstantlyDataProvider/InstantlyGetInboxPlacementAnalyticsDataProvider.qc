@@ -52,10 +52,11 @@ public class InstantlyGetInboxPlacementAnalyticsDataProvider inherits InstantlyD
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyGetInboxPlacementAnalyticsRequestDataType RequestType();
+        const InstantlyGetInboxPlacementAnalyticsRequestDataType RequestType =
+            new InstantlyGetInboxPlacementAnalyticsRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("GetInboxPlacementAnalyticsResponse");
+        const HashDataType ResponseType = new HashDataType("GetInboxPlacementAnalyticsResponse");
     }
 
     #! Creates the object with a REST client

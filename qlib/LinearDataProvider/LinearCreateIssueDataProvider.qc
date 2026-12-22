@@ -41,10 +41,10 @@ public class LinearCreateIssueDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the issue data to create
-        static LinearIssueCreateDataType RequestType();
+        const LinearIssueCreateDataType RequestType = new LinearIssueCreateDataType();
 
         #! Response type - the created issue
-        static LinearIssueDataType ResponseType();
+        const LinearIssueDataType ResponseType = new LinearIssueDataType();
     }
 
     #! Creates the object with a REST client

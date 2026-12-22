@@ -43,10 +43,14 @@ public class AssemblyAiTranscribeRequestDataType inherits HashDataType {
                 "default_value": AssemblyAiRestClientBase::DefaultTranscriptionTimeout,
             },
         };
-        #! Schema fields and polling controls, preserving nested type metadata
-        static hash<string, AbstractDataField> Fields = {};
     }
     private:internal {
+        #! Schema fields and polling controls, preserving nested type metadata
+        /** A cache that every type of the process shares, built by makeFields(); private:internal, so that only
+            this class sets it (qore#7938)
+        */
+        static hash<string, AbstractDataField> Fields = {};
+
         static Mutex field_lock();
     }
     #! Constructs the complete transcription request type

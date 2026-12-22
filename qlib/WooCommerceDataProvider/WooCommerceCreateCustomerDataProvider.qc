@@ -98,10 +98,10 @@ public class WooCommerceCreateCustomerDataProvider inherits WooCommerceDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceCreateCustomerRequestDataType RequestType();
+        const WooCommerceCreateCustomerRequestDataType RequestType = new WooCommerceCreateCustomerRequestDataType();
 
         #! Response type
-        static WooCommerceCustomerDataType ResponseType();
+        const WooCommerceCustomerDataType ResponseType = new WooCommerceCustomerDataType();
     }
 
     #! Creates the object with a REST client

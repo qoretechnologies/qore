@@ -41,8 +41,7 @@ public class GroqListModelsDataProvider inherits GroqDataProviderCommon {
         });
 
         #! Response type
-        static GroqListModelsResponseDataType ResponseType =
-            new GroqListModelsResponseDataType();
+        const GroqListModelsResponseDataType ResponseType = new GroqListModelsResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

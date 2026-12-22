@@ -74,10 +74,10 @@ public class WooCommerceUpdateSettingDataProvider inherits WooCommerceDataProvid
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceUpdateSettingRequestDataType RequestType();
+        const WooCommerceUpdateSettingRequestDataType RequestType = new WooCommerceUpdateSettingRequestDataType();
 
         #! Response type
-        static WooCommerceSettingDataType ResponseType();
+        const WooCommerceSettingDataType ResponseType = new WooCommerceSettingDataType();
     }
 
     #! Creates the object with a REST client

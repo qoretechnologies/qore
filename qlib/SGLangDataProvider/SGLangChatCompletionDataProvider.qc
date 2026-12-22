@@ -44,10 +44,10 @@ public class SGLangChatCompletionDataProvider inherits SGLangDataProviderCommon 
         });
 
         #! Request type
-        static SGLangChatCompletionRequestDataType RequestType = new SGLangChatCompletionRequestDataType();
+        const SGLangChatCompletionRequestDataType RequestType = new SGLangChatCompletionRequestDataType();
 
         #! Response type
-        static SGLangChatCompletionResponseDataType ResponseType = new SGLangChatCompletionResponseDataType();
+        const SGLangChatCompletionResponseDataType ResponseType = new SGLangChatCompletionResponseDataType();
     }
 
     #! Creates the object from a RestClientIo client

@@ -67,10 +67,10 @@ public class InstantlyPatchBlockListDataProvider inherits InstantlyDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyPatchBlockListRequestDataType RequestType();
+        const InstantlyPatchBlockListRequestDataType RequestType = new InstantlyPatchBlockListRequestDataType();
 
         #! Response type
-        static InstantlyBlockListEntryDataType ResponseType();
+        const InstantlyBlockListEntryDataType ResponseType = new InstantlyBlockListEntryDataType();
     }
 
     #! Creates the object with a REST client

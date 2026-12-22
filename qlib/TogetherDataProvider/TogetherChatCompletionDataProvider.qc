@@ -37,11 +37,9 @@ public class TogetherChatCompletionDataProvider inherits TogetherDataProviderCom
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static TogetherChatCompletionRequestDataType RequestType =
-            new TogetherChatCompletionRequestDataType();
+        const TogetherChatCompletionRequestDataType RequestType = new TogetherChatCompletionRequestDataType();
 
-        static TogetherChatCompletionResponseDataType ResponseType =
-            new TogetherChatCompletionResponseDataType();
+        const TogetherChatCompletionResponseDataType ResponseType = new TogetherChatCompletionResponseDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TogetherDataProviderCommon(rest) {

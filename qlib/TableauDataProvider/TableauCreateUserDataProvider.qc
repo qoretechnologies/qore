@@ -89,7 +89,7 @@ public class TableauCreateUserDataProvider inherits TableauDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type for action registration
-        static TableauUserDataType ResponseType();
+        const TableauUserDataType ResponseType = new TableauUserDataType();
     }
 
     constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProviderBase(rest) {

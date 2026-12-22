@@ -41,7 +41,7 @@ public class WooCommerceSystemStatusDataProvider inherits WooCommerceDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type
-        static WooCommerceSystemStatusDataType ResponseType();
+        const WooCommerceSystemStatusDataType ResponseType = new WooCommerceSystemStatusDataType();
     }
 
     #! Creates the object with a REST client

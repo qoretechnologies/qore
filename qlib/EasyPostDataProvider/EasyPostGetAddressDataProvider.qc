@@ -34,8 +34,8 @@ public class EasyPostGetAddressDataProvider inherits EasyPostDataProviderBase {
             "constructor_options": ConstructorOptions,
         };
         const ConstructorOptions = BaseConstructorOptions;
-        static EasyPostGetAddressRequestDataType RequestType();
-        static EasyPostAddressType ResponseType();
+        const EasyPostGetAddressRequestDataType RequestType = new EasyPostGetAddressRequestDataType();
+        const EasyPostAddressType ResponseType = new EasyPostAddressType();
     }
 
     constructor(*RestClientIo::RestClientIo rest) : EasyPostDataProviderBase(rest) {

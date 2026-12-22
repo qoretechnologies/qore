@@ -61,10 +61,10 @@ public class InstantlyDeleteEmailDataProvider inherits InstantlyDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDeleteEmailRequestDataType RequestType();
+        const InstantlyDeleteEmailRequestDataType RequestType = new InstantlyDeleteEmailRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("DeleteEmailResponse");
+        const HashDataType ResponseType = new HashDataType("DeleteEmailResponse");
     }
 
     #! Creates the object with a REST client

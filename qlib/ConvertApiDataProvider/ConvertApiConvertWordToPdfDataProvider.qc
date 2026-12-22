@@ -129,7 +129,7 @@ public class ConvertApiConvertWordToPdfDataProvider inherits ConvertApiConversio
         const ConstructorOptions = BaseConstructorOptions;
 
         #! The request type
-        static ConvertApiConvertWordToPdfRequestDataType RequestType();
+        const ConvertApiConvertWordToPdfRequestDataType RequestType = new ConvertApiConvertWordToPdfRequestDataType();
     }
 
     #! Creates the object with a REST client

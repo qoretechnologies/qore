@@ -41,10 +41,10 @@ public class LinearCreateLabelDataProvider inherits LinearDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - the label data to create
-        static LinearLabelCreateDataType RequestType();
+        const LinearLabelCreateDataType RequestType = new LinearLabelCreateDataType();
 
         #! Response type - the created label
-        static LinearLabelDataType ResponseType();
+        const LinearLabelDataType ResponseType = new LinearLabelDataType();
     }
 
     #! Creates the object with a REST client

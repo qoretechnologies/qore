@@ -14,7 +14,7 @@ public class KatanaCreatePurchaseOrderDataProvider inherits KatanaDataProviderBa
         };
         const ConstructorOptions = BaseConstructorOptions;
 
-        static KatanaCreatePurchaseOrderRequestDataType RequestType();
+        const KatanaCreatePurchaseOrderRequestDataType RequestType = new KatanaCreatePurchaseOrderRequestDataType();
 
         #! Fields submittable only when <tt>entity_type</tt> is <tt>outsourced</tt>
         const OutsourcedOnlyFields = ("tracking_location_id",);

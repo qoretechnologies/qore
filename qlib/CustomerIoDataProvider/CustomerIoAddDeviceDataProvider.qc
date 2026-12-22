@@ -93,7 +93,7 @@ public class CustomerIoAddDeviceDataProvider inherits CustomerIoDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoAddDeviceRequestDataType RequestType();
+        const CustomerIoAddDeviceRequestDataType RequestType = new CustomerIoAddDeviceRequestDataType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

@@ -92,7 +92,7 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
 
     public {
         #! Record type
-        static UnleashedCreditNoteDataType recordType();
+        const UnleashedCreditNoteDataType recordType = new UnleashedCreditNoteDataType();
     }
 
     #! Creates the object with a REST client

@@ -41,10 +41,10 @@ public class ShippoCreateLabelByRateDataProvider inherits ShippoDataProviderBase
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static ShippoCreateLabelByRateRequestDataType RequestType();
+        const ShippoCreateLabelByRateRequestDataType RequestType = new ShippoCreateLabelByRateRequestDataType();
 
         #! Response type
-        static ShippoTransactionDataType ResponseType();
+        const ShippoTransactionDataType ResponseType = new ShippoTransactionDataType();
     }
 
     #! Creates the object with a REST client

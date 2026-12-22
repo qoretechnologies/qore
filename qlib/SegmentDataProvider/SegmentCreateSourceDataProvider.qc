@@ -92,8 +92,8 @@ public class SegmentCreateSourceDataProvider inherits SegmentDataProviderBase {
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
 
-        static SegmentCreateSourceRequestDataType RequestType();
-        static SegmentSourceDataType ResponseType();
+        const SegmentCreateSourceRequestDataType RequestType = new SegmentCreateSourceRequestDataType();
+        const SegmentSourceDataType ResponseType = new SegmentSourceDataType();
     }
 
     constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {}

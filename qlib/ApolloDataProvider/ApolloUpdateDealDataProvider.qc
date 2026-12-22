@@ -98,8 +98,8 @@ public class ApolloUpdateDealDataProvider inherits ApolloDataProviderBase {
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static *AbstractDataProviderType ResponseType = new ApolloDealDataType();
-        static *AbstractDataProviderType RequestType = new ApolloUpdateDealRequestDataType();
+        const AbstractDataProviderType ResponseType = new ApolloDealDataType();
+        const AbstractDataProviderType RequestType = new ApolloUpdateDealRequestDataType();
     }
 
     constructor(ApolloRestClient::ApolloRestClientIo rest) : ApolloDataProviderBase(rest) {

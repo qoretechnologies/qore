@@ -65,9 +65,9 @@ public class WooCommerceDeleteCategoryDataProvider inherits WooCommerceDataProvi
 
         const ConstructorOptions = BaseConstructorOptions;
 
-        static WooCommerceDeleteCategoryRequestDataType RequestType();
+        const WooCommerceDeleteCategoryRequestDataType RequestType = new WooCommerceDeleteCategoryRequestDataType();
 
-        static WooCommerceCategoryDataType ResponseType();
+        const WooCommerceCategoryDataType ResponseType = new WooCommerceCategoryDataType();
     }
 
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest)

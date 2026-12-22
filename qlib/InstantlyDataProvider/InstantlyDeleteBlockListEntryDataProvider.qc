@@ -61,10 +61,11 @@ public class InstantlyDeleteBlockListEntryDataProvider inherits InstantlyDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyDeleteBlockListEntryRequestDataType RequestType();
+        const InstantlyDeleteBlockListEntryRequestDataType RequestType =
+            new InstantlyDeleteBlockListEntryRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("DeleteBlockListEntryResponse");
+        const HashDataType ResponseType = new HashDataType("DeleteBlockListEntryResponse");
     }
 
     #! Creates the object with a REST client

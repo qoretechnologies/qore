@@ -61,10 +61,10 @@ public class InstantlyMarkThreadAsReadDataProvider inherits InstantlyDataProvide
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static InstantlyMarkThreadAsReadRequestDataType RequestType();
+        const InstantlyMarkThreadAsReadRequestDataType RequestType = new InstantlyMarkThreadAsReadRequestDataType();
 
         #! Response type
-        static HashDataType ResponseType("MarkThreadAsReadResponse");
+        const HashDataType ResponseType = new HashDataType("MarkThreadAsReadResponse");
     }
 
     #! Creates the object with a REST client

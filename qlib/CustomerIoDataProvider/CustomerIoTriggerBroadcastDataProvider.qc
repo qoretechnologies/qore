@@ -138,7 +138,7 @@ public class CustomerIoTriggerBroadcastDataProvider inherits CustomerIoDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoTriggerBroadcastRequestDataType RequestType();
+        const CustomerIoTriggerBroadcastRequestDataType RequestType = new CustomerIoTriggerBroadcastRequestDataType();
     }
 
     #! Creates the object with a REST client

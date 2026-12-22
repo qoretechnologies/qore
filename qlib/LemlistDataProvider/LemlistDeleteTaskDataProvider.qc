@@ -80,10 +80,10 @@ public class LemlistDeleteTaskDataProvider inherits LemlistDataProviderBase {
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static LemlistDeleteTaskRequestDataType RequestType();
+        const LemlistDeleteTaskRequestDataType RequestType = new LemlistDeleteTaskRequestDataType();
 
         #! Response type
-        static LemlistDeleteTaskResponseDataType ResponseType();
+        const LemlistDeleteTaskResponseDataType ResponseType = new LemlistDeleteTaskResponseDataType();
     }
 
     #! Creates the object with a REST client

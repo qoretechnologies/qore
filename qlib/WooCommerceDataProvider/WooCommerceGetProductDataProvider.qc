@@ -60,10 +60,10 @@ public class WooCommerceGetProductDataProvider inherits WooCommerceDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceGetProductRequestDataType RequestType();
+        const WooCommerceGetProductRequestDataType RequestType = new WooCommerceGetProductRequestDataType();
 
         #! Response type
-        static WooCommerceProductDataType ResponseType();
+        const WooCommerceProductDataType ResponseType = new WooCommerceProductDataType();
     }
 
     #! Creates the object with a REST client

@@ -41,10 +41,10 @@ public class UnleashedCompleteSalesOrderDataProvider inherits UnleashedDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static UnleashedCompleteSalesOrderRequestDataType RequestType();
+        const UnleashedCompleteSalesOrderRequestDataType RequestType = new UnleashedCompleteSalesOrderRequestDataType();
 
         #! Response type
-        static UnleashedSalesOrderDataType ResponseType();
+        const UnleashedSalesOrderDataType ResponseType = new UnleashedSalesOrderDataType();
     }
 
     #! Creates the object with a REST client

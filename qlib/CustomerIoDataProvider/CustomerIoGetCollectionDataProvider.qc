@@ -62,10 +62,10 @@ public class CustomerIoGetCollectionDataProvider inherits CustomerIoDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoGetCollectionRequestDataType RequestType();
+        const CustomerIoGetCollectionRequestDataType RequestType = new CustomerIoGetCollectionRequestDataType();
 
         #! Response type
-        static CustomerIoCollectionDataType ResponseType();
+        const CustomerIoCollectionDataType ResponseType = new CustomerIoCollectionDataType();
     }
 
     #! Creates the object with a REST client

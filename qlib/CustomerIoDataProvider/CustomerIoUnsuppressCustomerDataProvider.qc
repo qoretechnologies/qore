@@ -61,7 +61,8 @@ public class CustomerIoUnsuppressCustomerDataProvider inherits CustomerIoDataPro
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static CustomerIoUnsuppressCustomerRequestDataType RequestType();
+        const CustomerIoUnsuppressCustomerRequestDataType RequestType =
+            new CustomerIoUnsuppressCustomerRequestDataType();
 
         #! Response type
         #! Response type: auto hash (Track API returns empty body on success)

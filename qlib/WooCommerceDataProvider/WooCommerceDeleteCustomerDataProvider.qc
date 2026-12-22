@@ -74,10 +74,10 @@ public class WooCommerceDeleteCustomerDataProvider inherits WooCommerceDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        static WooCommerceDeleteCustomerRequestDataType RequestType();
+        const WooCommerceDeleteCustomerRequestDataType RequestType = new WooCommerceDeleteCustomerRequestDataType();
 
         #! Response type
-        static WooCommerceCustomerDataType ResponseType();
+        const WooCommerceCustomerDataType ResponseType = new WooCommerceCustomerDataType();
     }
 
     #! Creates the object with a REST client
