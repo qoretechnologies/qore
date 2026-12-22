@@ -1039,6 +1039,21 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             <SafeUrlRow>{"url": "gen://h/p?x%26sess.id&ZQX",
                 "safe": "gen://h/p?x%26sess.id&<masked>",
                 "uh": {"host": "h", "path": "/p?x%26sess.id&<masked>"}},
+            # a decoded name at the end after a decoded "=", which separates a name in a value as in
+            # hasSensitiveParamName() ("u=password=p"); the shared rule does not call the whole text ("x=state",
+            # "x=code") sensitive (review of 0be56dc191)
+            <SafeUrlRow>{"url": "gen://h/p?x%3Dstate&ZQX",
+                "safe": "gen://h/p?x%3Dstate&<masked>",
+                "uh": {"host": "h", "path": "/p?x%3Dstate&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%3Dcode&ZQX",
+                "safe": "gen://h/p?x%3Dcode&<masked>",
+                "uh": {"host": "h", "path": "/p?x%3Dcode&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&x%3Dstate#ZQX",
+                "safe": "gen://h/p?a&x%3Dstate#<masked>",
+                "uh": {"host": "h", "path": "/p?a&x%3Dstate#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%253Dstate&ZQX",
+                "safe": "gen://h/p?x%253Dstate&<masked>",
+                "uh": {"host": "h", "path": "/p?x%253Dstate&<masked>"}},
             # a name of more parts than are checked one by one is taken as sensitive (review N4)
             <SafeUrlRow>{"url": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=v&b=ZQX",
                 "safe": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=<masked>&<masked>",
