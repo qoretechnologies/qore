@@ -28217,6 +28217,30 @@ static const QoreTypeInfo* get_compound_default_type(const QoreTypeInfo* ti) {
     return plain != ti && has_compound_default_value(plain) ? plain : ti;
 }
 
+//! returns true if += adds the members of an object to a hash that the lvalue holds or that the operation gives it
+static bool qore_plus_equals_changes_hash(LValueHelper& v) {
+    const qore_type_t t = v.getType();
+    return t == NT_HASH || t == NT_WEAKREF_HASH
+        || ((t == NT_NOTHING || t == NT_NULL)
+            && is_compound_container_type(get_compound_default_type(v.getTypeInfo()), NT_HASH));
+}
+
+// documented in QoreIRInterpreter.h
+QORE_INTERN_COLD void qore_plus_equals_take_operand_copy(LValueHelper& v, ValueHolder& right_holder) {
+    const QoreBindRetry& retry = *v.getBindRetry();
+    // if another thread or the bind of a reference has replaced the hash since the members were copied, the operation
+    // takes the object, as it does for the value that the lvalue holds now
+    const AbstractQoreNode* operand = qore_plus_equals_changes_hash(v)
+        ? static_cast<const AbstractQoreNode*>(retry.getOperandCopy())
+        : static_cast<const AbstractQoreNode*>(retry.getCopiedOperand());
+    if (right_holder->getInternalNode() != operand) {
+        // room for the save first (qore#8081)
+        v.reserveTemp();
+        v.saveTemp(right_holder.release());
+        right_holder = const_cast<AbstractQoreNode*>(operand)->refSelf();
+    }
+}
+
 //! returns the base type of the numeric enum type of an lvalue (NT_INT, NT_FLOAT or NT_NUMBER), else NT_NOTHING
 /** += and -= give an lvalue with no value the default value of its type before the operation; an enum lvalue, whose
     type refuses the plain value the operation computes, is left without a value, as the AST interpreter's int
@@ -28371,9 +28395,8 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     // and it is released before a setter of a member held in external storage runs
     ReferenceHolder<QoreObject> holder(o, xsink);
     v.leaveUnchangedLValue();
-    // the object is locked below: not with the lock of the weak container that holds it held (qore#9641); the
-    // reference taken above keeps it
-    v.releaseWeakWrite();
+    // the object is locked below: not with the lock of the weak container that holds it held (qore#9641)
+    v.releaseWeakWriteForObject(o);
     if (merge) {
         // as for an object that the lvalue holds (doPlusEqualsOnLValueImpl()): the merge is made after the lvalue has
         // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
@@ -28469,6 +28492,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             return QoreValue();
         }
         vtype = NT_HASH;
+    } else if (v.viewsWeakContainer()) [[unlikely]] {
+        // the store site has the container already, whose type it checked (qore#9641)
+        if (vtype == NT_LIST) {
+            weak_list = v.getListForChange();
+        } else {
+            assert(vtype == NT_HASH);
+            weak_hash = v.getHashForChange();
+        }
     } else if (vtype == NT_WEAKREF) [[unlikely]] {
         // a weak reference to an object: a hash or an object is merged into the object, which the lvalue keeps the
         // weak reference to (qore#7403)
@@ -28489,6 +28520,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
 
     if (vtype == NT_NOTHING || vtype == NT_NULL) {
         const QoreTypeInfo* typeInfo = v.getTypeInfo();
+        // the members of an object are added to the hash that the operation makes: copied first, before the lvalue is
+        // given the hash, if a change through a weak reference holds its lock (see the hash branch below, qore#9641)
+        if (v.holdsWeakWrite() && right.getType() == NT_OBJECT && qore_plus_equals_changes_hash(v)
+                && qore_auto_vlock_ops(&v.getAutoVLock()).getRWL()
+                    != &qore_object_private::get(*right.get<QoreObject>())->rml) [[unlikely]] {
+            v.deferOperandCopy(right.get<QoreObject>());
+            return QoreValue();
+        }
         // a numeric or string enum lvalue with no value gets no default value: the operation raises the type error
         // (see qore_numeric_enum_lvalue_base_type()), as the plain value that it would make is refused (qore#6195);
         // an or-nothing enum lvalue is left unchanged by NOTHING, as below
@@ -28676,6 +28715,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 } else {
                     hp->merge(*qore_hash_private::get(**members), sdh, xsink);
                 }
+            } else if (v.holdsWeakWrite()) [[unlikely]] {
+                // the hash is changed through a weak reference, whose lock is held: no lock of an object is taken
+                // with it held, so the store is made again with a copy of the members, which is made with no lock
+                // held; the hash can be an element of the container locked, which can change once the lock is
+                // released, so the lock is not released and taken again here (qore#9641)
+                v.deferOperandCopy(right.get<QoreObject>());
+                return QoreValue();
             } else if (v.needsRegisteredDetach()) [[unlikely]] {
                 // the members of the object added to a registered graph hold no container that a weak reference
                 // designates (qore#8936): they are merged into a hash of their own first, which is detached
@@ -28689,30 +28735,6 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     return QoreValue();
                 }
                 auto* hp = qore_hash_private::get(*target_hash());
-                if constexpr (Lexical) {
-                    hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
-                } else {
-                    hp->merge(*qore_hash_private::get(**members), sdh, xsink);
-                }
-            } else if (v.holdsWeakWrite()) [[unlikely]] {
-                // the hash is changed through a weak reference: the members of the object are read, with its lock
-                // taken, into a hash of its own while the lock of the changes through weak references is released
-                // (an object lock is never taken with it held), and merged into the hash with it held again
-                // (qore#9641); the hash is kept by the lvalue's reference to it
-                QoreHashNode* h = weak_hash;
-                assert(h);
-                ReferenceHolder<QoreHashNode> members(new QoreHashNode(autoTypeInfo), xsink);
-                v.releaseWeakWrite();
-                if constexpr (Lexical) {
-                    op->mergeDataToHash(*members, sdh, xsink, policy);
-                } else {
-                    op->mergeDataToHash(*members, sdh, xsink);
-                }
-                v.lockWeakWrite(h);
-                if (*xsink) {
-                    return QoreValue();
-                }
-                auto* hp = qore_hash_private::get(*h);
                 if constexpr (Lexical) {
                     hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
                 } else {
@@ -28732,7 +28754,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         const QoreValue operand = right.isChar() ? qore_plus_equals_replace_char(right_holder) : right;
         QoreObject* o = v.getValue().get<QoreObject>();
         // the object is locked below: not with the lock of the weak container that holds it held (qore#9641)
-        qore_weak_write_pin weak_pin(v, o);
+        v.releaseWeakWriteForObject(o);
         // the lock that the lvalue holds: that of the object whose member is the lvalue (qore#7107); the operand's
         // type is needed only with accessor members or such a lock, so a merge into an object in a local variable
         // costs nothing more
@@ -28878,22 +28900,31 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_ast_store(const QoreValue& lvalue, 
 */
 static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, QoreValue converted,
         ValueHolder& right_holder, QoreValue& result, ExceptionSink* xsink) {
-    // a retry adds the value that an assignment of the first round took; the holder holds no value then, as the
-    // assignment took it
     if (!converted.isNothing()) [[unlikely]] {
+        // a retry adds the value that an assignment of the first round took
         v.saveTemp(right_holder.release());
         right_holder = converted;
+    } else if (v.hasOperandCopy()) [[unlikely]] {
+        qore_plus_equals_take_operand_copy(v, right_holder);
     }
     // the values that += adds to a container are checked with a probe before it is changed, and the store is
     // made again if the probe, or the assignment of the operation to an lvalue with no value, records references
     std::optional<QoreReferenceBindProbe> probe;
     bool may_bind = false;
-    if (qore_plus_equals_may_bind(v, *right_holder)) [[unlikely]] {
+    const int check = qore_plus_equals_may_bind(v, *right_holder);
+    if (check) [[unlikely]] {
+        if (check < 0) {
+            return -1;
+        }
         v.enableBindRetry();
         may_bind = true;
         if (qore_container_store_probe(v, *right_holder, true, nullptr, probe)) {
             return -1;
         }
+    } else if (right_holder->getType() == NT_OBJECT) [[unlikely]] {
+        // the members of an object can have to be copied before they are added (qore#9641)
+        v.enableBindRetry();
+        may_bind = true;
     }
     ValueHolder rv(doPlusEqualsOnLValue(v, right_holder, xsink), xsink);
     if (may_bind) [[unlikely]] {

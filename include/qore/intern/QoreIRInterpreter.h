@@ -158,11 +158,24 @@ DLLLOCAL uint64_t qore_ir_list_selector_step(uint64_t result_val, uint64_t seq_v
 DLLLOCAL QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh, LVCompoundOp compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink);
 
-//! Returns true if += of \a right to the lvalue of \a lvh can store a value that needs a reference element bound
+//! Returns 1 if += of \a right to the lvalue of \a lvh can store a value that needs a reference element bound, else 0
 /** A container whose element or member types can bind a reference, or an lvalue with no value whose type can, as for
-    the += operator of the AST interpreter: the values added are then checked with a probe first (qore#7391)
+    the += operator of the AST interpreter: the values added are then checked with a probe first (qore#7391).  For an
+    lvalue that holds a weak reference to a list or a hash, \a lvh designates that container afterwards, whose types
+    are the ones checked (LValueHelper::viewWeakContainer(), qore#9641).
+
+    @return -1 if an exception was raised, as the container of the weak reference was deleted
 */
-DLLLOCAL bool qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right);
+DLLLOCAL int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right);
+
+//! Gives += the copy of the members of its object operand that the last round of the store had made (qore#9641)
+/** Called if LValueHelper::hasOperandCopy() returns true.  The operation takes the object itself if the lvalue holds no
+    hash any more.
+
+    @param v holds the lvalue, resolved again
+    @param right_holder the operand, which is replaced
+*/
+DLLLOCAL void qore_plus_equals_take_operand_copy(LValueHelper& v, ValueHolder& right_holder);
 
 //! Applies a compound assignment to the lvalue that \a resolve resolves, binding reference elements outside its locks
 /** As qore_rt_apply_lvalue_compound(), with the LValueHelper made here: += that stores values that need a reference

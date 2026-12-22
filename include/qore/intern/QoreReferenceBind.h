@@ -42,6 +42,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -113,10 +114,24 @@
     initializers are the only Qore code that a conversion can run (a cast, which makes that conversion, holds no lvalue
     lock).
 
+    += of an object to a hash that is changed through a weak reference uses the same retry (qore#9641): the lock of the
+    changes through weak references is held, with which no lock of an object is taken, so the store is made again with
+    a copy of the object's members, made with no lock held (QoreBindRetry::setOperandCopy()).
+
+    A store that is put off while the lock of the changes through weak references is held evaluates nothing of its path
+    again when it is made again (qore#9641): the values that its path read with accessors and read gates are kept for
+    the next rounds (LValueHelper::keepGateValues()), and the value of a static variable with accessors is written back
+    only by the round that makes the store.  The helper keeps one value of a static variable: the accessors of a path
+    that reads two such values (through a reference in the first one) are called again.
+
     A store made with a helper that has no QoreBindRetry and that records a reference fails closed: it raises
     REFERENCE-BIND-ERROR and leaves its target unchanged.
 */
 
+class QoreHashNode;
+class QoreMemberInfo;
+class QoreVarInfo;
+class QoreObject;
 class ReferenceNode;
 class QoreTypeInfo;
 class ExceptionSink;
@@ -177,6 +192,22 @@ private:
     std::vector<QoreReferenceBindPair> pairs;
 };
 
+//! A value that the path of a store read with an accessor or a read gate (QoreBindRetry::addGateValue(), qore#9641)
+/** The references that it holds are released by QoreBindRetry::release(), with no lock held
+*/
+struct QoreBindRetryGate {
+    //! the object that has the member, held with a reference, or nullptr for a static variable
+    QoreObject* object;
+    //! the static variable with accessors, or nullptr
+    const QoreVarInfo* var;
+    //! the declaration of the member; nullptr for a member read with the read gate of the class
+    const QoreMemberInfo* info;
+    //! the name of the member
+    std::string member;
+    //! the value read, held with a reference
+    QoreValue value;
+};
+
 //! The state of a store whose check recorded reference elements to bind (qore#7391)
 /** Allocated by the first round that records references (QoreBindRetry::setPending())
 */
@@ -197,6 +228,18 @@ struct QoreBindRetryState {
     bool has_value = false;
     //! true if the last round recorded references
     bool is_pending = false;
+    //! the object operand of += on a hash whose members are copied before the store is made again, or nullptr; held
+    //! with a reference until the store has ended (see QoreBindRetry::setOperandCopy(), qore#9641)
+    QoreObject* copy_object = nullptr;
+    //! the copy of the members of \a copy_object, made by the round after the one that recorded it, or nullptr
+    QoreHashNode* copy_members = nullptr;
+    //! the values that the path of a store through a weak reference read with accessors and read gates, in the order
+    //! of the path: the next round takes them, so that the code that reads them runs once (qore#9641)
+    std::vector<QoreBindRetryGate> gates;
+    //! the number of values of \a gates that the current round has taken
+    size_t next_gate = 0;
+    //! values of \a gates that a later round did not take, as its path went elsewhere: released with the state
+    std::vector<QoreBindRetryGate> old_gates;
 
     DLLLOCAL explicit QoreBindRetryState(ExceptionSink* xsink) : xsink(xsink) {
     }
@@ -265,6 +308,57 @@ public:
     */
     DLLLOCAL void setPending(QoreValue& value, QoreReferenceBindPairList& pairs, ExceptionSink& error,
             LValueHelper& lvh);
+
+    //! records that the store has to be made again with a copy of the members of its operand \a o (qore#9641)
+    /** For += of an object to a hash that is changed through a weak reference: the lock of such changes is held (see
+        LValueHelper::lockWeakWrite()), and no lock of an object is taken with it held, so the members are copied by
+        again(), with no lock held, and the next rounds add the copy (getOperandCopy())
+
+        @param o the operand, which the retry references
+        @param xsink the exception sink of the store
+    */
+    DLLLOCAL void setOperandCopy(QoreObject* o, ExceptionSink* xsink);
+
+    //! returns the copy of the members of the operand (see setOperandCopy()), or nullptr if there is none
+    /** The retry keeps it, and the operand, until the store has ended
+    */
+    DLLLOCAL QoreHashNode* getOperandCopy() const {
+        return state ? state->copy_members : nullptr;
+    }
+
+    //! returns the operand whose members were copied; called only if getOperandCopy() returns a copy
+    DLLLOCAL QoreObject* getCopiedOperand() const {
+        assert(state && state->copy_members);
+        return state->copy_object;
+    }
+
+    //! starts to record the values that the path of the current round read, before the store is made again
+    /** @return the number of values that the round took from the last ones, which are kept: addGateValue() is called
+        for the values after them.  Values that the round did not take are not used again.
+    */
+    DLLLOCAL size_t startGateValues(ExceptionSink* xsink);
+
+    //! adds a value that the path read with an accessor or a read gate, for the next rounds (see startGateValues())
+    /** @param o the object that has the member, or nullptr for a static variable
+        @param var the static variable, or nullptr
+        @param member the name of the member, or nullptr for a static variable
+        @param info the declaration of the member, nullptr for a read gate
+        @param value the value read; the retry takes references of its own
+    */
+    DLLLOCAL void addGateValue(QoreObject* o, const QoreVarInfo* var, const char* member, const QoreMemberInfo* info,
+            const QoreValue& value);
+
+    //! returns true and gives the value that the last round read at this place of its path, if it read one
+    /** The values are taken in the order of the path, so that a member that the path reads twice is read twice
+
+        @param o the object that has the member, or nullptr for a static variable
+        @param var the static variable, or nullptr
+        @param member the name of the member, or nullptr for a static variable
+        @param info the declaration of the member, nullptr for a read gate
+        @param value set to the value, which the caller owns
+    */
+    DLLLOCAL bool takeGateValue(const QoreObject* o, const QoreVarInfo* var, const char* member,
+            const QoreMemberInfo* info, QoreValue& value);
 
     //! takes the state of \a other, which has none afterwards; this retry must have none
     DLLLOCAL void takeFrom(QoreBindRetry& other) {
@@ -399,6 +493,11 @@ private:
     lock of the lvalue held: its element type, its value type or the member types of its hashdecl can bind a reference
 */
 DLLLOCAL bool qore_container_store_may_bind(const QoreValue& container);
+
+//! returns a copy of the members of \a o that += adds to a hash, made with the object's lock alone (qore#9641)
+/** Called with no lvalue lock held; returns nullptr if an exception was raised
+*/
+DLLLOCAL QoreHashNode* qore_copy_operand_members(const QoreObject& o, ExceptionSink* xsink);
 
 //! returns true if push or unshift into the lvalue of \a lvh, which has no value, can bind a reference (qore#7391)
 /** The operation assigns the lvalue a new list of the element type of its list type first: true if that type can

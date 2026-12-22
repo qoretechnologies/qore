@@ -2702,26 +2702,6 @@ public:
     }
 };
 
-//! keeps an object allocated while an operation on it that takes its lock runs with the lock of the changes through weak
-//! references that the lvalue helper held released (see LValueHelper::pinAndReleaseWeakWrite(), qore#9641)
-class qore_weak_write_pin {
-public:
-    DLLLOCAL qore_weak_write_pin(LValueHelper& lvh, QoreObject* o) : pinned(lvh.pinAndReleaseWeakWrite(o)) {
-    }
-
-    DLLLOCAL ~qore_weak_write_pin() {
-        if (pinned) {
-            pinned->tDeref();
-        }
-    }
-
-    qore_weak_write_pin(const qore_weak_write_pin&) = delete;
-    qore_weak_write_pin& operator=(const qore_weak_write_pin&) = delete;
-
-private:
-    QoreObject* pinned;
-};
-
 class qore_object_lock_handoff_helper {
 private:
     qore_object_private* pobj;

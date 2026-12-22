@@ -232,11 +232,12 @@ QoreValue QorePlusEqualsOperatorNode::evalLexical(bool& needs_deref, ExceptionSi
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHelper& v, QoreValue converted,
         ValueHolder& right_holder, QoreValue& result, ExceptionSink* xsink) const {
-    // a retry adds the value that an assignment of the first round took; the holder holds no value then, as the
-    // assignment took it
     if (!converted.isNothing()) [[unlikely]] {
+        // a retry adds the value that an assignment of the first round took
         v.saveTemp(right_holder.release());
         right_holder = converted;
+    } else if (v.hasOperandCopy()) [[unlikely]] {
+        qore_plus_equals_take_operand_copy(v, right_holder);
     }
 
     // a container whose element or member types can bind a reference, or that the operation makes for an lvalue
@@ -245,6 +246,13 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
     std::optional<QoreReferenceBindProbe> probe;
     bool may_bind = false;
     qore_type_t vt = v.getType();
+    if ((vt == NT_WEAKREF_HASH || vt == NT_WEAKREF_LIST) && !right_holder->isNothing()) [[unlikely]] {
+        // the types of the container that the weak reference designates are the ones checked (qore#9641)
+        if (v.viewWeakContainer()) {
+            return -1;
+        }
+        vt = v.getType();
+    }
     if ((((vt == NT_LIST || vt == NT_HASH) && qore_container_store_may_bind(v.getValue()))
             || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::mayBindReference(v.getTypeInfo())))
             && !right_holder->isNothing()) [[unlikely]] {
@@ -257,6 +265,10 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
         if (qore_container_store_probe(v, *right_holder, true, Lexical ? &policy : nullptr, probe)) {
             return -1;
         }
+    } else if (right_holder->getType() == NT_OBJECT) [[unlikely]] {
+        // the members of an object can have to be copied before they are added (qore#9641)
+        v.enableBindRetry();
+        may_bind = true;
     }
 
     // the implementation is shared with the other execution modes
@@ -268,7 +280,8 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
     }
     if (may_bind) [[unlikely]] {
         probe.reset();
-        // an assignment of the operation (to an lvalue with no value) can leave the store to be made again
+        // an assignment of the operation (to an lvalue with no value) can leave the store to be made again, and so can
+        // an object whose members are copied first
         if (v.isBindPending()) {
             return -1;
         }
