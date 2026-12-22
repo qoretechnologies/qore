@@ -129,6 +129,7 @@ string sub push_tags_own() {
             addTestCase(cls + ": a declaration while an object that shares the context is registered",
                 \registeredMeanwhileClearPushTest(), cls);
             addTestCase(cls + ": the objects deleted after their registration are not kept", \deletedGuardTest(), cls);
+            addTestCase(cls + ": a live registered object is kept when the deleted ones are removed", \liveGuardTest(), cls);
             addTestCase(cls + ": an object of code that only parse options restrict, and what is made from it",
                 \restrictedMakerTest(), cls);
         }
@@ -688,6 +689,56 @@ string sub push_tags_own() {
                 assertEq(refused ? "SANDBOX-REGISTRATION-ERROR" : NOTHING,
                     tryRegister(sprintf("%s-po-%s-%d", i.key, d.key, sandboxed), d.value), label);
                 assertEq(!refused, SandboxManager::isRegisteredObject(d.value), label + ": registered");
+            }
+        }
+    }
+
+    #! a pass that removes the deleted objects from the context keeps the registered object that exists: a tenant
+    #! closure is still refused through the original after it
+    liveGuardTest(string cls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the count of the recorded objects requires a debug build");
+        }
+        Program t = tenant();
+        code tcode = t.callFunction("tenant_code");
+        hash<auto> i = classSpec(cls);
+        foreach string m in ("copy", "newDatasource") {
+            # the control without a registered object shows that the other recorded objects refuse nothing
+            foreach bool registered in (True, False) {
+                string label = sprintf("%s %s() registered: %y", i.key, m, registered);
+                object a = newObject(i.key, i.value);
+                code derive = object sub () { return m == "copy" ? a.copy() : a.newDatasource(); };
+                object r = derive();
+                if (registered) {
+                    assertEq(NOTHING, tryRegister(sprintf("%s-live-%s", i.key, m), r), label);
+                }
+                for (int n = 0; n < 40; ++n) {
+                    object b = derive();
+                    string k = register(sprintf("%s-live-del-%s-%d", i.key, m, n), b);
+                    set_app_registry(k, NOTHING);
+                    remove reg_keys{k};
+                    delete b;
+                }
+                # objects that a refused registration recorded and that stay alive without being registered, until a
+                # pass runs, which the drop of the count shows: r is then the only registered object recorded
+                list<object> live = ();
+                int prev = call_function("dbg_mutation_guard_count", a);
+                bool pass = False;
+                for (int n = 0; n < 200 && !pass; ++n) {
+                    object x = derive();
+                    push live, x;
+                    assertEq("SANDBOX-REGISTRATION-ERROR", tryRegister(i.key + "-live-refused", (x, tcode)));
+                    int count = call_function("dbg_mutation_guard_count", a);
+                    pass = count < prev;
+                    prev = count;
+                }
+                assertTrue(pass, label + ": the deleted objects were removed");
+                assertEq(registered ? "SANDBOX-REGISTRATION-ERROR" : NOTHING,
+                    tryCall(sub () { a.setMutationObserver(tcode); }), label + ": tenant closure");
+                assertEq(!registered, r.hasMutationObserver(), label + ": observer");
+                if (!registered) {
+                    a.clearMutationObserver();
+                }
             }
         }
     }
