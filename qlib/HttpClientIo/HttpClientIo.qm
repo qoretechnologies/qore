@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.8";
+    version = "1.9";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,12 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_9 Version 1.9
+    - refused TCP connects (\c ECONNREFUSED) are no longer retried immediately, identical consecutive attempt errors
+      are not nested in @ref HttpClientIo::HttpClientConnectionManager::withRetriedError() "withRetriedError()", and
+      connect failures drop the misleading <tt>"connection closed:"</tt> prefix
+      (<a href="https://github.com/qoretechnologies/qore/issues/9656">issue 9656</a>)
 
     @subsection httpclientio_v1_8 Version 1.8
     - added @ref HttpClientIo::HttpClientConnectionManager::getCloser() "HttpClientConnectionManager::getCloser()" and
@@ -944,7 +950,11 @@ public namespace HttpClientIo {
         /** Set to 0 to disable automatic request retries.  This applies to
             synchronous requests, connection-manager async requests, and
             streaming request startup.  Non-idempotent requests are retried only
-            before stream submission.
+            before stream submission.  Refused TCP connects (\c ECONNREFUSED)
+            are never retried immediately because no bytes were sent and an
+            immediate retry to a non-listening peer cannot succeed; stale pooled
+            connection closures and other transient connect errors remain
+            retryable within \c max_request_retries.
         */
         int max_request_retries = DefaultMaxRequestRetries;
 

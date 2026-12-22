@@ -274,7 +274,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
     /** The attempt's own connect timeout and the connect's timeout could end the wait for the connection at the same
         time: which one the connect reported depended on the order in which they were noticed.  A test hook of a debug
         build holds the failed attempt until the time of the connect has run out, which makes that order certain: the
-        attempts fail at once (the port refuses connections), and the hook returns once the connect's time is over.
+        first attempt fails on the silent port after a short 50 ms connect timeout, and the hook returns once the
+        connect's time is over.
     */
     testAttemptErrorAtDeadline() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {

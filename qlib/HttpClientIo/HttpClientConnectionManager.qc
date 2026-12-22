@@ -4387,6 +4387,12 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         return sprintf("%s; the attempt before failed with %s: %s", desc, retried_error.err, retried_error.desc);
     }
 
+    #! Strips any chained "; the attempt before failed with ..." suffix to compare the head attempt's own description
+    private static string stripAttemptChain(string desc) {
+        int i = desc.find("; the attempt before failed with ");
+        return i >= 0 ? desc.substr(0, i) : desc;
+    }
+
     #! Returns an error of an attempt with the error of the attempt that was retried before it
     /** The error of the attempt that was retried names the cause that the request was sent again for: the
         description of \a ex gets <tt>"; the attempt before failed with <err>: <desc>"</tt>
@@ -4402,12 +4408,6 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
         @since HttpClientIo 1.1 (qore#9114)
     */
-    #! Strips any chained "; the attempt before failed with ..." suffix to compare the head attempt's own description
-    private static string stripAttemptChain(string desc) {
-        int i = desc.find("; the attempt before failed with ");
-        return i >= 0 ? desc.substr(0, i) : desc;
-    }
-
     static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, *hash<ExceptionInfo> retried_error) {
         if (!retried_error) {
             return ex;

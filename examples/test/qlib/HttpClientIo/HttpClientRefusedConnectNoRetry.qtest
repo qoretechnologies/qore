@@ -7,11 +7,38 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires AsyncSocketIo
 %requires HttpClientIo
 %requires ../../RefusedQuicPort.qm
 %requires ../../TestConnectionCount.qm
 
 %exec-class HttpClientRefusedConnectNoRetryTest
+
+#! Test subclass exposing protected canRetryRequest() to unit-test ECONNREFUSED matching directly
+class RetryPolicyManager inherits HttpClientIo::HttpClientConnectionManager {
+    bool checkCanRetry(hash<ExceptionInfo> ex) {
+        return canRetryRequest("GET", NOTHING, ex);
+    }
+}
+
+#! Connection subclass that drives a real refused connect so getPollOperation().getError() is populated,
+#! then reports waitForReady() expired so HttpClientStreamHandle::throwConnectWaitExpired() runs
+class ExpiredWaitErrorConnection inherits HttpClientIo::Http1ClientConnection {
+    constructor(int port) : Http1ClientConnection({
+        "protocol": "http",
+        "host": "127.0.0.1",
+        "port": port,
+    }, 5s) {
+    }
+
+    bool waitForReady(timeout timeout_ms = 30s) {
+        try {
+            Http1ClientConnection::waitForReady(5s);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return False;
+    }
+}
 
 #! Refused TCP connects are not retried immediately, do not carry a "connection closed:" prefix, and
 #! withRetriedError() does not nest identical consecutive errors while keeping distinct error chains (qore#9656)
@@ -25,6 +52,10 @@ class HttpClientRefusedConnectNoRetryTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientRefusedConnectNoRetry", "1.0", \ARGV) {
         addTestCase("refused TCP connect is not retried immediately and has no 'connection closed:' prefix",
             \testRefusedConnectNotRetried());
+        addTestCase("http_is_refused_connect_error() matches Err::ECONNREFUSED regardless of description text",
+            \testRefusedConnectErrnoMatch());
+        addTestCase("HttpClientStreamHandle::throwConnectWaitExpired() omits 'connection closed:' prefix",
+            \testStreamHandleExpiredWaitErrorNoPrefix());
         addTestCase("withRetriedError() deduplicates identical consecutive errors while keeping distinct causes",
             \testDeduplicateIdenticalKeepDistinct());
         addTestCase("distinct-error chain is still reported across a real retry (closed -> refused)",
@@ -62,11 +93,86 @@ class HttpClientRefusedConnectNoRetryTest inherits QUnit::Test {
                 api + ": no last_attempt_error for non-retried refused connect");
             assertEq("SOCKET-CONNECT-ERROR", err.arg.err, api + ": underlying SOCKET-CONNECT-ERROR preserved");
 %ifdef QoreDebug
-            # request(), requestAsync(), submitRequestAsync(), acquireAndStartStreaming() invoke the hook once per
-            # failed attempt (0 for requestAsync when poll op fails before loop, <= 1 always)
-            assertLe(1, attempts, api + ": at most 1 attempt made (no immediate retries)");
+            # request(), submitRequestAsync(), and acquireAndStartStreaming() invoke the hook once for the single
+            # failed attempt; requestAsync() fails inside its poll operation without entering the manager retry loop
+            int expected_attempts = (api == "requestAsync") ? 0 : 1;
+            assertEq(expected_attempts, attempts, api + ": exact attempt count (no immediate retries)");
 %endif
         }
+    }
+
+    testRefusedConnectErrnoMatch() {
+        RetryPolicyManager mgr();
+        on_exit mgr.closeAll();
+
+        # Matches ECONNREFUSED via errno even when description is localized / does not say "Connection refused"
+        hash<ExceptionInfo> direct_errno = <ExceptionInfo>{
+            "err": "SOCKET-CONNECT-ERROR",
+            "desc": "Verbindung abgelehnt",
+            "arg": Err::ECONNREFUSED,
+        };
+        assertFalse(mgr.checkCanRetry(direct_errno),
+            "direct SOCKET-CONNECT-ERROR with Err::ECONNREFUSED is not retried");
+
+        # Wrapped in HTTPCLIENT-CONNECT-ERROR with non-English description
+        hash<ExceptionInfo> wrapped_errno = <ExceptionInfo>{
+            "err": "HTTPCLIENT-CONNECT-ERROR",
+            "desc": "SOCKET-CONNECT-ERROR: Verbindung abgelehnt",
+            "arg": direct_errno,
+        };
+        assertFalse(mgr.checkCanRetry(wrapped_errno),
+            "wrapped HTTPCLIENT-CONNECT-ERROR with Err::ECONNREFUSED is not retried");
+
+        # Different errno with non-refused description remains retryable
+        hash<ExceptionInfo> other_errno = <ExceptionInfo>{
+            "err": "SOCKET-CONNECT-ERROR",
+            "desc": "connection timed out",
+            "arg": Err::ETIMEDOUT,
+        };
+        assertTrue(mgr.checkCanRetry(other_errno),
+            "SOCKET-CONNECT-ERROR with ETIMEDOUT remains retryable");
+
+        # Non-connect error code even with ECONNREFUSED arg remains retryable for GET
+        hash<ExceptionInfo> other_err = <ExceptionInfo>{
+            "err": "SOCKET-CLOSED",
+            "desc": "peer closed",
+            "arg": Err::ECONNREFUSED,
+        };
+        assertTrue(mgr.checkCanRetry(other_err),
+            "non-connect error code with ECONNREFUSED arg remains retryable");
+    }
+
+    testStreamHandleExpiredWaitErrorNoPrefix() {
+        RefusedTcpPort target();
+        on_exit target.close();
+
+        ExpiredWaitErrorConnection conn(target.port);
+        AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        string owner = "test-refused-expired";
+        ctrl.submit(<SocketPollOperationInfo>{
+            "sock": conn.getSocket(),
+            "spop": conn.getPollOperation(),
+            "owner": owner,
+            "to": 5s,
+        }, True);
+        on_exit {
+            ctrl.cancelByOwner(owner);
+            conn.close();
+        }
+
+        Http1ClientStreamHandle stream(conn, 5s);
+        *hash<ExceptionInfo> err;
+        try {
+            stream.startStreaming("GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "startStreaming() raised connect error on expired wait");
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.err);
+        assertRegex("^SOCKET-CONNECT-ERROR: .*Connection refused", err.desc,
+            "throwConnectWaitExpired() names connect failure without 'connection closed:' prefix: " + err.desc);
+        assertEq(-1, err.desc.find("connection closed:"),
+            "throwConnectWaitExpired() has no 'connection closed:' prefix: " + err.desc);
     }
 
     testDeduplicateIdenticalKeepDistinct() {
