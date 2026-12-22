@@ -450,10 +450,11 @@ if (!d.chdir("../doc")) {
     @throw DIR-CHDIR-ERROR the path contains a NUL character; see @ref path_nul_characters
  */
 bool Dir::chdir(string path) [flags=NAMED_ARGS] {
-    if (q_check_path(*path, "DIR-CHDIR-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "DIR-CHDIR-ERROR", xsink)) {
         return false;
     }
-    return !d->chdir(path->getBuffer(), xsink);
+    return !d->chdir(npath->getBuffer(), xsink);
 }
 
 //! Returns the path of the Dir object or @ref nothing if no path is set
@@ -694,15 +695,16 @@ try {
     @throw DIR-MKDIR-PARAMETER-ERROR the name contains a NUL character; see @ref path_nul_characters
  */
 nothing Dir::mkdir(string subdir, softint mode = 0777) [flags=NAMED_ARGS] {
+   TempEncodingHelper nsubdir(subdir, QCS_DEFAULT, xsink);
    // a NUL character would cut the name before any path separator after it
-   if (q_check_path(*subdir, "DIR-MKDIR-PARAMETER-ERROR", xsink)) {
+   if (*xsink || q_check_path(**nsubdir, "DIR-MKDIR-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
    // check if there is a path delimiter
-   if (dir_name_has_sep(subdir->getBuffer()))
+   if (dir_name_has_sep(nsubdir->getBuffer()))
       xsink->raiseException("DIR-MKDIR-PARAMETER-ERROR", "only single, direct subdirectories are allowed");
    else
-      d->mkdir(xsink, subdir->getBuffer(), (int)mode);
+      d->mkdir(xsink, nsubdir->getBuffer(), (int)mode);
 }
 
 //! Removes a direct subdirectory from the Dir object's current path
@@ -724,15 +726,16 @@ try {
     @see @ref Qore::rmdir()
  */
 nothing Dir::rmdir(string subdir) [flags=NAMED_ARGS] {
+   TempEncodingHelper nsubdir(subdir, QCS_DEFAULT, xsink);
    // a NUL character would cut the name before any path separator after it
-   if (q_check_path(*subdir, "DIR-RMDIR-PARAMETER-ERROR", xsink)) {
+   if (*xsink || q_check_path(**nsubdir, "DIR-RMDIR-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
    // check if there is a path delimiter
-   if (dir_name_has_sep(subdir->getBuffer()))
+   if (dir_name_has_sep(nsubdir->getBuffer()))
       xsink->raiseException("DIR-RMDIR-PARAMETER-ERROR", "only direct subdirectories are allowed");
    else
-      d->rmdir(subdir->getBuffer(), xsink);
+      d->rmdir(nsubdir->getBuffer(), xsink);
 }
 
 //! Get all entry names in this directory, except \c "." and \c ".." directories; if any errors occur an exception is thrown
@@ -1467,11 +1470,12 @@ File f = d.openFile("myfile.txt", O_CREAT|O_WRONLY, 0644, "utf-8");
     @note see File::open2() for additional exceptions that can be thrown opening the file
  */
 File Dir::openFile(string filename, int flags = O_RDONLY, int mode = 0666, *string encoding) [flags=NAMED_ARGS] {
+   TempEncodingHelper nfilename(filename, QCS_DEFAULT, xsink);
    // a NUL character would cut the name before any path separator after it
-   if (q_check_path(*filename, "DIR-OPENFILE-PARAMETER-ERROR", xsink)) {
+   if (*xsink || q_check_path(**nfilename, "DIR-OPENFILE-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
-   if (dir_name_has_sep(filename->getBuffer()))
+   if (dir_name_has_sep(nfilename->getBuffer()))
       return xsink->raiseException("DIR-OPENFILE-PARAMETER-ERROR", "only filenames without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
@@ -1481,7 +1485,7 @@ File Dir::openFile(string filename, int flags = O_RDONLY, int mode = 0666, *stri
    // the path and the directory that it derives from are read together, so that a concurrent chdir() cannot pair a
    // path that derives from the process's current directory with no base (qore#7662)
    std::string cwd_base;
-   std::string path = d->getPath(filename->getBuffer(), cwd_base);
+   std::string path = d->getPath(nfilename->getBuffer(), cwd_base);
 
    {
       // the messages name a path that derives from the process's current directory relative to it for code that is
@@ -1514,19 +1518,20 @@ Dir sd = d.openDir("mysubdir");
     @throw DIR-OPENDIR-PARAMETER-ERROR the name contains a NUL character; see @ref path_nul_characters
  */
 Dir Dir::openDir(string subdir, *string encoding) [flags=NAMED_ARGS] {
+   TempEncodingHelper nsubdir(subdir, QCS_DEFAULT, xsink);
    // a NUL character would cut the name before any path separator after it
-   if (q_check_path(*subdir, "DIR-OPENDIR-PARAMETER-ERROR", xsink)) {
+   if (*xsink || q_check_path(**nsubdir, "DIR-OPENDIR-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
    // check if there is a path delimiter in
-   if (dir_name_has_sep(subdir->getBuffer()))
+   if (dir_name_has_sep(nsubdir->getBuffer()))
       return xsink->raiseException("DIR-OPENDIR-PARAMETER-ERROR", "only direct directory names without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : d->getEncoding();
    // the path of the new object derives from the process's current directory if this one's does; both are read
    // together (qore#7662)
    std::string cwd_base;
-   std::string path = d->getPath(subdir->getBuffer(), cwd_base);
+   std::string path = d->getPath(nsubdir->getBuffer(), cwd_base);
    ReferenceHolder<Dir> dc(new Dir(xsink, qe, path.c_str()), xsink);
    dc->setCwdBase(cwd_base);
    // create the qoreObject and set the Dir object as private data of the class tagged with the CID_DIR class ID
@@ -1556,16 +1561,17 @@ try {
     the file to be deleted
  */
 bool Dir::removeFile(string filename) [flags=NAMED_ARGS] {
+   TempEncodingHelper nfilename(filename, QCS_DEFAULT, xsink);
    // a NUL character would cut the name before any path separator after it
-   if (q_check_path(*filename, "DIR-REMOVEFILE-PARAMETER-ERROR", xsink)) {
+   if (*xsink || q_check_path(**nfilename, "DIR-REMOVEFILE-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
    // check if there is a path delimiter in
-   if (dir_name_has_sep(filename->getBuffer()))
+   if (dir_name_has_sep(nfilename->getBuffer()))
       return xsink->raiseException("DIR-REMOVEFILE-PARAMETER-ERROR", "only filenames without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
    std::string cwd_base;
-   std::string path = d->getPath(filename->getBuffer(), cwd_base);
+   std::string path = d->getPath(nfilename->getBuffer(), cwd_base);
 
    // the messages name a path that derives from the process's current directory relative to it for code that is not
    // given host directories that it did not give itself (qore#7662)
@@ -1596,7 +1602,7 @@ bool Dir::removeFile(string filename) [flags=NAMED_ARGS] {
    rc = unlink(path.c_str());
    if (rc && errno != ENOENT)
       return xsink->raiseErrnoException("DIR-REMOVEFILE-FAILURE", errno, "error removing file '%s'",
-         qore_msg_path(*filename).c_str());
+         qore_msg_path(**nfilename).c_str());
 
    // if an errno was set it must be ENOENT at this point.
    // so we return that no file is removed

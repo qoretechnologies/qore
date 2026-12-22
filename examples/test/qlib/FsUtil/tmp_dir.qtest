@@ -83,9 +83,10 @@ public class TmpDirTest inherits QUnit::Test {
                 TmpDir tmp(NOTHING, NOTHING, parent);
                 root = tmp.path;
                 assertEq(encoding, root.encoding());
-                # These two names contain the UTF-8 and Latin-1 spellings of e-acute, respectively.
+                # These two names contain a valid UTF-8 directory and a child with raw non-UTF-8 byte 0xe9
+                # (tagged with the default encoding so mkdir() passes the raw byte unchanged; qore#6862, qore#9474).
                 nested = binary_to_string(binary(root) + <2f636166c3a9>, "UTF-8");
-                child = binary_to_string(binary(nested) + <2f636166e9>, "ISO-8859-1");
+                child = binary_to_string(binary(nested) + <2f636166e9>, get_default_encoding());
                 assertEq(0, mkdir(nested));
                 if (mkdir(child)) {
                     # Some filesystems require valid UTF-8 filenames.
@@ -94,7 +95,7 @@ public class TmpDirTest inherits QUnit::Test {
                     child = join_paths(nested, "child");
                     assertEq(0, mkdir(child));
                 }
-                leaf = join_paths(child, "file.qi");
+                leaf = binary_to_string(binary(child) + binary(DirSep + "file.qi"), get_default_encoding());
                 FileOutputStream out(leaf);
                 out.close();
                 assertTrue(is_file(leaf));

@@ -421,7 +421,8 @@ ftp.put("/tmp/file-1.txt", "file.txt");
     @see FtpClient::putData()
 */
 nothing FtpClient::put(string local_path, *string remote_path) [dom=FILESYSTEM;flags=NAMED_ARGS] {
-    if (q_check_path(*local_path, "FTP-FILE-OPEN-ERROR", xsink)) {
+    TempEncodingHelper nlocal(local_path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**nlocal, "FTP-FILE-OPEN-ERROR", xsink)) {
         return QoreValue();
     }
     if (remote_path) {
@@ -431,14 +432,14 @@ nothing FtpClient::put(string local_path, *string remote_path) [dom=FILESYSTEM;f
     } else {
         // without a remote path, the file is stored under the last element of the local path, which a CR or LF in a
         // local file name would make another command
-        size_t sep = q_find_last_path_sep(*local_path);
-        QoreString name(local_path->c_str() + (sep == (size_t)-1 ? 0 : sep + 1),
-            local_path->size() - (sep == (size_t)-1 ? 0 : sep + 1), local_path->getEncoding());
+        size_t sep = q_find_last_path_sep(**nlocal);
+        QoreString name(nlocal->c_str() + (sep == (size_t)-1 ? 0 : sep + 1),
+            nlocal->size() - (sep == (size_t)-1 ? 0 : sep + 1), nlocal->getEncoding());
         if (ftp_check_remote_path(name, "FTP-PUT-ERROR", xsink)) {
             return QoreValue();
         }
     }
-    f->put(local_path->c_str(), remote_path ? remote_path->c_str() : 0, xsink);
+    f->put(nlocal->c_str(), remote_path ? remote_path->c_str() : 0, xsink);
 }
 
 //! Transfers the content of an @ref InputStream to the FTP server; if any errors occur, an exception is thrown
@@ -520,12 +521,22 @@ ftp.get("file.txt", "/tmp/file-1.txt");
     @see FtpClient::getAsString(), FtpClient::getAsData()
 */
 nothing FtpClient::get(string remote_path, *string local_path) [dom=FILESYSTEM;flags=NAMED_ARGS] {
-    // without a local path, the remote path is also the local path; the remote path is sent to the server
-    if (q_check_path(local_path ? *local_path : *remote_path, "FTP-FILE-OPEN-ERROR", xsink)
-        || ftp_check_remote_path(remote_path, "FTP-GET-ERROR", xsink)) {
+    if (ftp_check_remote_path(remote_path, "FTP-GET-ERROR", xsink)) {
         return QoreValue();
     }
-    f->get(remote_path->c_str(), local_path ? local_path->c_str() : 0, xsink);
+    // without a local path, the local filename is the basename of the remote path;
+    // convert the local path (explicit or derived) to QCS_DEFAULT while preserving remote_path bytes for the protocol
+    const QoreStringNode* lp = local_path ? local_path : remote_path;
+    TempEncodingHelper nlocal(lp, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**nlocal, "FTP-FILE-OPEN-ERROR", xsink)) {
+        return QoreValue();
+    }
+    if (local_path) {
+        f->get(remote_path->c_str(), nlocal->c_str(), xsink);
+    } else {
+        std::unique_ptr<char, decltype(&free)> bn(q_basename(nlocal->c_str()), &free);
+        f->get(remote_path->c_str(), bn.get(), xsink);
+    }
 }
 
 //! Gets a file from the FTP server and writes it to an OutputStream; if any errors occur, an exception is thrown
