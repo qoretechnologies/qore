@@ -3938,6 +3938,10 @@
       - @ref Qore::Logger::RestrictedLogger "RestrictedLogger" gives code that may not change a logger only its logging
         methods (see @ref sandbox_logger_restricted; <a href="https://github.com/qoretechnologies/qore/issues/9040">issue
         9040</a>)
+      - optimized @ref Logger::log_mask_data() "log_mask_data()" and
+        @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" for large HTTP bodies with right-to-left key
+        scanning and prefiltered regex passes (see @ref logger_v1_5;
+        <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
       - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3, @ref logger_v1_4 and @ref logger_v1_5 for all changes
 
     - @ref mailmessageintro "MailMessage" module

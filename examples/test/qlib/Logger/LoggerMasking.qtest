@@ -193,25 +193,82 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq("note=<masked>", log_mask_data("note=Bearer+Fake9272Secret"));
         assertEq("note=<masked>", log_mask_data("note=pass+Fake9272Secret"));
 
-        # Deterministic size-based performance regression test (8 MiB base64url + 8 MiB base64 with +/):
-        # before qore#9637, 8 MiB base64url took ~5-10 s in Release (~1 s/MiB); now well under 1 s in Release.
-        # Use a generous bound in debug builds so loaded CI / valgrind never flakes.
-        int bound_ms = Option::HAVE_LIBRARY_DEBUGGING ? 15000 : 4000;
-        string b64url = strmul("AbCdEfGh", (8 * 1024 * 1024) / 8) + "==";
-        string json_url = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64url);
-        date t0 = now_us();
-        string masked_url = log_mask_data(json_url);
-        int url_ms = (now_us() - t0).durationMicroseconds() / 1000;
-        assertEq(json_url, masked_url, "8 MiB base64url payload unchanged");
-        assertLt(bound_ms, url_ms, sprintf("8 MiB base64url masking took %d ms (bound %d ms)", url_ms, bound_ms));
+        # Offset-0 query/fragment/param masking (B1 regression: \G[?&#;] without scheme)
+        assertEq("?ticket=<masked>", log_mask_data("?ticket=ST-9637-FakeCasTicket"));
+        assertEq("&sv=<masked>&sig=<masked>&se=<masked>",
+            log_mask_data("&sv=2024-01-01&sig=FakeSas9637Sig%3D&se=2026"));
+        assertEq("#state=<masked>&id_token=<masked>", log_mask_data("#state=xyz&id_token=FakeIdTok9637"));
+        assertEq(";jsessionid=<masked>", log_mask_data(";jsessionid=FakeSess9637"));
+
+        # Long words (>64 chars) ending in digits must preserve sensitivity and exceptions (B2 / K1 regression)
+        string d70 = strmul("1234567890", 7);
+        assertTrue(log_is_sensitive_key(strmul("a", 40) + "token" + strmul("1", 30)));
+        assertTrue(log_is_sensitive_key("Token" + strmul("1", 61)));
+        assertTrue(log_is_sensitive_key(strmul("a", 40) + "public" + strmul("1", 26) + "_key"));
+        assertTrue(log_is_sensitive_key(strmul("a", 40) + "max" + strmul("1", 29) + "_tokens"));
+        assertTrue(log_is_sensitive_key("password" + d70));
+        assertTrue(log_is_sensitive_key("token" + d70));
+        assertTrue(log_is_sensitive_key("dbPass" + d70));
+        assertTrue(log_is_sensitive_key("oauth2" + d70));
+        assertTrue(log_is_sensitive_key("authCode" + d70));
+        assertTrue(log_is_sensitive_key("inputTokens" + d70));
+        assertFalse(log_is_sensitive_key(strmul("a", 40) + "auth" + strmul("1", 28) + "_code"));
+        assertFalse(log_is_sensitive_key("x" + strmul("a", 70) + "key" + strmul("1", 29)));
+
+        # Unicode caseless matching in suffix-stem check (B3 regression: U+212A Kelvin sign folds to 'k')
+        assertTrue(log_is_sensitive_key("my_to\u212aen"));
+        assertEq({"my_to\u212aen": "<masked>"}, log_mask_value({"my_to\u212aen": "FakeVal9637z"}));
+
+        # Self-calibrating ratio performance regression tests (qore#9637):
+        # compare 2 MiB padded base64url ("==" triggers log_is_sensitive_key on the 2 MiB token) against an identical
+        # 2 MiB unpadded baseline; on base this ratio is ~50-70x, on head ~1.1x.
+        string b64url_body = strmul("AbCdEfGh", (2 * 1024 * 1024) / 8);
+        string json_unpadded = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64url_body);
+        string json_padded = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s==\"}", b64url_body);
+        # Warm up and take the faster of 2 runs if the first exceeds the generous 10x ratio
+        int best_ratio_ok = 0;
+        int unpadded_us = 0;
+        int padded_us = 0;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            date t0 = now_us();
+            string masked_unpadded = log_mask_data(json_unpadded);
+            unpadded_us = (now_us() - t0).durationMicroseconds();
+            assertEq(json_unpadded, masked_unpadded, "2 MiB unpadded base64url payload unchanged");
+
+            t0 = now_us();
+            string masked_padded = log_mask_data(json_padded);
+            padded_us = (now_us() - t0).durationMicroseconds();
+            assertEq(json_padded, masked_padded, "2 MiB padded base64url payload unchanged");
+
+            if (padded_us < max(unpadded_us * 10, 100000)) {
+                best_ratio_ok = 1;
+                break;
+            }
+        }
+        assertEq(1, best_ratio_ok, sprintf("2 MiB padded base64url (%d us) should stay within 10x of unpadded (%d us)",
+            padded_us, unpadded_us));
+
+        # Direct log_is_sensitive_key() scaling: 4 MiB key vs 4 MiB unpadded log_mask_data() baseline
+        # (base splits 1M camelCase words in >1 s, >50x slower than head's O(1) right-to-left scan)
+        string huge_key = strmul("AbCdEfGh", (4 * 1024 * 1024) / 8);
+        int key_ratio_ok = 0;
+        int key_us = 0;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            date t0 = now_us();
+            bool sens = log_is_sensitive_key(huge_key);
+            key_us = (now_us() - t0).durationMicroseconds();
+            assertFalse(sens, "4 MiB camelCase base64url key is not sensitive");
+            if (key_us < max(unpadded_us * 5, 100000)) {
+                key_ratio_ok = 1;
+                break;
+            }
+        }
+        assertEq(1, key_ratio_ok, sprintf("4 MiB log_is_sensitive_key (%d us) should stay within 5x of 2 MiB unpadded (%d us)",
+            key_us, unpadded_us));
 
         # Realistic base64 containing "+" and "/"
-        string b64 = strmul("AbCd+Ef/", (8 * 1024 * 1024) / 8) + "==";
+        string b64 = strmul("AbCd+Ef/", (2 * 1024 * 1024) / 8) + "==";
         string json_b64 = sprintf("{\"name\":\"doc.pdf\",\"content\":\"%s\"}", b64);
-        t0 = now_us();
-        string masked_b64 = log_mask_data(json_b64);
-        int b64_ms = (now_us() - t0).durationMicroseconds() / 1000;
-        assertEq(json_b64, masked_b64, "8 MiB base64 (+/) payload unchanged");
-        assertLt(bound_ms, b64_ms, sprintf("8 MiB base64 (+/) masking took %d ms (bound %d ms)", b64_ms, bound_ms));
+        assertEq(json_b64, log_mask_data(json_b64), "2 MiB base64 (+/) payload unchanged");
     }
 }

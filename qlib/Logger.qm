@@ -5179,8 +5179,9 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
     # the one before it (\G), so that only the parameters of URLs are masked; a URL without a parameter is skipped
     # whole ((*SKIP) after its run), so that a URL start inside the run is not scanned again: the time taken is linear
     # (#9192)
-    if (msg.find(":") >= 0 && msg.find("/") >= 0
-            && (msg.find("?") >= 0 || msg.find("#") >= 0 || msg.find(";") >= 0)) {
+    if ((msg.size() > 0 && (msg[0] == "?" || msg[0] == "&" || msg[0] == "#" || msg[0] == ";"))
+            || (msg.find(":") >= 0 && msg.find("/") >= 0
+                && (msg.find("?") >= 0 || msg.find("#") >= 0 || msg.find(";") >= 0))) {
         msg =~ s/((?:\b[a-z][a-z0-9+.-]*+(*SKIP):(?:\\?\/){2}[^\s"'<>?#;]*+(*SKIP)[?#;]|\G[?&#;])
             (?:[^=?&#;\s"'<>\\]*+=)?+)(?:<masked>|[^?&#;\s"'<>\\]*+)/$1<masked>/gix;
     }
@@ -5381,16 +5382,17 @@ bool sub log_is_sensitive_key_intern(string key) {
             |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]/ix) {
         return True;
     }
-    # ISO-8859-1 ensures byte offsets == character offsets for ASCII word scanning (qore#9637)
-    string scan_key = key.size() == key.length() ? key : force_encoding(key, "ISO-8859-1");
     # a name that ends in a stem that HttpServerUtil 1.6 took as sensitive, without regard to case: the words below are
     # split at the case changes of camel case, so that a name in an irregular mixed case ("ToKeN") would not be found
-    # in them (qore#9192); the longest alternative is 14 bytes, so checking the last 32 bytes is exact and O(1)
-    string tail = scan_key.size() > 32 ? scan_key.substr(-32) : scan_key;
+    # in them (qore#9192); the longest alternative is 14 characters, so checking the last 32 characters on the original
+    # UTF-8 key preserves PCRE Unicode caseless matching (e.g. U+212A Kelvin sign) in O(1) time (qore#9637)
+    string tail = key.size() > 32 ? key.substr(-32) : key;
     if (tail =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
             |private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/ix) {
         return True;
     }
+    # ISO-8859-1 ensures byte offsets == character offsets for ASCII word scanning (qore#9637)
+    string scan_key = key.size() == key.length() ? key : force_encoding(key, "ISO-8859-1");
     # scan camelCase words from the right so multi-MB keys (e.g. base64 tokens before "=") are checked in O(1) time
     # without splitting the entire string (qore#9637)
     int pos = scan_key.size();
@@ -5484,19 +5486,22 @@ bool sub log_is_sensitive_key_intern(string key) {
     int c = ord(key, p);
     if (c >= 65 && c <= 90) {
         # [A-Z]+(?![a-z])
+        bool checked_long = False;
         while (p > 0) {
             int pc = ord(key, p - 1);
             if (pc < 65 || pc > 90) {
                 break;
             }
             --p;
-            if (word_end - p > 64) {
-                # A >64-char all-caps word cannot match any word-set entry; check only whether it ends in
-                # pass/pwd/token/auth + optional "s" (for the last-word suffix rule); only "tokens" needs prev word.
-                string tail = key.substr(word_end - 32, 32).lwr();
-                if (tail !~ /tokens$/) {
+            if (!checked_long && word_end - p > 32) {
+                checked_long = True;
+                # A >32-letter all-caps word cannot match any word-set entry (max entry length is 13); keep only its
+                # 8-byte suffix with a non-matching prefix unless it ends in "tokens" (which needs the word start and
+                # preceding word for LogTokenCountWords / token-count prefixes).
+                string letter_tail = key.substr(word_end - 8, 8).lwr();
+                if (letter_tail !~ /tokens$/) {
                     end_pos = 0;
-                    return tail;
+                    return "__long__" + letter_tail;
                 }
             }
         }
@@ -5504,19 +5509,33 @@ bool sub log_is_sensitive_key_intern(string key) {
         return key.substr(p, word_end - p).lwr();
     }
     # [A-Z]?[a-z0-9]+
+    # Skip trailing ASCII digits first so a long digit run never hides the word stem or produces a false exception
+    # word after digit stripping (qore#9637)
+    int non_digit_end = word_end;
+    while (non_digit_end > 0) {
+        int dc = ord(key, non_digit_end - 1);
+        if (dc < 48 || dc > 57) {
+            break;
+        }
+        --non_digit_end;
+    }
+    p = non_digit_end;
+    bool checked_long = False;
     while (p > 0) {
         int pc = ord(key, p - 1);
         if (!((pc >= 97 && pc <= 122) || (pc >= 48 && pc <= 57))) {
             break;
         }
         --p;
-        if (word_end - p > 64 && pc >= 97) {
-            # A >64-char word with non-digit characters cannot match any word-set entry; return its 32-byte tail
-            # unless it ends in "tokens[0-9]*" (which needs the preceding word for LogTokenCountWords).
-            string tail = key.substr(word_end - 32, 32).lwr();
-            if (tail !~ /tokens[0-9]*$/) {
+        if (!checked_long && non_digit_end - p > 32) {
+            checked_long = True;
+            # A word with >32 chars before trailing digits cannot match any word-set entry (max entry length is 13);
+            # keep its 8-byte pre-digit suffix with a non-matching prefix unless it ends in "tokens" (which needs the
+            # word start and preceding word for LogTokenCountWords / token-count prefixes).
+            string letter_tail = key.substr(non_digit_end - 8, 8).lwr();
+            if (letter_tail !~ /tokens$/) {
                 end_pos = 0;
-                return tail;
+                return "__long__" + letter_tail + (non_digit_end < word_end ? "0" : "");
             }
         }
     }
@@ -5533,6 +5552,9 @@ bool sub log_is_sensitive_key_intern(string key) {
         }
     }
     end_pos = p;
+    if (non_digit_end < word_end) {
+        return key.substr(p, non_digit_end - p).lwr() + "0";
+    }
     return key.substr(p, word_end - p).lwr();
 }
 

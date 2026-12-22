@@ -714,19 +714,28 @@ thread_local *list<hash<auto>> rest_query_args;
 
 #! Cached masked argument log strings for the requests currently dispatched on this thread (qore#9637)
 /** Not public: avoids re-masking the same request arguments at every REST class hop during dispatch.
-    Invalidated whenever request arguments are filtered or a chunked/stream body is read into them.
+    Keyed on handler, \c cx.query_log_mask, and \c args identity (and also explicitly invalidated on argument
+    filtering or chunked/stream body reads) so a subclass \c handleRequest() override that mutates \c args or
+    \c cx.query_log_mask automatically re-masks.
 */
 thread_local *list<hash<auto>> rest_masked_args_cache;
 
 string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash<auto> args) {
     if (rest_masked_args_cache) {
         int last = rest_masked_args_cache.size() - 1;
-        if (rest_masked_args_cache[last].handler === rh && rest_masked_args_cache[last].valid) {
-            return rest_masked_args_cache[last].masked;
+        hash<auto> entry = rest_masked_args_cache[last];
+        if (entry.handler === rh && entry.valid && entry.query_log_mask === cx.query_log_mask
+                && entry.args === args) {
+            return entry.masked;
         }
         string masked = rh.getMaskedArgsLogString(cx, args);
         if (rest_masked_args_cache[last].handler === rh) {
-            rest_masked_args_cache[last] += {"masked": masked, "valid": True};
+            rest_masked_args_cache[last] += {
+                "masked": masked,
+                "query_log_mask": cx.query_log_mask,
+                "args": args,
+                "valid": True,
+            };
         }
         return masked;
     }
@@ -736,8 +745,7 @@ string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash
 nothing sub rest_invalidate_masked_args_cache() {
     if (rest_masked_args_cache) {
         int last = rest_masked_args_cache.size() - 1;
-        rest_masked_args_cache[last].valid = False;
-        delete rest_masked_args_cache[last].masked;
+        rest_masked_args_cache[last] = {"handler": rest_masked_args_cache[last].handler, "valid": False};
     }
 }
 

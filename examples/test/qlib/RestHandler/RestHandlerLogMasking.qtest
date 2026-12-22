@@ -113,7 +113,29 @@ class ItemRestClass inherits AbstractRestClass {
     }
 
     *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
-        return name == "sub" ? new ItemRestClass() : NOTHING;
+        if (name == "sub") {
+            return new ItemRestClass();
+        }
+        if (name == "mutate") {
+            return new MutatingArgsRestClass();
+        }
+        return NOTHING;
+    }
+}
+
+#! A REST class whose handleRequest() mutates args before forwarding to the next hop (qore#9637 N3)
+class MutatingArgsRestClass inherits ItemRestClass {
+    string name() {
+        return "mutate";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> mutated = (args ?? {}) + {
+            "added_public": "mutated-hop-arg",
+            "added_secret": "SECRET-REQ-mutated",
+        };
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, mutated);
     }
 }
 
@@ -214,6 +236,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("a subclass's maskData() is used", \testCustomMask());
         addTestCase("trace messages off", \testTraceOff());
         addTestCase("multi-hop REST dispatch masks request arguments once (qore#9637)", \testMultiHopSingleMask());
+        addTestCase("multi-hop REST dispatch re-masks when handleRequest mutates args (qore#9637)",
+            \testMultiHopMutatedArgsReMasks());
         set_return_value(main());
     }
 
@@ -569,6 +593,20 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         string log = foldl $1 + "\n" + $2, appender.messages;
         assertRegex("dispatching to subclass \"sub\"", log);
         assertRegex("dispatching method \"post\"", log);
+        testRequestPublic(log);
+        checkNoSecrets(log);
+    }
+
+    testMultiHopMutatedArgsReMasks() {
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        # /root/mutate/sub -> root logs original args, mutate's handleRequest() adds keys and forwards to sub
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/mutate/sub"); });
+        # 1 raw body + 1 original args at root + 1 mutated args at mutate (reused at sub) = 3
+        assertEq(3, rest.calls.getCount(), "mutated args invalidate cache and re-mask once");
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("mutated-hop-arg", log);
+        assertNRegex("SECRET-REQ-mutated", log);
         testRequestPublic(log);
         checkNoSecrets(log);
     }
