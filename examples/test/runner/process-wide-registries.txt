@@ -774,10 +774,12 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetLoopHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetReconnectHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetThreadEndHook
 gate - qlib/ServerSentEventClient/ServerSentEventClientDataProviderBase.qc ServerSentEventClientDataProviderBase::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetThreadEndHook
 gate - qlib/ServerSentEventClient/ServerSentEventClientWaitForMessageDataProvider.qc ServerSentEventClientWaitForMessageDataProvider::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
 gate - qlib/SqlUtil/AbstractSqlUtilBase.qc AbstractSqlUtilBase::checkCallerSqlMayUseConnection
