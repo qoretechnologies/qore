@@ -8153,7 +8153,8 @@ bool qore_caller_under_isolation_domain() {
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
 //! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set); 11 a callback bound to
-//! an object or of an unknown kind that governed code registers (\a desc set; qore#8245); 13 a value refused at a
+//! an object or of an unknown kind that governed code registers (\a desc set; qore#8245); 12 a capability of a
+//! sandboxed Program that governed code registers (\a desc set; qore#9037); 13 a value refused at a
 //! bound of the check, its depth, its graph nodes or the values that it visited (\a desc set, a description of its
 //! own for each bound; qore#6947)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
@@ -9300,10 +9301,11 @@ static int qore_publication_strict_reach(const QoreValue* values, size_t count, 
 //! Raises the exception of a refused registration or publication: \a rc is a code of
 //! qore_process_wide_registration_decision(), 6 for a value that kept changing, 9 for a governed publication of a
 //! detached object whose creator cannot be compared with the publisher (qore#8574), 11 for a callback that code
-//! that a sandbox governs cannot register (qore#8245), 12 for a publication of host code that its marking walk
-//! refused (qore#9012), 13 for a value refused at a bound of the check (qore#6947), 14 for an object that the
+//! that a sandbox governs cannot register (qore#8245), 12 for a capability of a sandboxed Program that such code
+//! cannot register (qore#9037), 13 for a value refused at a bound of the check (qore#6947), 14 for an object that the
 //! publication does not freeze and that is not frozen, 15 for one that the walk of a strict publication's reach
-//! finds after the shared marks were set, or 16 for another refusal of that walk (qore#8992)
+//! finds after the shared marks were set, 16 for another refusal of that walk (qore#8992), or 17 for a publication of
+//! host code that its marking walk refused (qore#9012)
 /** \a cause, if given, is the cause of a refusal for the origin of a value (\a rc 3), which the exception gives as
     \c arg.cause (qore#8245)
 */
@@ -9413,7 +9415,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "of the classes that the publication freezes were marked as shared refused it (%s); they stay marked "
                 "as shared, but the value must not be published", what, desc.c_str());
             return;
-        case 12:
+        case 17:
             // a publication of host code refused by its marking walk (qore#9012): the objects that it marked before
             // the refusal stay registered (never shared)
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the provenance "
@@ -9462,7 +9464,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
             case QRMR_NOT_DETACHED:
                 // refused as by the check: an object or call reference that the publication does not accept
                 try {
-                    qore_registration_raise(12, what, fail.class_name, true, xsink);
+                    qore_registration_raise(17, what, fail.class_name, true, xsink);
                 } catch (...) {
                     xsink->outOfMemory();
                 }
