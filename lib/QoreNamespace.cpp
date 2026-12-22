@@ -6041,7 +6041,8 @@ cnemap_t::iterator qore_ns_private::parseAddConstant(const QoreProgramLocation* 
     if (const ConstantEntry* existing = constant.findEntry(cname)) {
         // Root items bypass parseAssimilate(). Check inheritance on the item, as the root namespace
         // itself is never imported (qore#9251, qore#9648).
-        if (root && cpub && existing->isPublic() && !existing->isSystem() && !constant.isUserPublic(*existing)) {
+        if (root && cpub && existing->isPublic() && !existing->isSystem() && !constant.isUserPublic(*existing)
+                && getRootNS()->rpriv->pending_root_redecls.insert(existing).second) {
             auto rule = q_inherited_api_redeclaration(existing->getModuleName(), get_module_context_name());
             if (rule == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
                 // Compare after initialization just like ConstantList::assimilate().
@@ -6112,6 +6113,7 @@ TypedefEntry* qore_ns_private::parseAddTypedef(const QoreProgramLocation* loc, c
     if (ti != typedefMap.end()) {
         TypedefEntry* existing = ti->second;
         auto rule = root && pub && existing->pub && !existing->isUserPublic()
+                && getRootNS()->rpriv->pending_root_redecls.insert(existing).second
             ? q_inherited_redeclaration(existing->getModuleName(), get_module_context_name())
             : QoreInheritedRedeclaration::DUPLICATE;
         if (rule != QoreInheritedRedeclaration::DUPLICATE) {
@@ -6280,7 +6282,8 @@ int qore_ns_private::parseAddPendingClass(const QoreProgramLocation* loc, QoreCl
         if (const cl_rec_t* entry = classList.findEntry(oc->getName())) {
             QoreClass* c = entry->cls;
             if (root && entry->priv && !c->isSystem() && qore_class_private::isPublic(*c)
-                    && qore_class_private::isPublic(*oc)) {
+                    && qore_class_private::isPublic(*oc)
+                    && getRootNS()->rpriv->pending_root_redecls.insert(c).second) {
                 auto rule = q_inherited_api_redeclaration(c->getModuleName(), oc->getModuleName());
                 if (rule == QoreInheritedRedeclaration::KEEP) {
                     return -1;
@@ -6292,6 +6295,13 @@ int qore_ns_private::parseAddPendingClass(const QoreProgramLocation* loc, QoreCl
                     return -1;
                 }
                 // Classes from different modules cannot be compared (qore#9159).
+                if (!qore_class_private::injected(*c)) {
+                    const char* mod = oc->getModuleName();
+                    std::string by(mod ? std::string("module \"") + mod + "\"" : "code outside a module");
+                    parse_error(*loc, "class '%s' already exists in namespace '::' by module \"%s\"; "
+                        "%s cannot declare it again", oc->getName(), c->getModuleName(), by.c_str());
+                }
+                return -1;
             }
             // see if the conflicting class in place has the injected flag set; if so, ignore the new class by
             // returning -1 without raising an exception
@@ -6424,7 +6434,8 @@ int qore_ns_private::parseAddPendingEnum(const QoreProgramLocation* loc, QoreEnu
     // An enum also creates a namespace for its members. Check the enum itself first (qore#9251).
     if (QoreEnumDecl* existing = enumList.find(enum_name)) {
         auto* ep = qore_enum_decl_private::get(*existing);
-        if (root && priv->isPublic() && ep->isPublic() && !ep->isSystem() && ep->isModuleImported()) {
+        if (root && priv->isPublic() && ep->isPublic() && !ep->isSystem() && ep->isModuleImported()
+                && getRootNS()->rpriv->pending_root_redecls.insert(existing).second) {
             auto rule = q_inherited_api_redeclaration(ep->getModuleName(), priv->getModuleName());
             if (rule == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
                 // Keep the parsed declaration for comparison without replacing the enum or its namespace.
