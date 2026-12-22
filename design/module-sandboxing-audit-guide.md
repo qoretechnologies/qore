@@ -1419,6 +1419,16 @@ object sees the change: hosts must lend each tenant an object of its own (a copy
 that tenant needs), never one object shared between tenants or with the host's own later use.  An `HttpServer` is
 not lent to restricted code.
 
+The design of the application must make it impossible that restricted code gets a host's `HttpServer`, or its handlers,
+authenticators and callbacks, so the public setters of the server side need no owner check, and a scan for setters
+without one need not report them: `HttpServer::setHandler()`, `setDefaultHandler()`, `setDynamicHandler()`,
+`addHandlerToListener()` and `addHandlerToListenerID()`, the `register*()` and codec methods of `ConnectHandler`,
+`McpServerHandler::registerTool()`, `registerToolWithTypeInfo()` and `registerUiTool()`, `JsonRpcHandler::addMethod()`
+and `addMethods()` (also as inherited by `A2aServerHandler`), and `setAuthCallback()` of `DpqlWebSocketHandler` and
+`QoreReplWebSocketHandler` (qore#9701).  The checks that such classes do have
+(`AbstractHttpRequestHandler::setAuthenticator()`, and the callbacks and connection managers of `A2aServerHandler` and
+`OneRecordServerHandler`) are defence in depth.
+
 The SQL text check of the core reads the frame of the call: the runtime marks the frame of a call that library code
 makes through a call reference that the code of a library module did not create (a callback that its caller gave it,
 also one that builtin code such as `getCallReference()` made for its caller), and the method in it has no library

@@ -3115,8 +3115,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
       the jar, of the proxy authenticator and of the authenticators of its origins, see
       @ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()"),
       and code that a sandbox restricts cannot change the authenticator of an \c HttpServer handler; an
-      \c HttpServer is not lent to restricted code at all (a host runs the handlers of restricted code in its own
-      server); this protects shared pool mechanics, not the mutable state of a lent connection or SqlUtil table itself
+      \c HttpServer is not lent to restricted code at all, and neither are its handlers, authenticators and callbacks,
+      as code that holds them can add methods that run in the requests of all clients (a host runs the handlers of
+      restricted code in its own server); this protects shared pool mechanics, not the mutable state of a lent
+      connection or SqlUtil table itself
       (lend each tenant its own object, as above)
     - releasing an object of the library classes below never fails because of the code that created it
       (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>).  A destructor runs as the code
