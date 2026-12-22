@@ -3622,9 +3622,24 @@ struct qore_httpclient_priv {
         ++persistent_count;
     }
 
+    //! Returns the persistent flag, which the client's lock protects (setPersistent(), clearPersistent(),
+    //! disconnect and setURL() write it under it)
+    /** Must not be called with the client's lock held, nor with @ref conn_mgr_lock or a lock of a connection
+        manager held: the order of the locks is the client's lock, then @ref conn_mgr_lock, then the locks of the
+        manager and its connections (qore#9516)
+    */
+    DLLLOCAL bool isPersistent() const {
+        AutoLocker al(msock->m);
+        return persistent;
+    }
+
+    //! Raises PERSISTENCE-ERROR if the client was marked persistent and the connection it was marked for is gone
+    /** Must not be called with the client's lock held (see @ref isPersistent()) */
     DLLLOCAL bool checkPersistentConnMgrConnection(const con_info& c, ExceptionSink* xsink) const {
+        // the flag is read before anything of the manager is locked
+        bool is_persistent = isPersistent();
         std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
-        if (persistent && (!mgr || !mgr->getConnectionCount(c.host.c_str(), c.port, c.ssl))) {
+        if (is_persistent && (!mgr || !mgr->getConnectionCount(c.host.c_str(), c.port, c.ssl))) {
             xsink->raiseException("PERSISTENCE-ERROR", "the current connection has been temporarily marked as "
                 "persistent, but has been disconnected");
             return false;
@@ -5267,12 +5282,33 @@ void QoreHttpClientObject::setDefaultPort(int def_port) {
 }
 
 const char* QoreHttpClientObject::getDefaultPath() const {
+    // setDefaultPath() writes the path under the client's lock (qore#9516); the pointer is to storage that a later
+    // change of the path replaces, so a caller that may run beside such a change copies the path under the lock with
+    // qore_httpclient_get_default_path()
+    AutoLocker al(priv->m);
     return http_priv->default_path.empty() ? 0 : http_priv->default_path.c_str();
 }
 
 const char* QoreHttpClientObject::getConnectionPath() const {
-    SafeLocker sl(priv->m);
-    return http_priv->connection.path.empty() ? getDefaultPath() : http_priv->connection.path.c_str();
+    // see getDefaultPath(): the lock is not recursive, so the fallback to the default path is read here
+    AutoLocker al(priv->m);
+    if (!http_priv->connection.path.empty()) {
+        return http_priv->connection.path.c_str();
+    }
+    return http_priv->default_path.empty() ? 0 : http_priv->default_path.c_str();
+}
+
+QoreStringNode* qore_httpclient_get_default_path(const QoreHttpClientObject& client) {
+    auto* http = qore_httpclient_priv::get(const_cast<QoreHttpClientObject&>(client));
+    AutoLocker al(http->msock->m);
+    return http->default_path.empty() ? nullptr : new QoreStringNode(http->default_path);
+}
+
+QoreStringNode* qore_httpclient_get_connection_path(const QoreHttpClientObject& client) {
+    auto* http = qore_httpclient_priv::get(const_cast<QoreHttpClientObject&>(client));
+    AutoLocker al(http->msock->m);
+    const std::string& path = http->connection.path.empty() ? http->default_path : http->connection.path;
+    return path.empty() ? nullptr : new QoreStringNode(path);
 }
 
 void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSLCertificate* cert,
@@ -7256,6 +7292,8 @@ void QoreHttpClientObject::setSecure(bool is_secure) {
 }
 
 bool QoreHttpClientObject::isSecure() const {
+    // setURL() and setSecure() write the flag under the client's lock (qore#9516)
+    AutoLocker al(priv->m);
     return http_priv->connection.ssl;
 }
 
@@ -7267,6 +7305,8 @@ void QoreHttpClientObject::setProxySecure(bool is_secure) {
 }
 
 bool QoreHttpClientObject::isProxySecure() const {
+    // setProxySecure() writes the flag under the client's lock (qore#9516)
+    AutoLocker al(priv->m);
     return http_priv->proxy_connection.ssl;
 }
 
@@ -7763,8 +7803,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         bool attempted_h3_upgrade = false;
         // the number of the upgrade made, for its fallback (qore#9509)
         uint64_t upgrade_epoch = 0;
-        if (!request_target && !persistent && !this_connection.is_unix && !http3_active
-                && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl) {
+        // the persistent flag is read last, as it takes the client's lock: a request that cannot upgrade, as a plain
+        // HTTP one, does not take it here (qore#9516)
+        if (!request_target && !this_connection.is_unix && !http3_active
+                && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl && !isPersistent()) {
             // the manager that the decision is made for: another thread's request can change it meanwhile
             std::shared_ptr<HttpClientConnectionManagerBase> cur_mgr = getConnMgrIfPresent();
             auto alt = lookupAltSvc(this_connection.host.c_str(),
@@ -13241,10 +13283,13 @@ void QoreHttpClientObject::clearPersistent() {
 }
 
 bool QoreHttpClientObject::isPersistent() const {
+    // setPersistent(), clearPersistent(), disconnect and setURL() write the count under the client's lock (qore#9516)
+    AutoLocker al(priv->m);
     return http_priv->persistent_count ? true : false;
 }
 
 unsigned QoreHttpClientObject::getPersistentCount() const {
+    AutoLocker al(priv->m);
     return http_priv->persistent_count;
 }
 
