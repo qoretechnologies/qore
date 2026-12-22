@@ -482,7 +482,6 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runOutsideOwnerLock
-gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runRegistrationNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithRegistrationOwner
@@ -590,6 +589,7 @@ helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addFieldIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addOrReplaceField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addQoreFields data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setDefaultOtherFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFieldList data-provider-types

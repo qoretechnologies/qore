@@ -74,11 +74,11 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
         foreach string path in (ReaderPaths) {
             rv{"PO_NO_GLOBAL_VARS " + path} = {"q": True, "publishable": True};
         }
-        # code that a parse option restricts in a functional domain, without a sandbox: what it creates records the
-        # restrictions, which refuse nothing (only a sandbox refuses a value for its origin)
+        # code that a parse option restricts in a functional domain, without a sandbox: what it creates records
+        # nothing (only the creations of sandboxed code record restrictions; qore#8245)
         foreach string po in (DomainOptions) {
             foreach string path in (ReaderPaths) {
-                rv{po + " " + path} = {"q": False, "publishable": True};
+                rv{po + " " + path} = {"q": True, "publishable": True};
             }
         }
         # code that a sandbox governs
@@ -87,8 +87,9 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
                 rv{sb + " " + path} = {"q": False, "publishable": False};
             }
         }
-        # a module that is not library code that restricted code loads first takes its restrictions
-        rv.path_init = {"q": False, "publishable": True};
+        # the initialization of a module that is not library code, loaded first by code that only a parse option
+        # restricts, records nothing either
+        rv.path_init = {"q": True, "publishable": True};
         # what callDetached() creates records nothing of the trusted sandbox that governs the caller
         foreach string path in ("via_detached", "via_lent_detached") {
             rv{"trusted_sandbox " + path} = {"q": True, "publishable": True};

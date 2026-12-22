@@ -434,6 +434,13 @@ string sub del_tz(string path, string opt) {
         assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addField(),
             (new QoreDataField("f", "a field", new HolderType(h3)),));
         assertNothing(ht.getField("f"));
+        # addQoreFields() refuses the call before it adds any field, also the ones before the refused one
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addQoreFields(), {
+            "a": {"type": StringType, "desc": "a field"},
+            "f": {"type": new HolderType(h3), "desc": "a field"},
+        });
+        assertNothing(ht.getField("a"));
+        assertNothing(ht.getField("f"));
         assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFields(),
             ({"g": new QoreDataField("g", "a field", new HolderType(h3))},));
         assertNothing(ht.getField("g"));

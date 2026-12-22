@@ -35,6 +35,19 @@ class RecordingValidator inherits NullRestSchemaValidator {
         ++calls;
         NullRestSchemaValidator::setLogger(l);
     }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        seen = view.logger;
+        ++calls;
+        return NullRestSchemaValidator::runInView(view, code);
+    }
+}
+
+#! reads the logger that a validator logs into, which is private to the class: the code of a subclass of the host
+class ValidatorPeek inherits OpenApi3Schema {
+    static auto getLoggerOf(OpenApi3Schema v) {
+        return v.getInternalLogger();
+    }
 }
 
 #! the document of the schemas of ArmedSchema
@@ -64,6 +77,11 @@ our auto last_seen;
 class GlobalRecordingValidator inherits NullRestSchemaValidator {
     setLogger(*LoggerInterface l) {
         last_seen = l;
+    }
+
+    auto runInView(hash<RestSchemaViewInfo> view, code code) {
+        last_seen = view.logger;
+        return NullRestSchemaValidator::runInView(view, code);
     }
 }
 
@@ -204,8 +222,10 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             RecordingValidator v();
             rc.setValidator(v);
             rc.setLogger(logger);
+            rc.runInValidatorView(sub () {});
             assertTrue(v.seen === logger, "a validator that the host set gets the logger itself");
             rc.setUrlPathMask(string sub (string path) { return path; });
+            rc.runInValidatorView(sub () {});
             assertTrue(exists v.seen, "after the URL path mask");
             assertFalse(v.seen instanceof RestrictedLogger, "not a RestrictedLogger");
         }
@@ -225,6 +245,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             assertEq("SANDBOX-OBJECT-ACCESS-ERROR", i.value.callFunction("plant", rc, gv), i.key);
             assertFalse(rc.getValidator() === gv, i.key + " the validator was not set");
             rc.setLogger(logger);
+            rc.runInValidatorView(sub () {});
             assertNothing(last_seen, i.key + " the validator never ran");
         }
         # sandboxed code that created the client sets a validator on it: the validator gets the logger of the client
@@ -242,10 +263,12 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         object orc = op.callFunction("makeOwn", ov);
         assertTrue(orc.getValidator() === ov, "the validator was set on the client that the sandboxed code created");
         orc.setLogger(ologger);
+        orc.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "own client: setLogger() gives the validator a RestrictedLogger");
         assertFalse(last_seen === ologger, "own client: not the logger itself");
         last_seen = NOTHING;
         orc.setUrlPathMask(string sub (string path) { return path; });
+        orc.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "own client: setUrlPathMask() gives it a RestrictedLogger");
         # code that a sandbox governs but that may set a validator on the client (code-safety) gets nothing but a
         # RestrictedLogger into it, also when the host sets the logger, the URL path mask or the logger of the
@@ -258,10 +281,12 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             *string err = p.callFunction("plant", rc, v);
             assertNothing(err, "code-safety sets a validator");
             rc.setLogger(logger);
+            rc.runInValidatorView(sub () {});
             assertTrue(v.seen instanceof RestrictedLogger, "the host's setLogger() gives the validator a RestrictedLogger");
             assertFalse(v.seen === logger, "not the logger itself");
             v.seen = NOTHING;
             rc.setUrlPathMask(string sub (string path) { return path; });
+            rc.runInValidatorView(sub () {});
             assertTrue(v.seen instanceof RestrictedLogger, "the host's setUrlPathMask() gives it a RestrictedLogger");
             # the validator cannot change the logger of the host
             assertThrows("RESTRICTED-LOGGER-ERROR", \v.seen.setLevel(), LoggerLevel::getLevelAll());
@@ -270,6 +295,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             RecordingValidator hv();
             rc.setValidator(hv);
             rc.setLogger(logger);
+            rc.runInValidatorView(sub () {});
             assertFalse(hv.seen instanceof RestrictedLogger, "a validator that the host set gets no RestrictedLogger");
             assertTrue(exists hv.seen, "it gets a logger");
             hv.seen = NOTHING;
@@ -278,6 +304,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             RecordingValidator pv();
             prc.setValidator(pv);
             prc.setLogger(plain);
+            prc.runInValidatorView(sub () {});
             assertTrue(pv.seen === plain, "a validator that the host set on a client without a path mask gets the logger itself");
         }
     }
@@ -295,17 +322,20 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         object rc = p.callFunction("make", v);
         Logger logger("host", LoggerLevel::getLevelInfo());
         rc.setLogger(logger);
+        rc.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the host's setLogger() gives the constructor's validator a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
         # the host's own constructor validator gets the logger itself
         RecordingValidator hv();
         RestClient hrc({"url": "http://127.0.0.1:1", "validator": hv}, True);
         hrc.setLogger(logger);
+        hrc.runInValidatorView(sub () {});
         assertTrue(hv.seen === logger, "the host's validator gets the logger itself");
         # the host's connection gives the host's own validator the logger itself
         RecordingValidator cv();
         RestConnection conn({"name": "c", "desc": "c", "url": "http://127.0.0.1:1", "opts": {"validator": cv}});
         conn.setLogger(logger);
+        conn.get(False).runInValidatorView(sub () {});
         assertTrue(cv.seen === logger, "the host's connection gives the host's validator the logger itself");
         # a validator in the options of a connection that code which may not receive the logger made gets a
         # RestrictedLogger from the host's setLogger() too
@@ -320,6 +350,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         last_seen = NOTHING;
         object gconn = cp.callFunction("makeConn", gcv);
         gconn.setLogger(logger);
+        gconn.get(False).runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the validator of a connection made by restricted code gets a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
         # a client that the host gets from that connection holds the connection's logger only in a RestrictedLogger,
@@ -328,6 +359,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(gcl.getLogger() instanceof RestrictedLogger, "the connection's client holds a RestrictedLogger");
         last_seen = NOTHING;
         gcl.setLogger(logger);
+        gcl.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the client of the connection gives the validator a RestrictedLogger");
         # a copy of a client whose validator restricted code set gives the validator a RestrictedLogger too
         Program wp(PO_NO_CHILD_PO_RESTRICTIONS);
@@ -346,6 +378,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(wcopy.getValidator() === wv, "the copy has the validator");
         last_seen = NOTHING;
         wcopy.setLogger(logger);
+        wcopy.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the copy gives the validator a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
         # a client of restricted code that took its validator in the constructor: its copy has the same validator
@@ -355,6 +388,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(wctorcopy.getValidator() === wv1, "the copy has the validator of the constructor");
         last_seen = NOTHING;
         wctorcopy.setLogger(logger);
+        wctorcopy.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the copy of a constructor validator gives it a RestrictedLogger");
         # a validator set after the constructor one replaces it in the copy, which has the validator of the constructor
         GlobalRecordingValidator wv2();
@@ -363,21 +397,27 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(wbothcopy.getValidator() === wv2, "the copy has the validator that restricted code set last");
         last_seen = NOTHING;
         wbothcopy.setLogger(logger);
+        wbothcopy.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the copy gives that validator a RestrictedLogger");
         # a copy for another origin (the copy of a ping) too, and a copy of the copy
         object wother = wrc.copyForOtherOrigin("http://127.0.0.1:3");
         assertTrue(wother.getValidator() === wv, "the copy for another origin has the validator");
         last_seen = NOTHING;
         wother.setLogger(logger);
+        wother.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the copy for another origin gives the validator a RestrictedLogger");
         last_seen = NOTHING;
-        wcopy.copyWithUrl("http://127.0.0.1:4").setLogger(logger);
+        object rcopy1 = wcopy.copyWithUrl("http://127.0.0.1:4");
+        rcopy1.setLogger(logger);
+        rcopy1.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "a copy of the copy gives the validator a RestrictedLogger");
         # a client of the host with a validator of its own is copied with that validator and the raw logger
         GlobalRecordingValidator hv2();
         RestClient hostrc({"url": "http://127.0.0.1:1", "validator": hv2}, True);
         last_seen = NOTHING;
-        hostrc.copyWithUrl("http://127.0.0.1:5").setLogger(logger);
+        object rcopy2 = hostrc.copyWithUrl("http://127.0.0.1:5");
+        rcopy2.setLogger(logger);
+        rcopy2.runInValidatorView(sub () {});
         assertTrue(last_seen === logger, "a copy of the host's client gives its validator the logger itself");
         # a client that a connection of a qlib subclass creates (getClientCreationOptions()) gives a validator that
         # restricted code supplied the logger only in a RestrictedLogger, and the host's own validator the logger itself
@@ -391,10 +431,12 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         GlobalRecordingValidator ov();
         object oconn = op.callFunction("makeOptConn", ov);
         oconn.setLogger(logger);
+        oconn.get(False).runInValidatorView(sub () {});
         object oclient = oconn.get(False);
         assertTrue(oclient.getLogger() instanceof RestrictedLogger, "the client of the connection holds a RestrictedLogger");
         last_seen = NOTHING;
         oclient.setLogger(logger);
+        oclient.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the client of the connection gives the validator a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
         # code that may not receive the logger sets the logger of the host's connection: it is refused
@@ -418,6 +460,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             Logger logger("host", LoggerLevel::getLevelInfo());
             RestConnection conn({"name": "c3", "desc": "c3", "url": "http://127.0.0.1:1"});
             conn.setLogger(logger);
+            conn.get(False).runInValidatorView(sub () {});
             string want = (i.key == "sandboxed" || i.key == "PO_NO_EXTERNAL_INFO") ? "restricted" : "logger";
             assertEq({"getLogger": want, "options": want}, i.value.callFunction("connPaths", conn), i.key);
         }
@@ -441,6 +484,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         object rc = p.callFunction("make");
         Logger logger("host", LoggerLevel::getLevelInfo());
         rc.setLogger(logger);
+        rc.runInValidatorView(sub () {});
         rc.getValidator().setLogger(NOTHING);
         # the token request cannot connect: the validator is restored all the same
         try {
@@ -450,13 +494,17 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             assertTrue(exists ex.err, "the token request failed: " + ex.err);
         }
         # a RestrictedLogger refuses to change the level of the logger of the host; the logger itself does not
-        assertThrows("RESTRICTED-LOGGER-ERROR", \rc.getValidator().setLevel(), LoggerLevel::getLevelWarn());
+        # (the client gives its validator the logger in its view of it: qore#6947)
+        auto seen = rc.runInValidatorView(auto sub () { return ValidatorPeek::getLoggerOf(cast<OpenApi3Schema>(rc.getValidator())); });
+        assertTrue(seen instanceof RestrictedLogger, "the restored validator logs into a RestrictedLogger");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \seen.setLevel(), LoggerLevel::getLevelWarn());
         assertEq("INFO", logger.getLevel().getStr(), "the level of the host's logger");
         # a validator of the host is restored with the logger itself
         object hv = OpenApi3Loader::fromString(Spec, True);
         RestClient hrc({"url": "http://127.0.0.1:1", "validator": hv, "oauth2_grant_type": "client_credentials",
             "oauth2_token_url": "http://127.0.0.1:1/token", "oauth2_client_id": "id", "oauth2_client_secret": "secret"}, True);
         hrc.setLogger(logger);
+        hrc.runInValidatorView(sub () {});
         hv.setLogger(NOTHING);
         try {
             hrc.get("/x");
@@ -464,7 +512,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertTrue(exists ex.err, "the token request failed: " + ex.err);
         }
-        hv.setLevel(LoggerLevel::getLevelWarn());
+        hrc.runInValidatorView(sub () { hv.setLevel(LoggerLevel::getLevelWarn()); });
         assertEq("WARN", logger.getLevel().getStr(), "the host's validator is restored with the logger itself");
     }
 
@@ -532,13 +580,14 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(rc.getValidator() === hv, "the host's validator was kept");
         # a later logger change reaches the host's validator as the host's own: the logger itself
         rc.setLogger(logger);
+        rc.runInValidatorView(sub () {});
         assertTrue(hv.seen === logger, "the host's validator gets the logger itself");
     }
 
     oauth2RestoreFailureTest() {
         # the validator that a client had before an OAuth2 token request is back after the request also when its
-        # setLogger() fails: the client is not left with the placeholder, and the failure is reported with the one of
-        # the token request
+        # setLogger() would fail: the client puts it back without calling it, as it gives it the logger in its view of
+        # it (qore#6947), so that only the failure of the token request is reported
         const string Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
         Logger logger("host", LoggerLevel::getLevelInfo());
         ArmedSchema av(Spec, SpecHash);
@@ -554,7 +603,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
             assertTrue(!exists ex.next, "only the failure of the request: " + ex.err);
         }
         assertTrue(rc.getValidator() === av, "the validator is back after a failed token request");
-        # the validator refuses its logger when it is put back
+        # the validator would refuse a logger when it is put back
         av.armed = True;
         list<string> errs;
         try {
@@ -565,8 +614,9 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
                 errs += e.err;
             }
         }
-        assertTrue(inlist("ARMED-SETLOGGER", errs), "the failure of the validator is reported: " + errs.join(","));
-        assertTrue(rc.getValidator() === av, "the validator is back although its logger was refused");
+        assertFalse(inlist("ARMED-SETLOGGER", errs), "the validator is put back without its setLogger(): "
+            + errs.join(","));
+        assertTrue(rc.getValidator() === av, "the validator is back");
         # the client works again with the validator
         av.armed = False;
         try {
@@ -590,6 +640,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         Logger logger("host", LoggerLevel::getLevelInfo());
         last_seen = NOTHING;
         conn.setLogger(logger);
+        conn.get(False).runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger,
             "a connection of restricted code gives its validator a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
@@ -597,6 +648,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         RecordingValidator hv();
         RestConnection hconn({"name": "c", "desc": "c", "url": "http://127.0.0.1:1", "opts": {"validator": hv}});
         hconn.setLogger(logger);
+        hconn.get(False).runInValidatorView(sub () {});
         assertTrue(hv.seen === logger, "the host's connection gives the host's validator the logger itself");
     }
 
@@ -615,6 +667,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         assertTrue(cp.getValidator() === gv, "the copy has the validator of the original");
         last_seen = NOTHING;
         cp.setLogger(logger);
+        cp.runInValidatorView(sub () {});
         assertTrue(last_seen instanceof RestrictedLogger, "the copy gives the validator a RestrictedLogger");
         assertFalse(last_seen === logger, "not the logger itself");
     }
@@ -627,6 +680,7 @@ public class ParseOptionRestrictedLoggerTest inherits QUnit::Test {
         RecordingValidator v();
         assertNothing(p.callFunction("plant", rc, v), "PO_NO_FILESYSTEM sets a validator");
         rc.setLogger(logger);
+        rc.runInValidatorView(sub () {});
         assertTrue(v.seen === logger, "its validator gets the logger itself");
     }
 }

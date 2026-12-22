@@ -18,6 +18,7 @@
 %requires AsyncApi
 %requires AsyncApiDataProvider
 %requires json
+%requires reflection
 
 %exec-class PublishedRestSchemaTypesTest
 
@@ -1319,8 +1320,13 @@ hash<auto> sub call_fn(code fn) {
         assertFalse(SandboxManager::isRegisteredObject(n2_obs.sw), "N2c: Swagger returned unregistered type");
         assertNothing(aa_dp.message_type, "N2d: AsyncApiOperationDataProvider skipped caching under governed deferred init");
         assertFalse(SandboxManager::isRegisteredObject(n2_obs.aa), "N2d: AsyncApi returned unregistered type");
-        assertFalse(SandboxManager::isRegisteredObject(n2_obs.tbl.extra_tag),
-            "N2e: RestSchemaTableDataProvider did not publish extra_tag under governed deferred init");
+        assertNothing(cast<Reflection::NormalMember>(Reflection::Class::forName(
+            "RestSchemaActions::RestSchemaTableDataProvider").getMember("record_type")).getValue(n2_obs.tbl_dp),
+            "N2e: RestSchemaTableDataProvider skipped caching under governed deferred init");
+        # the host's own field that the provider hands out to governed code is marked as registered, so that this code
+        # cannot change it (AbstractDataProvider::getRecordType(); qore#7938), but it is not published
+        assertTrue(SandboxManager::isRegisteredObject(n2_obs.tbl.extra_tag),
+            "N2e: the host's extra_tag was handed out to governed code");
         assertFalse(SandboxManager::isSharedObject(n2_obs.tbl.extra_tag),
             "N2e: RestSchemaTableDataProvider did not freeze/cache extra_tag under governed deferred init");
 

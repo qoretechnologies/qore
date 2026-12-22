@@ -113,6 +113,9 @@ class CountingHoldingType inherits HostHoldingType {
 #! the calls of the code of a CountingHoldingType
 our int type_code_calls;
 
+#! the error of a publication that a held lock stopped: of its check before the marks, or after them (qore#8992)
+const BusyError = "SANDBOX-REGISTRATION-BUSY|refused it \\(.*another thread holds locked\\)";
+
 #! the names of the cases
 our int seq;
 
@@ -550,7 +553,9 @@ string sub load_it(string path) {
                     call_function("dbg_publication_busy_next", 0);
                     string what = sprintf("registerType() call %d walk %d", skip, n);
                     assertEq("DATA-PROVIDER-REGISTRATION-DENIED", ex.err, what);
-                    assertRegex("SANDBOX-REGISTRATION-BUSY", ex.desc, what);
+                    # a lock held at the check after the objects were marked as shared is reported by that check
+                    # (qore#8992)
+                    assertRegex(BusyError, ex.desc, what);
                     assertEq(NOTHING, cache.lookupTypeFromPath(path), what + ": nothing stored");
                     # the entry tree, not the cache's map of the entries with a type, which has no intermediate entry
                     assertEq(NOTHING, tree_entry(cache, top), what + ": no intermediate entry");
@@ -607,7 +612,7 @@ string sub load_it(string path) {
                     call_function("dbg_publication_busy_next", 0);
                     string what = sprintf("registerOrReplaceType() call %d walk %d", skip, n);
                     assertEq("DATA-PROVIDER-REGISTRATION-DENIED", ex.err, what);
-                    assertRegex("SANDBOX-REGISTRATION-BUSY", ex.desc, what);
+                    assertRegex(BusyError, ex.desc, what);
                     assertEq(previous, cache.lookupTypeFromPath(path), what + ": the previous type kept");
                     assertEq(previous, tree_entry(cache, path).getType(), what + ": the previous type kept in the tree");
                     assertEq(previous_info, cache.lookupTypeEntryFromPath(path).getFreeFormInfo(),

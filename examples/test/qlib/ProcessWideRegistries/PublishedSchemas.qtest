@@ -52,7 +52,7 @@ string sub copy_it(object o) {
 }
 ";
 
-        #! the code of a caller that a parse option restricts without a sandbox
+        #! the code of a caller that a sandbox governs or that a parse option restricts without a sandbox
         const RestrictedSource = "%requires EdifactUtil
 %requires Hl7v2Util
 
@@ -143,8 +143,11 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         addTestCase("the EDIFACT release schemas are published", \edifactTest());
         addTestCase("the HL7 v2 schemas are published", \hl7Test());
         addTestCase("a busy publication stores nothing", \busyTest());
-        addTestCase("a caller that a parse option restricts gets schemas of its own", \restrictedCallerTest());
-        addTestCase("code that restricted code calls gets schemas of its own", \restrictedCallChainTest());
+        addTestCase("a sandboxed caller gets schemas of its own", \restrictedCallerTest(), True);
+        addTestCase("a caller that only a parse option restricts shares the schemas", \restrictedCallerTest(), False);
+        addTestCase("code that sandboxed code calls gets schemas of its own", \restrictedCallChainTest(), True);
+        addTestCase("code that code with only a restricting parse option calls shares the schemas",
+            \restrictedCallChainTest(), False);
         addTestCase("a subclass cannot reach the storage of the registries", \storageTest());
         set_return_value(main());
     }
@@ -283,13 +286,11 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         assertRegex("registry|schema_cache", err.desc ?? "");
     }
 
-    #! A caller that a parse option restricts without a sandbox (PO_NO_TERMINAL_IO) may change the registries, but a
-    #! schema that it builds records its restrictions, so that it could not be published: it gets schemas of its own,
-    #! which are not stored, as sandboxed code does; an explicit registration of its own schema is accepted and
-    #! published, as only a sandbox refuses a value for its origin (qore#8245 Part 1)
-    restrictedCallerTest() {
-        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        p.parse(RestrictedSource, "restricted");
+    #! A sandboxed caller gets schemas of its own, which are neither published nor stored, as what it creates records
+    #! its sandbox; a caller that only a parse option restricts (PO_NO_TERMINAL_IO) records nothing and shares the
+    #! schemas of the registries as any other code (only a sandbox restricts; qore#8245)
+    restrictedCallerTest(bool sandboxed) {
+        Program p = restricted(sandboxed, PO_NO_TERMINAL_IO);
 
         # EDIFACT from a directory: a schema of its own; the registry keeps the one that it had, the disk cache gets
         # nothing
@@ -297,29 +298,24 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         string cache_dir = newDir();
         EdifactSchema own = p.callFunction("load_release", fixture_dir, cache_dir);
         assertEq("D21A", own.release);
-        assertFalse(SandboxManager::isSharedObject(own), "EDIFACT: not published");
-        assertEq(before, EdifactSchemaRegistry::getRelease("D21A"), "EDIFACT: nothing stored");
-        assertThrows("EDIFACT-CACHE-MISS", \EdifactSchemaRegistry::loadRelease(), ("D21A", {
-            "cache_dir": cache_dir,
-            "cache_only": True,
-            "reload": True,
-        }), "EDIFACT: nothing cached on disk");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(own), "EDIFACT: published");
+        checkEdifact(sandboxed, before, own, cache_dir, "EDIFACT");
 
         # EDIFACT from the disk cache
         string filled = newDir();
         loadEdifact(filled);
         EdifactSchema stored = EdifactSchemaRegistry::getRelease("D21A");
         EdifactSchema cached = p.callFunction("load_cached", filled);
-        assertFalse(SandboxManager::isSharedObject(cached), "EDIFACT from the cache: not published");
-        assertEq(stored, EdifactSchemaRegistry::getRelease("D21A"), "EDIFACT from the cache: nothing stored");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(cached), "EDIFACT from the cache: published");
+        assertEq(sandboxed ? stored : cached, EdifactSchemaRegistry::getRelease("D21A"), "EDIFACT from the cache: stored");
 
         # HL7 v2 from a file: a schema of its own, not cached
         string path = hl7File("2.4");
         Hl7v2Schema file_schema = p.callFunction("load_file", path);
         assertEq("2.4", file_schema.version);
-        assertFalse(SandboxManager::isSharedObject(file_schema), "HL7 v2 file: not published");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(file_schema), "HL7 v2 file: published");
         Hl7v2Schema host_schema = Hl7v2SchemaRegistry::loadFile(path);
-        assertTrue(host_schema != file_schema, "HL7 v2 file: not cached");
+        assertEq(!sandboxed, host_schema == file_schema, "HL7 v2 file: cached");
         assertTrue(SandboxManager::isSharedObject(host_schema), "HL7 v2 file: the host's schema is published");
 
         # HL7 v2 by version: a schema of its own, not cached
@@ -328,17 +324,25 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         string version = basename(dirname(version_path));
         Hl7v2Schema version_schema = p.callFunction("load_version", version, schema_dir);
         assertEq("2.5", version_schema.version);
-        assertFalse(SandboxManager::isSharedObject(version_schema), "HL7 v2 version: not published");
-        assertNotCached(version_path, "HL7 v2 version");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(version_schema), "HL7 v2 version: published");
+        checkCached(sandboxed, version_path, "HL7 v2 version");
 
         # the schema data providers (they give no access to their schema): nothing is stored
         before = EdifactSchemaRegistry::getRelease("D21A");
         string provider_cache = newDir();
         assertEq("created", p.callFunction("edifact_provider", fixture_dir, provider_cache), "EDIFACT data provider");
+        # the provider finds the release that the registry keeps, or builds one of its own
         assertNotStoredEdifact(before, provider_cache, "EDIFACT data provider");
         string provider_path = hl7File("2.6");
         assertEq("created", p.callFunction("hl7_provider", provider_path), "HL7 v2 data provider");
-        assertNotCached(provider_path, "HL7 v2 data provider");
+        checkCached(sandboxed, provider_path, "HL7 v2 data provider");
+
+        if (sandboxed) {
+            string refused = p.callFunction("register_own", "q8245f-sandbox");
+            assertRegex("^(SANDBOX|DATA-PROVIDER)-REGISTRATION-", refused, "the registration of a sandboxed caller");
+            assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-sandbox"), "not stored");
+            return;
+        }
 
         # an explicit registration of its own schema is accepted and published: only a sandbox refuses a value for
         # its origin, a parse option refuses nothing (qore#8245 Part 1)
@@ -361,17 +365,13 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         assertTrue(SandboxManager::isSharedObject(returned), "host registration: published");
     }
 
-    #! Code that restricted code calls builds schemas that record its restrictions: a closure of the host that a
-    #! Program with PO_NO_TERMINAL_IO calls, and a method of an object of a library class (a schema data provider
-    #! factory) that the host created and that a Program with PO_NO_NETWORK calls.  Both get schemas of their own,
-    #! which are neither published nor stored, by the rule by which a new object records restrictions
-    #! (SandboxManager::recordsCreationProvenance()), as SandboxManager::isCallerRestricted() answers for the host's
-    #! code there; a registration of a schema that such code created is accepted, as only a sandbox refuses a value
-    #! for its origin (qore#8245 Part 1)
-    restrictedCallChainTest() {
+    #! Code of the host that a restricted Program calls, a closure and a method of an object of a library class (a schema
+    #! data provider factory), decides as the Program's own code by the rule by which a new object records restrictions
+    #! (SandboxManager::recordsCreationProvenance()): called by sandboxed code it gets schemas of its own, called by code
+    #! that only a parse option restricts it shares those of the registries (qore#8245)
+    restrictedCallChainTest(bool sandboxed) {
         # a closure of the host called by a Program that PO_NO_TERMINAL_IO restricts
-        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        p.parse(RestrictedSource, "callback");
+        Program p = restricted(sandboxed, PO_NO_TERMINAL_IO);
 
         EdifactSchema before = loadEdifact();
         string cache_dir = newDir();
@@ -381,28 +381,34 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         };
         EdifactSchema own = p.callFunction("call_it", load_release);
         assertEq("D21A", own.release);
-        assertFalse(SandboxManager::isSharedObject(own), "callback EDIFACT: not published");
-        assertNotStoredEdifact(before, cache_dir, "callback EDIFACT");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(own), "callback EDIFACT: published");
+        checkEdifact(sandboxed, before, own, cache_dir, "callback EDIFACT");
 
         string path = hl7File("2.4");
         Hl7v2Schema file_schema = p.callFunction("call_it",
             Hl7v2Schema sub () { return Hl7v2SchemaRegistry::loadFile(path); });
         assertEq("2.4", file_schema.version);
-        assertFalse(SandboxManager::isSharedObject(file_schema), "callback HL7 v2 file: not published");
-        assertNotCached(path, "callback HL7 v2 file");
+        assertEq(!sandboxed, SandboxManager::isSharedObject(file_schema), "callback HL7 v2 file: published");
+        checkCached(sandboxed, path, "callback HL7 v2 file");
 
+        string cb_version = "q8245f-cb-" + sandboxed;
         string result = p.callFunction("call_it", string sub () {
             try {
-                Hl7v2SchemaRegistry::registerSchema(new Hl7v2Schema("q8245f-cb"));
+                Hl7v2SchemaRegistry::registerSchema(new Hl7v2Schema(cb_version));
                 return "registered";
             } catch (hash<ExceptionInfo> ex) {
                 return ex.err + ": " + ex.desc;
             }
         });
-        # its registration is accepted: a parse option refuses nothing (qore#8245 Part 1)
-        assertEq("registered", result, "callback registration");
-        assertEq("q8245f-cb", Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-cb").version,
-            "callback registration: stored");
+        if (sandboxed) {
+            assertRegex("^(SANDBOX|DATA-PROVIDER)-REGISTRATION-", result, "callback registration for sandboxed code");
+            assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema(cb_version), "callback registration: not stored");
+        } else {
+            # its registration is accepted: a parse option refuses nothing (qore#8245)
+            assertEq("registered", result, "callback registration");
+            assertEq(cb_version, Hl7v2SchemaRegistry::getRegisteredSchema(cb_version).version,
+                "callback registration: stored");
+        }
 
         # the same closure called by the host stores and publishes the schema
         EdifactSchema host_schema = load_release();
@@ -410,12 +416,11 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         assertEq(host_schema, EdifactSchemaRegistry::getRelease("D21A"), "host EDIFACT: stored");
 
         # an object of a library class that the host created, called by a Program that PO_NO_NETWORK restricts
-        Program n(PO_NEW_STYLE | PO_NO_NETWORK);
-        n.parse(RestrictedSource, "lent");
+        Program n = restricted(sandboxed, PO_NO_NETWORK);
         Hl7v2SchemaDataProviderFactory hl7_factory();
         string lent_path = hl7File("2.3");
         assertEq("created", n.callFunction("factory_create", hl7_factory, {"path": lent_path}), "lent HL7 v2 factory");
-        assertNotCached(lent_path, "lent HL7 v2 factory");
+        checkCached(sandboxed, lent_path, "lent HL7 v2 factory");
 
         EdifactSchemaDataProviderFactory edifact_factory();
         before = EdifactSchemaRegistry::getRelease("D21A");
@@ -431,6 +436,38 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         Hl7v2Schema host_cached = Hl7v2SchemaRegistry::loadFile(host_path);
         assertEq("2.3", host_cached.version, "host factory: cached");
         assertTrue(SandboxManager::isSharedObject(host_cached), "host factory: published");
+    }
+
+    #! a caller that a sandbox governs, or that only the parse option restricts
+    private Program restricted(bool sandboxed, int po) {
+        Program p(PO_NEW_STYLE | (sandboxed ? 0 : po));
+        p.parse(RestrictedSource, "restricted");
+        if (sandboxed) {
+            p.setSandboxManager(PublishedSchemasTest::manager("restricting"));
+        }
+        return p;
+    }
+
+    #! checks whether \a schema was stored in the registry and in the disk cache: for a caller that no sandbox governs
+    private checkEdifact(bool sandboxed, EdifactSchema before, EdifactSchema schema, string cache_dir, string what) {
+        if (sandboxed) {
+            assertNotStoredEdifact(before, cache_dir, what);
+            return;
+        }
+        assertEq(schema, EdifactSchemaRegistry::getRelease("D21A"), what + ": stored");
+        assertEq("D21A", EdifactSchemaRegistry::loadRelease("D21A", {"cache_dir": cache_dir, "cache_only": True,
+            "reload": True}).release, what + ": cached on disk");
+    }
+
+    #! checks whether a schema of the file \a path is cached: for a caller that no sandbox governs
+    private checkCached(bool sandboxed, string path, string what) {
+        if (sandboxed) {
+            assertNotCached(path, what);
+            return;
+        }
+        # with the file removed, the host still gets the cached schema
+        unlink(path);
+        assertTrue(SandboxManager::isSharedObject(Hl7v2SchemaRegistry::loadFile(path)), what + ": cached");
     }
 
     #! checks that the EDIFACT registry still keeps \a before and that nothing was written to the disk cache

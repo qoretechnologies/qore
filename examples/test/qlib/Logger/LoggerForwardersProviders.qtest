@@ -184,6 +184,8 @@ public class LoggerForwardersProvidersTest inherits QUnit::Test {
             # restricted only by parse options, such as PO_NO_FILESYSTEM, and the kinds that a sandbox does not govern
             # get the logger itself (LoggerWrapper::callerMayReceiveLogger())
             checkGot(kind, "GenericApiCallProvider, the copy of the client", rest.copy.got);
+            # the copy gives the validator its logger in its view of it (qore#6947)
+            rest.copy.runInValidatorView(sub () {});
             checkGot(kind, "GenericApiCallProvider, the validator of the copy", i.value.validator.got);
         }
     }

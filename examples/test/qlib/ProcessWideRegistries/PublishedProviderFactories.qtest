@@ -663,8 +663,7 @@ public class F inherits %s {
         on_exit remove_tree(dir);
         int n = 0;
         foreach string kind in (Kinds) {
-            # code with a restricting parse option and no sandbox: the factory is published
-            {
+            foreach string loader in ("parse option", "sandbox") {
                 string mod = sprintf("Q8245eOut%d", ++n);
                 string key = new_key(kind);
                 string path = writeFactoryModule(dir, mod, kind, key);

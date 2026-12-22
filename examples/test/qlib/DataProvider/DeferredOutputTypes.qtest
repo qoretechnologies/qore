@@ -124,8 +124,8 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
         addTestCase("metadata and options do not build a deferred output type", \metadataTest());
-        addTestCase("a host function that a reader with restricting parse options calls resolves output types on the "
-            "worker", \routedReaderTest());
+        addTestCase("a host function that a restricted reader calls resolves output types on the worker only for a "
+            "sandboxed reader", \routedReaderTest());
         addTestCase("a sandboxed reader in module load context gets DATA-PROVIDER-LAZY-INIT-ERROR for deferred output",
             \moduleContextDeferredOutputTest());
         set_return_value(main());
@@ -243,20 +243,28 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertEq(2, Callbacks::count(app, "meta"));
     }
 
-    #! the host's code that a reader with restricting parse options calls resolves a deferred output type on the
-    #! catalog worker: on its own thread what the callback creates would record the reader's restrictions
+    #! the host's code that a sandboxed reader calls resolves a deferred output type on the catalog worker: on its own
+    #! thread what the callback creates would record the reader's sandbox; for a reader that only parse options restrict
+    #! it runs on the reader's thread, as parse options alone restrict nothing
     #! (DataProviderActionCatalog::mayResolveOutputTypes(), Qore::SandboxManager::recordsCreationProvenance();
-    #! qore#8804; qore#8245 restack review F3)
+    #! qore#8804, qore#8245)
     routedReaderTest() {
-        string app = registerFixture(("routed",));
-        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        p.importFunction("host_read_output");
-        p.parse("string sub read(string app) { return host_read_output(app, 'routed'); }", "routed-reader");
-        assertEq(app + "/routed", p.callFunction("read", app));
-        assertEq(1, Callbacks::count(app, "routed"));
-        assertNeq(gettid(), Callbacks::tids{app + "/routed"}, "the callback ran on the catalog worker");
-        assertTrue(SandboxManager::isSharedObject(getStored(app, "routed").output_type), "the result is published");
-        assertEq((), getFailures(app), "no failure retained");
+        foreach string kind in (("parse options", "sandbox")) {
+            string app = registerFixture(("routed",));
+            Program p(PO_NEW_STYLE | (kind == "parse options" ? PO_NO_TERMINAL_IO : 0));
+            p.importFunction("host_read_output");
+            p.parse("string sub read(string app) { return host_read_output(app, 'routed'); }", "routed-reader");
+            if (kind == "sandbox") {
+                p.setSandboxManager(new SandboxManager());
+            }
+            assertEq(app + "/routed", p.callFunction("read", app), kind);
+            assertEq(1, Callbacks::count(app, "routed"), kind);
+            assertEq(kind == "parse options", gettid() == Callbacks::tids{app + "/routed"},
+                kind + ": the callback ran on the reader's thread only for a reader that no sandbox governs");
+            assertTrue(SandboxManager::isSharedObject(getStored(app, "routed").output_type),
+                kind + ": the result is published");
+            assertEq((), getFailures(app), kind + ": no failure retained");
+        }
     }
 
     recoveryLogTest() {
