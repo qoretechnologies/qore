@@ -81,8 +81,25 @@ class ProgramEmbeddedLogicTest inherits QUnit::Test {
     testModes() {
         string exp = expected();
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(exp, report(ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
-                + mode + " " + quote(worker) + " " + mode)), mode);
+            string cmd = prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " " + quote(worker)
+                + " " + mode;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+            ExecModeHarness::check_loader_warnings(r);
+            ExecModeHarness::check_native(r);
+            assertEq(0, r.rc, mode + ": exit status");
+            assertEq(exp, report(r.out), mode);
+            if (mode == "jit" || mode == "tiered") {
+                list<string> failed_jit = select r.stderr_lines,
+                    $1 =~ /failed to compile 'dispatch_|remains on the IR tier/;
+                assertEq((), failed_jit, mode + ": no dispatch chunk fell back to IR tier");
+                *list<string> cm = (r.stdout =~ x/^chunks=(\d+)$/m);
+                assertTrue(exists cm, mode + ": worker reported dispatch chunk count");
+                int expected_chunks = int(cm[0]);
+                assertGt(0, expected_chunks, mode + ": positive dispatch chunk count");
+                list<string> promoted = select r.trace,
+                    $1 =~ /compiled 'dispatch_.*' and promoted to JIT tier/;
+                assertEq(expected_chunks, promoted.size(), mode + ": every dispatch chunk compiled natively");
+            }
         }
         assertEq(exp, report(ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
             + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered")), ExecModeHarness::IRTierName);
