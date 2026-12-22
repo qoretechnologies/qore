@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Values of the wrong type in a configuration, a batch or a list of messages are refused.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires tokenizer
+
+%exec-class TokenizerElementTypesTest
+
+class TokenizerElementTypesTest inherits QUnit::Test {
+    public {
+        const Scalars = ("a string that is not stored inline", "abc", 1, 1.5, 1.5n, True, 2026-12-22, <0102>);
+        const Config = {
+            "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
+                "vocab": {"[UNK]": 0, "a": 1, "b": 2}},
+        };
+        const Loop = "{% for message in messages %}{{ message['role'] }}:{{ message['content'] }};{% endfor %}";
+    }
+
+    constructor() : QUnit::Test("tokenizer element types", "1.0", \ARGV) {
+        addTestCase("added_tokens", \testAddedTokens());
+        addTestCase("Split pattern", \testSplit());
+        addTestCase("decodeBatch()", \testDecodeBatch());
+        addTestCase("applyChatTemplate()", \testChat());
+        set_return_value(main());
+    }
+
+    #! returns a pattern that matches only the text: assertThrows() takes a regular expression
+    static string exact(string s) {
+        foreach string c in ("\\", "(", ")", "[", "]", "{", "}", ".", "*", "+", "?", "^", "$", "|") {
+            s = replace(s, c, "\\" + c);
+        }
+        return "^" + s + "$";
+    }
+
+    testAddedTokens() {
+        hash<auto> tok = {"id": 3, "content": "<x>", "special": True};
+        foreach auto v in (Scalars + ((1, 2),)) {
+            assertThrows("TOKENIZER-ERROR", exact(sprintf("HFTokenizer::constructor(): added_tokens[1] must be a hash; "
+                "got type '%s' instead", v.fullType())),
+                sub () { HFTokenizer t(Config + {"added_tokens": (tok, v)}); }, NOTHING, sprintf("%y", v));
+        }
+        HFTokenizer t(Config + {"added_tokens": (NOTHING, tok)});
+        assertEq("<x>", t.decode((3,)));
+    }
+
+    testSplit() {
+        hash<auto> split = {"type": "Split", "behavior": "Removed", "invert": False};
+        # a pattern that is a string is a regular expression, as a pattern hash with "Regex"
+        foreach auto p in ("[-]+", {"Regex": "[-]+"}, {"String": "--"}) {
+            HFTokenizer t(Config + {"pre_tokenizer": split + {"pattern": p}});
+            assertEq((1, 2), t.encode("a--b").input_ids, sprintf("%y", p));
+        }
+        foreach auto v in ((1, 1.5, 1.5n, True, 2026-12-22, <0102>, (1, 2))) {
+            string desc = sprintf(".pattern must be a string or a hash; got type '%s' instead", v.fullType());
+            hash<auto> bad = split + {"pattern": v};
+            assertThrows("PRETOKENIZER-CONFIG-ERROR", exact("pre_tokenizer" + desc),
+                sub () { HFTokenizer t(Config + {"pre_tokenizer": bad}); }, NOTHING, sprintf("%y", v));
+            # the error names the place in a nested sequence
+            hash<auto> seq = {"type": "Sequence", "pretokenizers": (
+                {"type": "WhitespaceSplit"},
+                {"type": "Sequence", "pretokenizers": (bad,)},
+            )};
+            assertThrows("PRETOKENIZER-CONFIG-ERROR",
+                exact("pre_tokenizer.pretokenizers[1].pretokenizers[0]" + desc),
+                sub () { HFTokenizer t(Config + {"pre_tokenizer": seq}); }, NOTHING, sprintf("nested: %y", v));
+        }
+    }
+
+    testDecodeBatch() {
+        HFTokenizer t(Config);
+        foreach auto v in (Scalars + ({"a": 1},)) {
+            assertThrows("TOKENIZER-ERROR", exact(sprintf("HFTokenizer::decodeBatch(): the element at index 1 must be "
+                "a list of token IDs; got type '%s' instead", v.fullType())),
+                sub () { t.decodeBatch(((1,), v)); }, NOTHING, sprintf("%y", v));
+        }
+        assertEq(("a", "", ""), t.decodeBatch(((1,), NOTHING, ())));
+    }
+
+    testChat() {
+        hash<auto> msg = {"role": "user", "content": "hi"};
+        # a template without a loop is rendered by code of its own
+        foreach hash<auto> i in (({"t": Loop, "r": "user:hi;user:hi;"}, {"t": "no loop", "r": "hi\nhi"})) {
+            HFTokenizer t(Config);
+            t.loadConfig({"chat_template": i.t});
+            foreach auto v in (Scalars + ((1, 2),)) {
+                assertThrows("TOKENIZER-ERROR", exact(sprintf("HFTokenizer::applyChatTemplate(): the message at index "
+                    "1 must be a hash; got type '%s' instead", v.fullType())),
+                    sub () { t.applyChatTemplate((msg, v)); }, NOTHING, sprintf("%s: %y", i.t, v));
+            }
+            assertEq(i.r, t.applyChatTemplate((msg, NOTHING, msg)), i.t);
+        }
+    }
+}

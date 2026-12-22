@@ -34,6 +34,26 @@ inline const QoreListNode* safeGetList(QoreValue v) {
     return v.get<const QoreListNode>();
 }
 
+//! Gets the hash in an element of a list
+/** @param v the element
+    @param what what the element is, for the exception (ex: \c "the message at index 0")
+    @param where the Qore method that takes the list, for the exception
+    @param out the hash; nullptr if the element has no value
+    @param xsink for a \c TOKENIZER-ERROR exception if the element has a value of another type
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+inline int getElementHash(QoreValue v, const std::string& what, const char* where, const QoreHashNode*& out,
+        ExceptionSink* xsink) {
+    out = safeGetHash(v);
+    if (!out && !v.isNullOrNothing()) {
+        xsink->raiseException("TOKENIZER-ERROR", "%s: %s must be a hash; got type '%s' instead", where, what.c_str(),
+            v.getFullTypeName());
+        return -1;
+    }
+    return 0;
+}
+
 //! Returns a copy of all bytes of a Qore string, including any NUL characters; an empty string for nullptr
 /** A NUL character is valid text, so a Qore string is always copied with its length, never as a C string, which
     would cut it at the first NUL character.
