@@ -544,13 +544,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             }
         } else if (parameter instanceof Swagger::TypedParameter) {
             Swagger::TypedParameter p = cast<Swagger::TypedParameter>(parameter);
-            repeated = p.collectionFormat == "multi";
-            if (p.collectionFormat == "ssv") {
-                delimiter = "%20";
-            } else if (p.collectionFormat == "tsv") {
-                delimiter = "%09";
-            } else if (p.collectionFormat == "pipes") {
-                delimiter = "%7C";
+            delimiter = p.getCollectionSeparator(encoded_name);
+            if (!value && p.collectionFormat == "multi") {
+                return "";
             }
         }
         list<string> parts = map getUriArgValue($1), value;
