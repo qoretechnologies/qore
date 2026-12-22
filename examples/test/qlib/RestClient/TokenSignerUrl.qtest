@@ -206,6 +206,12 @@ class TokenSignerUrlTest inherits QUnit::Test {
                 hash<auto> hdr = map {$1.key.lwr(): $1.value}, req.headers.pairIterator();
                 assertEq(signature, hdr."x-sig", label + ": signature");
                 assertEq(exists signature, hdr.hasKey("x-sig"), label + ": header");
+                if (signature) {
+                    # the client that makes the request does not show the signature in its errors
+                    hash<auto> error = {"desc": "got sig", "arg": {"headers": {"x-echo": "sig"}}};
+                    assertEq({"desc": "got <redacted>", "arg": {"headers": {"x-echo": "<redacted>"}}},
+                        req.rcio.getSafeDiagnostic(error, req.headers), label + ": diagnostics");
+                }
                 assertEq((target.url =~ x/^http:\/\/[^\/]*(\/.*)$/)[0], req.path, label + ": path of the request");
             }
         }
