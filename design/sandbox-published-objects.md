@@ -525,6 +525,13 @@ publishes each type that an entry of the process-wide cache stores (`DataProvide
 classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
 check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
 for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+The process-wide type cache checks a type (and its information) before it runs any code of the type
+(`checkSharedCandidate()`, `DataProviderSandboxState::checkPublishable()`; `DataProvider::registerType()` makes the
+same check first; #6947), and publishes it on the new entry after the type got its path and the entries of its path
+were created.  The tests pin the outcome, not the order: a publication that fails on the entry takes both back, so the
+cache looks the same whichever walk refuses (`busyDepthTest` in
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` makes each walk of each publication call of a registration
+busy).
 
 - **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
   that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
@@ -684,6 +691,45 @@ for a deferred initialization of trusted code: the publication decides with the 
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
 
+## The EDIFACT and HL7 v2 schema registries and the global async I/O controller (qore#8245)
+
+- **Schemas.** `EdifactSchemaRegistry::loadRelease()` and `Hl7v2SchemaRegistry::loadFile()` / `registerSchema()`
+  publish a schema with `SandboxManager::freezePublishedObjects()` (selected class: the schema class; its members are
+  hashes) before they store it, outside of the registry's lock (the private `publish()` helpers), in place of the
+  shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
+  cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
+  checks the whole schema.  A load (`loadRelease()`, `loadFile()`, `loadVersion()` and the two schema data
+  providers) stores a schema only for code that may change the process-wide cache and whose objects record no
+  restrictions: sandboxed code, code that a sandbox governs, and code whose new objects record restrictions get a
+  schema of their own, which they read with their own policy and which is not stored.  The last is decided by the rule
+  by which a new object records restrictions (`SandboxManager::recordsCreationProvenance()`, the test that
+  DataProvider uses for its deferred registrations): code that a restricting parse option (such as
+  `PO_NO_TERMINAL_IO`) restricts without a sandbox, and code that such code calls (a function or a closure of the host,
+  or a method of an object of the host that it was given, also under a policy barrier); not a thread that the host
+  started, nor the initialization of a library module.  Such code may change the registry, but a schema that it builds
+  records the restrictions, so that its publication would be refused; `SandboxManager::isCallerRestricted()` answers
+  only for the nearest Program, not for the restricted code that calls it, so it is not the test.
+  `registerSchema()` stores the schema that it is given: one that such a caller created is refused by the
+  publication, and the refusal names the cause and the remedy (create the schema in code that is not restricted),
+  keyed to the same rule; one that unrestricted code created is registered.  A refused or busy
+  publication fails the load or registration and stores nothing (the EDIFACT disk cache is written only after the
+  publication).  The storage of both registries is `private:internal`, so a subclass cannot reach it.
+  `Hl7v2SchemaRegistry::registerSchema()` also accepts code that a trusted (governed) sandbox governs; its publication
+  freezes only what that sandbox created detached, so a schema of the host that it registers is only registered,
+  which would let restricted readers change its plain data: the helper then marks it as shared as well
+  (`shareObject()`, as before, qore#7683; `Hl7v2SchemaProcessWideRegistrations.qtest`).
+  Residual: an object of another class that a subclass of a schema class holds is registered with the schema, not
+  frozen (the selected class is the schema class): restricted code that gets it through the schema can change it (as
+  for DataProvider's free-form type information).  The schemas of the library hold only hashes.
+- **The global controller.** `GlobalAsyncIoControllerHolder`'s wrappers are identity-bearing (one process-wide
+  controller) and trusted code keeps changing them (the logger), so they are neither frozen nor copied: the registry
+  is `shared-trusted-mutable`.  Trusted code marks each wrapper as shared when it creates it (`create()`, the `share`
+  line), and `getGlobalAsyncIoController()` refuses restricted callers the wrapper of restricted callers if it is not
+  shared (module initialized by restricted code).
+
+`examples/test/qlib/ProcessWideRegistries/PublishedSchemas.qtest` tests the schema registries; the controller's
+tests are in `examples/test/qlib/AsyncSocketIo/`.
+
 ## The LLM, RAG, media and speech provider factories (qore#8245)
 
 `LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),
@@ -732,8 +778,10 @@ module outside of library code that restricted code loads first and the lazy loa
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
-- `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
-  the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when it ends)
+- `dbg_publication_busy_next(int n, int skip = 0)`: the n-th try-lock of the next publication of the thread reports
+  busy (counted in the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when
+  it ends); with `skip`, the next `skip` top-level publication calls of the thread (publications or checks of one) run
+  without it and the one after them takes it, so that a test reaches a later publication call of a registration
 - `dbg_with_object_storage_locked(object o, code c)`: holds o's member-storage write lock while c runs (released also
   when c throws); a publication in another thread then refuses as busy, in the same thread as self-locked
 - the #7882 hooks apply: `dbg_registration_mark_hook()` runs between the first check and the marks in both flows;

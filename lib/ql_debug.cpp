@@ -61271,9 +61271,12 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
 }
 
 //! Makes the n-th try-lock of the next publication of the thread (SandboxManager::freezePublishedObjects() or the
-//! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945)
+//! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945); with
+//! skip, of the publication that follows the next skip top-level publication calls of the thread (publications or
+//! checks of one), which run without it (qore#8245)
 static QoreValue f_dbg_publication_busy_next(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    qore_dbg_publication_busy_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    qore_dbg_publication_busy_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()));
     return QoreValue();
 }
 
@@ -63169,7 +63172,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo,
+        QoreValue((int64)0), "skip");
     qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_publication_node_limit", f_dbg_publication_node_limit, QCF_NO_FLAGS,

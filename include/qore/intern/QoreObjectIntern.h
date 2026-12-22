@@ -323,8 +323,9 @@ DLLLOCAL void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReference
 //! its lock as held by another thread; 0 for none (DEBUG builds; qore#9043)
 DLLLOCAL void qore_dbg_set_reference_target_busy(int n);
 //! Makes the \a n-th try-lock of the next publication of the thread (qore_freeze_published_objects()) report the lock
-//! as held by another thread; 0 for none (DEBUG builds; qore#6945)
-DLLLOCAL void qore_dbg_publication_busy_next(int n);
+//! as held by another thread; 0 for none (DEBUG builds; qore#6945); with \a skip, of the publication that follows the
+//! next \a skip top-level publication calls of the thread, which run without it (qore#8245)
+DLLLOCAL void qore_dbg_publication_busy_next(int n, int skip = 0);
 //! Makes the next publication of the thread (qore_freeze_published_objects() or the process-shared commit of a lazy
 //! value), if it is governed, fail to resolve its publisher (\a what 1) or compare each detached object as one with no
 //! recorded creator (\a what 2); 0 for none; the next publication takes it, governed or not (DEBUG builds; qore#8574)

@@ -133,7 +133,6 @@ module-data qlib/EasyPostDataProvider/EasyPostWatchShipmentInvoiceUpdatedEventDa
 module-data qlib/EasyPostDataProvider/EasyPostWatchTrackerCreatedEventDataProvider.qc EasyPostWatchTrackerCreatedEventDataProvider::eventDataType
 module-data qlib/EasyPostDataProvider/EasyPostWatchTrackerUpdatedEventDataProvider.qc EasyPostWatchTrackerUpdatedEventDataProvider::eventDataType
 module-data qlib/EasyPostDataProvider/EasyPostWebhooksDataProvider.qc EasyPostWebhooksDataProvider::recordType
-module-data qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::registry
 class qlib/ElasticSearchDataProvider/ElasticSearchDataProviderFactory.qc ElasticSearchDataProviderFactory::cls
 class qlib/ElevenLabsDataProvider/ElevenLabsDataProviderFactory.qc ElevenLabsDataProviderFactory::cls
 class qlib/EmpathicBuildingDataProvider/EmpathicBuildingDataProviderFactory.qc EmpathicBuildingDataProviderFactory::cls
@@ -175,7 +174,6 @@ module-data qlib/GoogleRestClient.qm GmailRestConnection::subtype_info
 class qlib/GorgiasDataProvider/GorgiasDataProviderFactory.qc GorgiasDataProviderFactory::cls
 class qlib/GrokDataProvider/GrokDataProviderFactory.qc GrokDataProviderFactory::cls
 class qlib/GroqDataProvider/GroqDataProviderFactory.qc GroqDataProviderFactory::cls
-module-data qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::schema_cache
 class qlib/HttpClientDataProvider/HttpClientDataProviderFactory.qc HttpClientDataProviderFactory::cls
 scalar qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::next_connection_id
 scalar qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::next_manager_id

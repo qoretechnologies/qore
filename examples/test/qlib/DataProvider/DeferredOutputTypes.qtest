@@ -30,6 +30,9 @@ class Callbacks {
 
         #! An output supplied after the action was registered
         static hash<string, HashDataType> supplied;
+
+        #! The thread of the last call per app/action
+        static hash<string, int> tids = {};
     }
 
     #! Returns the output-type callback of an action
@@ -37,6 +40,7 @@ class Callbacks {
         string key = app + "/" + action;
         return *AbstractDataProviderType sub () {
             ++Callbacks::calls{key};
+            Callbacks::tids{key} = gettid();
             if (*string err = Callbacks::failing{key}) {
                 throw err, sprintf("the output type of %s cannot be built", key);
             }
@@ -67,6 +71,11 @@ sub register_eager_output(string app) {
             "action_code": DPAT_API, "get_output_type": HashDataType sub () { return new HashDataType("eager-output"); },
         };
     }));
+}
+
+#! The host's code that a reader with restricting parse options calls: reads a deferred output type for it
+string sub host_read_output(string app, string action) {
+    return DataProviderActionCatalog::getAppActionEx(app, action).output_type.getName();
 }
 
 #! Verifies when the catalog builds deferred output types and how it reports a callback that fails
@@ -115,6 +124,8 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
         addTestCase("metadata and options do not build a deferred output type", \metadataTest());
+        addTestCase("a host function that a reader with restricting parse options calls resolves output types on the "
+            "worker", \routedReaderTest());
         addTestCase("a sandboxed reader in module load context gets DATA-PROVIDER-LAZY-INIT-ERROR for deferred output",
             \moduleContextDeferredOutputTest());
         set_return_value(main());
@@ -230,6 +241,22 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         assertTrue(exists resolved.output_type);
         assertEq(resolved.output_type, DataProviderActionCatalog::getAppActionEx(app, "meta", False).output_type);
         assertEq(2, Callbacks::count(app, "meta"));
+    }
+
+    #! the host's code that a reader with restricting parse options calls resolves a deferred output type on the
+    #! catalog worker: on its own thread what the callback creates would record the reader's restrictions
+    #! (DataProviderActionCatalog::mayResolveOutputTypes(), Qore::SandboxManager::recordsCreationProvenance();
+    #! qore#8804; qore#8245 restack review F3)
+    routedReaderTest() {
+        string app = registerFixture(("routed",));
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.importFunction("host_read_output");
+        p.parse("string sub read(string app) { return host_read_output(app, 'routed'); }", "routed-reader");
+        assertEq(app + "/routed", p.callFunction("read", app));
+        assertEq(1, Callbacks::count(app, "routed"));
+        assertNeq(gettid(), Callbacks::tids{app + "/routed"}, "the callback ran on the catalog worker");
+        assertTrue(SandboxManager::isSharedObject(getStored(app, "routed").output_type), "the result is published");
+        assertEq((), getFailures(app), "no failure retained");
     }
 
     recoveryLogTest() {
