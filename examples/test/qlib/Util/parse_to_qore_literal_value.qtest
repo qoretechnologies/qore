@@ -10,8 +10,8 @@
 
 %exec-class ParseToQoreLiteralValueTest
 
-#! Util::parse_to_qore_literal_value(): the literal values and inline data of parse_to_qore_value(), and PARSE-ERROR
-#! for %EVAL= and every location form at every level (qore#9695)
+#! Util::parse_to_qore_literal_value(): the literal values and inline data of parse_to_qore_value(), and
+#! LITERAL-VALUE-ERROR for %EVAL= and every location form at every level (qore#9695)
 public class ParseToQoreLiteralValueTest inherits QUnit::Test {
     private {
         TmpDir tmp("qore-parse-literal-value-");
@@ -40,6 +40,7 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         addTestCase("another encoding", \encoding());
         addTestCase("parse_to_qore_value() is unchanged", \commandLine());
         addTestCase("the feature define", \featureDefine());
+        addTestCase("the errors: codes, arguments and text", \errorText());
         set_return_value(main());
     }
 
@@ -115,18 +116,18 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         );
         foreach string form in (forms) {
             foreach string text in (positions(form)) {
-                assertThrows("PARSE-ERROR", "is not accepted", \parse_to_qore_literal_value(), (text), text);
+                assertThrows("LITERAL-VALUE-ERROR", "is not accepted", \parse_to_qore_literal_value(), (text), text);
             }
         }
         # the error names a location form, and never the type of a placeholder that is not known, which is text of the
         # user
-        assertThrows("PARSE-ERROR", "^\\$json<\\.\\.\\.> is not accepted", \parse_to_qore_literal_value(),
+        assertThrows("LITERAL-VALUE-ERROR", "^\\$json<\\.\\.\\.> is not accepted", \parse_to_qore_literal_value(),
             ("$json<" + json_file + ">",));
         try {
             parse_to_qore_literal_value("a=$q9695usertype<x>");
             fail("no exception");
         } catch (hash<ExceptionInfo> ex) {
-            assertEq("PARSE-ERROR", ex.err);
+            assertEq("LITERAL-VALUE-ERROR", ex.err);
             assertRegex("^a placeholder of an unknown type is not accepted", ex.desc);
             assertEq(-1, ex.desc.find("q9695usertype"));
         }
@@ -138,7 +139,7 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
 
     evalForms() {
         foreach string text in (positions("%EVAL=1+1")) {
-            assertThrows("PARSE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
         }
         list<string> more = (
             "%EVAL=1",
@@ -150,7 +151,7 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
             "a=(b=(c=1, %EVAL=2))",
         );
         foreach string text in (more) {
-            assertThrows("PARSE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
         }
         # the rest of a text that ends inside a bracket that is not closed is read as a raw string with its "="
         # (qore#9695 review: such a %EVAL= was evaluated)
@@ -167,7 +168,7 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
             "(%EVAL=throw 'RAN', 'code ran'",
         );
         foreach string text in (unclosed) {
-            assertThrows("PARSE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
         }
         # negative: parse_to_qore_value() evaluates such a rest, and reads one with no %EVAL= as a string
         assertEq(42, parse_to_qore_value("(%EVAL=6*7"));
@@ -176,6 +177,54 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         assertEq(2, parse_to_qore_value("%EVAL=1+1"));
         assertEq((2,), parse_to_qore_value("(%EVAL=1+1,)"));
         assertEq({"a": {"b": 2}}, parse_to_qore_value("a=(b=(%EVAL=1+1))"));
+    }
+
+    errorText() {
+        # a LITERAL-VALUE-ERROR names the form in its argument, with fixed text only (qore#9695 review 2)
+        hash<string, *string> forms = {
+            "a=(%EVAL=1)": "%EVAL=",
+            "(%EVAL=1": "%EVAL=",
+            "a=$<SECRET>": "$<...>",
+            "x, $json<SECRET>": "$json<...>",
+            "a=$SECRET<x>": "a placeholder of an unknown type",
+            "a=" + strmul("(", 101) + "SECRET" + strmul(")", 101): NOTHING,
+        };
+        foreach hash<auto> i in (forms.pairIterator()) {
+            hash<ExceptionInfo> ex = catchError(i.key);
+            assertEq("LITERAL-VALUE-ERROR", ex.err, i.key);
+            assertEq(exists i.value ? "form" : "depth", ex.arg.reason, i.key);
+            assertEq(i.value, ex.arg.form, i.key);
+            assertEq(-1, sprintf("%y %y", ex.desc, ex.arg).find("SECRET"), i.key);
+            if (exists i.value) {
+                assertEq(0, ex.desc.find(i.value + " is not accepted: "), i.key);
+            }
+        }
+        # any other error has a code of its own: its text can quote the input, which a caller does not show
+        hash<string, string> other = {
+            "a='SECRET": "PARSE-ERROR",
+            "'x'SECRET": "PARSE-ERROR",
+            "a=2020-13-01SECRET": "INVALID-DATE",
+            "$hexdata<zzSECRET>": "PARSE-HEX-ERROR",
+            "$base64data<SECRET!!>": "BASE64-PARSE-ERROR",
+            "$base64urldata<S==ECRET>": "BASE64-PARSE-ERROR",
+        };
+        foreach hash<auto> i in (other.pairIterator()) {
+            assertEq(i.value, catchError(i.key).err, i.key);
+        }
+        # a key given twice in a list, first without a value, takes the later value (it raised RUNTIME-TYPE-ERROR)
+        assertEq(("x", {"a": 1}), parse_to_qore_literal_value("x, a=, a=1"));
+        assertEq((";", "b", {"": NOTHING, "x": "#]"}), parse_to_qore_literal_value(";,b''=,x = {#]"));
+        assertEq((";", "b", {"": NOTHING, "x": "#]"}), parse_to_qore_value(";,b''=,x = {#]"));
+    }
+
+    private hash<ExceptionInfo> catchError(string text) {
+        try {
+            parse_to_qore_literal_value(text);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("%y: no exception", text));
+        throw "UNREACHABLE";
     }
 
     quotedText() {
@@ -198,13 +247,13 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         assertEq(1, levels);
         assertEq({"a": "x"}, parse_to_qore_literal_value("a=" + strmul("(", 100) + "x" + strmul(")", 100)));
         assertEq((1, 2), parse_to_qore_literal_value(strmul("(", 100) + "1,2" + strmul(")", 100)));
-        assertThrows("PARSE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
             (strmul("(", 101) + "1,2" + strmul(")", 101)));
-        assertThrows("PARSE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
             ("a=" + strmul("{b=", 101) + "1" + strmul("}", 101)));
         # a very deep text raises the error at once, without reading it level by level
         date start = now_us();
-        assertThrows("PARSE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
             (strmul("(", 200000) + strmul(")", 200000)));
         assertLt(30s, now_us() - start);
     }

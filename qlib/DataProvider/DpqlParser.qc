@@ -2506,18 +2506,18 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 rethrow;
             }
             # a form that a literal does not hold (%EVAL=, a placeholder of a file or a URL) or too deep a nesting:
-            # the error names the form, never the text of the literal, which can hold a secret
-            if (ex.err == "PARSE-ERROR") {
-                if (*string form = (ex.desc =~ x/^(.+ is not accepted): the text is read as literal values only/)[0]) {
-                    addError(sprintf("A %s holds only literal values and inline data: %s. Write the text in quotes "
-                        "to use it as a value.", tok.type == DPQL_TOK_HASH ? "hash" : "list", form), "DPQL-E013", tok);
-                    throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
-                }
-                if (ex.desc =~ /^the text has lists or hashes nested more than [0-9]+ levels deep$/) {
+            # the error names the form, from the fixed text of the LITERAL-VALUE-ERROR; any other error of the parser
+            # can quote the text of the literal, which can hold a secret, so it is not shown (qore#9695)
+            if (ex.err == "LITERAL-VALUE-ERROR") {
+                if (ex.arg.reason == "form") {
+                    addError(sprintf("A %s holds only literal values and inline data: %s is not accepted. Write the "
+                        "text in quotes to use it as a value.", tok.type == DPQL_TOK_HASH ? "hash" : "list",
+                        ex.arg.form), "DPQL-E013", tok);
+                } else {
                     addError(sprintf("This %s can't be read: %s.", tok.type == DPQL_TOK_HASH ? "hash" : "list",
                         ex.desc), "DPQL-E013", tok);
-                    throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
                 }
+                throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
             }
             addError(tok.type == DPQL_TOK_HASH
                     ? "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."

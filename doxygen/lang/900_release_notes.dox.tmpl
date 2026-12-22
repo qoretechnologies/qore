@@ -4409,8 +4409,9 @@
 
     - @ref utilintro "Util" module
       - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
-        inline data only and raises \c PARSE-ERROR for \c %EVAL= and the placeholders of files and URLs (see
-        @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+        inline data only and raises \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the
+        placeholders of files and URLs
+        (see @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4880,7 +4881,7 @@
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" no longer raises \c RUNTIME-TYPE-ERROR for a list
-      whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>
+      whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>, or with a key given twice
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their

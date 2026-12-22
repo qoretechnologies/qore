@@ -119,13 +119,16 @@ module Util {
     @section util_3_8 Util 3.8
     - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads the literal values
       of @ref Util::parse_to_qore_value() "parse_to_qore_value()" and inline data only, for text that is data
-      (%Qore defines @ref conditional_parsing "QORE_HAS_PARSE_LITERAL_VALUE" with it)
+      (%Qore defines @ref conditional_parsing "QORE_HAS_PARSE_LITERAL_VALUE" with it); a form that it does not accept
+      raises \c LITERAL-VALUE-ERROR, whose description and @ref Util::LiteralValueErrorInfo "LiteralValueErrorInfo"
+      argument hold no text of the input
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads the white space before a placeholder as a
       separator, as at \c "," and \c "=": <tt>1, $hexdata&lt;0a&gt;</tt> is the list <tt>(1, &lt;0a&gt;)</tt>, not
       <tt>(1, " ", &lt;0a&gt;)</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a list whose first two values are a raw and a
-      quoted string, as in <tt>a'b', 1</tt>, with any later value, instead of raising \c RUNTIME-TYPE-ERROR
+      quoted string, as in <tt>a'b', 1</tt>, and a key given twice in a list, first without a value, as in
+      <tt>x, a=, a=1</tt>, with any later value, instead of raising \c RUNTIME-TYPE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section util_3_7 Util 3.7
@@ -1309,8 +1312,8 @@ list<hash> sub scan_exp(string arg, *int max_depth) {
                     # the literal mode of parse_to_qore_literal_value() refuses text nested more deeply than it reads,
                     # before the body is read again at the next level
                     if (exists max_depth && bracket_stack.size() > max_depth) {
-                        throw "PARSE-ERROR", sprintf("the text has lists or hashes nested more than %d levels deep",
-                            MaxLiteralValueDepth);
+                        throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d levels "
+                            "deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
                     }
                     if (first) {
                         continue;
@@ -1510,18 +1513,42 @@ const LocationPlaceholders = {
 #! the deepest nesting of lists and hashes that parse_to_qore_literal_value() reads
 const MaxLiteralValueDepth = 100;
 
+# the error code of parse_to_qore_literal_value() for a form that it does not accept or too deep a nesting: its
+# description holds only fixed text, never text of the input, so that a caller can show it (qore#9695)
+const LiteralValueError = "LITERAL-VALUE-ERROR";
+
+#! the argument of a \c LITERAL-VALUE-ERROR exception of parse_to_qore_literal_value() (qore#9695)
+/** Its values are fixed text, never text of the input of the function, so that a caller can show them
+
+    @since Util 3.8
+*/
+public hashdecl LiteralValueErrorInfo {
+    #! \c "form" for a form that is not accepted, \c "depth" for too deep a nesting
+    string reason;
+    #! the form that is not accepted, as the description names it: \c "%EVAL=", \c "$<...>",
+    #! \c "$json<...>" (and the other placeholders of locations), or \c "a placeholder of an unknown type"; for
+    #! \c "form" only
+    *string form;
+}
+
+# raises the error of parse_to_qore_literal_value() for a form that it does not accept
+sub throw_literal_form_error(string form, *string more) {
+    throw LiteralValueError, sprintf("%s is not accepted: the text is read as literal values only%s", form,
+        more ?? ""), <LiteralValueErrorInfo>{"reason": "form", "form": form};
+}
+
 # raises the error of parse_to_qore_literal_value() for %EVAL=
 sub throw_literal_eval_error() {
-    throw "PARSE-ERROR", "%EVAL= is not accepted: the text is read as literal values only";
+    throw_literal_form_error("%EVAL=");
 }
 
 auto sub process_placeholder(string type, string value, *bool literal) {
     # a location (a file or a URL) is never read for a literal value, and a form that is not known is an error
     if (literal && !LiteralPlaceholders{type}) {
-        throw "PARSE-ERROR", sprintf("%s is not accepted: the text is read as literal values only, with inline data "
-            "($hexdata<...>, $base64data<...>, $base64urldata<...>)", LocationPlaceholders{type}
+        throw_literal_form_error(LocationPlaceholders{type}
                 ? "$" + (type == "string" ? "" : type) + "<...>"
-                : "a placeholder of an unknown type");
+                : "a placeholder of an unknown type",
+            ", with inline data ($hexdata<...>, $base64data<...>, $base64urldata<...>)");
     }
     switch (type) {
         case "yaml": return parse_yaml(get_string_file_data(value));
@@ -1597,6 +1624,9 @@ b : list: (3 elements)
 
     @throw PARSE-ERROR cannot parse the string given
     @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01)
+    @throw PARSE-HEX-ERROR the hex digits of <tt>$hexdata&lt;...&gt;</tt> are not valid
+    @throw BASE64-PARSE-ERROR the data of <tt>$base64data&lt;...&gt;</tt> or <tt>$base64urldata&lt;...&gt;</tt> is not
+    valid base64
     @throw EVAL-ERROR an expression given with \c %EVAL= cannot be parsed or raised an exception
     @throw PERMISSION-DENIED the string has an expression with \c %EVAL=, and the calling code is restricted from the
     @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (see
@@ -1639,6 +1669,15 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
     # follows (issue #7897)
     bool first_paren_list;
 
+    # a hash of one pair that takes values of any type later: the hash {key: val} would take the type of its value,
+    # which a later value of the key does not fit (RUNTIME-TYPE-ERROR for "a, b''=, b=1", where the first value of
+    # "b" is NOTHING)
+    code pair_hash = hash<auto> sub (string key, auto val) {
+        hash<auto> h = {};
+        h{key} = val;
+        return h;
+    };
+
     # process values after an "=" sign
     code do_eq = sub (reference<int> i, string key) {
         # get the value
@@ -1671,7 +1710,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
         } else switch (v.typeCode()) {
             case NT_HASH: {
                 if (do_break)
-                    v = (v, {key: val});
+                    v = (v, pair_hash(key, val));
                 else
                     v{key} = val;
                 break;
@@ -1681,7 +1720,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                     # must use += here so that any hash created stays "hash<auto>"
                     v[v.size() - 1]{key} += val;
                 } else {
-                    v += {key: val};
+                    v += pair_hash(key, val);
                 }
                 break;
             }
@@ -1838,7 +1877,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
     |<tt>$base64urldata&lt;</tt><i>base64 URL string</i><tt>&gt;</tt>|the binary value of <i>base64 URL string</i>
     |<tt>$hexdata&lt;</tt><i>hex digits</i><tt>&gt;</tt>|the binary value of <i>hex digits</i>
 
-    Anything that reads or runs something else raises \c PARSE-ERROR, at every level of nesting:
+    Anything that reads or runs something else raises \c LITERAL-VALUE-ERROR, at every level of nesting:
     - \c %EVAL=, also after white space, after another value of a list and as the key of a hash; in a quoted string it
       is text and stays text
     - the placeholders of locations: <tt>$&lt;...&gt;</tt>, <tt>$bin&lt;...&gt;</tt>, <tt>$base64&lt;...&gt;</tt>,
@@ -1861,9 +1900,19 @@ auto v = parse_to_qore_literal_value("(name=job, retries=3, key=$hexdata<0a0b>)"
 
     @return the Qore value of the string
 
-    @throw PARSE-ERROR the string cannot be parsed, or it has a form that this function does not accept (see above)
-    @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01), as with
-    parse_to_qore_value(); the description of the error gives the value
+    @throw LITERAL-VALUE-ERROR the string has a form that this function does not accept, or too deep a nesting (see
+    above); the description holds only fixed text, never text of \a arg, so that a caller can show it; the argument
+    of the exception is a @ref Util::LiteralValueErrorInfo "LiteralValueErrorInfo" hash, which says which
+    @throw PARSE-ERROR the string cannot be parsed (ex: a quoted string that is not closed, or text after a quoted
+    string)
+    @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01)
+    @throw PARSE-HEX-ERROR the hex digits of <tt>$hexdata&lt;...&gt;</tt> are not valid
+    @throw BASE64-PARSE-ERROR the data of <tt>$base64data&lt;...&gt;</tt> or <tt>$base64urldata&lt;...&gt;</tt> is not
+    valid base64
+
+    @note Except for \c LITERAL-VALUE-ERROR, the description of an error can quote text of \a arg: code that reads
+    text that can hold a secret (an option string with a password, for example) shows the description of a
+    \c LITERAL-VALUE-ERROR only, and its own fixed text for any other error
 
     @note %Qore defines \c QORE_HAS_PARSE_LITERAL_VALUE (see @ref conditional_parsing) when this function is available
     (Util 3.8 or later), so that a module can test for it with \c %%ifdef

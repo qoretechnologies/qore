@@ -231,9 +231,50 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
                 session.handleAction("dpql-set-context", {"provider": "@" + app + "/act" + i.key});
             });
             assertEq("PARSE-ERROR", ex.err, i.key);
-            assertEq(0, ex.desc.find(i.value), i.key);
+            # the error names the action and the form only (qore#9695 review 2)
+            assertEq(0, ex.desc.find(sprintf("the option string for @%s/act cannot be parsed: %s", app, i.value)),
+                i.key);
             assertEq(-1, ex.desc.find(path), i.key);
             assertEq(0, session.loads, i.key);
+        }
+
+        # a typing error in the options shows none of their text: the parser's own error can quote it
+        list<string> typos = (
+            "{connection=c1, password='SECRET}",
+            "{connection=c1, password='SECRET' x}",
+            "{connection=c1, a=2020-13-01SECRET}",
+            "{connection=c1, a=$hexdata<zzSECRET>}",
+            "{connection=c1, a=$base64data<SECRET!!>}",
+        );
+        foreach string opts in (typos) {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": "@" + app + "/act" + opts});
+            });
+            assertEq("PARSE-ERROR", ex.err, opts);
+            assertEq(sprintf("the option string for @%s/act cannot be parsed", app), ex.desc, opts);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"), opts);
+            assertEq(0, session.loads, opts);
+        }
+        # options that are not a hash: CONTEXT-ERROR, not a type error of the assignment
+        {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": "@" + app + "/act{password=SECRET 'x'}"});
+            });
+            assertEq("CONTEXT-ERROR", ex.err);
+            assertRegex("does not parse to type \"hash\"", ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # an incomplete app action names the action without its options
+        {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": "@" + app + "{password=SECRET}"});
+            });
+            assertEq("CONTEXT-ERROR", ex.err);
+            assertEq(sprintf("app action %y is incomplete; expecting @app/action", "@" + app), ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
         }
 
         # literal values: the session goes on to the mock connection, which has no data provider

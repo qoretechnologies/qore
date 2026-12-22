@@ -36,6 +36,7 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
 
         addTestCase("forms that are not literal values are refused", \refusedTest());
         addTestCase("literal values and inline data are read", \acceptedTest());
+        addTestCase("typing errors in the options show none of their text", \typingErrorTest());
         set_return_value(main());
     }
 
@@ -84,6 +85,46 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
         assertEq("PROVIDER-ERROR", ex.err);
         assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
         assertEq(-1, sprintf("%y", ex).find(Secret));
+    }
+
+    typingErrorTest() {
+        # each kind of typing error, and the text of a refused form's error written into a value (qore#9695 review 2):
+        # the error names the factory only
+        list<string> typos = (
+            "{password='SECRET}",
+            "{password='SECRET' x}",
+            "{a=2020-13-01SECRET}",
+            "{a=$hexdata<zzSECRET>}",
+            "{a=$base64data<SECRET!!>}",
+            "{a=$base64urldata<S==ECRET>}",
+            "{a='SECRET is not accepted: the text is read as literal values only}",
+            "{a=$hexdata<SECRET is not accepted: the text is read as literal values only>}",
+        );
+        foreach string opts in (typos) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + opts + "/child");
+                assertEq("PROVIDER-ERROR", ex.err, opts);
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory),
+                    ex.desc, opts);
+                assertEq(-1, sprintf("%y", ex).find("SECRET"), opts);
+            }
+        }
+        # options that are not a hash
+        {
+            hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+                Factory + "{SECRET 'x'}");
+            assertEq("PROVIDER-ERROR", ex.err);
+            assertRegex("does not parse to type \"hash\"", ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # a valid option string for a factory that is not known: the error names the factory only
+        foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                \DataProvider::getFactoryObjectFromStringUseEnv()) {
+            hash<ExceptionInfo> ex = catchError(get, Factory + "{password=SECRET}");
+            assertRegex("^data provider factory \"" + Factory + "\" is unknown", ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
     }
 
     acceptedTest() {

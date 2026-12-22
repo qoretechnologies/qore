@@ -973,7 +973,8 @@ public class DpqlActionSession {
             name =~ s/\/+$//;
             list<string> path = name.split("/");
             if (path.size() < 2) {
-                throw "CONTEXT-ERROR", sprintf("app action %y is incomplete; expecting @app/action", spec);
+                # the name without its options, which can hold a secret (qore#9695)
+                throw "CONTEXT-ERROR", sprintf("app action %y is incomplete; expecting @app/action", "@" + name);
             }
             return getProviderForAppAction(path[0], path[1], dp_opts);
         }
@@ -1014,12 +1015,21 @@ public class DpqlActionSession {
         *hash<auto> options;
         if (opts) {
             # literal values and inline data only: an option string of DPQL text runs no %EVAL= and reads no file or
-            # URL of a placeholder, which raise PARSE-ERROR (qore#9695)
-            options = parse_to_qore_literal_value(opts);
-            if (exists options && options.typeCode() != NT_HASH) {
-                throw "CONTEXT-ERROR", sprintf("option string for @%s/%s does not parse to type \"hash\"; got "
-                    "type %y instead", app_name, action_name, options.type());
+            # URL of a placeholder; the error shows the fixed text of a LITERAL-VALUE-ERROR only, as any other error
+            # of the parser can quote the option string, which can hold a secret (qore#9695)
+            auto parsed;
+            try {
+                parsed = parse_to_qore_literal_value(opts);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "PARSE-ERROR", sprintf("the option string for @%s/%s cannot be parsed%s", app_name,
+                    action_name, ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
+            # checked before the value is assigned to the hash
+            if (exists parsed && parsed.typeCode() != NT_HASH) {
+                throw "CONTEXT-ERROR", sprintf("option string for @%s/%s does not parse to type \"hash\"; got "
+                    "type %y instead", app_name, action_name, parsed.type());
+            }
+            options = parsed;
         }
         if (!options) {
             options = {};

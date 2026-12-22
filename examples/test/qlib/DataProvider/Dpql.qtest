@@ -9441,6 +9441,31 @@ public class DpqlTest inherits QUnit::Test {
             assertEq("DPQL-E013", r.diagnostics[0].code);
             assertRegex("nested more than 100 levels deep", r.diagnostics[0].message);
         }
+        # each kind of typing error in a literal, and the text of a refused form's error written into a value
+        # (qore#9695 review 2): the diagnostics and the error show none of the text
+        list<string> typos = (
+            "@c == {a=2020-13-01SECRET}",
+            "@c == {a=$hexdata<zzSECRET>}",
+            "@c == ($base64data<SECRET!!>, 1)",
+            "@c == {a=$base64urldata<S==ECRET>}",
+            "@c == {a=$hexdata<SECRET is not accepted: the text is read as literal values only>}",
+            # a placeholder that is not closed: its error quotes the text with the phrase of a refused form's error
+            "@c == {a=$hexdata<SECRET is not accepted: the text is read as literal values only}",
+            "@c == {a=\"x\" SECRET}",
+            "@c == {a='SECRET is not accepted: the text is read as literal values only}",
+        );
+        foreach string text in (typos) {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(text);
+            assertFalse(r.success, text);
+            assertEq(-1, sprintf("%y", r.diagnostics).find("SECRET"), text);
+            try {
+                DataProvider::parseDpqlExpression(text);
+                fail(text + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, text);
+                assertEq(-1, sprintf("%y", ex).find("SECRET"), text);
+            }
+        }
         # in quotes they are text, and inline data is read
         hash<string, auto> accepted = {
             '@c == {a="%EVAL=1+2"}': {"a": "%EVAL=1+2"},

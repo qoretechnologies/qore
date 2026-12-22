@@ -1084,7 +1084,8 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
             return provider;
         }
 
-        throw "FACTORY-ERROR", sprintf("data provider factory %y in %y is unknown", info.name, name);
+        # the name of the factory only: the string can hold an option string with credentials (qore#9695)
+        throw "FACTORY-ERROR", sprintf("data provider factory %y is unknown", info.name);
     }
 
     #! Returns a hash of factory information from a string
@@ -1110,13 +1111,10 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
             try {
                 options = parse_to_qore_literal_value(opts);
             } catch (hash<ExceptionInfo> ex) {
-                *string form;
-                if (ex.err == "PARSE-ERROR") {
-                    form = (ex.desc =~ x/^(.+ is not accepted): the text is read as literal values only/)[0]
-                        ?? (ex.desc =~ x/^(the text has lists or hashes nested more than [0-9]+ levels deep)$/)[0];
-                }
+                # the description of a LITERAL-VALUE-ERROR holds only fixed text; any other error of the parser can
+                # quote the option string, so it is not shown
                 throw "PROVIDER-ERROR", sprintf("the option string of data provider factory string %y cannot be "
-                    "parsed%s", shown_name, exists form ? ": " + form : "");
+                    "parsed%s", shown_name, ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
             if (exists options && options.typeCode() != NT_HASH) {
                 throw "PROVIDER-ERROR", sprintf("option string in %y does not parse to type \"hash\"; got "
