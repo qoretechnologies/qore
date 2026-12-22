@@ -4807,6 +4807,9 @@
       @ref Qore::ML::Tensor "Tensor" views bound as ONNX outputs) now raise \c SHARED-OBJECT-ERROR for restricted
       callers, and a restricted caller's zero-copy Tensor or DataFrame column keeps a buffer only if nothing else
       holds it (<a href="https://github.com/qoretechnologies/qore/issues/9576">issue 9576</a>)
+    - a @ref Qore::DataLineIterator "DataLineIterator" whose read raised an exception (invalid text in a stateful
+      encoding such as \c ISO-2022-JP) no longer crashes at the next read, which starts again at the first line
+      (<a href="https://github.com/qoretechnologies/qore/issues/9542">issue 9542</a>)
 
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
