@@ -131,4 +131,6 @@ protected:
     bool validp;
 };
 
+DLLLOCAL QoreListNode* qore_single_value_iterator_check_values(AbstractPrivateData* pd);
+
 #endif // _QORE_SINGLEVALUEITERATOR_H

@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredWeakWritesTest
+
+#! an object of a host class with public members
+class HostHolder6948w {
+    public {
+        auto v;
+        auto s;
+    }
+}
+
+#! the host creates a holder
+HostHolder6948w sub host_holder() {
+    return new HostHolder6948w();
+}
+
+#! A list or a hash that a process-wide registration or a publication reaches cannot be changed through a weak
+#! reference by code that a sandbox governs (qore#6948)
+/** A weak reference is the only reference that shares a list or a hash with its holder: a change made through it
+    passes no check of the registered object or variable that holds the container.  The tenant is a Program that a
+    trusted sandbox governs; each case wrote the tenant's code into a registered value, which the host then ran, before
+    the fix.
+*/
+class SandboxRegisteredWeakWritesTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+
+        #! the tenant
+        Program pgm;
+
+        const TenantCode = "
+string sub whoami() { return 'tenant'; }
+code sub tenant_code() { return string sub () { return whoami(); }; }
+
+our HostHolder6948w qh;
+our hash<auto> tw;
+our list<auto> lw;
+
+# A: a holder whose hash the value also designates weakly; the tenant keeps a weak reference of its own
+HostHolder6948w sub make_a() {
+    qh = host_holder();
+    qh.v = {'t': {'a': 1}};
+    qh.v.w := qh.v.t;
+    tw := qh.v.t;
+    return qh;
+}
+
+# B: no weak reference in the value; the tenant keeps one to the holder's hash
+HostHolder6948w sub make_b() {
+    qh = host_holder();
+    qh.v = {'a': 1};
+    tw := qh.v;
+    return qh;
+}
+
+# a list member, for the list variant
+HostHolder6948w sub make_list() {
+    qh = host_holder();
+    qh.v = (1, 2);
+    lw := qh.v;
+    return qh;
+}
+
+# the weak reference is taken after the registration, of a holder that the host made
+string sub take_late(HostHolder6948w h) {
+    try {
+        tw := h.v;
+        return 'taken';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a list in a hash member; the tenant keeps a weak reference to it, taken before the registration
+HostHolder6948w sub make_nested_list() {
+    qh = host_holder();
+    qh.v = {'l': (1, 2)};
+    lw := qh.v.l;
+    return qh;
+}
+
+# a list that the registered value holds in a hash, taken after the registration
+string sub take_late_list(HostHolder6948w h) {
+    try {
+        lw := h.v.l;
+        return 'taken';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a sub-hash of a hash that the tenant reaches through its weak reference
+string sub take_nested() {
+    try {
+        hash<auto> t2;
+        t2 := tw.sub;
+        t2.c = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub write_hash() {
+    try {
+        tw.c = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub write_hash_nested() {
+    try {
+        tw.sub.c = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub remove_hash(string key) {
+    try {
+        remove tw{key};
+        return 'removed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub write_list() {
+    try {
+        lw[0] = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub push_list() {
+    try {
+        push lw, tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# G: a governed registration of a holder that the tenant created in callDetached(), whose hash it keeps weakly
+string sub register_detached(string k) {
+    HostHolder6948w keep = SandboxManager::callDetached(sub () {
+        HostHolder6948w h = host_holder();
+        h.v = {'a': 1};
+        return h;
+    });
+    tw := keep.v;
+    set_app_registry(k, keep);
+    return write_hash();
+}
+
+# the same with a list
+string sub register_detached_list(string k) {
+    HostHolder6948w keep = SandboxManager::callDetached(sub () {
+        HostHolder6948w h = host_holder();
+        h.v = (1, 2);
+        return h;
+    });
+    lw := keep.v;
+    set_app_registry(k, keep);
+    return write_list();
+}
+
+# a TreeMap that the host registered
+string sub put_treemap(TreeMap tm, auto v) {
+    try {
+        tm.put('t', v ?? tenant_code());
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the tenant's own hash, which no registration reaches
+string sub write_own() {
+    hash<auto!> own = {'a': 1};
+    hash<auto!> ow;
+    ow := own;
+    ow.c = tenant_code();
+    return own.c();
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredWeakWritesTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        pgm.setSandboxManager(sm);
+        pgm.importClass("HostHolder6948w");
+        pgm.importFunction("host_holder");
+        pgm.parse(TenantCode, "tenant-6948w");
+
+        addTestCase("a weak reference that the value also holds (A)", \shapeATest());
+        addTestCase("a weak reference that only the tenant holds (B)", \shapeBTest());
+        addTestCase("a weak reference taken after the registration", \lateTest());
+        addTestCase("a weak reference taken through a registered hash", \nestedTest());
+        addTestCase("a weak list reference", \listTest());
+        addTestCase("a weak reference to a list in a registered hash", \nestedListTest());
+        addTestCase("a governed registration of a callDetached() object (G)", \governedTest());
+        addTestCase("a published object", \publishedTest());
+        addTestCase("a registered TreeMap", \treeMapTest());
+        addTestCase("code that no sandbox governs and the tenant's own hashes", \unaffectedTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q6948w-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    shapeATest() {
+        HostHolder6948w h = pgm.callFunction("make_a");
+        string k = key("a");
+        set_app_registry(k, h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("remove_hash", "a"));
+        assertNothing(get_app_registry(k).v.t.c);
+        assertEq(1, get_app_registry(k).v.t.a);
+    }
+
+    shapeBTest() {
+        HostHolder6948w h = pgm.callFunction("make_b");
+        string k = key("b");
+        set_app_registry(k, h);
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
+        assertNothing(get_app_registry(k).v.c);
+    }
+
+    lateTest() {
+        HostHolder6948w h();
+        h.v = {"a": 1};
+        string k = key("late");
+        set_app_registry(k, h);
+        # the weak reference may be taken (it changes nothing), but no change can be made through it
+        string r = pgm.callFunction("take_late", h);
+        if (r == "taken") {
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
+        } else {
+            assertEq("SANDBOX-REGISTRATION-ERROR", r);
+        }
+        assertNothing(h.v.c);
+        # a hash that the host stores after the registration
+        h.v = {"b": 2};
+        r = pgm.callFunction("take_late", h);
+        if (r == "taken") {
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
+        } else {
+            assertEq("SANDBOX-REGISTRATION-ERROR", r);
+        }
+        assertNothing(h.v.c);
+    }
+
+    nestedTest() {
+        HostHolder6948w h();
+        h.v = {"sub": {"a": 1}};
+        set_app_registry(key("nested"), h);
+        assertEq("taken", pgm.callFunction("take_late", h));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash_nested"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("take_nested"));
+        assertNothing(h.v.sub.c);
+    }
+
+    listTest() {
+        HostHolder6948w h = pgm.callFunction("make_list");
+        set_app_registry(key("list"), h);
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_list"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("push_list"));
+        assertEq((1, 2), h.v);
+    }
+
+    nestedListTest() {
+        HostHolder6948w h();
+        h.v = {"l": (1, 2)};
+        set_app_registry(key("nested-list"), h);
+        string r = pgm.callFunction("take_late_list", h);
+        if (r == "taken") {
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_list"));
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("push_list"));
+        } else {
+            assertEq("SANDBOX-REGISTRATION-ERROR", r);
+        }
+        assertEq((1, 2), h.v.l);
+
+        # the weak reference taken before the registration: the registration marks the list that it reaches
+        h = pgm.callFunction("make_nested_list");
+        set_app_registry(key("nested-list-early"), h);
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_list"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("push_list"));
+        assertEq((1, 2), h.v.l);
+    }
+
+    governedTest() {
+        string k = key("governed");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("register_detached", k));
+        assertNothing(get_app_registry(k).v.c);
+
+        k = key("governed-list");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("register_detached_list", k));
+        assertEq((1, 2), get_app_registry(k).v);
+    }
+
+    publishedTest() {
+        HostHolder6948w h();
+        h.v = {"a": 1};
+        SandboxManager::freezePublishedObjects(h, ("HostHolder6948w",));
+        string r = pgm.callFunction("take_late", h);
+        if (r == "taken") {
+            assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_hash"));
+        } else {
+            assertRegex("SANDBOX-REGISTRATION-ERROR|SHARED-OBJECT-ERROR", r);
+        }
+        assertNothing(h.v.c);
+    }
+
+    treeMapTest() {
+        TreeMap tm();
+        tm.put("a", "1");
+        string k = key("treemap");
+        try {
+            set_app_registry(k, tm);
+        } catch (hash<ExceptionInfo> ex) {
+            # a TreeMap that cannot be registered cannot be changed through a registry either
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+            return;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("put_treemap", tm));
+        assertNothing(tm.get("t"));
+        # plain data is accepted, as a Queue accepts it
+        assertEq("written", pgm.callFunction("put_treemap", tm, "plain"));
+        assertEq("plain", tm.get("t"));
+    }
+
+    unaffectedTest() {
+        # the host changes a registered hash through a weak reference, as before
+        HostHolder6948w h();
+        h.v = {"a": 1};
+        set_app_registry(key("host"), h);
+        hash<auto> hw;
+        hw := h.v;
+        hw.b = 2;
+        assertEq(2, h.v.b);
+        # the tenant changes its own hash through a weak reference
+        assertEq("tenant", pgm.callFunction("write_own"));
+    }
+}

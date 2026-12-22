@@ -200,8 +200,19 @@ sub add_through(code host_add, Queue ran) {
         string prefix = "pend9062-" + get_random_string(6).lwr() + "-";
         #! the runs of the initializations of the schemes: scheme -> count
         hash<string, int> init_runs = {};
+        #! what the host's initializations record, per scheme: an initialization that a lookup that a sandbox with an
+        #! isolation domain governs runs cannot change the variables that it captured, which its registration marks
+        #! (qore#6948), so it records its results here; qore#9620 runs it with the authority of the host, after which
+        #! the three isolation-domain cases that use it (trustedInitReachesRestrictedTest(), initScopeTest(),
+        #! initSavepointOwnThreadTest()) can record them in captured variables again
+        hash<string, hash<auto>> init_state = {};
         #! the exceptions raised by the changes that the initializations make: scheme -> error
         hash<string, string> init_errors = {};
+        #! the schemes whose initialization that the host registered again in an initialization ran: a member of the
+        #! object that the host's closures are bound to, its own state, which a registration does not mark, unlike a
+        #! local variable that a registered closure captures, which code that a sandbox governs cannot change, also
+        #! when it runs the host's closure (qore#6948)
+        hash<string, bool> pending_again_ran = {};
     }
 
     constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
@@ -456,8 +467,6 @@ sub add_through(code host_add, Queue ran) {
     changedInInitTest(string kind, string what, string change) {
         string label = kind + " " + what + " " + change;
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
-        # set by the initialization that the host registers again in the initialization
-        bool new_init_ran;
         code change_code;
         switch (change) {
             case "deregistered":
@@ -469,7 +478,7 @@ sub add_through(code host_add, Queue ran) {
             case "registered as pending again":
                 change_code = sub (string s) {
                     ConnectionSchemeCache::registerPendingScheme(s, sub () {
-                        new_init_ran = True;
+                        pending_again_ran{s} = True;
                         ConnectionSchemeCache::registerScheme(s, info);
                     });
                 };
@@ -492,7 +501,7 @@ sub add_through(code host_add, Queue ran) {
             case "registered as pending again":
                 checkPending(label, scheme);
                 checkRegistered(label, scheme);
-                assertTrue(new_init_ran, label + ": the new initialization is the pending one");
+                assertTrue(pending_again_ran{scheme}, label + ": the new initialization is the pending one");
                 assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
                 break;
         }
@@ -519,7 +528,6 @@ sub add_through(code host_add, Queue ran) {
 
         string reaching = prefix + (++seq) + "-reaches-restricted";
         string clean = prefix + (++seq) + "-clean";
-        *string reaching_err;
         string scheme = registerPending(label, NOTHING, NOTHING, sub (string s) {
             object restricted_obj = RestrictedHolder::obj;
             try {
@@ -530,7 +538,7 @@ sub add_through(code host_add, Queue ran) {
                     ConnectionSchemeCache::registerScheme(reaching, info);
                 });
             } catch (hash<ExceptionInfo> ex) {
-                reaching_err = ex.err;
+                init_state{reaching}.err = ex.err;
             }
             ConnectionSchemeCache::registerPendingScheme(clean, sub () {
                 ConnectionSchemeCache::registerScheme(clean, info);
@@ -540,7 +548,7 @@ sub add_through(code host_add, Queue ran) {
         hash<auto> res = invoke(kind, "getScheme", scheme);
         assertEq({"ok": True, "val": True}, res, label + ": the sandboxed lookup runs the host's initialization");
         assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
-        assertEq(NOTHING, reaching_err,
+        assertEq(NOTHING, init_state{reaching}.err,
             label + ": the pending initialization that reaches the restricted object is accepted");
         assertEq(NOTHING, init_errors{scheme}, label + ": the host's initialization did not fail");
         checkPending(label + " reaching", reaching);
@@ -1998,29 +2006,29 @@ sub add_through(code host_add, Queue ran) {
         string scheme = prefix + (++seq) + "-init-scope-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
         Program sp = makeProgram(kind, NOTHING, TxSource);
-        # what the initialization's calls give
-        hash<auto> init_res = {};
+        # what the initialization's calls give (see init_state)
+        init_state{scheme} = {};
         *int host_sp;
         ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
             ++init_runs{scheme};
             int own = ImplicitModuleTransaction::savepoint();
             ConnectionSchemeCache::registerScheme(inner_scheme, info);
             # the savepoint of the run's own scope, which the clamp to the scope does not refuse
-            init_res.sandbox_rollback = sp.callFunction("try_rollback", own);
-            init_res.inner_after_sandbox = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
+            init_state{scheme}.sandbox_rollback = sp.callFunction("try_rollback", own);
+            init_state{scheme}.inner_after_sandbox = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
             try {
                 ImplicitModuleTransaction::rollback(host_sp);
-                init_res.host_sp_rollback = "rolled back";
+                init_state{scheme}.host_sp_rollback = "rolled back";
             } catch (hash<ExceptionInfo> ex) {
-                init_res.host_sp_rollback = ex.err;
+                init_state{scheme}.host_sp_rollback = ex.err;
             }
             try {
                 ImplicitModuleTransaction::rollback(own);
-                init_res.own_rollback = "rolled back";
+                init_state{scheme}.own_rollback = "rolled back";
             } catch (hash<ExceptionInfo> ex) {
-                init_res.own_rollback = sprintf("%s: %s", ex.err, ex.desc);
+                init_state{scheme}.own_rollback = sprintf("%s: %s", ex.err, ex.desc);
             }
-            init_res.inner_after_own = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
+            init_state{scheme}.inner_after_own = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
             ConnectionSchemeCache::registerScheme(scheme, info);
         });
         Queue q();
@@ -2045,13 +2053,16 @@ sub add_through(code host_add, Queue ran) {
         assertEq(NOTHING, r.err, label + ": the host's calls raise no error");
         assertTrue(r.lookup, label + ": the sandbox's lookup resolves the scheme");
         assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
-        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_res.sandbox_rollback,
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_state{scheme}.sandbox_rollback,
             label + ": the sandboxed code that the initialization calls cannot roll back");
-        assertTrue(init_res.inner_after_sandbox, label + ": the initialization's registration stays after it");
-        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_res.host_sp_rollback,
+        assertTrue(init_state{scheme}.inner_after_sandbox,
+            label + ": the initialization's registration stays after it");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_state{scheme}.host_sp_rollback,
             label + ": the initialization cannot roll back the savepoint opened before the lookup");
-        assertEq("rolled back", init_res.own_rollback, label + ": the initialization rolls back its own savepoint");
-        assertFalse(init_res.inner_after_own, label + ": the rollback of its own savepoint removes its registration");
+        assertEq("rolled back", init_state{scheme}.own_rollback,
+            label + ": the initialization rolls back its own savepoint");
+        assertFalse(init_state{scheme}.inner_after_own,
+            label + ": the rollback of its own savepoint removes its registration");
         assertTrue(r.host_scheme, label + ": the host's registration made before the lookup stays");
         assertFalse(r.host_scheme_after, label + ": the host's rollback of its savepoint removes it");
         checkRegistered(label, scheme);
@@ -2072,15 +2083,14 @@ sub add_through(code host_add, Queue ran) {
         string scheme = prefix + (++seq) + "-init-sp-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
         Program sp = makeProgram(kind);
-        *string res;
         ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
             ++init_runs{scheme};
             try {
                 int own = ImplicitModuleTransaction::savepoint();
                 ImplicitModuleTransaction::commit(own);
-                res = "opened";
+                init_state{scheme}.res = "opened";
             } catch (hash<ExceptionInfo> ex) {
-                res = ex.err;
+                init_state{scheme}.res = ex.err;
             }
             ConnectionSchemeCache::registerScheme(scheme, info);
         });
@@ -2091,7 +2101,8 @@ sub add_through(code host_add, Queue ran) {
             return;
         }
         assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
-        assertEq(kind == "po-no-proc-only" ? "opened" : "DATA-PROVIDER-REGISTRATION-DENIED", res,
+        assertEq(kind == "po-no-proc-only" ? "opened" : "DATA-PROVIDER-REGISTRATION-DENIED",
+            init_state{scheme}.res,
             label + ": the initialization's own savepoint");
         checkRegistered(label, scheme);
     }

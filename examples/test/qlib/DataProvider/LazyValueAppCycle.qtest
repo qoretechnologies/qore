@@ -392,11 +392,15 @@ class LazyValueAppCycleTest inherits QUnit::Test {
         tenant.setSandboxManager(sm);
         tenant.callFunction("load", normalize_dir(get_script_dir()) + "/LazyValueWorkerCycleModule.qm");
         code read_value = tenant.callFunction("reader");
+        # store the sandboxed module's reader in the test harness hooks rather than capturing it in the process-wide
+        # lazy-action callback, which refuses closures that carry sandbox provenance (qore#6948)
+        Hooks::set("LazyValueWorkerReads", read_value);
+        on_exit Hooks::set("LazyValueWorkerReads");
         Queue worker_tids();
         DataProviderActionCatalog::registerLazyAppActions(read_by_worker, sub () {
             worker_tids.push(gettid());
             # the registration is the test's code: it reads the module's value with the module's own code (qore#6843)
-            read_value();
+            Hooks::run("LazyValueWorkerReads");
             LazyValueAppCycleTest::registerAction(read_by_worker, "read");
         });
         Queue results();

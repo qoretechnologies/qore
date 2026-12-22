@@ -39,6 +39,7 @@
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
@@ -297,7 +298,7 @@ static void DatasourcePool_deserializer(QoreObject& self, const QoreHashNode* sd
 
     @see <a href="../../modules/SqlUtil/html/index.html">SqlUtil</a> for a high level database-independent API
  */
-qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer];
+qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer; values_visitor=qore_datasource_pool_check_values];
 
 //! Creates the DatasourcePool object; attempts to load a DBI driver if the driver is not already present in %Qore
 /** @param driver The name of the DBI driver for the Datasource. See @ref sql_constants for builtin constants for DBI drivers shipped with %Qore, or see the DBI driver documentation to use an add-on driver (this string should be the name of the driver to be loaded)
@@ -1707,7 +1708,14 @@ ds.clearWarningCallback();
     @since %Qore 0.8.9
 */
 DatasourcePool::clearWarningCallback() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the warning callback of", xsink)) {
+        return QoreValue();
+    }
    ds->clearWarningCallback(xsink);
+   rs.end();
 }
 
 //! sets a connection delay warning callback to be called any time the delay assigning a connection from the pool exceeds the given timeout in milliseconds
@@ -1735,7 +1743,13 @@ ds.setWarningCallback(5s, cb);
     @since %Qore 0.8.9
 */
 DatasourcePool::setWarningCallback(timeout warning_ms, code callback, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning callback of", xsink)) {
+        return QoreValue();
+    }
    ds->setWarningCallback(warning_ms, callback->refRefSelf(), argument.refSelf(), xsink);
+    rs.end();
 }
 
 //! Returns a hash with usage information about the DatasourcePool object
@@ -1800,10 +1814,16 @@ int DatasourcePool::getErrorTimeout() [flags=CONSTANT] {
     @since %Qore 0.8.9
  */
 nothing DatasourcePool::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
    if (queue->getMax() != -1)
       return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which could cause internal I/O to freeze in the Datasource object if used; use a Queue object with no maximum size for datasource event monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
 
    ds->setEventQueue(queue.release(), argument.refSelf(), xsink);
+    rs.end();
 }
 
 //! Clears the queue object for DBI events on the pool
@@ -1811,7 +1831,14 @@ nothing DatasourcePool::setEventQueue(Qore::Thread::Queue[Queue] queue, auto arg
     @since %Qore 0.8.9
  */
 nothing DatasourcePool::clearEventQueue() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
    ds->setEventQueue(0, 0, xsink);
+   rs.end();
 }
 
 //! Returns an integer bitfield of DBI driver capabilities
@@ -1897,15 +1924,33 @@ dsp.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id
     @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
     not own the object (see @ref sandbox_mutation_observer_owner)
 
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, an object that shares its
+    mutation context (a copy made with copy()), or an object made from it with newDatasource() or newPool(), whose
+    operations its observer observes, and a store into the registered object refuses the change (see
+    @ref sandbox_registered_objects)
+
     @since %Qore 3.0
 */
 nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     // only the owner registers the observer, which can refuse the operations of every user of the object (qore#9040)
     if (qore_check_caller_owns_object(*self, "set the mutation observer of", xsink)) {
         return QoreValue();
     }
-    ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
+    // the observer also observes the objects that share the context or that inherit it: a change that a store into
+    // one of them that a registration accepted would refuse is refused (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            false, args, "set the mutation observer of", xsink,
+            [&] () { ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink); })) {
+        return QoreValue();
+    }
+    rs.end();
 }
 
 //! Removes any registered mutation observer from the DatasourcePool
@@ -1917,14 +1962,32 @@ nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(
     @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code under tenant isolation does
     not own the object (see @ref sandbox_mutation_observer_owner)
 
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, an object that shares its
+    mutation context (a copy made with copy()), or an object made from it with newDatasource() or newPool(), whose
+    operations its observer observes, and a store into the registered object refuses the change (see
+    @ref sandbox_registered_objects)
+
     @since %Qore 3.0
 */
 nothing DatasourcePool::clearMutationObserver() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     // only the owner removes the observer (qore#9040)
     if (qore_check_caller_owns_object(*self, "remove the mutation observer of", xsink)) {
         return QoreValue();
     }
-    ds->clearMutationObserver(xsink);
+    // also a removal that the objects that share the context or that inherit it see (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            false, args, "remove the mutation observer of", xsink,
+            [&] () { ds->clearMutationObserver(xsink); })) {
+        return QoreValue();
+    }
+    rs.end();
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the DatasourcePool
@@ -1954,12 +2017,28 @@ bool DatasourcePool::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     operations of the code of its sandbox, and it ends with the declaration of the owner that it is pushed in (see
     @ref sandbox_mutation_observer_owner)
 
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object or an object that shares its
+    mutation context (a copy made with copy()), and a store into the registered object refuses the declaration (see
+    @ref sandbox_registered_objects)
+
     @since %Qore 3.0
 */
 nothing DatasourcePool::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "push a mutation declaration to", xsink)) {
+        return QoreValue();
+    }
     // a declaration of code that does not own the object describes only the operations of its sandbox (qore#9040)
     SqlMutationDeclarationScope scope(*self);
-    ds->pushMutationDeclaration(info, scope, sql_mutation_push_ticket(self), xsink);
+    // the declarations reach the objects that share the context (qore#6948)
+    if (sql_mutation_guarded_change(self,
+            [ds] () { return ds->getMutationContextForCheck(); },
+            true, args, "push a mutation declaration to", xsink,
+            [&] () { ds->pushMutationDeclaration(info, scope, sql_mutation_push_ticket(self), xsink); })) {
+        return QoreValue();
+    }
+    rs.end();
 }
 
 //! Removes the innermost mutation declaration for the current thread

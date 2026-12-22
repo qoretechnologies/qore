@@ -686,6 +686,26 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         b_bkpt.assignProgram(b_pgm.getProgram());
         assertEq(b_bkpt.getBreakpointId(), a.callFunction("call", BuildCallArgs, (int sub (Breakpoint b) {
             return b.getBreakpointId(); }, (b_bkpt,))));
+        # ProgramControl::assignBreakpoint() of the tenant's own Program does not take the breakpoint of another
+        # tenant's Program, which it would unassign from it first (qore#6948)
+        Program a_pgm = debuggableTarget("a");
+        assertThrows("SANDBOX-ISOLATION-ERROR", "accessing a Program", \a.callFunction(), ("call", BuildCallArgs,
+            (sub (ProgramControl pc, Breakpoint b) { pc.assignBreakpoint(b); }, (a_pgm.getProgram(), b_bkpt))));
+        assertEq(b_pgm.getProgramId(), b_bkpt.getProgram().getProgramId());
+        assertEq(1, b_pgm.getProgram().getBreakpoints().size());
+        assertEq((), a_pgm.getProgram().getBreakpoints());
+        # nor is the breakpoint of another tenant's Program found by its ID; the tenant's own is
+        assertThrows("SANDBOX-ISOLATION-ERROR", "accessing a Program", \a.callFunction(), ("call", BuildCallArgs,
+            (sub (int id) { Breakpoint::resolveBreakpointId(id); }, (b_bkpt.getBreakpointId(),))));
+        Breakpoint a_bkpt();
+        a_bkpt.assignProgram(a_pgm.getProgram());
+        assertEq(a_bkpt.getBreakpointId(), a.callFunction("call", BuildCallArgs, (int sub (int id) {
+            return Breakpoint::resolveBreakpointId(id).getBreakpointId(); }, (a_bkpt.getBreakpointId(),))));
+        # the tenant's own breakpoint moves between its own Programs
+        Program a_pgm2 = debuggableTarget("a");
+        a.callFunction("call", BuildCallArgs, (sub (ProgramControl pc, Breakpoint b) { pc.assignBreakpoint(b); },
+            (a_pgm2.getProgram(), a_bkpt)));
+        assertEq(a_pgm2.getProgramId(), a_bkpt.getProgram().getProgramId());
     }
 
     #! a Program of the given domain that allows debugging, with code
