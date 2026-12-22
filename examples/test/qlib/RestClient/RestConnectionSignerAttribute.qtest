@@ -1,0 +1,259 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+
+%exec-class RestConnectionSignerAttributeTest
+
+#! The token signer that the creator of a REST connection gives to its constructor (qore#9686)
+
+const Header = "X-Sig";
+
+const BorrowerCode = "%modern
+%requires RestClient
+
+object sub create(bool attribute) {
+    return hostCreate(attribute);
+}
+
+class Reader inherits RestClient::RestConnection {
+    constructor(string url) : RestConnection({'name': 'r', 'url': url}) {
+    }
+
+    auto read(object other, string member) {
+        return other{member};
+    }
+}
+
+string sub refused(object conn, string method, *softlist<auto> args) {
+    try {
+        call_object_method_args(conn, method, args);
+        return 'accepted';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub readMember(string url, *object conn, string member) {
+    try {
+        Reader r(url);
+        r.read(conn ?? r, member);
+        return 'read';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+list<auto> sub getData(object conn) {
+    return (conn.getInfo(), conn.getConnectionOptions(), conn.getOptions(),
+        conn.getInfoAsData(), conn.getRuntimeOptions(), conn.getRealOptions(), conn.getFeatures(),
+        conn.getAsync(False).getConstructorOptions());
+}
+";
+
+#! Answers a signed token request with a token, and refuses another one
+class TokenHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<auto> requests = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(lck);
+            push requests, {"path": hdr.path, "signature": hdr."x-sig"};
+        }
+        bool token = hdr.path =~ /token/;
+        return <HttpHandlerResponseInfo>{
+            "code": token && !hdr."x-sig" ? 401 : 200,
+            "body": token ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}' : '{"a":1}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+public class RestConnectionSignerAttributeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TokenHandler handler();
+        static string url;
+    }
+
+    constructor() : QUnit::Test("RestConnectionSignerAttributeTest", "1.0", \ARGV) {
+        addTestCase("the signer signs", \signTest());
+        addTestCase("host code that sandboxed code calls", \sandboxedCallerTest());
+        addTestCase("the signer is not given out", \hiddenTest());
+        addTestCase("invalid attributes", \invalidTest());
+        addTestCase("connection classes pass the attributes on", \classesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+        }).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    static hash<auto> getConfig() {
+        return {
+            "name": "c", "url": url,
+            "opts": {
+                "oauth2_grant_type": "client_credentials", "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret", "oauth2_token_url": url + "/token",
+                "oauth2_alt_token_url": url + "/alt-token",
+            },
+        };
+    }
+
+    static hash<auto> getAttributes() {
+        return {
+            "alt_token_signer": string sub (hash<auto> h) { return "host"; },
+            "alt_token_signer_header": Header,
+        };
+    }
+
+    private Program borrower() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("borrower");
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        p.setSandboxManager(sm);
+        p.importFunction("host_create", "hostCreate");
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    private checkSigned(RestConnection conn, string label) {
+        foreach bool async in ((False, True)) {
+            object client = async ? conn.getAsync(False) : conn.get(False);
+            handler.take();
+            client.restDoRequest("GET", "/x");
+            assertEq(({"path": "alt-token", "signature": "host"}, {"path": "x", "signature": NOTHING}),
+                handler.take(), sprintf("%s, async: %y", label, async));
+        }
+    }
+
+    signTest() {
+        RestConnection conn(getConfig(), getAttributes());
+        assertTrue(conn.hasAltTokenSigner());
+        checkSigned(conn, "config constructor");
+        conn.clearAltTokenSigner();
+        assertFalse(conn.hasAltTokenSigner());
+
+        hash<auto> c = getConfig();
+        RestConnection old(c.name, "desc", c.url, getAttributes(), c.opts);
+        assertTrue(old.hasAltTokenSigner());
+        checkSigned(old, "other constructor");
+
+        assertFalse((new RestConnection(getConfig())).hasAltTokenSigner());
+        # the other attributes apply as before
+        RestConnection both(getConfig(), getAttributes() + {"monitor": False, "tags": {"a": "b"}});
+        assertTrue(both.hasAltTokenSigner());
+        assertFalse(both.getInfo().monitor);
+        assertEq({"a": "b"}, both.getInfo().tags);
+    }
+
+    sandboxedCallerTest() {
+        Program p = borrower();
+        RestConnection conn = cast<RestConnection>(p.callFunction("create", True));
+        assertTrue(conn.hasAltTokenSigner());
+        checkSigned(conn, "created for the borrower");
+        # the setter is refused in the same place
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \p.callFunction(), ("create", False));
+        # and the borrower does not own the connection
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("refused", conn, "clearAltTokenSigner"));
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("refused", conn, "setAltTokenSigner",
+            (string sub (hash<auto> h) { return "x"; }, Header)));
+        checkSigned(conn, "after the refusals");
+    }
+
+    hiddenTest() {
+        Program p = borrower();
+        RestConnection conn(getConfig(), getAttributes());
+        foreach string member in ("alt_token_signer", "alt_token_signer_header") {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("readMember", url, conn, member), member);
+            # the same subclass reads the member of an object of its own
+            assertEq("read", p.callFunction("readMember", url, NOTHING, member), member);
+        }
+        string str = sprintf("%y", p.callFunction("getData", conn));
+        assertFalse(str =~ /token_signer|X-Sig/, "data of the connection");
+        # a copy by serialization has no code
+        RestConnection copy = cast<RestConnection>(Serializable::deserialize(conn.serialize()));
+        assertFalse(copy.hasAltTokenSigner());
+    }
+
+    invalidTest() {
+        hash<auto> ok = getAttributes();
+        foreach hash<auto> attr in (
+            {"alt_token_signer": ok.alt_token_signer},
+            {"alt_token_signer_header": Header},
+            {"alt_token_signer": "code", "alt_token_signer_header": Header},
+            {"alt_token_signer": ok.alt_token_signer, "alt_token_signer_header": ""},
+            {"alt_token_signer": ok.alt_token_signer, "alt_token_signer_header": 1},
+        ) {
+            assertThrows("CONNECTION-OPTION-ERROR", "alt_token_signer", sub () {
+                RestConnection conn(getConfig(), attr);
+            }, NOTHING, sprintf("%y", keys attr));
+            hash<auto> c = getConfig();
+            assertThrows("CONNECTION-OPTION-ERROR", "alt_token_signer", sub () {
+                RestConnection conn(c.name, "desc", c.url, attr, c.opts);
+            }, NOTHING, sprintf("other constructor %y", keys attr));
+        }
+    }
+
+    #! Every constructor with attributes in a connection class of the library gives them to its parent class
+    classesTest() {
+        int count = 0;
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        list<string> files = glob(qlib + "/*.qm") + glob(qlib + "/*/*.qm") + glob(qlib + "/*/*.qc");
+        foreach string file in (files) {
+            string src = File::readTextFile(file);
+            if (src !~ /RestConnection/) {
+                continue;
+            }
+            foreach string part in (src.split("constructor(hash<auto> config, *hash<auto> attr)")) {
+                # the call of the parent constructor is before the body, which starts with a brace at the end of a line
+                if (!$# || part !~ /^\s*:\s*\w*RestConnection/) {
+                    continue;
+                }
+                ++count;
+                assertTrue(part.split(") {\n")[0] =~ /\battr\b/, sprintf("%s: constructor %d", basename(file), $#));
+            }
+        }
+        assertGe(80, count);
+    }
+}
+
+#! Host code that creates a shared connection for sandboxed code
+RestConnection sub host_create(bool attribute) {
+    if (attribute) {
+        return new RestConnection(RestConnectionSignerAttributeTest::getConfig(),
+            RestConnectionSignerAttributeTest::getAttributes());
+    }
+    RestConnection conn(RestConnectionSignerAttributeTest::getConfig());
+    conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, Header);
+    return conn;
+}

@@ -55,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.18";
+    version = "2.19";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -351,6 +351,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_19 RestClient v2.19
+    - the constructors of a REST connection take the token signer in the \c alt_token_signer and
+      \c alt_token_signer_header attributes, so that host code that sandboxed code calls can give a connection that
+      it creates a signer without giving the connection to the sandbox; added
+      @ref RestClient::AbstractRestConnection::hasAltTokenSigner() "AbstractRestConnection::hasAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -10946,11 +10953,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @par Additional Attributes
         - \c error a custom error string
+        - \c alt_token_signer and \c alt_token_signer_header: the token signer of the connection and its header; see
+          the other constructor
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : HttpBasedConnection(name, description, url, attributes, AbstractRestConnection::processOptions(name, options)) {
+        initAltTokenSigner(attributes);
         bindConfiguredTlsFiles(options);
         setupRest();
         captureTlsEndpointOrigins();
@@ -10971,10 +10981,16 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         - locked (optional bool): is the connection locked? Default: False
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
+        - alt_token_signer (optional code): the code that signs the token requests to the \c oauth2_alt_token_url, as
+          with @ref setAltTokenSigner(); the creator of the connection gives it before any other code can use the
+          connection, so host code that sandboxed code calls can give it as well (since %RestClient 2.19)
+        - alt_token_signer_header (string; required with \c alt_token_signer and only given with it): the header of
+          the signature (since %RestClient 2.19)
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : HttpBasedConnection(config, attr) {
+        initAltTokenSigner(attr);
         bindConfiguredTlsFiles(config.opts);
         setupRest();
         captureTlsEndpointOrigins();
@@ -11658,6 +11674,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
+        @note Host code that sandboxed code calls gives the signer of a connection that it creates to the constructor
+        in the \c alt_token_signer and \c alt_token_signer_header attributes
+
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
     */
@@ -11665,6 +11684,35 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
         alt_token_signer = signer;
         alt_token_signer_header = signer_header;
+    }
+
+    #! Returns True if the connection has a token signer; the signer and its header are not given out
+    /** @see @ref setAltTokenSigner()
+
+        @since %RestClient 2.19
+    */
+    bool hasAltTokenSigner() {
+        return exists alt_token_signer;
+    }
+
+    #! Sets the token signer from the attributes of the constructor, when no other code can use the connection
+    private:internal initAltTokenSigner(*hash<auto> attr) {
+        auto signer = attr.alt_token_signer;
+        auto header = attr.alt_token_signer_header;
+        if (!exists signer && !exists header) {
+            return;
+        }
+        if (!signer.callp()) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: attribute \"alt_token_signer\" has type %y; "
+                "expecting code, which must be given with \"alt_token_signer_header\"", name, signer.type());
+        }
+        if (header.typeCode() != NT_STRING || !header.val()) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: attribute \"alt_token_signer_header\" has type "
+                "%y; expecting a non-empty string, which must be given with \"alt_token_signer\"", name,
+                header.type());
+        }
+        alt_token_signer = signer;
+        alt_token_signer_header = header;
     }
 
     #! Clears alt token signer code and the header for it
@@ -12676,6 +12724,8 @@ public class RestConnection inherits AbstractRestConnection {
         - locked (optional bool): is the connection locked? Default: False
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
+        - alt_token_signer (optional code) and alt_token_signer_header (string): the token signer; see
+          @ref AbstractRestConnection::constructor() "AbstractRestConnection::constructor()"
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */

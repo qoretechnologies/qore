@@ -3212,7 +3212,9 @@ SandboxManager::checkPublishedObjects({"entry": h});
       token requests with the client's token signer.  Host code that sandboxed code calls is refused by these methods
       as well, also for an object that the host code itself created: it takes the object over with
       @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" before it calls
-      the method, or gives the code to the constructor of the object where the class has an option for it.  Hosts
+      the method, or gives the code to the constructor of the object where the class has an option for it (the
+      \c validator option of a REST client, the \c alt_token_signer attribute of a REST connection), as for an object
+      that others use too, which must not be given to one sandbox.  Hosts
       must therefore lend each
       tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
       shared between tenants or with the host's own later use.  Lending a REST connection or client also lends the
