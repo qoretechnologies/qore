@@ -783,6 +783,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/7305">7305</a>, <a href="https://github.com/qoretechnologies/qore/issues/7338">7338</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/7577">7577</a>).
 
+    @par A Published REST Schema Is Immutable
+    The public mutators of a REST schema that a process-wide publication registered and shares, such as
+    @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "setBasePath()", raise
+    \c SCHEMA-PUBLISHED-ERROR, and REST clients and handlers keep their base path and logger in a view of their schema
+    (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()"; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+
     @par A Trusted RestHandler Whose Sandboxed Classes Are Below Trusted Ones Calls setHandlerSocketView()
     A trusted @ref RestHandler::RestHandler "RestHandler" that hands its HTTP/1.x requests to REST classes or stream
     handlers of a sandboxed %Program below its trusted classes calls @ref HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() "setHandlerSocketView()"
@@ -2653,8 +2659,8 @@
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
     @ref Qore::Thread::LazySharedValue::setPublicationClasses() "LazySharedValue::setPublicationClasses()" publish a
-    value process-wide without waiting for a lock and freeze the objects of the given classes for restricted code;
-    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value as they do, marking nothing (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+    process-wide value and freeze selected objects, including types and fields retained by %DataProvider and REST
+    schema registries; @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value without marking (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
 
     @par Checks of Published Objects
     The strict form of @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()"
@@ -3507,7 +3513,8 @@
       - query values are written as OData literals of their type in percent-encoded query options, and fields and
         columns must be OData identifiers
         (<a href="https://github.com/qoretechnologies/qore/issues/6596">issue 6596</a>)
-      - see @ref cdsrestdataprovider_v2_4, @ref cdsrestdataprovider_v2_3 and @ref cdsrestdataprovider_v2_2 for all changes
+      - see @ref cdsrestdataprovider_v2_6, @ref cdsrestdataprovider_v2_5, @ref cdsrestdataprovider_v2_4,
+        @ref cdsrestdataprovider_v2_3 and @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
@@ -3611,6 +3618,10 @@
       - a module can register actions to be built on first use, and the provider modules generating actions
         from REST API descriptions do, so loading them no longer builds their actions (see
         @ref dataprovider_lazy_actions)
+      - actions that share a schema are registered and their deferred output types published in one publication walk
+        per application (@ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()",
+        @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()";
+        <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
       - can be loaded first by code without terminal I/O; its last-resort errors are left out for code without it
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
@@ -4963,6 +4974,18 @@
       of the references of its document, only if trusted code of this process serialized and deserializes it (see
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
+    - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
+      mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
+      DataProvider 3.27, RestSchemaValidator 2.8, OpenApi3 1.4, Swagger 2.10, AsyncApi 1.1, RestClient 2.14,
+      RestClientIo 1.5, RestHandler 1.9, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
+      modules with several API descriptions register one list per description, so that a first read no longer fails
+      as busy beside a type build (see @ref dataprovider_registration_owner;
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - cached data types built lazily by @ref restschemavalidatorintro "RestSchemaValidator" 2.8,
+      @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.1, @ref swaggerdataproviderintro "SwaggerDataProvider" 1.5,
+      @ref restschemadataproviderintro "RestSchemaDataProvider" 2.5, @ref asyncapidataproviderintro "AsyncApiDataProvider" 1.2,
+      and @ref restschemaactionsintro "RestSchemaActions" 1.1 are frozen and published when owned by a published schema (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     - regular expression extraction returns empty captures, and global extraction continues after empty matches and
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and

@@ -275,6 +275,9 @@ public class QoreDataField inherits AbstractDataField {
     */
     AbstractDataField updateFieldType(AbstractDataProviderType type) {
         checkChange();
+        if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
+            DataProvider::freezePublishedObjects(type);
+        }
         # Schema adapters initially build fields with AutoType to break recursive graphs.
         # Convert choices before publishing the final type, including integer/boolean
         # values represented as strings by schema lookup sets. Labels remain untouched.

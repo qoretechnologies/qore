@@ -343,51 +343,55 @@ public class RestSchemaTablesDataProvider inherits DataProvider::AbstractDataPro
             "data_provider_info": dpinfo,
         } + common;
 
+        list<hash<DataProviderActionInfo>> batch = ();
         if (ids.search_records.val()) {
-            DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(base + {
+            push batch, cast<hash<DataProviderActionInfo>>(base + {
                 "action": ids.search_records,
                 "display_name": "Search records",
                 "short_desc": "Search for matching records in the given table",
                 "desc": "Returns every record in the given table matching the search criteria",
                 "action_code": DPAT_FIND,
-            } + (overrides{ids.search_records} ?? {})));
+            } + (overrides{ids.search_records} ?? {}));
         }
         if (ids.search_single_record.val()) {
-            DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(base + {
+            push batch, cast<hash<DataProviderActionInfo>>(base + {
                 "action": ids.search_single_record,
                 "display_name": "Find a single record",
                 "short_desc": "Search for a single matching record in the given table",
                 "desc": "Returns the one record in the given table matching the search criteria; it is an "
                     "error if more than one matches",
                 "action_code": DPAT_FIND_SINGLE,
-            } + (overrides{ids.search_single_record} ?? {})));
+            } + (overrides{ids.search_single_record} ?? {}));
         }
         if (ids.create_records.val() && dpinfo.supports_create) {
-            DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(base + {
+            push batch, cast<hash<DataProviderActionInfo>>(base + {
                 "action": ids.create_records,
                 "display_name": "Create records",
                 "short_desc": "Create new records in the given table",
                 "desc": "Creates new records in the given table",
                 "action_code": DPAT_CREATE,
-            } + (overrides{ids.create_records} ?? {})));
+            } + (overrides{ids.create_records} ?? {}));
         }
         if (ids.update_records.val() && dpinfo.supports_update) {
-            DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(base + {
+            push batch, cast<hash<DataProviderActionInfo>>(base + {
                 "action": ids.update_records,
                 "display_name": "Update records",
                 "short_desc": "Update the records matching the search criteria",
                 "desc": "Updates every record in the given table matching the search criteria",
                 "action_code": DPAT_UPDATE,
-            } + (overrides{ids.update_records} ?? {})));
+            } + (overrides{ids.update_records} ?? {}));
         }
         if (ids.delete_records.val() && dpinfo.supports_delete) {
-            DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(base + {
+            push batch, cast<hash<DataProviderActionInfo>>(base + {
                 "action": ids.delete_records,
                 "display_name": "Delete records",
                 "short_desc": "Delete the records matching the search criteria",
                 "desc": "Deletes every record in the given table matching the search criteria",
                 "action_code": DPAT_DELETE,
-            } + (overrides{ids.delete_records} ?? {})));
+            } + (overrides{ids.delete_records} ?? {}));
+        }
+        if (batch) {
+            DataProviderActionCatalog::registerActions(batch);
         }
     }
 }

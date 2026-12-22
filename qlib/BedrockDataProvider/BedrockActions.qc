@@ -35,22 +35,44 @@ public class BedrockActions {
     static list<hash<DataProviderActionInfo>> getActionInfoList(string app) {
         list<hash<DataProviderActionInfo>> result = ();
         foreach RestSchemaActionSet actions in (BedrockSchema::getActionSets()) {
-            # the POST operations that only query or infer are marked read-only in the manifests (qore#7454)
-            foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(app)) {
-                if (inlist(action.action, ("get-foundation-model", "list-foundation-models"))) {
-                    action.billing = <DataProviderBillingInfo>{"model": "included"};
-                }
-                push result, action;
-            }
+            result += getSetActionInfoList(actions, app);
         }
         result += getEmbedActionInfo(app);
         return result;
     }
 
     #! Registers all explicit Bedrock actions
-    /** @param app application name */
+    /** The actions of each schema's set are registered in a list of their own, which the catalog publishes with the
+        lock of the set's schema held, so that a type build of the schema in another thread waits for the walk
+        instead of making it fail as busy (see
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()"); a list that
+        reached several schemas would take no lock.  If a list is refused, the actions of the lists before it stay
+        registered; registering again registers the rest and keeps what is registered already, and the module's
+        deferred registration is run again by the next read of the app if the refusal was transient (busy, or the
+        thread stopped), or retained as the app's initialization failure otherwise
+
+        @param app application name
+    */
     static registerActions(string app = AppName) [dom=PROCESS_CONTROL] {
-        map DataProviderActionCatalog::registerAction($1), getActionInfoList(app);
+        DataProvider::runRegistrationScope(sub () {
+            foreach RestSchemaActionSet actions in (BedrockSchema::getActionSets()) {
+                DataProviderActionCatalog::registerActions(getSetActionInfoList(actions, app));
+            }
+            DataProviderActionCatalog::registerActions((getEmbedActionInfo(app),));
+        });
+    }
+
+    #! Returns the action definitions of one of the schema sets for an application name
+    private static list<hash<DataProviderActionInfo>> getSetActionInfoList(RestSchemaActionSet actions, string app) {
+        list<hash<DataProviderActionInfo>> result = ();
+        # the POST operations that only query or infer are marked read-only in the manifests (qore#7454)
+        foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(app)) {
+            if (inlist(action.action, ("get-foundation-model", "list-foundation-models"))) {
+                action.billing = <DataProviderBillingInfo>{"model": "included"};
+            }
+            push result, action;
+        }
+        return result;
     }
 
     #! Returns the curated embedding action definition

@@ -50,7 +50,8 @@ CHECK = re.compile(r"isSandboxed\(\)|checkRegistration\(|checkSharedRegistration
                    r"checkNotSandboxed\(|"
                    r"checkProcessWideRegistration(Of)?\(|isProcessWideRegistrationAllowed(For)?\(|"
                    r"checkRegistrationOf\(|checkPublicationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
-                   r"checkNotRestricted\(")
+                   r"DataProviderSandboxState::checkRegistrationAdmission\(|"
+                   r"(?:DataProvider|SandboxManager)::freezePublishedObjects\(|checkNotRestricted\(")
 
 #! the child data provider registries: a child class that one caller registers is created for every caller that
 #! browses the provider, with that caller's connection, so these mutators must refuse sandboxed callers themselves

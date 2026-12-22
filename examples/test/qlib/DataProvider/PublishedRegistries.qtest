@@ -77,6 +77,25 @@ class HostHoldingType inherits HashDataType {
     }
 }
 
+#! a type of the host that counts the calls of its own code that a registration makes before it is stored
+class CountingHoldingType inherits HostHoldingType {
+    constructor(string name) : HostHoldingType(name) {
+    }
+
+    *string getPath() {
+        ++type_code_calls;
+        return HostHoldingType::getPath();
+    }
+
+    string getName() {
+        ++type_code_calls;
+        return HostHoldingType::getName();
+    }
+}
+
+#! the calls of the code of a CountingHoldingType
+our int type_code_calls;
+
 #! the names of the cases
 our int seq;
 
@@ -102,6 +121,10 @@ AbstractDataProviderType sub host_type(string name) {
 
 HostHoldingType sub host_holding_type(string name) {
     return new HostHoldingType(name);
+}
+
+CountingHoldingType sub host_counting_type(string name) {
+    return new CountingHoldingType(name);
 }
 
 #! a scheme lookup callback of the host
@@ -168,6 +191,14 @@ string sub type_with_closure(string path) {
     });
 }
 
+#! a type of the host that holds a closure of the tenant, for a registration by the host
+object sub counting_type_with_closure() {
+    int calls = 0;
+    object t = SandboxManager::callDetached(sub () { return host_counting_type('q6947-held'); });
+    t.held = sub () { return ++calls; };
+    return t;
+}
+
 string sub pending_app(string app) {
     return run(sub () {
         DataProvider::DataProviderActionCatalog::registerPendingApp(app, SandboxManager::callDetached(sub () {
@@ -221,6 +252,8 @@ string sub load_it(string path) {
         addTestCase("the free-form information of a type is published", \infoTest());
         addTestCase("a governed detached registration is published", \governedTest());
         addTestCase("a type that holds a closure of a tenant is refused", \closureTest());
+        addTestCase("a type that the caller may not publish is refused before any of its code runs",
+            \admissionOrderTest());
         addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
         addTestCase("a trusted deferred registration is published on the worker for a restricted reader",
             \deferredTest());
@@ -255,10 +288,12 @@ string sub load_it(string path) {
 
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_app_init", "host_lookup")) {
+        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_counting_type", "host_app_init",
+                "host_lookup")) {
             p.importFunction(f);
         }
         p.importClass("HostHoldingType");
+        p.importClass("CountingHoldingType");
         p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
         return p;
@@ -371,6 +406,43 @@ string sub load_it(string path) {
         assertEq(NOTHING, DataProvider::getTypeCache().lookupTypeFromPath(path));
     }
 
+    #! a type that holds a closure of a tenant is refused before the cache runs any of its code (its path and name),
+    #! by each registration of the process-wide cache and of an entry of it (qore#6947, qore#9071)
+    admissionOrderTest() {
+        Program p = tenant(manager("trusted"));
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        string name = new_name("q6947-order");
+        string base = "/qore/test/" + name;
+        # an entry of the cache with no type: the parent of a registered type (found from the root, as a lookup of a
+        # path finds only an entry with a type)
+        DataProvider::registerType(base + "/child", host_type("q6947-child"));
+        DataProviderTypeEntry entry = DataProvider::getTypeRoot().getChildEx("qore").getChildEx("test")
+            .getChildEx(name);
+        assertNothing(entry.getType(), "the entry has no type");
+        hash<string, code> regs = {
+            "registerType()": sub (object t) { DataProvider::registerType(base + "-r", t); },
+            "registerOrReplaceType()": sub (object t) { cache.registerOrReplaceType(base + "-rr", t); },
+            "DataProviderTypeEntry::setType()": sub (object t) { entry.setType(t); },
+            "DataProviderTypeEntry::setOrReplaceType()": sub (object t) { entry.setOrReplaceType(t); },
+        };
+        foreach hash<auto> i in (regs.pairIterator()) {
+            object t = p.callFunction("counting_type_with_closure");
+            type_code_calls = 0;
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", i.value, t, i.key);
+            assertEq(0, type_code_calls, i.key + ": no code of the type ran");
+        }
+        assertNothing(entry.getType(), "the entry has no type");
+        assertNothing(cache.lookupTypeFromPath(base + "-r"), "nothing registered");
+        assertNothing(cache.lookupTypeFromPath(base + "-rr"), "nothing registered");
+        # the control: the same type of the host without the tenant's closure is registered at the entry, and its
+        # code runs
+        CountingHoldingType ok("q6947-ok");
+        type_code_calls = 0;
+        assertTrue(entry.setType(ok));
+        assertGt(0, type_code_calls, "the code of an admitted type runs");
+        assertEq(ok, cache.lookupTypeFromPath(base));
+    }
+
     busyTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the debug hooks are only in a debug build");
@@ -459,10 +531,12 @@ string sub load_it(string path) {
     #! a reader that parse options restrict (no sandbox): what it creates records its restrictions
     private static Program restrictedReader(*string extra) {
         Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_app_init", "host_lookup")) {
+        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_counting_type", "host_app_init",
+                "host_lookup")) {
             p.importFunction(f);
         }
         p.importClass("HostHoldingType");
+        p.importClass("CountingHoldingType");
         p.parse(TenantSource + (extra ?? ""), "restricted-reader");
         return p;
     }

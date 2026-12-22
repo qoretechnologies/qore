@@ -180,7 +180,19 @@ enum QoreRegisteredMarkReason : int {
     //! be registered (a global variable; QoreRegisteredMarkFailure::reference_storage describes it), whose later writes
     //! would not be checked (qore#9043)
     QRMR_REFERENCE,
+    //! the contents of a queue that a checked walk checks are nested more deeply than the depth bound of the check
+    //! (qore#6947)
+    QRMR_TOO_DEEP,
+    //! a checked walk visited more graph nodes than the node bound of a governed registration (qore#6947)
+    QRMR_TOO_MANY_NODES,
+    //! a walk visited more values than the value bound of every walk (qore#6947)
+    QRMR_TOO_MANY_VALUES,
 };
+
+//! Returns true if a marking walk failed at one of its bounds (qore#6947)
+static inline bool qore_registered_mark_failure_is_bound(QoreRegisteredMarkReason reason) {
+    return reason == QRMR_TOO_DEEP || reason == QRMR_TOO_MANY_NODES || reason == QRMR_TOO_MANY_VALUES;
+}
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
 struct QoreRegisteredMarkFailure {
@@ -196,8 +208,10 @@ struct QoreRegisteredMarkFailure {
 
 //! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
 //! host code stores them in a registered object or registers them (QoreRegisteredGraphMarker; qore#7882)
-/** It is not bounded: it fails at the first part of the graph that it cannot read (see QoreRegisteredMarkReason),
-    and the objects that it marked stay marked (over-marking).  Created with qore_registered_mark_walk_new().
+/** It is bounded only by the values that it visits in all (QRMR_TOO_MANY_VALUES; a checked walk also by its graph
+    nodes, QRMR_TOO_MANY_NODES): it fails at the first part of the graph that it cannot read (see
+    QoreRegisteredMarkReason), and the objects that it marked stay marked (over-marking).  Created with
+    qore_registered_mark_walk_new().
 */
 class QoreRegisteredMarkWalk {
 public:
@@ -315,6 +329,15 @@ DLLLOCAL void qore_dbg_publication_busy_next(int n);
 //! value), if it is governed, fail to resolve its publisher (\a what 1) or compare each detached object as one with no
 //! recorded creator (\a what 2); 0 for none; the next publication takes it, governed or not (DEBUG builds; qore#8574)
 DLLLOCAL void qore_dbg_publication_resolve_fail_next(int what);
+//! Overrides the graph-node limit of publication and detached-value walks for testing; 0 restores the default
+//! (1,000,000) (DEBUG builds; qore#6947)
+DLLLOCAL void qore_dbg_publication_node_limit(int64 limit);
+//! Overrides the value bound (QoreDetachedValueCheck::MaxSteps) of the registration and publication walks for
+//! testing; 0 restores the default (DEBUG builds; qore#6947)
+DLLLOCAL void qore_dbg_registration_step_limit(int64 limit);
+//! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
+//! (DEBUG builds; qore#6947)
+DLLLOCAL int64 qore_dbg_publication_walk_count(bool reset);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
@@ -331,6 +354,10 @@ DLLLOCAL void qore_dbg_set_skip_in_any_walk(bool skip);
 //! Makes the host marking walks of the thread ignore the registration test of a callback's bound object itself, so
 //! that a test shows that the condition decides on its own (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_ignore_object_test(bool ignore);
+//! Runs the code with the member lock of the object held for writing, as one member write of another thread holds it,
+//! and releases it on every exit (DEBUG builds, tests only; qore#6947)
+DLLLOCAL void qore_dbg_object_with_write_lock(QoreObject* obj, const ResolvedCallReferenceNode* code,
+        ExceptionSink* xsink);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them

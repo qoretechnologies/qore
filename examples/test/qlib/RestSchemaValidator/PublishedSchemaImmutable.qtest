@@ -1,0 +1,347 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires RestClient
+%requires RestClientIo
+%requires RestHandler
+%requires RestSchemaDataProvider
+%requires json
+%exec-class PublishedSchemaImmutableTest
+
+#! A logger that keeps the messages logged into it
+class CaptureLogger inherits LoggerWrapper {
+    public {
+        list<string> messages = ();
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(int level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+    logArgs(string level, string message, *softlist<auto> args) {
+        messages += vsprintf(message, args);
+    }
+}
+
+#! A published schema, one that a process-wide publication registered and shares with every Program, is immutable;
+#! its users keep their own base path and logger in a view of it (qore#6947)
+public class PublishedSchemaImmutableTest inherits QUnit::Test {
+    constructor() : Test("PublishedSchemaImmutableTest", "1.0") {
+        addTestCase("the mutators of a published schema raise SCHEMA-PUBLISHED-ERROR", \refusalTest());
+        addTestCase("the mutators of a schema that is not published change it", \unpublishedTest());
+        addTestCase("a type build of a published schema creates and caches schema objects", \typeBuildTest());
+        addTestCase("a view gives a base path and a logger to the code that runs in it", \viewTest());
+        addTestCase("the REST clients and handlers keep their base path and logger in a view", \clientsTest());
+        set_return_value(main());
+    }
+
+    #! the source of a test schema: OpenAPI 3 or Swagger
+    static string schemaSource(bool openapi3) {
+        if (openapi3) {
+            return make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "test", "version": "1"},
+                "servers": ({"url": "http://localhost/api"},),
+                "paths": {"/things": {"get": {
+                    "parameters": ({"name": "q", "in": "query", "schema": {"type": "string"}},),
+                    "responses": {"200": {"description": "ok", "content": {"application/json": {
+                        "schema": {"$ref": "#/components/schemas/Thing"},
+                    }}}},
+                }}},
+                "components": {"schemas": {
+                    "Thing": {"type": "object", "properties": {"kind": {"$ref": "#/components/schemas/Kind"}}},
+                    "Kind": {"type": "string", "enum": ("lt", "gt")},
+                }},
+            });
+        }
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "test", "version": "1"},
+            "host": "localhost",
+            "basePath": "/api",
+            "paths": {"/things": {"get": {
+                "parameters": ({"name": "q", "in": "query", "type": "string"},),
+                "responses": {"200": {"description": "ok", "schema": {"$ref": "#/definitions/Thing"}}},
+            }}},
+            "definitions": {
+                "Thing": {"type": "object", "properties": {"kind": {"type": "string"}}},
+            },
+        });
+    }
+
+    #! a new test schema
+    static AbstractRestSchemaValidator load(bool openapi3) {
+        return openapi3
+            ? OpenApi3Loader::fromString(PublishedSchemaImmutableTest::schemaSource(True), True)
+            : SwaggerLoader::fromString(PublishedSchemaImmutableTest::schemaSource(False), True);
+    }
+
+    #! a new test schema, published
+    static AbstractRestSchemaValidator publish(bool openapi3) {
+        AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::load(openapi3);
+        SandboxManager::freezePublishedObjects(schema, ());
+        return schema;
+    }
+
+    #! the reusable schema object of the given name
+    static object schemaObject(AbstractRestSchemaValidator schema, string name) {
+        return schema instanceof SwaggerSchema
+            ? cast<SwaggerSchema>(schema).definitions{name}
+            : cast<OpenApi3Schema>(schema).components.schemas{name};
+    }
+
+    #! creates a schema object of the given schema, which caches it in the document
+    static object newSchemaObject(AbstractRestSchemaValidator schema, string name, hash<auto> def) {
+        if (schema instanceof SwaggerSchema) {
+            return Swagger::SchemaObject::newSchemaObject(name, def, cast<SwaggerSchema>(schema));
+        }
+        return OpenApi3::SchemaObject::newSchemaObject(name, def, cast<OpenApi3Schema>(schema));
+    }
+
+    #! the schema object that the document caches for the given name and definition, if any
+    static *object cachedSchemaObject(AbstractRestSchemaValidator schema, string name, hash<auto> def) {
+        string hash_str;
+        return schema.tryGetSchemaObject(name, def, \hash_str);
+    }
+
+    #! the operation of the test schema
+    static object operation(AbstractRestSchemaValidator schema) {
+        if (schema instanceof SwaggerSchema) {
+            return cast<SwaggerSchema>(schema).paths.match("/things").getOperation("get", "/things");
+        }
+        return cast<OpenApi3Schema>(schema).paths.match("/things").getOperation("get", "/things");
+    }
+
+    #! the changes of a schema that its public mutators make, by name
+    static hash<string, code> changes(bool openapi3) {
+        hash<string, code> rv = {
+            "setBasePath()": sub (AbstractRestSchemaValidator s) { s.setBasePath("/injected"); },
+            "setLogger()": sub (AbstractRestSchemaValidator s) { s.setLogger(new CaptureLogger()); },
+            "setTimeZoneLocale()": sub (AbstractRestSchemaValidator s) { s.setTimeZoneLocale(new TimeZone(3600)); },
+            "replaceTypeForReference()": sub (AbstractRestSchemaValidator s) {
+                s.replaceTypeForReference("Thing", AbstractDataProviderType::get("hash"));
+            },
+            "schema object replaceType()": sub (AbstractRestSchemaValidator s) {
+                object so = PublishedSchemaImmutableTest::schemaObject(s, "Thing");
+                so.replaceType(AbstractDataProviderType::get("hash"));
+            },
+            "schema object releaseTypeCaches()": sub (AbstractRestSchemaValidator s) {
+                object so = PublishedSchemaImmutableTest::schemaObject(s, "Thing");
+                so.releaseTypeCaches();
+            },
+            "operation addParameter()": sub (AbstractRestSchemaValidator s) {
+                object op = PublishedSchemaImmutableTest::operation(s);
+                if (s instanceof SwaggerSchema) {
+                    op.addParameter("injected", op.parameters.firstValue());
+                } else {
+                    op.addParameter("injected", OpenApi3::ParameterObject::newParameter("injected",
+                        {"name": "injected", "in": "query", "schema": {"type": "string"}}, s));
+                }
+            },
+            "request data provider setConsumes()": sub (AbstractRestSchemaValidator s) {
+                object op = PublishedSchemaImmutableTest::operation(s);
+                object paths = s instanceof SwaggerSchema ? cast<SwaggerSchema>(s).paths : cast<OpenApi3Schema>(s).paths;
+                RestSchemaRequestDataProvider dp(s, NOTHING, "/things", paths.match("/things"), op);
+                dp.setConsumes("text/x-injected");
+            },
+        };
+        if (openapi3) {
+            rv += {
+                "schema object setEnumDisplayNames()": sub (AbstractRestSchemaValidator s) {
+                    object so = PublishedSchemaImmutableTest::schemaObject(s, "Kind");
+                    so.setEnumDisplayNames({"lt": "Less Than"});
+                },
+                "cacheSchemaObject()": sub (AbstractRestSchemaValidator s) {
+                    OpenApi3Schema doc = s;
+                    doc.cacheSchemaObject("Injected", "x", PublishedSchemaImmutableTest::schemaObject(s, "Thing"));
+                },
+            };
+        } else {
+            rv += {
+                "cacheSchemaObject()": sub (AbstractRestSchemaValidator s) {
+                    SwaggerSchema doc = s;
+                    doc.cacheSchemaObject("Injected", "x", PublishedSchemaImmutableTest::schemaObject(s, "Thing"));
+                },
+                "setReadOnlyProperties()": sub (AbstractRestSchemaValidator s) {
+                    SwaggerSchema doc = s;
+                    doc.setReadOnlyProperties();
+                },
+                "path item merge()": sub (AbstractRestSchemaValidator s) {
+                    SwaggerSchema doc = s;
+                    Swagger::PathItemObject pio = doc.paths.match("/things");
+                    pio.merge("/things", {"post": {"responses": {"200": {"description": "ok"}}}}, doc);
+                },
+            };
+        }
+        return rv;
+    }
+
+    refusalTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "OpenAPI 3" : "Swagger";
+            foreach hash<auto> change in (PublishedSchemaImmutableTest::changes(openapi3).pairIterator()) {
+                AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+                assertTrue(SandboxManager::isRegisteredObject(schema));
+                assertTrue(SandboxManager::isSharedObject(schema));
+                string base_path = schema.getBasePath();
+                assertThrows("SCHEMA-PUBLISHED-ERROR", change.value, schema, kind + " " + change.key);
+                assertEq(base_path, schema.getBasePath(), kind + " " + change.key + ": the base path is unchanged");
+            }
+            # also a call that changes nothing
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+            assertThrows("SCHEMA-PUBLISHED-ERROR", \schema.setBasePath(), schema.getBasePath());
+            assertThrows("SCHEMA-PUBLISHED-ERROR", \schema.setLogger(), NOTHING);
+        }
+    }
+
+    typeBuildTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string fmt = openapi3 ? "OpenAPI 3" : "Swagger";
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+            hash<auto> def = {"type": "object", "properties": {"n": {"type": "integer"}}};
+            # outside a type build, creating a schema object, which caches it in the document, is refused
+            assertThrows("SCHEMA-PUBLISHED-ERROR", "cache a schema object",
+                \PublishedSchemaImmutableTest::newSchemaObject(), (schema, "Outside", def), fmt);
+            # a type build creates and caches it: the build holds the schema's type build lock
+            object so;
+            schema.runTypeBuild(sub () {
+                so = PublishedSchemaImmutableTest::newSchemaObject(schema, "InBuild", def);
+            });
+            assertEq(("n",), keys so.properties, fmt);
+            assertTrue(PublishedSchemaImmutableTest::cachedSchemaObject(schema, "InBuild", def) === so,
+                fmt + ": the type build cached the schema object");
+        }
+    }
+
+    unpublishedTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "OpenAPI 3" : "Swagger";
+            foreach hash<auto> change in (PublishedSchemaImmutableTest::changes(openapi3).pairIterator()) {
+                AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::load(openapi3);
+                assertFalse(SandboxManager::isRegisteredObject(schema));
+                # raises no error
+                call_function(change.value, schema);
+            }
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::load(openapi3);
+            schema.setBasePath("/v2");
+            assertEq("/v2", schema.getBasePath());
+        }
+    }
+
+    viewTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "OpenAPI 3" : "Swagger";
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+            AbstractRestSchemaValidator other = PublishedSchemaImmutableTest::publish(openapi3);
+            assertEq("/api", schema.getBasePath(), kind);
+
+            # the base path
+            schema.runInView(<RestSchemaViewInfo>{"base_path": "v9/"}, sub () {
+                assertEq("/v9", schema.getBasePath(), kind + ": normalized as setBasePath() does");
+                assertEq("/api", other.getBasePath(), kind + ": the view is of one schema");
+                hash<RestRequestClientInfo> req = schema.processRequest("GET", "/things", NOTHING);
+                assertEq("/v9/things", req.uri_path, kind + ": a request has the view's base path");
+                hash<auto> hdr = {};
+                hash<RestRequestServerInfo> sreq = schema.parseRequest("GET", "/v9/things", NOTHING, \hdr);
+                assertEq("/things", sreq.path, kind + ": a request of the view's base path is parsed");
+                # views nest
+                schema.runInView(<RestSchemaViewInfo>{"base_path": "/inner"}, sub () {
+                    assertEq("/inner", schema.getBasePath(), kind + ": the innermost view applies");
+                });
+                assertEq("/v9", schema.getBasePath(), kind + ": the outer view applies again");
+                # an empty base path clears the schema's
+                schema.runInView(<RestSchemaViewInfo>{"base_path": ""}, sub () {
+                    assertEq("/", schema.getBasePath(), kind + ": an empty base path clears it");
+                });
+                # a view without a base path keeps the base path of the view around it
+                schema.runInView(<RestSchemaViewInfo>{}, sub () {
+                    assertEq("/v9", schema.getBasePath(), kind + ": a view without a base path");
+                });
+            });
+            assertEq("/api", schema.getBasePath(), kind + ": the schema is unchanged after the view");
+            assertEq("/api/things", schema.processRequest("GET", "/things", NOTHING).uri_path, kind);
+
+            # the logger
+            CaptureLogger log();
+            schema.runInView(<RestSchemaViewInfo>{"set_logger": True, "logger": log}, sub () {
+                schema.log(LoggerLevel::INFO, "in the view %d", 1);
+                # a nested view that gives only a base path keeps the logger
+                schema.runInView(<RestSchemaViewInfo>{"base_path": "/n"}, sub () {
+                    schema.log(LoggerLevel::INFO, "nested %s", schema.getBasePath());
+                });
+            });
+            schema.log(LoggerLevel::INFO, "outside the view");
+            assertEq(("in the view 1", "nested /n"), log.messages,
+                kind + ": only the view logs into the view's logger");
+            assertFalse(schema.isLogger(log), kind + ": the schema's logger is unchanged");
+
+            # the view of another thread does not apply
+            schema.runInView(<RestSchemaViewInfo>{"base_path": "/v9"}, sub () {
+                Queue q();
+                background sub () {
+                    q.push(schema.getBasePath());
+                }();
+                assertEq("/api", q.get(), kind + ": another thread sees the schema unchanged");
+            });
+        }
+    }
+
+    clientsTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "OpenAPI 3" : "Swagger";
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+
+            # RestClient
+            {
+                CaptureLogger log();
+                RestClient rc({"url": "http://127.0.0.1:1", "validator": schema, "swagger_base_path": "/v9",
+                    "logger": log}, True);
+                assertEq("/api", schema.getBasePath(), kind + ": RestClient does not change the schema");
+                assertFalse(schema.isLogger(log), kind + ": RestClient does not set its logger in the schema");
+                assertEq("/v9", rc.runInValidatorView(\schema.getBasePath()), kind + ": RestClient's view");
+                rc.runInValidatorView(sub () { schema.log(LoggerLevel::INFO, "client"); });
+                assertEq(("client",), log.messages, kind + ": the validator logs into the client's logger");
+                CaptureLogger log2();
+                rc.setLogger(log2);
+                assertFalse(schema.isLogger(log2), kind + ": RestClient::setLogger() leaves the schema alone");
+                rc.runInValidatorView(sub () { schema.log(LoggerLevel::INFO, "client2"); });
+                assertEq(("client2",), log2.messages, kind + ": the client's new logger");
+            }
+
+            # RestClientIo
+            {
+                RestClientIo rcio({"url": "http://127.0.0.1:1", "validator": schema, "swagger_base_path": "/v9"});
+                assertEq("/api", schema.getBasePath(), kind + ": RestClientIo does not change the schema");
+                string path = rcio.resolveRequestTarget(<RestRequestTarget>{"path": "things"}, "GET").path;
+                assertEq("/v9/things", path, kind + ": RestClientIo uses its base path");
+                # a validator set later uses its own base path
+                AbstractRestSchemaValidator other = PublishedSchemaImmutableTest::publish(openapi3);
+                rcio.setValidator(other);
+                path = rcio.resolveRequestTarget(<RestRequestTarget>{"path": "things"}, "GET").path;
+                assertEq("/api/things", path, kind + ": the base path of the options was for the first validator");
+            }
+
+            # RestHandler
+            {
+                CaptureLogger log();
+                RestHandler rh(log, NOTHING, schema);
+                assertFalse(schema.isLogger(log), kind + ": RestHandler does not set its logger in the schema");
+                rh.runInValidatorView(sub () { schema.log(LoggerLevel::INFO, "handler"); });
+                assertEq(("handler",), log.messages, kind + ": the validator logs into the handler's logger");
+                CaptureLogger log2();
+                rh.setLogger(log2);
+                assertFalse(schema.isLogger(log2), kind + ": RestHandler::setLogger() leaves the schema alone");
+            }
+        }
+    }
+}

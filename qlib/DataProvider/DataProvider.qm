@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.29";
+    version = "3.30";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2346,6 +2346,32 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_30 DataProvider v3.30
+    - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
+      shared with every Program and immutable (see
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
+      that cannot be published raises \c DATA-PROVIDER-REGISTRATION-DENIED, and one that another thread holds raises
+      \c SANDBOX-REGISTRATION-BUSY, which can be retried; either leaves the previous entry in place
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - actions that share a schema are registered as one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()", and the deferred output
+      types that a getter resolves are published per application (see
+      @ref dataprovider_deferred_output_type_publication), each in one publication walk; a shared object adds the
+      values that an output-type callback builds to that walk with
+      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()", and the catalog publishes
+      them with the lock of their owner held, such as the type build lock of a REST schema (see
+      @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a registration publishes its actions with the lock of the owner that their definitions name in a registration
+      scope (@ref DataProvider::DataProvider::runRegistrationScope() "runRegistrationScope()",
+      @ref DataProvider::DataProvider::noteRegistrationOwner() "noteRegistrationOwner()"), which every deferred
+      initialization runs in (see @ref dataprovider_registration_owner;
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a catalog read in a type build of a REST schema that would wait for the catalog worker or for another thread's
+      initialization of the application, either of which can need the lock of that schema, is refused with
+      \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
+      @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section dataprovider_v3_29 DataProvider v3.29
     - the process-wide type cache refuses a type, or free-form information of its entry, that reaches an object that

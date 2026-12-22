@@ -40,7 +40,7 @@
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,13 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_7 SwaggerDataProvider v1.7
+    - request, response, and record types lazily cached on
+      @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" are frozen before caching and
+      published with @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"
+      when the provider or its schema is published (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection swaggerdataprovider_v1_6 SwaggerDataProvider v1.6
     - a REST client that sandboxed code or a tenant created or declared, also one given with \c setRestClient(), gets

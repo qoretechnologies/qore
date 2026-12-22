@@ -155,9 +155,16 @@ public class RestSchemaActionCodecs {
     }
 
     #! Registers a codec, replacing any codec already registered under the same name
-    /** @param codec the codec to register
+    /** Every caller of the registry uses the same codec. Registration marks its data provider types, fields,
+        and REST schema objects as shared before replacing the registry entry. For example, when a codec exposes
+        a hash data type, registration also shares its fields and their nested types.
+
+        @param codec the codec to register
 
         @throw REST-SCHEMA-CODEC-ERROR the codec name is empty
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or value is ineligible for process-wide publication
+        @throw SANDBOX-REGISTRATION-BUSY an object is busy during publication. The previous entry remains available
+        and the caller can retry registration.
     */
     static registerCodec(hash<RestSchemaWireCodecInfo> codec) {
         if (!codec.name.val()) {
@@ -166,7 +173,7 @@ public class RestSchemaActionCodecs {
         # every caller's REST field values pass through the codecs of the process-wide registry; modules register their
         # codecs in their initialization, which no sandbox governs (qore#6747); code that a trusted (governed)
         # sandbox governs registers only a codec with no code or provenance of a sandbox (qore#7838)
-        DataProvider::checkSharedRegistrationOf("REST schema codec registry", "codec", codec.name, codec);
+        DataProvider::freezePublishedObjects(codec);
         AutoLock al(lck);
         codecmap{codec.name} = codec;
     }

@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestSchemaActions
 %requires GitLabRestClient
 %requires RestClientIo
@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -81,21 +81,14 @@ module GitLabDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(GitLabDataProvider::AppName, sub () {
-            # register every action in the manifest
+            # every action in the manifest, the hand-written actions and the polling event actions are registered in
+            # one list, so that they are published together, in one walk (qore#6947)
             RestSchemaActionSet action_set = GitLabSchema::getActionSet();
-            action_set.registerActions(GitLabDataProvider::AppName);
+            list<hash<DataProviderActionInfo>> batch = action_set.getActionInfoList(GitLabDataProvider::AppName);
 
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(GitLabDataProvider::AppName,
-                "/" + GitLabDataProvider::TablesChildName, action_set, GitLabRecordTables::Tables,
-                GitLabRecordTables::RecordActionIds, {
-                    "groups": (GitLabRecordTables::RecordGroup,),
-                });
-
-            # register the one hand-written action; see GitLabCreateCommitDataProvider for why it is not
+            # the one hand-written action; see GitLabCreateCommitDataProvider for why it is not
             # generated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": GitLabDataProvider::AppName,
                 "path": "/" + GitLabDataProvider::CreateCommitAction,
                 "action": GitLabDataProvider::CreateCommitAction,
@@ -106,11 +99,11 @@ module GitLabDataProvider {
                 "groups": (GitLabManifest::GroupCommits,),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     GitLabCreateCommitDataProvider::RequestType.getFields()),
-            });
+            };
 
-            # register the hand-written project-lookup action; see GitLabProjectIdByUrlDataProvider for why it
+            # the hand-written project-lookup action; see GitLabProjectIdByUrlDataProvider for why it
             # is not generated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": GitLabDataProvider::AppName,
                 "path": "/" + GitLabDataProvider::ProjectIdByUrlAction,
                 "action": GitLabDataProvider::ProjectIdByUrlAction,
@@ -123,12 +116,12 @@ module GitLabDataProvider {
                 "groups": (GitLabManifest::GroupProjects,),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     GitLabProjectIdByUrlDataProvider::RequestType.getFields()),
-            });
+            };
 
-            # register the polling event actions
+            # the polling event actions
             foreach hash<auto> i in (GitLabEventsDataProvider::EventMap.pairIterator()) {
                 Class cls = i.value;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": GitLabDataProvider::AppName,
                     "path": "/" + GitLabDataProvider::EventsChildName + "/" + i.key,
                     "action": i.key,
@@ -138,8 +131,17 @@ module GitLabDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
                     "groups": ("Events",),
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(GitLabDataProvider::AppName,
+                "/" + GitLabDataProvider::TablesChildName, action_set, GitLabRecordTables::Tables,
+                GitLabRecordTables::RecordActionIds, {
+                    "groups": (GitLabRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -165,6 +167,12 @@ module GitLabDataProvider {
 */
 /** @page gitlabdataproviderrelnotes Release Notes
 
+
+    @section gitlabdataproviderv1_2 GitLabDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section gitlabdataproviderv1_1 GitLabDataProvider v1.1
     - data provider request, response and record type class members are constants now, as every %Program of the process shares them (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>)

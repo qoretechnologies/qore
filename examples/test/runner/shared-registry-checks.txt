@@ -5,6 +5,8 @@ delegates qlib/AwsTextractDataProvider/AwsTextractOperationDataProvider.qc AwsTe
 delegates qlib/BedrockDataProvider/BedrockActions.qc BedrockActions::registerActions
 delegates qlib/BitbucketDataProvider/BitbucketCodecs.qc BitbucketCodecs::register
 delegates qlib/DataProvider/DataProvider.qc DataProvider::registerModuleTypeConstants
+delegates qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
+delegates qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
 module-load qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerLazyValue
 caller-check qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::registerScopeOwner
 delegates qlib/DbDataProvider/DbDataProvider.qm registerDbVendorApp

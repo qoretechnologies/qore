@@ -293,8 +293,14 @@ string sub change_ref_type(object doc) {
         foreach string k in (typemapKeys(doc)) {
             assertFalse(k =~ /^\/tenant/, k);
         }
+        # a tenant that cannot publish builds the type of a reference of the shared document as a type of its own,
+        # which it may change, and which the document does not cache (qore#6947)
         Program p2 = tenant();
-        assertEq("refused: SANDBOX-REGISTRATION-ERROR", p2.callFunction("change_ref_type", doc));
+        assertEq("changed", p2.callFunction("change_ref_type", doc));
+        assertEq(("name",), keys doc.getTypeForReference("Thing").getFields());
+        # once the host has built and cached it, a tenant gets the document's type, which it cannot change
+        Program p3 = tenant();
+        assertEq("refused: SANDBOX-REGISTRATION-ERROR", p3.callFunction("change_ref_type", doc));
         assertEq(("name",), keys doc.getTypeForReference("Thing").getFields());
     }
 
