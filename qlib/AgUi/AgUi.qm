@@ -36,7 +36,7 @@
 %requires HttpClientStreamingIo
 
 module AgUi {
-    version = "1.0";
+    version = "1.1";
     desc = "user module implementing the AG-UI (Agent User Interaction) protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -119,6 +119,12 @@ printf("state: %y\n", st.state);
     @ref AgUi::AgUiEvent "AgUiEvent", which carries \c type, \c timestamp and \c rawEvent.
 
     @section aguireleasenotes Release Notes
+
+    @subsection agui_1_1 AgUi 1.1
+    - fixed a bug where the \c proxy option on @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and
+      @ref AgUi::AgUiConnection "AgUiConnection" was ignored instead of being forwarded to
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
 
     @subsection agui_1_0 AgUi 1.0
     - initial release

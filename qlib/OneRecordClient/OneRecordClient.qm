@@ -36,7 +36,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.1";
+    version = "1.2";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -217,6 +217,13 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_2 OneRecordClient v1.2
+    - fixed a bug where the \c proxy option on @ref OneRecordClient::OneRecordClientOptions "OneRecordClientOptions",
+      @ref OneRecordClient::OneRecordClient "OneRecordClient", and
+      @ref OneRecordClient::OneRecordConnection "OneRecordConnection" was ignored instead of being forwarded to
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
 
     @subsection onerecordclientv1_1 OneRecordClient v1.1
     - @ref OneRecordClient::OneRecordClientOptions "OneRecordClientOptions" and

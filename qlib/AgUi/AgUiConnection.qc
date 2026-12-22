@@ -156,6 +156,10 @@ public class AgUiHttpAgent {
         # the TLS client options by the names of HTTPClient, which a connection gives: verification, CA
         # certificates, trust store, pinned certificate and client certificate and key (qore#9124)
         rv += ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
+        # forward HTTPClient's "proxy" option to HttpClientConnectionManager's "proxy_url" (qore#9722)
+        if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
+            rv.proxy_url = opts.proxy;
+        }
         return rv;
     }
 
