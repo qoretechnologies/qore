@@ -1447,18 +1447,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # the URL is not given in the error, since it can contain the password for the proxy
                 throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
             }
-            # the proxy URL is given with its password and the values of its sensitive query parameters masked
-            # (qore#9001)
             if (!purl.host || !trim(purl.host).val()) {
-                throw "HTTPCLIENT-OPTION-ERROR",
-                    sprintf("proxy URL %y has no host", http_client_diagnostic_target(
-                        get_masked_url(self.opts.proxy_url)));
+                # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
+                # (qore#9707)
+                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
             }
-            # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy)
+            # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
+            # since a malformed or undecrypted value can contain secrets (qore#9707)
             if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
-                throw "HTTPCLIENT-OPTION-ERROR", sprintf("proxy URL %y has unsupported scheme %y; expecting "
-                    "\"http\" or \"https\"", http_client_diagnostic_target(get_masked_url(self.opts.proxy_url)),
-                    get_masked_url_scheme(purl.protocol));
+                throw "HTTPCLIENT-OPTION-ERROR",
+                    "the proxy URL has an unsupported scheme; expecting \"http\" or \"https\"";
             }
             bool proxy_ssl = (purl.protocol == "https");
             proxy_info = {

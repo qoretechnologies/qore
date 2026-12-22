@@ -5593,37 +5593,38 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         http_priv->default_port = HTTPCLIENT_DEFAULT_PORT;
     }
 
-    // check if proxy is true
+    // check proxy option: NOTHING/NULL means no proxy; any non-string is rejected without showing its value;
+    // an empty string "" keeps its released behaviour (HTTP-CLIENT-URL-ERROR) (qore#9707)
     n = opts->getKeyValue("proxy");
-    if (n.getType() == NT_STRING) {
+    if (!n.isNullOrNothing()) {
+        if (n.getType() != NT_STRING) {
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "expecting a string as the value for the \"proxy\" "
+                "key in the options hash; got type \"%s\" instead", n.getTypeName());
+            return -1;
+        }
         // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
         // bytes would be read as a host name holding the user information, which the errors of the connection give;
         // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1
         // (qore#9022); a URL that is not valid in its encoding is refused without its text
         // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
         QoreStringValueHelper val(n);
-        // an empty string means "no proxy", matching setProxyURL("") (qore#9707)
-        if (!val->empty()) {
-            std::string str;
-            bool converted;
-            if (!q_url_wire_text(**val, str, converted, xsink)) {
-                if (!*xsink) {
-                    xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
-                        "encoding");
-                }
-                return -1;
+        std::string str;
+        bool converted;
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
+                    "encoding");
             }
-            if (!converted) {
-                str.assign(val->c_str(), val->size());
-            }
-            // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
-            // would start another header; it is not shown, as it can contain a password
-            if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-                || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
-                return -1;
-            }
-        } else {
-            http_priv->proxy_connection.clear();
+            return -1;
+        }
+        if (!converted) {
+            str.assign(val->c_str(), val->size());
+        }
+        // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
+        // would start another header; it is not shown, as it can contain a password
+        if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
+            return -1;
         }
     }
 

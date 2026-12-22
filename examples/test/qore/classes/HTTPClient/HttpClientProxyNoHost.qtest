@@ -25,9 +25,11 @@
 
     qore#9707: A non-empty proxy value that names no host (such as "/path",
     "http:///path", "abc/def", base64 containing "/", "http://", "http://:3128",
-    ":3128", "user@", "?a=1", "#frag", "   ") must raise an exception at every
-    entry point rather than being ignored and connecting directly to the target.
-    An empty string "" or NOTHING still means "no proxy".
+    ":3128", "user@", "?a=1", "#frag", "   ") or a non-string proxy option
+    (int, bool, binary, hash) must raise an exception without leaking the
+    refused value and without connecting directly to the target. An empty string
+    "" in constructor options keeps its released behaviour (HTTP-CLIENT-URL-ERROR),
+    while setProxyURL(""), setProxyURL(), and NOTHING mean "no proxy".
 */
 
 %modern
@@ -37,6 +39,9 @@
 %requires ConnectionProvider
 %requires HttpClientIo
 %requires RestClient
+%requires RestClientIo
+%requires WebSocketClient
+%requires UrlDownloader
 
 %exec-class HttpClientProxyNoHostTest
 
@@ -58,14 +63,14 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
             "user:pass@",
             "http://user:pass@",
             "http://user:pass@:3128",
-            "/path",
-            "http:///path",
-            "abc/def",
-            "A1B2/C3D4==",
-            "http://?a=1",
-            "http://#frag",
-            "?a=1",
-            "#frag",
+            "/SEKRET/path",
+            "http:///SEKRET/path",
+            "abc/SEKRET",
+            "SEKRET/C3D4==",
+            "http://?a=SEKRET",
+            "http://#SEKRET",
+            "?a=SEKRET",
+            "#SEKRET",
             "   ",
         );
 
@@ -77,11 +82,18 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
             ":3128",
             "user@",
             "user:pass@",
-            "/path",
-            "http:///path",
-            "http://?a=1",
-            "http://#frag",
+            "/SEKRET/path",
+            "http:///SEKRET/path",
+            "http://?a=SEKRET",
+            "http://#SEKRET",
             "   ",
+        );
+
+        const NonStringProxies = (
+            8080,
+            True,
+            <deadbeef>,
+            {"host": "SEKRET"},
         );
     }
 
@@ -126,7 +138,10 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
         addTestCase("HTTPClient::setProxyURL() rejects hostless proxy and keeps prior proxy", \setProxyUrlTest());
         addTestCase("RestClient and HttpConnection reject hostless proxy without connecting", \subclassesTest());
         addTestCase("HttpClientConnectionManager and env helper reject hostless proxy", \httpClientIoTest());
-        addTestCase("empty string and NOTHING still mean no proxy", \emptyAndNothingTest());
+        addTestCase("async clients reject hostless, unsupported-scheme and '0' proxy without leaking", \asyncClientsTest());
+        addTestCase("non-string proxy option is rejected at every entry point", \nonStringProxyTest());
+        addTestCase("valid proxy values with a host continue to be accepted", \validProxyValuesTest());
+        addTestCase("empty string in ctor errors; setProxyURL('') and NOTHING mean no proxy", \emptyAndNothingTest());
         set_return_value(main());
     }
 
@@ -147,50 +162,73 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
         return accept_count;
     }
 
+    private assertRefusedWithoutLeak(string expected_err, code fn, string px, string label) {
+        bool caught = False;
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq(expected_err, ex.err, sprintf("%s error code for %y", label, px));
+            if (trim(px).val()) {
+                assertEq(-1, ex.desc.find(px), sprintf("%s error does not leak %y: %y", label, px, ex.desc));
+                if (px.find("SEKRET") >= 0) {
+                    assertEq(-1, ex.desc.find("SEKRET"),
+                        sprintf("%s error does not leak SEKRET: %y", label, ex.desc));
+                }
+            }
+        }
+        assertTrue(caught, sprintf("%s threw for %y", label, px));
+    }
+
     httpClientCtorTest() {
         int before = getAcceptCount();
         foreach string px in (BadProxies) {
-            bool caught = False;
-            try {
+            assertRefusedWithoutLeak("HTTP-CLIENT-URL-ERROR", sub () {
                 HTTPClient hc({"url": target_url, "proxy": px});
                 hc.get("/");
-            } catch (hash<ExceptionInfo> ex) {
-                caught = True;
-                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, sprintf("HTTPClient ctor rejects proxy %y", px));
-                if (px.find("pass") >= 0 || px.find("A1B2") >= 0) {
-                    assertEq(-1, ex.desc.find(px),
-                        sprintf("HTTPClient ctor error does not leak proxy text %y", px));
-                }
-            }
-            assertTrue(caught, sprintf("HTTPClient ctor threw for proxy %y", px));
+            }, px, "HTTPClient ctor");
         }
         assertEq(before, getAcceptCount(), "no direct connection made by HTTPClient ctor with hostless proxy");
     }
 
     setProxyUrlTest() {
         int before = getAcceptCount();
-        HTTPClient hc({"url": target_url, "proxy": "http://127.0.0.1:1"});
-        assertEq("http://127.0.0.1:1", hc.getProxyURL());
+        HTTPClient hc({"url": target_url, "proxy": "https://puser:ppass@127.0.0.1:1"});
+        assertEq("https://puser:ppass@127.0.0.1:1", hc.getProxyURL());
+        assertTrue(hc.isProxySecure(), "initial proxy is secure");
+        assertEq("puser", hc.getProxyUsername());
+        assertEq("ppass", hc.getProxyPassword());
 
         foreach string px in (BadProxies) {
-            assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            assertRefusedWithoutLeak("HTTP-CLIENT-URL-ERROR", sub () {
                 hc.setProxyURL(px);
-            }, NOTHING, sprintf("setProxyURL rejects %y", px));
-            assertEq("http://127.0.0.1:1", hc.getProxyURL(),
+            }, px, "setProxyURL");
+            assertEq("https://puser:ppass@127.0.0.1:1", hc.getProxyURL(),
                 sprintf("failed setProxyURL(%y) preserves prior proxy", px));
+            assertTrue(hc.isProxySecure(), sprintf("failed setProxyURL(%y) preserves isProxySecure()", px));
+            assertEq("puser", hc.getProxyUsername());
+            assertEq("ppass", hc.getProxyPassword());
         }
+        # Attempting a request must try the kept proxy (refused on port 1), never connect directly
+        bool req_failed = False;
+        try {
+            hc.get("/");
+        } catch () {
+            req_failed = True;
+        }
+        assertTrue(req_failed, "request after failed setProxyURL() still routes through kept proxy");
         assertEq(before, getAcceptCount(), "no direct connection made by failed setProxyURL()");
     }
 
     subclassesTest() {
         int before = getAcceptCount();
         foreach string px in (BadProxies) {
-            assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            assertRefusedWithoutLeak("HTTP-CLIENT-URL-ERROR", sub () {
                 RestClient rc({"url": target_url, "proxy": px}, True);
                 rc.get("/");
-            }, NOTHING, sprintf("RestClient rejects proxy %y", px));
+            }, px, "RestClient");
 
-            assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            assertRefusedWithoutLeak("HTTP-CLIENT-URL-ERROR", sub () {
                 HttpConnection conn({
                     "name": "test-9707",
                     "desc": "test-9707",
@@ -198,7 +236,7 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
                     "opts": {"proxy": px, "http_version": "1.1"},
                 });
                 conn.get(False).get("/");
-            }, NOTHING, sprintf("HttpConnection::get() rejects proxy %y", px));
+            }, px, "HttpConnection::get()");
         }
         assertEq(before, getAcceptCount(), "no direct connection made by RestClient or HttpConnection");
     }
@@ -206,15 +244,15 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
     httpClientIoTest() {
         int before = getAcceptCount();
         foreach string px in (BadProxies) {
-            assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            assertRefusedWithoutLeak("HTTPCLIENT-OPTION-ERROR", sub () {
                 HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
                     "proxy_url": px,
                 });
                 mgr.closeAll();
-            }, NOTHING, sprintf("HttpClientConnectionManager rejects proxy_url %y", px));
+            }, px, "HttpClientConnectionManager");
         }
 
-        # Environment proxy helper must fail closed on hostless/unparseable values
+        # Environment proxy helper must fail closed on hostless/unparseable values without leaking them
         *string saved_http_proxy = getenv("http_proxy");
         *string saved_no_proxy = getenv("no_proxy");
         *string saved_NO_PROXY = getenv("NO_PROXY");
@@ -234,9 +272,9 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
 
         foreach string px in (BadEnvProxies) {
             setenv("http_proxy", px);
-            assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            assertRefusedWithoutLeak("HTTPCLIENT-OPTION-ERROR", sub () {
                 HttpClientIo::get_proxy_url_from_environment("http://example.com/");
-            }, NOTHING, sprintf("get_proxy_url_from_environment rejects http_proxy=%y", px));
+            }, px, "get_proxy_url_from_environment");
         }
         setenv("http_proxy", "");
         assertEq(NOTHING, HttpClientIo::get_proxy_url_from_environment("http://example.com/"),
@@ -244,15 +282,154 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
         assertEq(before, getAcceptCount(), "no direct connection made by HttpClientIo tests");
     }
 
-    emptyAndNothingTest() {
-        # Empty string and NOTHING in constructor mean "no proxy" and connect directly
+    asyncClientsTest() {
         int before = getAcceptCount();
-        {
-            HTTPClient hc({"url": target_url, "proxy": ""});
-            assertEq(NOTHING, hc.getProxyURL(), "ctor proxy '' leaves getProxyURL() NOTHING");
-            assertEq("ok", hc.get("/"), "ctor proxy '' connects directly");
-            hc.disconnect();
+        # Unsupported scheme in HttpClientConnectionManager must not leak the refused value
+        assertRefusedWithoutLeak("HTTPCLIENT-OPTION-ERROR", sub () {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "proxy_url": "ftp://SEKRET",
+            });
+            mgr.closeAll();
+        }, "ftp://SEKRET", "HttpClientConnectionManager unsupported scheme");
+
+        # HttpConnection::getAsync() rejects hostless and unsupported-scheme proxies without leaking
+        foreach string px in (("/SEKRET/path", "SEKRET/C3D4==", "ftp://SEKRET")) {
+            assertRefusedWithoutLeak("HTTPCLIENT-OPTION-ERROR", sub () {
+                HttpConnection conn({
+                    "name": "test-9707-async",
+                    "desc": "test-9707-async",
+                    "url": target_url,
+                    "opts": {"proxy": px},
+                });
+                auto mgr = conn.getAsync(False);
+                mgr.closeAll();
+            }, px, "HttpConnection::getAsync()");
         }
+
+        # RestClientIo, WebSocketClient, UrlDownloader must not drop "0" via truth test (S3)
+        # and must reject hostless proxies without leaking
+        foreach string px in (("/SEKRET/path", "SEKRET/C3D4==")) {
+            assertRefusedWithoutLeak("HTTPCLIENT-OPTION-ERROR", sub () {
+                RestClientIo::RestClientIo rcio({"url": target_url, "proxy": px});
+                rcio.restGet("/");
+            }, px, "RestClientIo");
+        }
+        {
+            bool caught = False;
+            try {
+                RestClientIo::RestClientIo rcio({"url": target_url, "proxy": "0"});
+                rcio.restGet("/");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+            }
+            assertTrue(caught, "RestClientIo does not ignore proxy '0'");
+        }
+        {
+            bool caught = False;
+            try {
+                WebSocketClient::WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port, "proxy": "0"});
+                wsc.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+            }
+            assertTrue(caught, "WebSocketClient does not ignore proxy '0'");
+        }
+        {
+            bool caught = False;
+            try {
+                UrlDownloader::UrlDownloader dl(<UrlDownloader::UrlDownloadOptions>{"proxy": "0"});
+                dl.downloadToString(target_url + "/");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+            }
+            assertTrue(caught, "UrlDownloader does not ignore proxy '0'");
+        }
+        assertEq(before, getAcceptCount(), "no direct connection made by async clients or '0' proxy");
+    }
+
+    validProxyValuesTest() {
+        # Values with a host must continue to be accepted by HTTPClient
+        list<string> valid_proxies = (
+            "host:8080",
+            "h",
+            "h:1/p",
+            "[::1]:8080",
+            "http://[::1]:8080",
+            "http://u:p@h:1/",
+            "http://h/",
+        );
+        foreach string px in (valid_proxies) {
+            HTTPClient hc({"url": target_url, "proxy": px});
+            assertTrue(hc.getProxyURL().val(), sprintf("valid proxy %y accepted", px));
+        }
+    }
+
+    nonStringProxyTest() {
+        int before = getAcceptCount();
+        foreach auto bad in (NonStringProxies) {
+            string tname = bad.type();
+            bool caught = False;
+            try {
+                HTTPClient hc({"url": target_url, "proxy": bad});
+                hc.get("/");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+                assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err,
+                    sprintf("HTTPClient ctor rejects non-string proxy type %s", tname));
+                assertEq(-1, ex.desc.find("SEKRET"), "HTTPClient non-string error does not leak value");
+                assertEq(-1, ex.desc.find("8080"), "HTTPClient non-string error does not leak int value");
+                assertEq(-1, ex.desc.find("deadbeef"), "HTTPClient non-string error does not leak binary value");
+            }
+            assertTrue(caught, sprintf("HTTPClient ctor threw for non-string proxy type %s", tname));
+
+            assertThrows("HTTP-CLIENT-OPTION-ERROR", sub () {
+                RestClient rc({"url": target_url, "proxy": bad}, True);
+                rc.get("/");
+            }, NOTHING, sprintf("RestClient rejects non-string proxy type %s", tname));
+
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                HttpConnection conn({
+                    "name": "test-9707-nonstring",
+                    "desc": "test-9707-nonstring",
+                    "url": target_url,
+                    "opts": {"proxy": bad, "http_version": "1.1"},
+                });
+                conn.get(False).get("/");
+            }, NOTHING, sprintf("HttpConnection rejects non-string proxy type %s", tname));
+
+            assertThrows("RUNTIME-TYPE-ERROR", sub () {
+                hash<auto> raw = {"proxy_url": bad};
+                HttpClientIo::HttpClientConnectionManager mgr(
+                    cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(raw));
+                mgr.closeAll();
+            }, NOTHING, sprintf("HttpClientConnectionManager rejects non-string proxy_url type %s", tname));
+        }
+        assertEq(before, getAcceptCount(), "no direct connection made for non-string proxy options");
+    }
+
+    emptyAndNothingTest() {
+        int before = getAcceptCount();
+        # Empty string in constructor options keeps its released behaviour (HTTP-CLIENT-URL-ERROR)
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            HTTPClient hc({"url": target_url, "proxy": ""});
+            hc.get("/");
+        }, NOTHING, "HTTPClient ctor rejects empty proxy string");
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            RestClient rc({"url": target_url, "proxy": ""}, True);
+            rc.get("/");
+        }, NOTHING, "RestClient ctor rejects empty proxy string");
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            HttpConnection conn({
+                "name": "test-9707-empty",
+                "desc": "test-9707-empty",
+                "url": target_url,
+                "opts": {"proxy": "", "http_version": "1.1"},
+            });
+            conn.get(False).get("/");
+        }, NOTHING, "HttpConnection rejects empty proxy string");
+        assertEq(before, getAcceptCount(), "empty proxy string in ctor made no direct connection");
+
+        # NOTHING in constructor means "no proxy" and connects directly
         {
             HTTPClient hc({"url": target_url, "proxy": NOTHING});
             assertEq(NOTHING, hc.getProxyURL(), "ctor proxy NOTHING leaves getProxyURL() NOTHING");
@@ -272,11 +449,6 @@ public class HttpClientProxyNoHostTest inherits QUnit::Test {
             assertEq("ok", hc.get("/"), "setProxyURL() connects directly");
             hc.disconnect();
         }
-        # RestClient with empty proxy connects directly
-        {
-            RestClient rc({"url": target_url, "proxy": ""}, True);
-            assertEq(NOTHING, rc.getProxyURL(), "RestClient proxy '' leaves getProxyURL() NOTHING");
-        }
-        assertEq(before + 4, getAcceptCount(), "empty/NOTHING proxy connected directly 4 times");
+        assertEq(before + 3, getAcceptCount(), "NOTHING / setProxyURL('') / setProxyURL() connected directly 3 times");
     }
 }

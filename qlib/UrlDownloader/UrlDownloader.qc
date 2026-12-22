@@ -753,7 +753,7 @@ public class UrlDownloader {
             mopts.accept_all_certs = False;
         }
         mopts += tls_mgr_opts;
-        if (proxy) {
+        if (proxy.val()) {
             mopts.proxy_url = proxy;
         }
         return mgrs{proxy} = new HttpClientConnectionManager(mopts);

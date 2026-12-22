@@ -430,6 +430,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_11 v2.11
+    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
+      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
     - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
       provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
@@ -7104,7 +7106,7 @@ ws.setEventQueue();
                 && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
         }
-        if (http_opts.proxy) {
+        if (exists http_opts.proxy && (http_opts.proxy.typeCode() != NT_STRING || http_opts.proxy.val())) {
             mgr_opts.proxy_url = http_opts.proxy;
         }
         if (http_opts.connect_timeout) {

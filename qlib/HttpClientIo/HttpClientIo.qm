@@ -2304,11 +2304,14 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         "SandboxManager::callerMayReadExternalInfo()"), the environment is not read and @ref NOTHING is returned; for
         other code that may not receive the host's secrets (sandboxed code, see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"), the
-        proxy URL is returned without its user name and password, which are the host's credentials, or @ref NOTHING
-        if it cannot be parsed; such code gives its proxy credentials explicitly (qore#6844)
+        proxy URL is returned without its user name and password, which are the host's credentials; such code gives
+        its proxy credentials explicitly (qore#6844)
 
         @return the proxy URL, or @ref NOTHING if no proxy is to be used; a proxy given without a scheme is returned
         with \c "http://"
+
+        @throw HTTPCLIENT-OPTION-ERROR the non-empty proxy URL from the environment cannot be parsed or has no host
+        (the value is not shown in the error; since %HttpClientIo 1.9, issue #9707)
 
         @par Example:
         @code{.py}
