@@ -3174,7 +3174,7 @@ struct QoreGovernedAttachRecord {
     qore_program_id_t pgm_id;
     //! true if the Program of the code is known
     bool has_pgm;
-    //! true if the change was not a parse or a commit (see WG_GOVERNED_ATTACH_BY_NAME)
+    //! true if the change was not a parse or a commit (see AG_GOVERNED_ATTACH_BY_NAME)
     bool by_name = false;
 };
 
@@ -3188,7 +3188,7 @@ std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>* qore_governed_a
 
 void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept {
     assert(obj);
-    // a parse or a commit also makes the Program a sandboxed one (see WG_GOVERNED_ATTACH_BY_NAME); the texts are those
+    // a parse or a commit also makes the Program a sandboxed one (see AG_GOVERNED_ATTACH_BY_NAME); the texts are those
     // of the QoreRegisteredAttach objects of the parse and commit methods of Program
     bool by_name = !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
     // the mark first: it is what every walk tests, and it is set even if the description cannot be kept

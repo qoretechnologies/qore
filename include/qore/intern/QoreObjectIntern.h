@@ -1129,6 +1129,22 @@ public:
     */
     std::atomic<uint8_t> write_gate{0};
 
+    //! Whether code that a sandbox governs attached code to the object (qore#9569): AG_* bits; set once, never cleared
+    /** A byte of its own beside write_gate, in the padding before the next pointer (no object grows): the two bits do
+        not fit in write_gate, whose bits but one are taken (WG_VOUCHED of qore#8992 is the bit that these had there),
+        and they change no write and no share state, so no member write tests them.
+    */
+    std::atomic<uint8_t> attach_gate{0};
+    //! attach_gate: code that a sandbox governs attached code to the object by name (an import, a load, a parse or a
+    //! commit into a Program) when it was not registered; set once, never cleared, and no registration accepts the
+    //! object (qore#9569; see qore_object_mark_governed_attach())
+    static constexpr uint8_t AG_GOVERNED_ATTACH = 1;
+    //! attach_gate: set with AG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
+    //! a governed parse or commit also makes the Program a sandboxed one, which host code may register as a handle,
+    //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
+    //! taken as a handle is of this bit (qore#9569)
+    static constexpr uint8_t AG_GOVERNED_ATTACH_BY_NAME = 2;
+    static_assert((AG_GOVERNED_ATTACH & AG_GOVERNED_ATTACH_BY_NAME) == 0, "the attach_gate bits must not overlap");
 
     //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
     static constexpr uint8_t WG_SHARED = 1;
@@ -1187,15 +1203,6 @@ public:
         member-write bit.
     */
     static constexpr uint8_t WG_VOUCHED = 64;
-    //! write_gate: code that a sandbox governs attached code to the object by name (an import, a load, a parse or a
-    //! commit into a Program) when it was not registered; set once, never cleared, and no registration accepts the
-    //! object (qore#9569; see qore_object_mark_governed_attach()).  Not a member-write bit: it changes no write
-    static constexpr uint8_t WG_GOVERNED_ATTACH = 64;
-    //! write_gate: set with WG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
-    //! a governed parse or commit also makes the Program a sandboxed one, which host code may register as a handle,
-    //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
-    //! taken as a handle is of this bit (qore#9569)
-    static constexpr uint8_t WG_GOVERNED_ATTACH_BY_NAME = 128;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -1375,22 +1382,22 @@ public:
         return write_gate.load(std::memory_order_acquire) & WG_REGISTERED;
     }
 
-    //! Marks the object as one that governed code attached code to (see WG_GOVERNED_ATTACH; qore#9569); \a by_name:
-    //! by a change other than a parse or a commit (see WG_GOVERNED_ATTACH_BY_NAME)
+    //! Marks the object as one that governed code attached code to (see AG_GOVERNED_ATTACH; qore#9569); \a by_name:
+    //! by a change other than a parse or a commit (see AG_GOVERNED_ATTACH_BY_NAME)
     DLLLOCAL void setGovernedAttach(bool by_name) {
-        write_gate.fetch_or(by_name ? (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME) : WG_GOVERNED_ATTACH,
+        attach_gate.fetch_or(by_name ? (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME) : AG_GOVERNED_ATTACH,
             std::memory_order_release);
     }
 
     //! Returns true if governed code attached code to the object by a change other than a parse or a commit (see
-    //! WG_GOVERNED_ATTACH_BY_NAME; qore#9569)
+    //! AG_GOVERNED_ATTACH_BY_NAME; qore#9569)
     DLLLOCAL bool hasGovernedAttachByName() const {
-        return write_gate.load(std::memory_order_acquire) & WG_GOVERNED_ATTACH_BY_NAME;
+        return attach_gate.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH_BY_NAME;
     }
 
-    //! Returns true if governed code attached code to the object (see WG_GOVERNED_ATTACH; qore#9569)
+    //! Returns true if governed code attached code to the object (see AG_GOVERNED_ATTACH; qore#9569)
     DLLLOCAL bool hasGovernedAttach() const {
-        return write_gate.load(std::memory_order_acquire) & WG_GOVERNED_ATTACH;
+        return attach_gate.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH;
     }
 
     //! Marks a registered object as one whose contents are still to be read; see WG_REGISTERED_PENDING
