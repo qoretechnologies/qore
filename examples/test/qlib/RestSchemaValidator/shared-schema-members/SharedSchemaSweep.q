@@ -147,6 +147,10 @@ bool sub schema_object(object o) {
     return False;
 }
 
+%ifdef FrozenSchemaProbe
+our SweepPlan plan(ARGV[0]);
+%endif
+
 # the identities and the state of the objects of a schema, without the caches that it builds from itself: objects are
 # given by their order in the walk, never formatted with their members
 string sub snapshot(object root, reference<list<object>> objs) {
@@ -156,11 +160,16 @@ string sub snapshot(object root, reference<list<object>> objs) {
     for (int i = 0; i < objs.size(); ++i) {
         object o = objs[i];
         list<string> l = ();
+%ifdef FrozenSchemaProbe
+        foreach Class c in (plan.bases(Class::getClass(o))) {
+            foreach AbstractClassMember m in (plan.membersOf(c)) {
+%else
         foreach Class c in (Class::getClass(o).getClassHierarchy()) {
             foreach AbstractClassMember m in (c.getMembers()) {
                 if (m.isStatic() || !(m instanceof NormalMember) || CacheMembers{m.getName()}) {
                     continue;
                 }
+%endif
                 auto v;
                 try {
                     v = cast<NormalMember>(m).getValue(o);
@@ -259,6 +268,13 @@ foreach string kind in (("Swagger", "OpenAPI 3", "AsyncAPI")) {
             if (done{key}) {
                 continue;
             }
+%ifdef FrozenSchemaProbe
+            string entry = sprintf("method %s %s %s::%s(%s)", kind, cls.getPathName(),
+                cast<Class>(v.getClass()).getPathName(), m.getName(), v.getParamString());
+            if (!plan.wants(entry)) {
+                continue;
+            }
+%endif
             done{key} = True;
             list<auto> args = ();
             bool ok = True;
@@ -282,6 +298,9 @@ foreach string kind in (("Swagger", "OpenAPI 3", "AsyncAPI")) {
             int pos = index_of(objs, o);
             args = map $1.typeCode() == NT_OBJECT && index_of(objs, $1) >= 0 ? fresh[index_of(objs, $1)] : $1, args;
             string rv = p.callFunction("call_method", fresh[pos], m.getName(), args);
+%ifdef FrozenSchemaProbe
+            plan.called(entry);
+%endif
             ++calls;
             list<object> after_objs;
             string after = snapshot(fresh[0], \after_objs);
@@ -291,6 +310,10 @@ foreach string kind in (("Swagger", "OpenAPI 3", "AsyncAPI")) {
         }
     }
 }
+%ifdef FrozenSchemaProbe
+plan.finish(calls, changed);
+%else
 printf("schema classes swept: %y\n", classes.size() >= 20);
 printf("public methods called: %y\n", calls >= 400);
 printf("calls that changed a shared schema: %y\n", changed);
+%endif
