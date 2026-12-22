@@ -6024,12 +6024,26 @@ qore_ns_private* qore_ns_private::parseAddNamespace(QoreNamespace* nns) {
     return rv;
 }
 
+// Root declarations go directly through parseAdd* rather than parseAssimilate(). The root itself is never
+// imported. Only let a module reclaim its own inherited public declarations, once per item (qore#9251).
+static bool reinjectsRootItem(const char* module) {
+    return q_inherited_redeclaration(module, get_module_context_name()) == QoreInheritedRedeclaration::KEEP_EXPORT;
+}
+
 // only called while parsing before addition to namespace tree, no locking needed
 cnemap_t::iterator qore_ns_private::parseAddConstant(const QoreProgramLocation* loc, const char* cname,
         QoreValue value, bool cpub, const QoreTypeInfo* typeInfo, QoreParseTypeInfo* parseTypeInfo) {
     ValueHolder vh(value, 0);
 
-    if (constant.inList(cname)) {
+    if (const ConstantEntry* existing = constant.findEntry(cname)) {
+        if (root && cpub && existing->isPublic() && !existing->isSystem() && !constant.isUserPublic(*existing)
+                && reinjectsRootItem(existing->getModuleName())) {
+            delete parseTypeInfo;
+            pending_const_exports.emplace_back(cname);
+            constant.setInheritedExported(cname, true);
+            markMayHaveUserExports();
+            return constant.end();
+        }
         std::string path;
         getPath(path, true);
         parse_error(*loc, "constant '%s' has already been defined in '%s'", cname, path.c_str());
@@ -6080,7 +6094,20 @@ TypedefEntry* qore_ns_private::parseAddTypedef(const QoreProgramLocation* loc, c
     std::unique_ptr<QoreParseTypeInfo> pti_holder(parseTypeInfo);
 
     // Check for duplicate typedef name
-    if (typedefMap.find(tdname) != typedefMap.end()) {
+    auto ti = typedefMap.find(tdname);
+    if (ti != typedefMap.end()) {
+        TypedefEntry* existing = ti->second;
+        if (root && pub && existing->pub && !existing->isUserPublic()
+                && reinjectsRootItem(existing->getModuleName())) {
+            // Compare the resolved types at parse initialization, as for a namespaced typedef (qore#8975).
+            std::unique_ptr<TypedefEntry> entry(new TypedefEntry(loc, typeInfo, pti_holder.release(), pub));
+            entry->parse_ns = this;
+            pending_typedef_redecls.emplace_back(tdname, std::move(entry));
+            pending_typedef_exports.emplace_back(tdname);
+            existing->redeclared_export = true;
+            markMayHaveUserExports();
+            return nullptr;
+        }
         std::string nspath;
         getPath(nspath, true);
         parse_error(*loc, "typedef '%s' has already been defined in '%s'", tdname, nspath.c_str());
@@ -6232,8 +6259,15 @@ int qore_ns_private::parseAddPendingClass(const QoreProgramLocation* loc, QoreCl
     }
 
     {
-        QoreClass* c = classList.find(oc->getName());
-        if (c) {
+        if (const cl_rec_t* entry = classList.findEntry(oc->getName())) {
+            QoreClass* c = entry->cls;
+            if (root && entry->priv && !c->isSystem() && qore_class_private::isPublic(*c)
+                    && qore_class_private::isPublic(*oc) && reinjectsRootItem(c->getModuleName())) {
+                pending_class_exports.emplace_back(oc->getName());
+                classList.setExported(oc->getName(), true);
+                markMayHaveUserExports();
+                return -1;
+            }
             // see if the conflicting class in place has the injected flag set; if so, ignore the new class by
             // returning -1 without raising an exception
             if (!qore_class_private::injected(*c))
@@ -6362,7 +6396,19 @@ int qore_ns_private::parseAddPendingEnum(const QoreProgramLocation* loc, QoreEnu
             enum_name, name.c_str());
     }
 
-    // Check for name conflicts with existing namespaces, classes, etc.
+    // An enum also creates a namespace for its members. Check the enum itself first (qore#9251).
+    if (QoreEnumDecl* existing = enumList.find(enum_name)) {
+        auto* ep = qore_enum_decl_private::get(*existing);
+        if (root && priv->isPublic() && ep->isPublic() && !ep->isSystem() && ep->isModuleImported()
+                && reinjectsRootItem(ep->getModuleName())) {
+            pending_enum_exports.emplace_back(enum_name);
+            ep->setModuleImported(false);
+            markMayHaveUserExports();
+        } else {
+            parse_error(*loc, "enum '%s' is already defined in namespace '%s::'", enum_name, name.c_str());
+        }
+        return -1;
+    }
     if (nsl.find(enum_name)) {
         parse_error(*loc, "enum '%s' conflicts with existing namespace '%s' in namespace '%s::'",
             enum_name, enum_name, name.c_str());
