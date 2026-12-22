@@ -10,6 +10,7 @@
 %requires QUnit
 %requires FsUtil
 
+%requires ../../../TestConnectionCount.qm
 %include ../FtpServer.qc
 
 %no-child-restrictions
