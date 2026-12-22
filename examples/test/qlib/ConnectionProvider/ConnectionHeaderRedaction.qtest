@@ -273,6 +273,9 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "{X-Bin = $bin<" + path + ">}",
             "{X-Eval = (%EVAL=\"eval-\" + \"header-marker\")}",
             "{X-Safe = visible, X-Eval = (%EVAL=\"eval-\" + \"header-marker\")}",
+            # the rest of a bracket that is not closed (qore#9695 review)
+            "X-Eval = (%EVAL=\"eval-\" + \"header-marker\"",
+            "{X-Safe = visible, X-Eval = (%EVAL=\"eval-\" + \"header-marker\"}",
         );
         foreach string text in (texts) {
             RawStringHeaderConnection conn("raw-literal-hdr", "test", "rawhdr://127.0.0.1", {}, {"headers": text});

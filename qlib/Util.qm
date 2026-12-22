@@ -124,6 +124,9 @@ module Util {
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads the white space before a placeholder as a
       separator, as at \c "," and \c "=": <tt>1, $hexdata&lt;0a&gt;</tt> is the list <tt>(1, &lt;0a&gt;)</tt>, not
       <tt>(1, " ", &lt;0a&gt;)</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a list whose first two values are a raw and a
+      quoted string, as in <tt>a'b', 1</tt>, with any later value, instead of raising \c RUNTIME-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section util_3_7 Util 3.7
     - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
@@ -1404,9 +1407,10 @@ hash<auto> sub eval_text(string arg, bool err = False) {
 }
 
 # private, non-exported function: tries to evaluate the argument as a Qore expression/value
-/* returns the value parsed
+/* returns the value parsed; with \a literal, a %EVAL= text is refused (a raw string can still hold one: the rest of a
+   text that ends inside a bracket that is not closed, which scan_exp() gives with its "=")
 */
-auto sub parse_to_basic_value(*string arg) {
+auto sub parse_to_basic_value(*string arg, *bool literal) {
     if (arg.empty())
         return;
 
@@ -1414,8 +1418,10 @@ auto sub parse_to_basic_value(*string arg) {
     if (*list<*string> pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
         if (pc[0] == "STR")
             return pc[1];
-        else # must be EVAL
-            return eval_text(pc[1], True).value;
+        if (literal)
+            throw_literal_eval_error();
+        # must be EVAL
+        return eval_text(pc[1], True).value;
     }
 
     # see if it's an int
@@ -1490,6 +1496,17 @@ const LiteralPlaceholders = {
     "hexdata": True,
 };
 
+# the placeholders that read a file or a URL, which the error of parse_to_qore_literal_value() names; the type of any
+# other placeholder is text of the user, which it does not show
+const LocationPlaceholders = {
+    "yaml": True,
+    "json": True,
+    "bin": True,
+    "base64": True,
+    "base64url": True,
+    "string": True,
+};
+
 #! the deepest nesting of lists and hashes that parse_to_qore_literal_value() reads
 const MaxLiteralValueDepth = 100;
 
@@ -1502,7 +1519,9 @@ auto sub process_placeholder(string type, string value, *bool literal) {
     # a location (a file or a URL) is never read for a literal value, and a form that is not known is an error
     if (literal && !LiteralPlaceholders{type}) {
         throw "PARSE-ERROR", sprintf("%s is not accepted: the text is read as literal values only, with inline data "
-            "($hexdata<...>, $base64data<...>, $base64urldata<...>)", "$" + (type == "string" ? "" : type) + "<...>");
+            "($hexdata<...>, $base64data<...>, $base64urldata<...>)", LocationPlaceholders{type}
+                ? "$" + (type == "string" ? "" : type) + "<...>"
+                : "a placeholder of an unknown type");
     }
     switch (type) {
         case "yaml": return parse_yaml(get_string_file_data(value));
@@ -1577,6 +1596,7 @@ b : list: (3 elements)
     @return the Qore value corresponding to the input string
 
     @throw PARSE-ERROR cannot parse the string given
+    @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01)
     @throw EVAL-ERROR an expression given with \c %EVAL= cannot be parsed or raised an exception
     @throw PERMISSION-DENIED the string has an expression with \c %EVAL=, and the calling code is restricted from the
     @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (see
@@ -1628,14 +1648,15 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : (); break;
             case ET_CurlyBracketString: val = !l[i+2].val.empty()
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : {}; break;
-            # a raw string has no "=" (the scanner splits the text at each one outside quotes and brackets): a %EVAL=
-            # is a raw string followed by "=" (a key, refused below, or a value, refused here) or the whole text at a
-            # level (refused above)
+            # a raw string has no "=" (the scanner splits the text at each one outside quotes and brackets), but for
+            # the rest of a text that ends inside a bracket that is not closed: a %EVAL= is a raw string followed by
+            # "=" (a key, refused below, or a value, refused here), the whole text at a level (refused above), or in
+            # such a rest (refused by parse_to_basic_value())
             case ET_RawString: {
                 if (literal && l[i+3].type == ET_Eq && trim(l[i+2].val) == "%EVAL") {
                     throw_literal_eval_error();
                 }
-                val = parse_to_basic_value(l[i+2].val);
+                val = parse_to_basic_value(l[i+2].val, literal);
                 break;
             }
             case ET_QuotedString: val = l[i+2].val; break;
@@ -1688,7 +1709,12 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 break;
             }
             default: {
-                v = (v, val);
+                # a list of any values: the list (v, val) would take the type of its two values, which a later value of
+                # another type does not fit (RUNTIME-TYPE-ERROR for "a'b', 1")
+                list<auto> nl = ();
+                push nl, v;
+                push nl, val;
+                v = nl;
                 break;
             }
         }
@@ -1717,7 +1743,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                     do_eq(\i, trim(h.val));
                     continue;
                 }
-                do_val(parse_to_basic_value(h.val));
+                do_val(parse_to_basic_value(h.val, literal));
                 do_break = False;
                 break;
             }
@@ -1836,6 +1862,8 @@ auto v = parse_to_qore_literal_value("(name=job, retries=3, key=$hexdata<0a0b>)"
     @return the Qore value of the string
 
     @throw PARSE-ERROR the string cannot be parsed, or it has a form that this function does not accept (see above)
+    @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01), as with
+    parse_to_qore_value(); the description of the error gives the value
 
     @note %Qore defines \c QORE_HAS_PARSE_LITERAL_VALUE (see @ref conditional_parsing) when this function is available
     (Util 3.8 or later), so that a module can test for it with \c %%ifdef

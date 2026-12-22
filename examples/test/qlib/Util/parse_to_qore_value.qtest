@@ -21,6 +21,7 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         addTestCase("issue 3138", \issue3138());
         addTestCase("nested lists (issue 7897)", \nestedListsTest());
         addTestCase("white space before a placeholder (issue 9695)", \placeholderWhiteSpaceTest());
+        addTestCase("a raw and a quoted string, then other values (issue 9695)", \rawThenQuotedTest());
         addTestCase("Tests for parse_to_qore_value()", \parseToQoreValueTest());
         addTestCase("Tests for parse_to_qore_value_with_yaml()", \parseToQoreValueWithYamlTest());
         set_return_value(main());
@@ -61,6 +62,17 @@ public class ParseToQoreValueTest inherits QUnit::Test {
 
     #! lists of lists of each depth, the one-element forms, and in a hash (issue #7897)
     # the white space before a placeholder is no value of its own: it separates the placeholder as at "," and "="
+    rawThenQuotedTest() {
+        # the list of the first two values takes any later value (it raised RUNTIME-TYPE-ERROR)
+        assertEq(("a", "b", 1), parse_to_qore_value("a'b', 1"));
+        assertEq(("a", "b", True), parse_to_qore_value("a\"b\",true"));
+        assertEq(("1.5true", ")", True), parse_to_qore_value("1.5true\")\",true"));
+        assertEq(("a", "b", 1), parse_to_qore_literal_value("a'b', 1"));
+        # as before: the two strings alone, and later strings
+        assertEq(("a", "b"), parse_to_qore_value("a\"b\""));
+        assertEq(("a", "b", "c"), parse_to_qore_value("a'b', c"));
+    }
+
     placeholderWhiteSpaceTest() {
         string path = get_script_path();
         string text = parse_to_qore_value("$<" + path + ">");

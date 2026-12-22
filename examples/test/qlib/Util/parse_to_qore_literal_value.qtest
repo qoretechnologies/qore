@@ -118,6 +118,18 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
                 assertThrows("PARSE-ERROR", "is not accepted", \parse_to_qore_literal_value(), (text), text);
             }
         }
+        # the error names a location form, and never the type of a placeholder that is not known, which is text of the
+        # user
+        assertThrows("PARSE-ERROR", "^\\$json<\\.\\.\\.> is not accepted", \parse_to_qore_literal_value(),
+            ("$json<" + json_file + ">",));
+        try {
+            parse_to_qore_literal_value("a=$q9695usertype<x>");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-ERROR", ex.err);
+            assertRegex("^a placeholder of an unknown type is not accepted", ex.desc);
+            assertEq(-1, ex.desc.find("q9695usertype"));
+        }
         # the same forms read the files with parse_to_qore_value(): each case above names a form that reads them
         assertEq("file-contents", parse_to_qore_value("$<" + text_file + ">"));
         assertEq({"a": {"b": {"from": "file"}}}, parse_to_qore_value("a=(b=$json<" + json_file + ">)"));
@@ -140,6 +152,26 @@ public class ParseToQoreLiteralValueTest inherits QUnit::Test {
         foreach string text in (more) {
             assertThrows("PARSE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
         }
+        # the rest of a text that ends inside a bracket that is not closed is read as a raw string with its "="
+        # (qore#9695 review: such a %EVAL= was evaluated)
+        list<string> unclosed = (
+            "(%EVAL=6*7",
+            "{%EVAL=6*7",
+            "1, (%EVAL=6*7",
+            "a=(%EVAL=6*7",
+            "a={%EVAL=6*7",
+            "( %EVAL=6*7",
+            "x{%EVAL=6*7",
+            "(%EVAL=(sub () { return 42; })()",
+            # nothing is run: the expression would raise RAN
+            "(%EVAL=throw 'RAN', 'code ran'",
+        );
+        foreach string text in (unclosed) {
+            assertThrows("PARSE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+        }
+        # negative: parse_to_qore_value() evaluates such a rest, and reads one with no %EVAL= as a string
+        assertEq(42, parse_to_qore_value("(%EVAL=6*7"));
+        assertEq("1, (%EVAL=6*7)", parse_to_qore_literal_value("(1, (%EVAL=6*7)"));
         # parse_to_qore_value() evaluates it where it starts a level
         assertEq(2, parse_to_qore_value("%EVAL=1+1"));
         assertEq((2,), parse_to_qore_value("(%EVAL=1+1,)"));

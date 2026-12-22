@@ -1089,6 +1089,13 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
 
     #! Returns a hash of factory information from a string
     private static hash<FactoryInfo> getFactoryInfoFromString(string name) {
+        # the errors of the options name only the text before the first "{": the option pattern can end inside a
+        # quoted option value, which is then part of the rest of the string (qore#9695)
+        string shown_name;
+        {
+            int brace = name.find("{");
+            shown_name = brace >= 0 ? name.substr(0, brace) : name;
+        }
         # get options, respecting balanced curly brackets
         *string opts = (name =~ x/{((?:(?>[^{}]*)|(?0))*)}/)[0];
         # remove empty options; the above regex does not catch them :(
@@ -1109,11 +1116,11 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
                         ?? (ex.desc =~ x/^(the text has lists or hashes nested more than [0-9]+ levels deep)$/)[0];
                 }
                 throw "PROVIDER-ERROR", sprintf("the option string of data provider factory string %y cannot be "
-                    "parsed%s", name, exists form ? ": " + form : "");
+                    "parsed%s", shown_name, exists form ? ": " + form : "");
             }
             if (exists options && options.typeCode() != NT_HASH) {
                 throw "PROVIDER-ERROR", sprintf("option string in %y does not parse to type \"hash\"; got "
-                    "type %y instead", name, options.type());
+                    "type %y instead", shown_name, options.type());
             }
         }
         list<string> path_list = name.split("/");

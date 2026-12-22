@@ -9418,7 +9418,8 @@ public class DpqlTest inherits QUnit::Test {
             "@c == {a=(b=$json<" + path + ">)}": "$json<...> is not accepted",
             "@c == {a=$yaml<" + path + ">}": "$yaml<...> is not accepted",
             "@c == {a=$base64<" + path + ">}": "$base64<...> is not accepted",
-            "@c == {a=$unknown<x>}": "$unknown<...> is not accepted",
+            # the type of a placeholder that is not known is text of the user, which the error does not show
+            "@c == {a=$q9695usertype<x>}": "a placeholder of an unknown type is not accepted",
         };
         foreach hash<auto> i in (refused.pairIterator()) {
             hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(i.key);
@@ -9429,6 +9430,7 @@ public class DpqlTest inherits QUnit::Test {
                 + ". Write the text in quotes"), i.key);
             assertEq(-1, sprintf("%y", r.diagnostics).find(path), i.key);
             assertEq(-1, sprintf("%y", r.diagnostics).find("file-value-marker"), i.key);
+            assertEq(-1, sprintf("%y", r.diagnostics).find("q9695usertype"), i.key);
             assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), (i.key,), i.key);
         }
         # too deep a nesting: the braces and 100 lists (parentheses outside a literal group the expression)

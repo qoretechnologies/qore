@@ -24,6 +24,7 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
 
         const Factory = "qore-test-9695-nofactory";
         const Secret = "s3cr3t-9695-value";
+        const UserType = "q9695usertype";
     }
 
     constructor() : Test("DataProviderFactoryStringLiteralTest", "1.0") {
@@ -46,7 +47,11 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
             "{a=$<" + path + ">}": "$<...> is not accepted",
             "{password=" + Secret + ", a=$json<" + path + ">}": "$json<...> is not accepted",
             "{a=(1, $bin<" + path + ">)}": "$bin<...> is not accepted",
-            "{a=$unknown<x>}": "$unknown<...> is not accepted",
+            # the type of a placeholder that is not known is text of the user, which the error does not show
+            "{a=$" + UserType + "<x>}": "a placeholder of an unknown type is not accepted",
+            # the rest of a bracket that is not closed (qore#9695 review)
+            "{datasource=(%EVAL=6*7}": "%EVAL= is not accepted",
+            "{password=" + Secret + ", a=(%EVAL=1}": "%EVAL= is not accepted",
             # the braces are not a level: the factory string gives the text between them
             "{a=" + strmul("(", 101) + "1" + strmul(")", 101) + "}": "nested more than 100 levels deep",
         };
@@ -55,18 +60,27 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
                     \DataProvider::getFactoryObjectFromStringUseEnv()) {
                 hash<ExceptionInfo> ex = catchError(get, Factory + i.key + "/child");
                 assertEq("PROVIDER-ERROR", ex.err, i.key);
+                # the error names only the text before the options (qore#9695 review)
                 assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: ",
-                    Factory + "/child"), ex.desc.substr(0, ex.desc.find(": ") + 2), i.key);
+                    Factory), ex.desc.substr(0, ex.desc.find(": ") + 2), i.key);
                 assertNeq(-1, ex.desc.find(i.value), i.key);
                 string shown = sprintf("%y %y", ex.desc, ex.arg);
                 assertEq(-1, shown.find(Secret), i.key);
                 assertEq(-1, shown.find(path), i.key);
                 assertEq(-1, shown.find("file-value-marker"), i.key);
+                assertEq(-1, shown.find(UserType), i.key);
             }
         }
         # a parse error that is not a refused form gives no option text either
         hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
             Factory + "{password=" + Secret + ", a=\"unterminated}");
+        assertEq("PROVIDER-ERROR", ex.err);
+        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
+        assertEq(-1, sprintf("%y", ex).find(Secret));
+
+        # the option pattern ends at a "}" in a quoted value: the error names only the text before the first "{"
+        ex = catchError(\DataProvider::getFactoryObjectFromString(),
+            Factory + "{password=\"pa}ss" + Secret + "\", a=(%EVAL=1)}");
         assertEq("PROVIDER-ERROR", ex.err);
         assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
         assertEq(-1, sprintf("%y", ex).find(Secret));

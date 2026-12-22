@@ -2546,8 +2546,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
           <tt>"1 2"</tt>, and <tt>(a "b")</tt> two values; a date with a time after a space is one value
 
         The lists and hashes in the literal are checked too, but not the text after <tt>\%STR=</tt>, which is taken as
-        it is, or after <tt>\%EVAL=</tt>, which is refused when the literal is read.  A <tt>':'</tt> between a key and its value is reported before any
-        other issue of the literal, as its error says what to write instead.
+        it is, or after <tt>\%EVAL=</tt>, which is refused when the literal is read.  A <tt>':'</tt> between a key and
+        its value is reported before any other issue of the literal, as its error says what to write instead.
 
         @param tok the list or hash literal token
         @param colon_only True to report only a <tt>':'</tt> between a key and its value or in a key (\c DPQL-E014)
