@@ -6,10 +6,11 @@ code of a server module, whatever code that module code serves (see design/http-
 The marker therefore means "the server's code entered a frame around a handler's code" only as long as the server
 modules call enter() in their handler frames alone: a closure or a call reference of a server module that calls it
 could be handed to other code, and a method outside the frames could enter a frame around code that is not a
-handler's.  This test pins the calls of enter() in qlib to the 7 calls in the 6 frame methods:
+handler's.  This test pins the calls of enter() in qlib to the 7 calls in the 7 frame methods:
 
 |!Source|!Class|!Method|!Calls
-|qlib/HttpServer.qm|HttpServer|handleRequest|2 (the request and the reply)
+|qlib/HttpServer.qm|HttpServer|dispatchHandlerRequest|1 (the request)
+|qlib/HttpServer.qm|HttpServer|handleRoutedRequest|1 (the reply)
 |qlib/HttpServer.qm|ResponseAfterSendNotifier|call|1 (the after_send callback)
 |qlib/HttpServer.qm|UpgradeHandoffGuard|fire|1 (the notification of an abandoned protocol upgrade)
 |qlib/WebSocketHandler.qm|WebSocketStreamProcessor|processFrames|1 (HTTP/2 and HTTP/3 WebSocket frames)
@@ -19,9 +20,11 @@ handler's.  This test pins the calls of enter() in qlib to the 7 calls in the 6 
 It fails on a call of enter() anywhere else, also on one inside a closure in a frame method, on a call reference to
 enter(), and on a dynamic reference to the class (a string that names ServerFrameMarker, as call_static_method() and
 similar take) that could reach enter() without naming it in code.  A frame method can also be reached through a
-closure that calls it or a call reference to it (the WebSocket frame methods are private:internal, so no other class
-can call them; HttpServer::handleRequest() is private, which a subclass of HttpServer, a server that other code
-creates, can reach); the references in the server modules' sources are pinned in ALLOWED_REFERENCES, each of which is handed
+closure that calls it or a call reference to it (the HttpServer and WebSocket frame methods are private:internal, so no
+other class can call them directly; HttpServer::handleRequest() is private and delegates to the private:internal
+handleRoutedRequest()/dispatchHandlerRequest() methods after splitting for qore#9336, so its references and closures are
+pinned via FRAME_ENTRIES); the references in the server modules' sources are pinned in ALLOWED_REFERENCES, each of which
+is handed
 only to the async I/O controller or kept in a private member, and a new one fails.  In the sources of the server
 modules a dynamic call of a static method (call_static_method(), call_static_method_args(),
 Program::callStaticMethod()) and a class lookup by a name that is not a string literal (Class::forName()) fail, as a
@@ -60,7 +63,8 @@ QLIB = ROOT / "qlib"
 
 #! (source relative to the repository, class, method) -> number of calls of enter()
 EXPECTED = {
-    ("qlib/HttpServer.qm", "HttpServer", "handleRequest"): 2,
+    ("qlib/HttpServer.qm", "HttpServer", "dispatchHandlerRequest"): 1,
+    ("qlib/HttpServer.qm", "HttpServer", "handleRoutedRequest"): 1,
     ("qlib/HttpServer.qm", "ResponseAfterSendNotifier", "call"): 1,
     ("qlib/HttpServer.qm", "UpgradeHandoffGuard", "fire"): 1,
     ("qlib/WebSocketHandler.qm", "WebSocketStreamProcessor", "processFrames"): 1,
@@ -68,9 +72,17 @@ EXPECTED = {
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame"): 1,
 }
 
+#! (source relative to the repository, class, method): entry methods that delegate to frame methods in EXPECTED
+#! without calling enter() directly; their call references and closures are pinned in ALLOWED_REFERENCES just like
+#! frame methods (qore#9336)
+FRAME_ENTRIES = {
+    ("qlib/HttpServer.qm", "HttpServer", "handleRequest"),
+}
+
 #! (source, frame class, frame method, kind, class of the reference, method of the reference) -> number of references
-#! to a frame method: a call reference ("reference") or a closure that calls it ("closure"); each is handed only to the
-#! async I/O controller, which runs it in the server's own work, or kept in a private member of server code
+#! to a frame method or frame entry: a call reference ("reference") or a closure that calls it ("closure"); each is
+#! handed only to the async I/O controller, which runs it in the server's own work, or kept in a private member of
+#! server code
 ALLOWED_REFERENCES = {
     # the listener that the server creates keeps the request method in a private member and calls it for each request
     ("qlib/HttpServer.qm", "HttpServer", "handleRequest", "reference", "HttpServer", "getListener"): 1,
@@ -268,7 +280,7 @@ def find_frame_references(rel, text):
     code, strings = strip_code(text)
     blocks = find_blocks(code)
     refs = []
-    for (src, fcls, fmethod) in EXPECTED:
+    for (src, fcls, fmethod) in (*EXPECTED, *FRAME_ENTRIES):
         if src != rel:
             continue
         pat = re.compile(r"(\\\s*)?(?:\b(\w+)\s*::\s*|\bself\s*\.\s*|(?<![\w.>:]))\b%s\s*\(" % re.escape(fmethod))
@@ -485,7 +497,7 @@ def expected_sources(extra_method="", extra_class=""):
         return "class %s {\n    private %s() {\n%s\n    }\n}\n" % (cls, method, body)
     src = {}
     for (rel, cls, method), calls in EXPECTED.items():
-        body = extra_method if cls == "HttpServer" else ""
+        body = extra_method if cls == "HttpServer" and method == "handleRoutedRequest" else ""
         if method == "processServerFrame":
             body += ("        *hash<auto> o = call_object_method(h, \"saveThreadLocalData\");\n"
                      "        on_exit call_object_method(h, \"restoreThreadLocalData\", o);\n")
@@ -604,7 +616,7 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         problems = check_sources(expected_sources(
             "        *hash<auto> dx; ServerFrameMarker::enter(h, \\dx);\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("has 3 calls", problems[0])
+        self.assertIn("has 2 calls", problems[0])
 
     def test_flags_a_missing_frame(self):
         src = expected_sources()
@@ -683,7 +695,8 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
     def test_a_call_of_another_objects_method_of_the_same_name_passes(self):
         src = expected_sources()
         src["qlib/HttpServer.qm"] += (
-            "class Other {\n    private run(object o) {\n        code c = sub () { o.handleRequest(); o.call(); };\n"
+            "class Other {\n    private run(object o) {\n"
+            "        code c = sub () { o.handleRoutedRequest(); o.call(); };\n"
             "    }\n}\n")
         self.assertEqual([], check_sources(src))
 
@@ -694,17 +707,35 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         self.assertEqual(1, len(problems), problems)
         self.assertIn("HttpServer::getListener() has 0 references", problems[0])
 
+    def test_flags_a_new_reference_to_a_frame_entry(self):
+        src = expected_sources(extra_class=(
+            "class HttpServer {\n    private:internal code leakEntry() {\n"
+            "        return \\handleRequest();\n    }\n}\n"))
+        problems = check_sources(src)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("call reference of the frame method HttpServer::handleRequest() in HttpServer::leakEntry()",
+                      problems[0])
+
+    def test_flags_a_new_closure_calling_a_frame_entry(self):
+        src = expected_sources(extra_class=(
+            "class HttpServer {\n    private:internal code leakEntry() {\n"
+            "        return sub () { handleRequest(); };\n    }\n}\n"))
+        problems = check_sources(src)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("a closure calling of the frame method HttpServer::handleRequest() in HttpServer::leakEntry()",
+                      problems[0])
+
     def test_a_hash_in_a_regex_is_not_a_comment(self):
         problems = check_sources(expected_sources(
             "        bool b = (s =~ /a#b/); *hash<auto> dx; ServerFrameMarker::enter(h, \\dx);\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("has 3 calls", problems[0])
+        self.assertIn("has 2 calls", problems[0])
 
     def test_a_quote_in_a_regex_does_not_start_a_string(self):
         problems = check_sources(expected_sources(
             "        s =~ s/'/x/g;\n        *hash<auto> dx; ServerFrameMarker::enter(h, \\dx);\n        s =~ s/'/x/;\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("has 3 calls", problems[0])
+        self.assertIn("has 2 calls", problems[0])
 
     def test_flags_a_closure_with_a_hash_parameter_default(self):
         problems = check_sources(expected_sources(
@@ -726,25 +757,25 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         problems = check_sources(expected_sources(
             "        *hash<auto> x = h.saveThreadLocalData();\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("saveThreadLocalData() in HttpServer::handleRequest()", problems[0])
+        self.assertIn("saveThreadLocalData() in HttpServer::handleRoutedRequest()", problems[0])
 
     def test_flags_a_save_with_another_marker(self):
         problems = check_sources(expected_sources(
             "        *hash<auto> x = h.saveThreadLocalData(m);\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("saveThreadLocalData() in HttpServer::handleRequest()", problems[0])
+        self.assertIn("saveThreadLocalData() in HttpServer::handleRoutedRequest()", problems[0])
 
     def test_flags_a_restore_without_the_frame_marker(self):
         problems = check_sources(expected_sources(
             "        h.restoreThreadLocalData(other_marker, d0);\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("restoreThreadLocalData() in HttpServer::handleRequest(), not with the marker", problems[0])
+        self.assertIn("restoreThreadLocalData() in HttpServer::handleRoutedRequest(), not with the marker", problems[0])
 
     def test_flags_an_extra_restore_in_a_frame_method(self):
         problems = check_sources(expected_sources(
             "        h.restoreThreadLocalData(tld_marker, d0);\n"))
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("HttpServer::handleRequest() has 3 restores with the marker of its frame, expected 2",
+        self.assertIn("HttpServer::handleRoutedRequest() has 2 restores with the marker of its frame, expected 1",
                       problems[0])
 
     def test_flags_a_missing_restore_in_a_frame_method(self):

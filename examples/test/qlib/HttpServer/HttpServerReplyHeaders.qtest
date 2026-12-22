@@ -836,6 +836,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
         addTestCase("handler headers replace the configured headers of a subclass", \subclassReplaceTest());
         addTestCase("configured headers changed while serving", \changedHeadersTest());
         addTestCase("configured headers with values of one type", \narrowedHeadersTest());
+        addTestCase("unrouted request returns 501 (qore#9336)", \unroutedRequest501Test());
         set_return_value(main());
     }
 
@@ -856,6 +857,34 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
             "key": new SSLPrivateKey(KeyPem),
         }).port;
         server.waitForAsyncIo();
+    }
+
+    unroutedRequest501Test() {
+        # Regression test for qore#9336: a request that matches no handler must return 501 Not Implemented
+        # (not 500 from an uninitialized bool passed across the handleRequest() split).
+        foreach int port in (async_port, sync_port) {
+            foreach string method in ("GET", "HEAD") {
+                Socket s();
+                s.connect(sprintf("127.0.0.1:%d", port), 30s);
+                on_exit s.close();
+                s.send(sprintf("%s /unrouted-9336 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", method));
+                # Socket::recv(0) returns the last data and closes the socket when the server's close arrives in
+                # the same read, so read while the socket is open (a later call would throw SOCKET-NOT-OPEN)
+                string resp = "";
+                while (s.isOpen()) {
+                    string chunk = s.recv(0, 30s);
+                    if (!chunk.size()) {
+                        break;
+                    }
+                    resp += chunk;
+                }
+                string status_line = resp.split("\r\n")[0];
+                assertEq("HTTP/1.1 501 Not Implemented", status_line,
+                    sprintf("port %d %s /unrouted-9336 status", port, method));
+                assertFalse(resp.contains("RUNTIME-OVERLOAD-ERROR"),
+                    sprintf("port %d %s /unrouted-9336 no overload error", port, method));
+            }
+        }
     }
 
     globalTearDown() {

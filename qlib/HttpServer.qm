@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.13";
+    version = "1.14";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -546,6 +546,12 @@ log("started listener on %s", lh.desc);
       the listener's \c stream_send_min_rate and \c stream_send_min_rate_window options on HTTP/1.x, HTTP/2 and
       HTTP/3 (see @ref httpserverasyncio_sse_send_rate;
       <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
+
+    @section http1_14 HttpServer 1.14
+    - split large internal request-handling methods (\c handleRequest(), \c sendReply(), and
+      \c handleQueuedPersistentConnection()) into focused private helpers so \c qcc compiles \c HttpServer.qmod
+      with no AOT IR-size advisories
+      (<a href="https://github.com/qoretechnologies/qore/issues/9336">issue 9336</a>)
 
     @section http1_12 HttpServer 1.12
     - a server that restricted code creates, and to which only the code of its own %Program adds listeners and
@@ -8091,103 +8097,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         bool is_multiplexed = is_http2 || (cx."header-info".http3 ?? False);
         # text from outside the server that is not valid is refused before any handler or other check
         # sees it (qore#6554)
-        if (cx."request-head-error") {
-            string err = cx."request-head-error";
-            logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
-                listener.getListenerSocketInfo().address_desc);
-            if (async_response_out) {
-                async_response_out = buildAsyncErrorResponse(400, err, cx, listener, s, !is_multiplexed);
-            } else {
-                cx.close = True;
-                sendRequestError(listener, \cx, s, 400, err, NOTHING, NOTHING, cx."response-encoding", head);
-            }
-            return;
-        }
-        # Check for HTTP/2 connection preface (RFC 7540 Section 3.5)
-        # The preface is "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-        # HTTP parser separates this into method="PRI", path="*", protocol="HTTP/2.0" or "2.0"
-        if (hdr.method == "PRI") {
-            string err;
-            # Check if this is an HTTP/2 preface: path="*" and version starts with "2" or "HTTP/2"
-            if (hdr.path == "*" && (hdr.http_version =~ /^2\./ || hdr.http_version =~ /^HTTP\/2\./)) {
-                err = "HTTP/2 cleartext (h2c) direct connection preface is not supported; "
-                    "use HTTP/2 over TLS with ALPN negotiation or HTTP/1.1 Upgrade";
-                logErrorToListener(listener, "HTTP/2 cleartext connection preface received from %s - not supported; "
-                    "client should use HTTPS with ALPN or HTTP/1.1 Upgrade", info.address_desc);
-            } else {
-                err = sprintf("unknown / unsupported HTTP method %n", hdr.method);
-                logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
-                    listener.getListenerSocketInfo().address_desc);
-            }
-            cx.close = True;
-            # Mark response as sent before calling sendHttpError to prevent double response
-            cx."response-sent" = True;
-            sendRequestError(listener, \cx, s, 501, err, NOTHING, NOTHING, cx."response-encoding", head);
-            return;
-        }
-
-        if (!http_methods{hdr.method}) {
-            string err = sprintf("unknown / unsupported HTTP method %n", hdr.method);
-            string str = sprintf("%s: received from %s via %s", err, info.address_desc,
-                listener.getListenerSocketInfo().address_desc);
-            logErrorToListener(listener, "%s", str);
-            cx.close = True;
-            sendRequestError(listener, \cx, s, 501, err, NOTHING, NOTHING, cx."response-encoding", head);
-            return;
-        }
-
-        # the decoded resource path selects the handler by key; an escaped NUL character (%00) decodes to a path that
-        # names no resource and cannot be a key, so the request is malformed; it is answered before any handler is
-        # selected, and an HTTP/1.x connection is closed, as the request body has not been read
-
-        if (exists hdr.path && hdr.path.contains(chr(0))) {
-            string err = "the request path contains an escaped NUL character";
-            logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
-                listener.getListenerSocketInfo().address_desc);
-            if (async_response_out) {
-                async_response_out = buildAsyncErrorResponse(400, err, cx, listener, s, !is_multiplexed);
-            } else {
-                cx.close = True;
-                sendRequestError(listener, \cx, s, 400, err, NOTHING, NOTHING, cx."response-encoding", head);
-            }
+        if (!validateIncomingRequest(listener, s, \cx, hdr, head, is_multiplexed, info, \async_response_out)) {
             return;
         }
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_list_field(hdr,
-            "accept-encoding"));
-        cx."identity-acceptable" = encoding_info.identity_acceptable;
-        if (!cx.encoding && encoding_info.encoding) {
-            cx.encoding = encoding_info.encoding;
-        }
-        cx."header-info"."accept-encoding" = encoding_info.acceptable;
-        # the weight of each acceptable encoding, and the levels for a handler that compresses its own stream
-        cx."header-info"."accept-encoding-weights" = encoding_info.weights;
-        cx."compression-levels" = compression_levels;
-
-        # the effective maximum request body size of the listener, read once per request so a change made with
-        # setMaxRequestBodySize() applies to the next request: max_body limits the bodies that the server reads into
-        # memory, including DefaultMaxRequestBodySize when no limit is set; handlers that read the body as a stream
-        # enforce the total themselves with the limit set for the listener or the server, which the context gives
-        int max_body = listener.getMaxRequestBodySize();
-        cx."header-info".max_request_body_size = listener.getStreamMaxRequestBodySize();
-        cx."header-info".stream_send_min_rate = listener.getStreamSendMinRate();
-        cx."header-info".stream_send_min_rate_window = listener.getStreamSendMinRateWindow();
+        int max_body = setupRequestContext(listener, \cx, hdr);
 
         # erase the encoding string on exit
         on_exit remove cx.encoding;
-
-        hash<auto> url += {
-            "path": hdr.path,
-        };
-
-        # add logging functions and url
-        cx += {
-            "logger": logger,
-            "url": url,
-            "debug": debug,
-        };
 
         # clear any context info set during handling the request so it does not leak into other requests
         on_exit try {
@@ -8207,9 +8126,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # needed
         DynamicHandlerHelper dhh;
         # True if the handler's code gets the socket of its HTTP/1.x request (qore#7305)
-        bool handler_socket_view;
+        bool handler_socket_view = False;
         # True if the handler runs the code of other objects, which can be of a sandboxed Program (qore#7305)
-        bool hosts_code;
+        bool hosts_code = False;
         # True if the server enters frames for the handler: its class declares the methods of a frame (see
         # ServerFrameMarker::needsFrame(); qore#9323); decided when the handler was set (HandlerInfo::tld_frame), and
         # True (a frame) until the handler is known
@@ -8274,741 +8193,878 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
 
         try {
-            # the handler of an HTTP/1.x request that is declared by sandboxed code, or that asked for it, gets a
-            # socket that acts on the connection for the request only; another handler gets the connection's socket,
-            # which code that is sandboxed cannot use (qore#7305)
-            # the Program of the handler's class can be sandboxed after the handler was registered, and a handler that
-            # runs the code of other objects (such as the REST classes of a RestHandler) can get objects of classes of
-            # a sandboxed Program at any time: decided again for each request, which costs a native call, and a call
-            # of the handler for one that runs the code of other objects
-            # a request that is served for sandboxed code (of a server that sandboxed code runs, or of a listener
-            # that was added for it) gets a socket of its own as well: the connection's socket is refused to code
-            # that runs for sandboxed code (qore#7338, qore#6843)
-            # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
-            # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
-            # decided once for the request: it also bounds the sends of the socket of the request (qore#9253)
-            bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
-            if (!handler_socket_view && handler && !is_multiplexed) {
-                handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
-                    || hosts_sandboxed
-                    || SandboxManager::isRestricted();
-            }
-            if (handler_socket_view && !is_multiplexed && !request_helper.handler_sock) {
-                # the limit of a body that the request's handler reads as a stream, which the socket of the request
-                # accepts as its maximum size of a chunked body from any code (qore#7567)
-                startHandlerSocket(request_helper, s, head, hdr.http_version == "1.0",
-                    cx."header-info".max_request_body_size ?? 0);
-            }
+            handleRoutedRequest(request_helper, listener, hview, s, \cx, \hdr, head, phi, info,
+                \async_response_out, thread_contexts, handler, dhh, handler_socket_view, hosts_code, tld_frame,
+                max_body, is_multiplexed);
+        } catch (hash<ExceptionInfo> ex) {
+            handleRequestException(request_helper, listener, s, handler, \cx, hdr, head, is_multiplexed,
+                \async_response_out, ex);
+        }
+    }
 
-            # on the thread of a dedicated persistent connection, the request runs with the thread context of its
-            # handler, never with that of another handler that ran on the thread (issue #6847)
-            if (thread_contexts) {
-                if (handler) {
-                    cx.uctx = thread_contexts.enter(handler);
-                } else {
-                    remove cx.uctx;
-                }
-            }
+    #! Executes the routed request lifecycle (handler socket, Expect, body read, dispatch, finalize, sendReply)
+    private:internal handleRoutedRequest(RequestHelper request_helper, HttpListener listener,
+            HttpServer::HttpListenerInterface hview, Socket s, reference<hash<auto>> cx, reference<hash<auto>> hdr,
+            bool head, HttpPersistentHandlerInfo phi, hash<auto> info,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out, *HttpHandlerThreadContexts thread_contexts,
+            *HttpServer::AbstractHttpRequestHandler handler, *DynamicHandlerHelper dhh, bool handler_socket_view,
+            bool hosts_code, bool tld_frame, int max_body, bool is_multiplexed) {
+        # the handler of an HTTP/1.x request that is declared by sandboxed code, or that asked for it, gets a
+        # socket that acts on the connection for the request only; another handler gets the connection's socket,
+        # which code that is sandboxed cannot use (qore#7305)
+        # the Program of the handler's class can be sandboxed after the handler was registered, and a handler that
+        # runs the code of other objects (such as the REST classes of a RestHandler) can get objects of classes of
+        # a sandboxed Program at any time: decided again for each request, which costs a native call, and a call
+        # of the handler for one that runs the code of other objects
+        # a request that is served for sandboxed code (of a server that sandboxed code runs, or of a listener
+        # that was added for it) gets a socket of its own as well: the connection's socket is refused to code
+        # that runs for sandboxed code (qore#7338, qore#6843)
+        # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
+        # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
+        # decided once for the request: it also bounds the sends of the socket of the request (qore#9253)
+        bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
+        if (!handler_socket_view && handler && !is_multiplexed) {
+            handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
+                || hosts_sandboxed
+                || SandboxManager::isRestricted();
+        }
+        if (handler_socket_view && !is_multiplexed && !request_helper.handler_sock) {
+            # the limit of a body that the request's handler reads as a stream, which the socket of the request
+            # accepts as its maximum size of a chunked body from any code (qore#7567)
+            startHandlerSocket(request_helper, s, head, hdr.http_version == "1.0",
+                cx."header-info".max_request_body_size ?? 0);
+        }
 
-            # the methods of a handler of restricted code get the request without its credentials (qore#7303)
-            bool restricted_handler = handler && handler.handlerCodeIsRestricted();
-            request_helper.restricted_handler = restricted_handler;
-            # the socket of the request of a handler of restricted code, or of one that runs the code of objects of a
-            # restricted Program (a RestHandler with a REST class of a tenant, which gets the socket), starts or sends
-            # no response while the server has a response filter: the handler returns its response, which the filter
-            # sees; its methods that start or send a response raise an exception until the server hands the handler
-            # the stream of a response that the filter accepted, and then only send on that stream (qore#9253); such a
-            # handler always gets a socket of its own with this state (an Http1HandlerSocket, as decided above, an
-            # Http3HandlerSocket or an Http2HandlerSocket); the gate is given whether or not the server has a filter
-            # now, and read at each send, so that a filter that is set while the handler runs bounds its later sends
-            if (request_helper.hs_state) {
-                request_helper.hs_state.setResponseSendGate((restricted_handler || hosts_sandboxed)
-                    ? response_filter_gate
-                    : NOTHING, response_filter_gate);
-                if (is_multiplexed && cx."header-info".send_stream_data) {
-                    # The I/O callback writes directly to the connection. Once a send on the started stream
-                    # was refused, even an empty FIN could reach the client before resetStream() (qore#9572).
-                    HandlerSocketState state = request_helper.hs_state;
-                    code<nothing(*binary, bool)> send = cx."header-info".send_stream_data;
-                    cx."header-info".send_stream_data = sub (*binary data, bool end_stream = False) {
-                        if (state.responseSendsRefused() && state.isStreamResponseStarted()) {
-                            throw "HTTP-STREAM-RESET", "cannot send on a stream awaiting reset after a refused send";
-                        }
-                        send(data, end_stream);
-                    };
-                }
-            }
-            # the helper of a persistent connection serves each of its requests: no earlier request's changes are
-            # kept (qore#7303)
-            remove request_helper.platform_changes;
-
-            # the authenticator that the handler has when the request starts is read once, here, before any code of the
-            # handler runs for the request: the authentication of the request, the request filter and the end of the
-            # request use that value, not the member again (code of the handler or of other threads can change it while
-            # the request is served)
-            # with the request's target as received, which the handler's own filter of the request uses instead of the
-            # context's raw_path, which the code of the handler can change, and the server's own masking of a target
-            # (qore#9161)
-            *object request_scope = handler && dispatch_capability
-                ? dispatch_capability.beginRequest(handler, {
-                    "id": cx.id,
-                    "raw_path": cx.raw_path,
-                    # the credentials as received, before any code of the handler runs (isServerAuthentication())
-                    "hdr": hdr,
-                    "cx": cx,
-                    # the handler gets the Authorization field of its request by default (qore#9583)
-                    "own_credentials": ownProgramCredentials(handler),
-                    "mask_path": string sub (string target) {
-                        return http_mask_request_path(maskRequestTarget(target), \maskData());
-                    },
-                })
-                : NOTHING;
-            on_exit delete request_scope;
-
-            *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
-            if (expect) {
-                if (expect == "100-continue") {
-                    hash<HttpResponseInfo> resp = restricted_handler
-                        ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
-                            handler.withholdCredentialsForDispatch(cx, hdr).hdr)
-                        : handler.handleExpectHeader(cx, hdr);
-                    # 100-continue is an intermediate response that must be sent directly on the
-                    # socket before the client sends the body.  Do NOT route through sendReply()
-                    # or doResponse() because those capture to async_response_out, which would
-                    # replace the eventual main response and never reach the client.
-                    if (resp."code" == 100) {
-                        # the server's header information of the request: the handler's code got a copy of the
-                        # request context
-                        if (cx."header-info".http2 || cx."header-info".http3) {
-                            # HTTP/2 and HTTP/3: no HTTP/1.1 100-continue; the body is already being sent by the
-                            # client on the stream, and the connection's socket is shared — nothing to do
-                            # (qore#7221)
-                        } else {
-                            # HTTP/1.x: handler thread owns socket exclusively (removed
-                            # from I/O controller at header dispatch). sendIntern handles
-                            # EAGAIN on non-blocking sockets. Fully async 100-Continue
-                            # requires the I/O controller to handle body reading for H1.
-                            s.send("HTTP/1.1 100 Continue\r\n\r\n");
-                        }
-                    } else {
-                        # Handler rejected the request (non-100 response)
-                        sendReply(request_helper, listener, s, handler, resp, \cx, hdr, head,
-                            \async_response_out);
-                        return;
-                    }
-                } else {
-                    string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
-                    string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
-                        cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
-                    logErrorToListener(listener, "%s", str);
-                    cx.close = True;
-                    sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
-                        hdr.method == "HEAD");
-                    return;
-                }
-            }
-
-            # Set body size limits on socket before any body reads
-            s.setMaxChunkedBodySize(max_body);
-            s.setHttp2MaxRequestBodySize(max_body);
-
-            # Check if handler wants body streaming (bidi) for HTTP/2 or HTTP/3
-            bool want_streaming = cx."header-info".body_streaming
-                && handler
-                && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
-
-            # an HTTP/1.x body with a Content-Length that a stream handler wants as a stream (qore#7308): decided
-            # here, on the handler thread, also for a body that the server read before the request was dispatched,
-            # so that the handler gets the body in the same parts whatever its size; a handler that is not a stream
-            # handler has no way to read the parts, and always gets the body whole
-            bool want_body_reader = !is_multiplexed
-                && !want_streaming
-                && handler
-                && handler.stream
-                && !http_get_field(hdr, "transfer-encoding")
-                && http_parse_content_length(http_get_field(hdr, "content-length")) > 0
-                && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
-
-            # the request body, read in a method of its own so that its locals and early returns are not part of the
-            # frame of this method, which every request runs (qore#5759); NOTHING if the request was answered there
-            *hash<auto> body_info = getRequestBody(listener, s, \cx, hdr, handler, max_body, is_multiplexed,
-                want_streaming, want_body_reader, request_helper, info, \async_response_out);
-            if (!body_info) {
-                return;
-            }
-            *data body = body_info.body;
-
-            if (request_helper.log_info) {
-                listener.doLogRecvBody(body, cx, hdr, info);
-            }
-
-            hash<HttpResponseInfo> rv;
-
-            #printf("HTTP DEBUG: B: handler: %y strict-bool-eval: %y\n", cx.handler_name, get_parse_options() & PO_STRICT_BOOLEAN_EVAL);
-            #printf("HTTP DEBUG: B: handler: %y: context: %y, hdr: %y, body: %y\n", cx.handler_name, cx, hdr, body);
-            #printf("HTTP DEBUG: BEFORE handler=%s", dbg_node_info(handlers.(cx.handler_name)));
-
-            #printf("HTTP DEBUG: A: cid: %d handler: %y auth: %y\n", cx.id, cx.handler_name, boolean(handler.auth));
-
-            if (!handler) {
-                cx.handler_name = "error";
-                rv = noHandlerError(cx, hdr, body);
-            } else {
-                # check for authentication info
-                #printf("HTTP DEBUG: handler: %y (auth: %y) hdr: %y\n", cx.handler_name,
-                #    exists handler.auth && handler.auth.requiresAuthentication(), hdr);
-
-                # allow the handler to remove any authentication information in thread-local data, for example; the
-                # authenticator that the handler had when the request started (request_scope) authenticates the
-                # request and is the one that is told
-                on_exit if (request_scope) {
-                    request_scope.endRequest();
-                }
-
-                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
-                # its class declares the methods of the frame (decided with the handler above; qore#9323)
-                *hash<auto> tld_save;
-                *ServerFrameMarker tld_marker;
-                if (tld_frame) {
-                    tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                }
-                on_exit if (tld_marker) {
-                    handler.restoreThreadLocalData(tld_marker, tld_save);
-                }
-
-                # the handler's preprocessRequest() and authenticateRequest() get the request context by reference:
-                # they get a copy of it, whose changes are taken over afterwards except for the keys that identify
-                # the connection, its transport and the request's stream, which keep the server's own values; the
-                # server's decisions after the handler's code (the transport of the response, the session and
-                # stream that it is sent on, the socket given to an SSE or WebSocket connection) depend only on the
-                # server's own values, also if the handler keeps the reference (qore#6953)
-                hash<auto> handler_cx = cx;
-                # what the handler's trusted authenticator added to the context and the handler's code does not get
-                # (qore#7303)
-                *hash<auto> platform_changes;
-
-                # preform any pre-processing on the request that can aid in authentication and has to be performed to
-                # handle the request anyway
-                *hash<HttpResponseInfo> ah;
-                try {
-                    if (restricted_handler) {
-                        # a copy without the credentials of the request, whose changes are taken over
-                        hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(handler_cx,
-                            hdr);
-                        hash<auto> fhdr = filtered.hdr;
-                        hash<auto> fcx = filtered.cx;
-                        ah = handler.preprocessRequest(hview, \fhdr, \fcx);
-                        hdr = http_merge_handler_changes(hdr, filtered.hdr, fhdr);
-                        handler_cx = http_merge_handler_changes(handler_cx, filtered.cx, fcx);
-                    } else {
-                        ah = handler.preprocessRequest(hview, \hdr, \handler_cx);
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    # log the error
-                    string desc = sprintf("Handler %y preprocessing error from %s: ", cx.handler_name,
-                        cx."peer-info".address_desc) + (
-                            !debug
-                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
-                                : log_get_masked_exception_string(ex)
-                        );
-                    logErrorToListener(listener, "%s", desc);
-                    ah = <HttpResponseInfo>{
-                        "code": 501,
-                        "body": "Server Preprocessing Error",
-                    };
-                }
-
-                if (!ah) {
-                    try {
-                        # the request is marked as authenticated by the server's dispatch on this thread while the
-                        # handler's authentication runs, until it returns or raises an exception; it keeps the values
-                        # that restricted code of the handler changed in preprocessRequest() until it is deleted, so
-                        # that no object of that code is destroyed while the request is marked (qore#8965): the
-                        # request context, which the authentication replaces; the header fields are not needed, as
-                        # the authentication gets them by value and this call's hdr keeps them until it returns
-                        auto keep = restricted_handler ? handler_cx : NOTHING;
-                        *object server_auth = request_scope
-                            ? request_scope.markServerAuthentication(cx, keep)
-                            : NOTHING;
-                        remove keep;
-                        on_exit delete server_auth;
-                        if (restricted_handler && handler.handlerClassIsRestricted()) {
-                            # the handler's trusted authenticator consumes the credentials of the raw request; the
-                            # code of the handler gets the request without them (qore#7303); a handler of a trusted
-                            # class that serves a request for restricted code authenticates it itself, as before
-                            ah = handler.authenticateRestrictedRequest(hview, hdr, \handler_cx, \platform_changes);
-                            request_helper.platform_changes = platform_changes;
-                        } else {
-                            ah = handler.authenticateRequest(hview, hdr, \handler_cx);
-                        }
-                    } catch (hash<ExceptionInfo> ex) {
-                        # log the error
-                        string desc = sprintf("Handler %y authentication error from %s: ", cx.handler_name,
-                            cx."peer-info".address_desc) + (
-                                !debug
-                                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
-                                    : log_get_masked_exception_string(ex)
-                            );
-                        logErrorToListener(listener, "%s", desc);
-                        ah = <HttpResponseInfo>{
-                            "code": 501,
-                            "body": "Server Authentication Error",
-                        };
-                    }
-                }
-
-                # the handler's changes, except for the server's own keys, also those that the server's context
-                # does not have
-                # only if the handler's code changed its copy, which is then no longer the same hash as the server's
-                # context (qore#7240): an identity test, which takes a constant time, unlike a comparison
-                if (!handler_cx.isSame(cx)) {
-                    cx = (handler_cx - ServerContextKeys) + cx{ServerContextKeys};
-                }
-
-                # return an error if authentication failed
-                if (ah) {
-                    if (!ah."code") {
-                        ah."code" = 401;
-                        cx.close = True;
-                    } else if ((ah."code" / 100) >= 4) {
-                        cx.close = True;
-                    }
-                    if (!ah.body.val() && !ah.hasKeyValue("chunked_body")) {
-                        ah.body = "Authentication is required to access this server";
-                    }
-                    rv = ah;
-                } else {
-                    # decode body if applicable; an unsupported Content-Encoding raises
-                    # HTTP-UNSUPPORTED-CONTENT-ENCODING, which is answered with 415 and Accept-Encoding, a decoded
-                    # body that is too large raises HTTP-BODY-TOO-LARGE, which is answered with 413, and text that is
-                    # not valid in its encoding raises HTTP-BODY-ENCODING-ERROR, which is answered with 400
-                    auto content_encoding = body && handler.decompress
-                        ? http_get_list_field(hdr, "content-encoding")
-                        : NOTHING;
-                    if (content_encoding) {
-                        # the decompressed octets are text in the charset of the request, decoded as an
-                        # uncompressed body is (qore#6618)
-                        body = AbstractHttpRequestHandler::decodeRequestBody(content_encoding, body, NOTHING,
-                            handler.getMaxDecodedBodySize(hview));
-                        if (handler.decompress_to_string) {
-                            body = decodeRequestText(hdr, body);
-                        }
-                    }
-
-                    # the socket that the handler gets (qore#6953); that of an HTTP/1.1 request ends when the
-                    # handler's code returns, before the server sends the response and reads the next request on the
-                    # connection (qore#7305)
-                    Socket hsock = request_helper.handler_sock ?? http_handler_connection_socket(s);
-                    hash<auto!> hrv;
-                    # the context that a handler of restricted code got, for its upgradeAbandoned() (qore#9111)
-                    *hash<auto> handler_rcx;
-                    if (!is_multiplexed && !thread_contexts && !restricted_handler) {
-                        phi.attempt = asyncIo.reservePersistentSessionAttempt(get_object_unique_hash(s), handler);
-                        cx.persistent_session_attempt = phi.attempt;
-                    }
-                    {
-                        # the raw request is current on the thread while the handler serves it, and only then (not
-                        # in the calls of the handler that follow, such as isPersistent()): only this dispatch makes
-                        # it current, with the request as the server made it; without the capability no request is
-                        # current, and a stream request is refused (qore#6843)
-                        *object raw_scope = dispatch_capability
-                            ? dispatch_capability.enter(cx, hdr, hsock, handler)
-                            : NOTHING;
-                        on_exit delete raw_scope;
-                        # the capability reports once why it makes no request current
-                        if (!raw_scope && dispatch_capability) {
-                            *string warning = dispatch_capability.takeWarning();
-                            if (warning) {
-                                logErrorToListener(listener, "cid %d: %s", cx.id, warning);
-                            }
-                        }
-                        # a handler whose class is of a restricted Program, which trusted code serves the request to,
-                        # gets the request without its credentials (fails closed); the rest of its context is its
-                        # own, as before.  The code of the handler's base class filters what it dispatches to
-                        # restricted code in the other cases: a trusted handler that asks for it, and a request that
-                        # is served for restricted code (of a server that restricted code runs, or of a listener that
-                        # was added for it), which is that code's own (qore#7303); a stream request that the handler
-                        # creates serves the request with the raw request of the scope
-                        if (restricted_handler) {
-                            hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
-                                platform_changes);
-                            handler_rcx = filtered.cx;
-                            hrv = handler.handleRequest(hview, hsock, filtered.cx, filtered.hdr, body);
-                        } else {
-                            hrv = handler.handleRequest(hview, hsock, cx, hdr, body);
-                        }
-                    }
-                    if (hrv.hasKey("raw_response")) {
-                        delete hrv."raw_response";
-                    }
-                    rv = cast<hash<HttpResponseInfo>>(hrv);
-                    # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it:
-                    # the server sends no other response, and closes the connection after an incomplete one
-                    # (qore#7305)
-                    if (request_helper.h1_view) {
-                        # ended with one call when no send or read of it is in progress
-                        request_helper.h1_view = False;
-                        if ((request_helper.h1_state = request_helper.hs_state.h1End()) < 0) {
-                            request_helper.h1_state = request_helper.hs_state.endHandlerSocket();
-                        }
-                        if (request_helper.h1_state) {
-                            rv.reply_sent = True;
-                            if (request_helper.h1_state != Http1ResponseState::Complete) {
-                                cx.close = True;
-                            }
-                        } else if (rv.reply_sent) {
-                            # the handler sent no response through the socket of its request: the server answers
-                            # the request, and closes the connection
-                            string err = sprintf("handler %y returned reply_sent without sending a response through "
-                                "the socket of its HTTP/1.x request", cx.handler_name);
-                            logErrorToListener(listener, "cid %d: %s", cx.id, err);
-                            logViaHandlerIfPossible(handler, cx.id, err);
-                            rv = <HttpResponseInfo>{
-                                "code": 500,
-                                "body": HandlerSentNoResponseText,
-                                "hdr": {"Content-Type": "text/plain"},
-                            };
-                            cx.close = True;
-                        }
-                        # a chunked body that the socket of the request did not read to its end: the rest of it is
-                        # not read as the next request
-                        if (request_helper.hs_state.h1_chunk_open) {
-                            cx.close = True;
-                        }
-                    }
-                    # a response that hands the connection to a socket handler: the handler's upgradeAbandoned() is
-                    # called if the handler is not started (see Priv::UpgradeHandoffGuard, qore#9111)
-                    if ((rv."code" == 101 || (rv.streaming && is_extended_connect(cx, hdr))) && !rv.reply_sent) {
-                        # every exit of the previous request settled its handoff
-                        @assert(!request_helper.upgrade_guard, "a handoff guard was not settled");
-                        # a handler of restricted code got the context without credentials
-                        @assert(!restricted_handler || exists handler_rcx, "no context of a restricted handler");
-                        request_helper.upgrade_guard = new Priv::UpgradeHandoffGuard(handler, restricted_handler
-                            ? handler_rcx
-                            : cx, listener);
-                        if (handoffTestFails("reply")) {
-                            throw "HTTP-HANDOFF-TEST-ERROR", "test hook: an error after the handler's response";
-                        }
-                    }
-
-                    # manage persistent handler info, if applicable; on the connection of a persistent session,
-                    # only the session's handler can have the session: the persistence of another handler is not
-                    # granted, also when the session's handler has none between its requests; it is ended once the
-                    # response has been sent (qore#7011)
-                    if (handler != phi.handler && ((phi.owner && handler != phi.owner) || phi.handler)) {
-                        if (handler.isPersistent()) {
-                            logIntern("cid %d: handler %y cannot make the connection persistent: it has the persistent "
-                                "session of another handler", cx.id, cx.handler_name);
-                        }
-                    } else if (!phi.handler) {
-                        if (handler.isPersistent()) {
-                            phi.assign(dhh, handler);
-                            if (!cx.persistent && !rv.close) {
-                                cx.persistent = True;
-                            }
-                        }
-                    } else if (!handler.isPersistent()) {
-                        phi.clear();
-                    } else if (!cx.persistent && !rv.close) {
-                        cx.persistent = True;
-                    }
-                }
-            }
-
-            # an HTTP/1.x body that the stream handler did not read completely (because it stopped reading, or the
-            # request was refused before it was called): the bytes that remain cannot be told apart from the next
-            # request, so the connection is closed after the response (qore#7308)
-            if (want_body_reader && cast<Http1BodyReader>(cx."header-info".body_reader).getRemaining()) {
-                cx.close = True;
-                # a response header that a stream request has already set
-                if (rv.hdr.Connection) {
-                    rv.hdr.Connection = "close";
-                }
-            }
-
-            # an HTTP/1.x chunked body whose read stopped before its end (the handler's read raised an error that it
-            # handled, or it stopped reading): the rest of the body cannot be told apart from the next request, so
-            # the connection is closed after the response (issue 7417)
-            if (!is_multiplexed && s.unfinishedHttpChunkedBody()) {
-                cx.close = True;
-                if (rv.hdr.Connection) {
-                    rv.hdr.Connection = "close";
-                }
-            }
-
-            # a handler whose socket refused a send on the stream whose response it started (a filter that was set
-            # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
-            # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
-            # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
-            # client as a complete one
-            if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.stream_response_started
-                    && request_helper.handlerResponseSendsRefused()) {
-                request_helper.stream_error_sender.resetStream(s);
-            }
-
-            # the response of an HTTP/2 or HTTP/3 stream that the handler started through the socket of its request is
-            # the response of the stream, whatever the handler returns (qore#9540): the response that it returns is
-            # not sent (a second response on the stream is a malformed message), and a response that the handler did
-            # not end is ended, so that the client does not wait for a stream that is never ended, also for a handler
-            # that reads its request body in parts (want_streaming describes the input).  A handler whose response is
-            # a stream that continues after it returns (an event stream) returns streaming; an interactive streaming
-            # handler returns after it sent its response and half-closed the stream
-            if (is_multiplexed && !rv.streaming && request_helper.stream_error_sender
-                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
-                    && !request_helper.stream_error_sender.hasSubmittedError()
-                    && !request_helper.handlerResponseSendsRefused()) {
-                if (!rv.reply_sent) {
-                    logIntern("cid %d: handler %y returned a response after it started the response of its stream: "
-                        "the response that it returned is not sent", cx.id, cx.handler_name);
-                }
-                request_helper.stream_error_sender.endStream(s, request_helper.hs_state);
-            }
-
-            if (is_multiplexed && request_helper.stream_error_sender
-                    && request_helper.stream_error_sender.hasSubmittedError()) {
-                if (rv.after_send) {
-                    ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
-                    after_send.notify(False);
-                }
-                if (async_response_out) {
-                    async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
-                }
-                if (request_helper.upgrade_guard) {
-                    (remove request_helper.upgrade_guard).fire("the stream of the request has failed", False, False);
-                }
-                return;
-            }
-
-            # An opt-in interactive bidirectional streaming handler
-            # (AbstractStreamRequest::wantsInteractiveStreaming()) drives an interleaved
-            # read/reply loop on its dedicated thread and sends the full response itself
-            # (early 200 headers + DATA frames + END_STREAM) via the stream-context/wakeSocket
-            # model.  It signals completion with reply_sent; mark response-sent so the block
-            # below tells the controller to leave the now-half-closed stream alone.
-            # (a handler that returns reply_sent without having started a response through the socket of its
-            # request has sent none: it is answered with an error below, as any other handler, qore#9540)
-            if (want_streaming && rv.reply_sent
-                    && (cx."header-info".http2 || cx."header-info".http3)
-                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
-                    && !request_helper.handlerResponseSendsRefused()) {
-                cx."response-sent" = True;
-            }
-
-            # Handle HTTP/2 bidirectional streaming: the handler managed the stream
-            # lifecycle directly (read body data, sent response).  Mark as dedicated
-            # so the controller leaves the stream alone.
-            if (want_streaming && cx."response-sent") {
-                request_helper.setDedicatedExternal();
-                if (async_response_out) {
-                    delete async_response_out;
-                }
-                return;
-            }
-
-            if (rv.reply_sent) {
-                # the handler sent the response itself: only an HTTP/1.x response has then been written on this
-                # thread; the transmission of an HTTP/2 or HTTP/3 response cannot be observed
-                if (rv.after_send) {
-                    ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
-                    after_send.notify(!is_multiplexed && rv."code" >= 200);
-                }
-                if (is_multiplexed && async_response_out) {
-                    # a handler whose socket refused to send a response (qore#9253) has sent none: it is answered
-                    # with an error below
-                    if (rv.streaming && !request_helper.handlerResponseSendsRefused()) {
-                        # Streaming handler already sent response directly via protocol-specific
-                        # APIs (e.g., HTTP/3 QUIC submitQuicResponseStreaming + submitQuicStreamData
-                        # for SSE).  Signal the controller to acknowledge and continue.
-                        async_response_out = <HttpAsyncResponseInfo>{
-                            "streaming": True,
-                            "stream_type": rv.stream_type,
-                        };
-                    } else if (request_helper.hs_state && request_helper.hs_state.stream_response_started) {
-                        # the handler submitted the response on its own stream itself: the controller sends no
-                        # other response on the stream, which would be a second response, a malformed message that
-                        # makes an HTTP/3 client fail the stream (qoretechnologies/qore#7212)
-                        async_response_out = <HttpAsyncResponseInfo>{
-                            "streaming": True,
-                        };
-                    } else {
-                        # Async multiplexed mode: the handler claimed reply_sent but didn't actually
-                        # send a response; generate a 500 error for the controller to send
-                        string err = sprintf("handler %y set reply_sent without sending a response",
-                            cx.handler_name);
-                        logErrorIntern("%s", err);
-                        if (response_filter) {
-                            # route through sendReply() so the response filter sees the error response, matching
-                            # HTTP/1.x (qore#9253); its body names no handler, which is named in the log only
-                            # (qore#9540)
-                            sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, 500,
-                                HandlerSentNoResponseText, {"Content-Type": "text/plain"}, \async_response_out,
-                                False);
-                        } else {
-                            # the response is that of an HTTP/1.x request whose handler returned reply_sent without
-                            # sending one (the handler is named in the log only; qore#9540)
-                            async_response_out = buildAsyncErrorResponse(500, HandlerSentNoResponseText, cx, listener,
-                                s, False);
-                            async_response_out.body = HandlerSentNoResponseText;
-                            async_response_out.hdr."Content-Type" = "text/plain";
-                        }
-                    }
-                } else if (!is_multiplexed && rv."code" >= 200) {
-                    cx."response-sent" = True;
-                }
-                return;
-            }
-
-            # Re-establish handler-specific thread-local data around sendReply so that
-            # any deferred handler dispatch performed from inside sendReply (SSE setup
-            # via setupAsyncSseConnection*(), WebSocket 101 registered()/startImpl(),
-            # etc.) runs in the handler's TLD context — identical to handler.handleRequest()
-            # earlier in this method.  Without this, handler methods invoked from
-            # sendReply run with TLD already restored (e.g. tld.svc == NOTHING for
-            # service-bound handlers), which breaks ServiceApi::startThread(),
-            # service-log routing, and any other service-context API called from the
-            # setup path.
+        # on the thread of a dedicated persistent connection, the request runs with the thread context of its
+        # handler, never with that of another handler that ran on the thread (issue #6847)
+        if (thread_contexts) {
             if (handler) {
-                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
-                # its class declares the methods of the frame (decided with the handler above; qore#9323)
-                *hash<auto> tld_save;
-                *ServerFrameMarker tld_marker;
-                if (tld_frame) {
-                    tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                }
-                on_exit if (tld_marker) {
-                    handler.restoreThreadLocalData(tld_marker, tld_save);
-                }
-                sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
-                # a handoff that sendReply() did not start (qore#9111); one that raised an error is settled below
-                if (request_helper.upgrade_guard) {
-                    (remove request_helper.upgrade_guard).fire("the handler was not started", True, False);
-                }
+                cx.uctx = thread_contexts.enter(handler);
             } else {
-                sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
+                remove cx.uctx;
+            }
+        }
+
+        # the methods of a handler of restricted code get the request without its credentials (qore#7303)
+        bool restricted_handler = handler && handler.handlerCodeIsRestricted();
+        request_helper.restricted_handler = restricted_handler;
+        # the socket of the request of a handler of restricted code, or of one that runs the code of objects of a
+        # restricted Program (a RestHandler with a REST class of a tenant, which gets the socket), starts or sends
+        # no response while the server has a response filter: the handler returns its response, which the filter
+        # sees; its methods that start or send a response raise an exception until the server hands the handler
+        # the stream of a response that the filter accepted, and then only send on that stream (qore#9253); such a
+        # handler always gets a socket of its own with this state (an Http1HandlerSocket, as decided above, an
+        # Http3HandlerSocket or an Http2HandlerSocket); the gate is given whether or not the server has a filter
+        # now, and read at each send, so that a filter that is set while the handler runs bounds its later sends
+        if (request_helper.hs_state) {
+            request_helper.hs_state.setResponseSendGate((restricted_handler || hosts_sandboxed)
+                ? response_filter_gate
+                : NOTHING, response_filter_gate);
+            if (is_multiplexed && cx."header-info".send_stream_data) {
+                # The I/O callback writes directly to the connection. Once a send on the started stream
+                # was refused, even an empty FIN could reach the client before resetStream() (qore#9572).
+                HandlerSocketState state = request_helper.hs_state;
+                code<nothing(*binary, bool)> send = cx."header-info".send_stream_data;
+                cx."header-info".send_stream_data = sub (*binary data, bool end_stream = False) {
+                    if (state.responseSendsRefused() && state.isStreamResponseStarted()) {
+                        throw "HTTP-STREAM-RESET", "cannot send on a stream awaiting reset after a refused send";
+                    }
+                    send(data, end_stream);
+                };
+            }
+        }
+        # the helper of a persistent connection serves each of its requests: no earlier request's changes are
+        # kept (qore#7303)
+        remove request_helper.platform_changes;
+
+        # the authenticator that the handler has when the request starts is read once, here, before any code of the
+        # handler runs for the request: the authentication of the request, the request filter and the end of the
+        # request use that value, not the member again (code of the handler or of other threads can change it while
+        # the request is served)
+        # with the request's target as received, which the handler's own filter of the request uses instead of the
+        # context's raw_path, which the code of the handler can change, and the server's own masking of a target
+        # (qore#9161)
+        *object request_scope = handler && dispatch_capability
+            ? dispatch_capability.beginRequest(handler, {
+                "id": cx.id,
+                "raw_path": cx.raw_path,
+                # the credentials as received, before any code of the handler runs (isServerAuthentication())
+                "hdr": hdr,
+                "cx": cx,
+                "mask_path": string sub (string target) {
+                    return http_mask_request_path(maskRequestTarget(target), \maskData());
+                },
+                # the handler gets the Authorization field of its request by default (qore#9583)
+                "own_credentials": ownProgramCredentials(handler),
+            })
+            : NOTHING;
+        on_exit delete request_scope;
+
+        *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
+        if (expect && !processExpectHeader(request_helper, listener, s, handler, \cx, hdr, head,
+                restricted_handler, expect, \async_response_out)) {
+            return;
+        }
+
+        # Set body size limits on socket before any body reads
+        s.setMaxChunkedBodySize(max_body);
+        s.setHttp2MaxRequestBodySize(max_body);
+
+        # Check if handler wants body streaming (bidi) for HTTP/2 or HTTP/3
+        bool want_streaming = cx."header-info".body_streaming
+            && handler
+            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
+
+        # an HTTP/1.x body with a Content-Length that a stream handler wants as a stream (qore#7308): decided
+        # here, on the handler thread, also for a body that the server read before the request was dispatched,
+        # so that the handler gets the body in the same parts whatever its size; a handler that is not a stream
+        # handler has no way to read the parts, and always gets the body whole
+        bool want_body_reader = !is_multiplexed
+            && !want_streaming
+            && handler
+            && handler.stream
+            && !http_get_field(hdr, "transfer-encoding")
+            && http_parse_content_length(http_get_field(hdr, "content-length")) > 0
+            && http_handler_wants_body_streaming(handler, restricted_handler, cx, hdr);
+
+        # the request body, read in a method of its own so that its locals and early returns are not part of the
+        # frame of this method, which every request runs (qore#5759); NOTHING if the request was answered there
+        *hash<auto> body_info = getRequestBody(listener, s, \cx, hdr, handler, max_body, is_multiplexed,
+            want_streaming, want_body_reader, request_helper, info, \async_response_out);
+        if (!body_info) {
+            return;
+        }
+        *data body = body_info.body;
+
+        if (request_helper.log_info) {
+            listener.doLogRecvBody(body, cx, hdr, info);
+        }
+
+        hash<HttpResponseInfo> rv;
+        if (!handler) {
+            cx.handler_name = "error";
+            rv = noHandlerError(cx, hdr, body);
+        } else {
+            rv = dispatchHandlerRequest(request_helper, listener, hview, s, \cx, \hdr, body, handler, dhh,
+                phi, request_scope, tld_frame, restricted_handler, is_multiplexed, thread_contexts);
+        }
+
+        if (finalizeHandledResponse(request_helper, listener, s, handler, \cx, \rv, hdr, head,
+                is_multiplexed, want_streaming, want_body_reader, \async_response_out)) {
+            return;
+        }
+
+        # Re-establish handler-specific thread-local data around sendReply so that
+        # any deferred handler dispatch performed from inside sendReply (SSE setup
+        # via setupAsyncSseConnection*(), WebSocket 101 registered()/startImpl(),
+        # etc.) runs in the handler's TLD context — identical to handler.handleRequest()
+        # earlier in this method.  Without this, handler methods invoked from
+        # sendReply run with TLD already restored (e.g. tld.svc == NOTHING for
+        # service-bound handlers), which breaks ServiceApi::startThread(),
+        # service-log routing, and any other service-context API called from the
+        # setup path.
+        if (handler) {
+            *hash<auto> tld_save;
+            *ServerFrameMarker tld_marker;
+            if (tld_frame) {
+                tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+            }
+            on_exit if (tld_marker) {
+                handler.restoreThreadLocalData(tld_marker, tld_save);
+            }
+            sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
+            # a handoff that sendReply() did not start (qore#9111); one that raised an error is settled below
+            if (request_helper.upgrade_guard) {
+                (remove request_helper.upgrade_guard).fire("the handler was not started", True, False);
+            }
+        } else {
+            sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
+        }
+    }
+
+    #! Validates incoming request headers/method/path for handleRequest(); returns False if already answered with an error
+    private:internal bool validateIncomingRequest(HttpListener listener, Socket s, reference<hash<auto>> cx, hash<auto> hdr,
+            bool head, bool is_multiplexed, hash<auto> info,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        if (cx."request-head-error") {
+            string err = cx."request-head-error";
+            logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
+                listener.getListenerSocketInfo().address_desc);
+            if (async_response_out) {
+                async_response_out = buildAsyncErrorResponse(400, err, cx, listener, s, !is_multiplexed);
+            } else {
+                cx.close = True;
+                sendRequestError(listener, \cx, s, 400, err, NOTHING, NOTHING, cx."response-encoding", head);
+            }
+            return False;
+        }
+        # Check for HTTP/2 connection preface (RFC 7540 Section 3.5)
+        # The preface is "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+        # HTTP parser separates this into method="PRI", path="*", protocol="HTTP/2.0" or "2.0"
+        if (hdr.method == "PRI") {
+            string err;
+            # Check if this is an HTTP/2 preface: path="*" and version starts with "2" or "HTTP/2"
+            if (hdr.path == "*" && (hdr.http_version =~ /^2\./ || hdr.http_version =~ /^HTTP\/2\./)) {
+                err = "HTTP/2 cleartext (h2c) direct connection preface is not supported; "
+                    "use HTTP/2 over TLS with ALPN negotiation or HTTP/1.1 Upgrade";
+                logErrorToListener(listener, "HTTP/2 cleartext connection preface received from %s - not supported; "
+                    "client should use HTTPS with ALPN or HTTP/1.1 Upgrade", info.address_desc);
+            } else {
+                err = sprintf("unknown / unsupported HTTP method %n", hdr.method);
+                logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
+                    listener.getListenerSocketInfo().address_desc);
+            }
+            cx.close = True;
+            # Mark response as sent before calling sendHttpError to prevent double response
+            cx."response-sent" = True;
+            sendRequestError(listener, \cx, s, 501, err, NOTHING, NOTHING, cx."response-encoding", head);
+            return False;
+        }
+        if (!http_methods{hdr.method}) {
+            string err = sprintf("unknown / unsupported HTTP method %n", hdr.method);
+            string str = sprintf("%s: received from %s via %s", err, info.address_desc,
+                listener.getListenerSocketInfo().address_desc);
+            logErrorToListener(listener, "%s", str);
+            cx.close = True;
+            sendRequestError(listener, \cx, s, 501, err, NOTHING, NOTHING, cx."response-encoding", head);
+            return False;
+        }
+        # the decoded resource path selects the handler by key; an escaped NUL character (%00) decodes to a path that
+        # names no resource and cannot be a key, so the request is malformed; it is answered before any handler is
+        # selected, and an HTTP/1.x connection is closed, as the request body has not been read
+        if (exists hdr.path && hdr.path.contains(chr(0))) {
+            string err = "the request path contains an escaped NUL character";
+            logErrorToListener(listener, "%s: received from %s via %s", err, info.address_desc,
+                listener.getListenerSocketInfo().address_desc);
+            if (async_response_out) {
+                async_response_out = buildAsyncErrorResponse(400, err, cx, listener, s, !is_multiplexed);
+            } else {
+                cx.close = True;
+                sendRequestError(listener, \cx, s, 400, err, NOTHING, NOTHING, cx."response-encoding", head);
+            }
+            return False;
+        }
+        return True;
+    }
+
+    #! Populates content encoding, body limits, logger, url, and debug flags on the request context; returns max_body
+    private:internal int setupRequestContext(HttpListener listener, reference<hash<auto>> cx, hash<auto> hdr) {
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_list_field(hdr,
+            "accept-encoding"));
+        cx."identity-acceptable" = encoding_info.identity_acceptable;
+        if (!cx.encoding && encoding_info.encoding) {
+            cx.encoding = encoding_info.encoding;
+        }
+        cx."header-info"."accept-encoding" = encoding_info.acceptable;
+        # the weight of each acceptable encoding, and the levels for a handler that compresses its own stream
+        cx."header-info"."accept-encoding-weights" = encoding_info.weights;
+        cx."compression-levels" = compression_levels;
+
+        # the effective maximum request body size of the listener, read once per request so a change made with
+        # setMaxRequestBodySize() applies to the next request: max_body limits the bodies that the server reads into
+        # memory, including DefaultMaxRequestBodySize when no limit is set; handlers that read the body as a stream
+        # enforce the total themselves with the limit set for the listener or the server, which the context gives
+        int max_body = listener.getMaxRequestBodySize();
+        cx."header-info".max_request_body_size = listener.getStreamMaxRequestBodySize();
+        cx."header-info".stream_send_min_rate = listener.getStreamSendMinRate();
+        cx."header-info".stream_send_min_rate_window = listener.getStreamSendMinRateWindow();
+
+        # add logging functions and url
+        hash<auto> url += {
+            "path": hdr.path,
+        };
+        cx += {
+            "logger": logger,
+            "url": url,
+            "debug": debug,
+        };
+        return max_body;
+    }
+
+    #! Processes an Expect request header for handleRequest(); returns False if the request was already answered
+    private:internal bool processExpectHeader(RequestHelper request_helper, HttpListener listener, Socket s,
+            HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
+            bool restricted_handler, string expect,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        if (expect == "100-continue") {
+            hash<HttpResponseInfo> resp = restricted_handler
+                ? handler.handleExpectHeader(handler.withholdCredentialsForDispatch(cx, hdr).cx,
+                    handler.withholdCredentialsForDispatch(cx, hdr).hdr)
+                : handler.handleExpectHeader(cx, hdr);
+            if (resp."code" == 100) {
+                # 100-continue is an intermediate response that must be sent directly on the
+                # socket before the client sends the body.  Do NOT route through sendReply()
+                # or doResponse() because those capture to async_response_out, which would
+                # replace the eventual main response and never reach the client.
+                # the server's header information of the request: the handler's code got a copy of the
+                # request context
+                # HTTP/2 and HTTP/3: no HTTP/1.1 100-continue; the body is already being sent by the
+                # client on the stream, and the connection's socket is shared — nothing to do
+                # (qore#7221)
+                if (!(cx."header-info".http2 || cx."header-info".http3)) {
+                    # HTTP/1.x: handler thread owns socket exclusively (removed
+                    # from I/O controller at header dispatch). sendIntern handles
+                    # EAGAIN on non-blocking sockets. Fully async 100-Continue
+                    # requires the I/O controller to handle body reading for H1.
+                    s.send("HTTP/1.1 100 Continue\r\n\r\n");
+                }
+                return True;
+            }
+            # Handler rejected the request (non-100 response)
+            sendReply(request_helper, listener, s, handler, resp, \cx, hdr, head, \async_response_out);
+            return False;
+        }
+        string etxt = sprintf("unrecognized 'Expect' header: %y", expect);
+        string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
+            cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
+        logErrorToListener(listener, "%s", str);
+        cx.close = True;
+        sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
+            hdr.method == "HEAD");
+        return False;
+    }
+
+    #! Runs handler preprocessing, authentication, body decoding, dispatch, and post-dispatch state updates for handleRequest()
+    private:internal hash<HttpResponseInfo> dispatchHandlerRequest(RequestHelper request_helper, HttpListener listener,
+            HttpServer::HttpListenerInterface hview, Socket s, reference<hash<auto>> cx, reference<hash<auto>> hdr,
+            *data body, HttpServer::AbstractHttpRequestHandler handler, *DynamicHandlerHelper dhh,
+            HttpPersistentHandlerInfo phi, *object request_scope, bool tld_frame, bool restricted_handler,
+            bool is_multiplexed, *HttpHandlerThreadContexts thread_contexts) {
+        # allow the handler to remove any authentication information in thread-local data, for example; the
+        # authenticator that the handler had when the request started (request_scope) authenticates the
+        # request and is the one that is told
+        on_exit if (request_scope) {
+            request_scope.endRequest();
+        }
+
+        # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
+        # its class declares the methods of the frame (decided with the handler above; qore#9323)
+        *hash<auto> tld_save;
+        *ServerFrameMarker tld_marker;
+        if (tld_frame) {
+            tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+        }
+        on_exit if (tld_marker) {
+            handler.restoreThreadLocalData(tld_marker, tld_save);
+        }
+
+        # the handler's preprocessRequest() and authenticateRequest() get the request context by reference:
+        # they get a copy of it, whose changes are taken over afterwards except for the keys that identify
+        # the connection, its transport and the request's stream, which keep the server's own values; the
+        # server's decisions after the handler's code (the transport of the response, the session and
+        # stream that it is sent on, the socket given to an SSE or WebSocket connection) depend only on the
+        # server's own values, also if the handler keeps the reference (qore#6953)
+        hash<auto> handler_cx = cx;
+        # what the handler's trusted authenticator added to the context and the handler's code does not get
+        # (qore#7303)
+        *hash<auto> platform_changes;
+
+        # perform any pre-processing on the request that can aid in authentication and has to be performed to
+        # handle the request anyway
+        *hash<HttpResponseInfo> ah;
+        try {
+            if (restricted_handler) {
+                # a copy without the credentials of the request, whose changes are taken over
+                hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(handler_cx,
+                    hdr);
+                hash<auto> fhdr = filtered.hdr;
+                hash<auto> fcx = filtered.cx;
+                ah = handler.preprocessRequest(hview, \fhdr, \fcx);
+                hdr = http_merge_handler_changes(hdr, filtered.hdr, fhdr);
+                handler_cx = http_merge_handler_changes(handler_cx, filtered.cx, fcx);
+            } else {
+                ah = handler.preprocessRequest(hview, \hdr, \handler_cx);
             }
         } catch (hash<ExceptionInfo> ex) {
-            string desc = !debug
-                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                : get_exception_string(ex);
+            # log the error
+            string desc = sprintf("Handler %y preprocessing error from %s: ", cx.handler_name,
+                cx."peer-info".address_desc) + (
+                    !debug
+                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        : log_get_masked_exception_string(ex)
+                );
+            logErrorToListener(listener, "%s", desc);
+            ah = <HttpResponseInfo>{
+                "code": 501,
+                "body": "Server Preprocessing Error",
+            };
+        }
 
-            # a handoff that an error ended before the handler was started (qore#9111)
-            if (request_helper.upgrade_guard) {
-                (remove request_helper.upgrade_guard).fire(sprintf("%s: %s", ex.err, ex.desc), False, False);
-            }
-
-            string str = sprintf("handler: %s: %s", cx.handler_name, desc);
-            # the log message masks the credentials that the exception can carry; the response keeps its text
-            # (qore#9272)
-            string log_str = sprintf("handler: %s: %s", cx.handler_name, !debug
-                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
-                : log_get_masked_exception_string(ex));
-
-            if (ex.err == "ENCODING-CONVERSION-ERROR") {
-                s.setEncoding("utf8");
-                cx."response-encoding" = "utf8";
-            }
-
-            cx.close = True;
-            remove cx.persistent;
-
-            # Leaked persistent state when the handler became persistent during a failed request:
-            # handler.setPersistent() is called in RestStreamRequest::constructor() BEFORE stream data is read, so
-            # if stream I/O fails (e.g., HTTP2-STREAM-TIMEOUT), the handler is persistent but phi.handler was never
-            # set.  It is not granted, and is ended (with the SqlUtilPersistentDataHelper and its DB transaction) in
-            # this thread once the error response has been sent, as any persistence that is not granted (see the
-            # on_exit after the routing above; qore#7011)
-
-            # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
-            # response on it would be a second response, which the connection refuses (qore#9253)
-            if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.isStreamResponseStarted()) {
-                # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
-                # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
-                # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
-                # that waits for flow control, is dropped with it); the stream is left to the connection
-                if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
-                    if (async_response_out) {
-                        async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
-                    }
-                    logHandlerException(listener, cx, ex, log_str);
-                    return;
+        if (!ah) {
+            try {
+                # the request is marked as authenticated by the server's dispatch on this thread while the
+                # handler's authentication runs, until it returns or raises an exception; it keeps the values
+                # that restricted code of the handler changed in preprocessRequest() until it is deleted, so
+                # that no object of that code is destroyed while the request is marked (qore#8965): the
+                # request context, which the authentication replaces; the header fields are not needed, as
+                # the authentication gets them by value and this call's hdr keeps them until it returns
+                auto keep = restricted_handler ? handler_cx : NOTHING;
+                *object server_auth = request_scope
+                    ? request_scope.markServerAuthentication(cx, keep)
+                    : NOTHING;
+                remove keep;
+                on_exit delete server_auth;
+                if (restricted_handler && handler.handlerClassIsRestricted()) {
+                    # the handler's trusted authenticator consumes the credentials of the raw request; the
+                    # code of the handler gets the request without them (qore#7303); a handler of a trusted
+                    # class that serves a request for restricted code authenticates it itself, as before
+                    ah = handler.authenticateRestrictedRequest(hview, hdr, \handler_cx, \platform_changes);
+                    request_helper.platform_changes = platform_changes;
+                } else {
+                    ah = handler.authenticateRequest(hview, hdr, \handler_cx);
                 }
-                # a response that was not ended would never be: the stream is reset instead, so that the client gets
-                # an error
-                request_helper.stream_error_sender.resetStream(s);
+            } catch (hash<ExceptionInfo> ex) {
+                # log the error
+                string desc = sprintf("Handler %y authentication error from %s: ", cx.handler_name,
+                    cx."peer-info".address_desc) + (
+                        !debug
+                            ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                            : log_get_masked_exception_string(ex)
+                    );
+                logErrorToListener(listener, "%s", desc);
+                ah = <HttpResponseInfo>{
+                    "code": 501,
+                    "body": "Server Authentication Error",
+                };
             }
+        }
 
-            if (is_multiplexed && request_helper.stream_error_sender
-                    && request_helper.stream_error_sender.hasSubmittedError()) {
+        # the handler's changes, except for the server's own keys, also those that the server's context
+        # does not have
+        # only if the handler's code changed its copy, which is then no longer the same hash as the server's
+        # context (qore#7240): an identity test, which takes a constant time, unlike a comparison
+        if (!handler_cx.isSame(cx)) {
+            cx = (handler_cx - ServerContextKeys) + cx{ServerContextKeys};
+        }
+
+        # return an error if authentication failed
+        if (ah) {
+            if (!ah."code") {
+                ah."code" = 401;
+                cx.close = True;
+            } else if ((ah."code" / 100) >= 4) {
+                cx.close = True;
+            }
+            if (!ah.body.val() && !ah.hasKeyValue("chunked_body")) {
+                ah.body = "Authentication is required to access this server";
+            }
+            return ah;
+        }
+
+        # decode body if applicable; an unsupported Content-Encoding raises
+        # HTTP-UNSUPPORTED-CONTENT-ENCODING, which is answered with 415 and Accept-Encoding, a decoded
+        # body that is too large raises HTTP-BODY-TOO-LARGE, which is answered with 413, and text that is
+        # not valid in its encoding raises HTTP-BODY-ENCODING-ERROR, which is answered with 400
+        auto content_encoding = body && handler.decompress
+            ? http_get_list_field(hdr, "content-encoding")
+            : NOTHING;
+        if (content_encoding) {
+            # the decompressed octets are text in the charset of the request, decoded as an
+            # uncompressed body is (qore#6618)
+            body = AbstractHttpRequestHandler::decodeRequestBody(content_encoding, body, NOTHING,
+                handler.getMaxDecodedBodySize(hview));
+            if (handler.decompress_to_string) {
+                body = decodeRequestText(hdr, body);
+            }
+        }
+
+        # the socket that the handler gets (qore#6953); that of an HTTP/1.1 request ends when the
+        # handler's code returns, before the server sends the response and reads the next request on the
+        # connection (qore#7305)
+        Socket hsock = request_helper.handler_sock ?? http_handler_connection_socket(s);
+        hash<auto!> hrv;
+        # the context that a handler of restricted code got, for its upgradeAbandoned() (qore#9111)
+        *hash<auto> handler_rcx;
+        if (!is_multiplexed && !thread_contexts && !restricted_handler) {
+            phi.attempt = asyncIo.reservePersistentSessionAttempt(get_object_unique_hash(s), handler);
+            cx.persistent_session_attempt = phi.attempt;
+        }
+        {
+            # the raw request is current on the thread while the handler serves it, and only then (not
+            # in the calls of the handler that follow, such as isPersistent()): only this dispatch makes
+            # it current, with the request as the server made it; without the capability no request is
+            # current, and a stream request is refused (qore#6843)
+            *object raw_scope = dispatch_capability
+                ? dispatch_capability.enter(cx, hdr, hsock, handler)
+                : NOTHING;
+            on_exit delete raw_scope;
+            # the capability reports once why it makes no request current
+            if (!raw_scope && dispatch_capability) {
+                *string warning = dispatch_capability.takeWarning();
+                if (warning) {
+                    logErrorToListener(listener, "cid %d: %s", cx.id, warning);
+                }
+            }
+            # a handler whose class is of a restricted Program, which trusted code serves the request to,
+            # gets the request without its credentials (fails closed); the rest of its context is its
+            # own, as before.  The code of the handler's base class filters what it dispatches to
+            # restricted code in the other cases: a trusted handler that asks for it, and a request that
+            # is served for restricted code (of a server that restricted code runs, or of a listener that
+            # was added for it), which is that code's own (qore#7303); a stream request that the handler
+            # creates serves the request with the raw request of the scope
+            if (restricted_handler) {
+                hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
+                    platform_changes);
+                handler_rcx = filtered.cx;
+                hrv = handler.handleRequest(hview, hsock, filtered.cx, filtered.hdr, body);
+            } else {
+                hrv = handler.handleRequest(hview, hsock, cx, hdr, body);
+            }
+        }
+        if (hrv.hasKey("raw_response")) {
+            delete hrv."raw_response";
+        }
+        hash<HttpResponseInfo> rv = cast<hash<HttpResponseInfo>>(hrv);
+        # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it:
+        # the server sends no other response, and closes the connection after an incomplete one
+        # (qore#7305)
+        if (request_helper.h1_view) {
+            # ended with one call when no send or read of it is in progress
+            request_helper.h1_view = False;
+            if ((request_helper.h1_state = request_helper.hs_state.h1End()) < 0) {
+                request_helper.h1_state = request_helper.hs_state.endHandlerSocket();
+            }
+            if (request_helper.h1_state) {
+                rv.reply_sent = True;
+                if (request_helper.h1_state != Http1ResponseState::Complete) {
+                    cx.close = True;
+                }
+            } else if (rv.reply_sent) {
+                # the handler sent no response through the socket of its request: the server answers
+                # the request, and closes the connection
+                string err = sprintf("handler %y returned reply_sent without sending a response through "
+                    "the socket of its HTTP/1.x request", cx.handler_name);
+                logErrorToListener(listener, "cid %d: %s", cx.id, err);
+                logViaHandlerIfPossible(handler, cx.id, err);
+                rv = <HttpResponseInfo>{
+                    "code": 500,
+                    "body": HandlerSentNoResponseText,
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+                cx.close = True;
+            }
+            # a chunked body that the socket of the request did not read to its end: the rest of it is
+            # not read as the next request
+            if (request_helper.hs_state.h1_chunk_open) {
+                cx.close = True;
+            }
+        }
+        # a response that hands the connection to a socket handler: the handler's upgradeAbandoned() is
+        # called if the handler is not started (see Priv::UpgradeHandoffGuard, qore#9111)
+        if ((rv."code" == 101 || (rv.streaming && is_extended_connect(cx, hdr))) && !rv.reply_sent) {
+            # every exit of the previous request settled its handoff
+            @assert(!request_helper.upgrade_guard, "a handoff guard was not settled");
+            # a handler of restricted code got the context without credentials
+            @assert(!restricted_handler || exists handler_rcx, "no context of a restricted handler");
+            request_helper.upgrade_guard = new Priv::UpgradeHandoffGuard(handler, restricted_handler
+                ? handler_rcx
+                : cx, listener);
+            if (handoffTestFails("reply")) {
+                throw "HTTP-HANDOFF-TEST-ERROR", "test hook: an error after the handler's response";
+            }
+        }
+
+        # manage persistent handler info, if applicable; on the connection of a persistent session,
+        # only the session's handler can have the session: the persistence of another handler is not
+        # granted, also when the session's handler has none between its requests; it is ended once the
+        # response has been sent (qore#7011)
+        if (handler != phi.handler && ((phi.owner && handler != phi.owner) || phi.handler)) {
+            if (handler.isPersistent()) {
+                logIntern("cid %d: handler %y cannot make the connection persistent: it has the persistent "
+                    "session of another handler", cx.id, cx.handler_name);
+            }
+        } else if (!phi.handler) {
+            if (handler.isPersistent()) {
+                phi.assign(dhh, handler);
+                if (!cx.persistent && !rv.close) {
+                    cx.persistent = True;
+                }
+            }
+        } else if (!handler.isPersistent()) {
+            phi.clear();
+        } else if (!cx.persistent && !rv.close) {
+            cx.persistent = True;
+        }
+        return rv;
+    }
+
+    #! Finalizes post-handler body/stream/reply_sent state for handleRequest(); returns True if already handled
+    private:internal bool finalizeHandledResponse(RequestHelper request_helper, HttpListener listener, Socket s,
+            *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx,
+            reference<hash<HttpResponseInfo>> rv, hash<auto> hdr, bool head, bool is_multiplexed,
+            bool want_streaming, bool want_body_reader,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        # an HTTP/1.x body that the stream handler did not read completely (because it stopped reading, or the
+        # request was refused before it was called): the bytes that remain cannot be told apart from the next
+        # request, so the connection is closed after the response (qore#7308)
+        if (want_body_reader && cast<Http1BodyReader>(cx."header-info".body_reader).getRemaining()) {
+            cx.close = True;
+            # a response header that a stream request has already set
+            if (rv.hdr.Connection) {
+                rv.hdr.Connection = "close";
+            }
+        }
+
+        # an HTTP/1.x chunked body whose read stopped before its end (the handler's read raised an error that it
+        # handled, or it stopped reading): the rest of the body cannot be told apart from the next request, so
+        # the connection is closed after the response (issue 7417)
+        if (!is_multiplexed && s.unfinishedHttpChunkedBody()) {
+            cx.close = True;
+            if (rv.hdr.Connection) {
+                rv.hdr.Connection = "close";
+            }
+        }
+
+        # a handler whose socket refused a send on the stream whose response it started (a filter that was set
+        # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
+        # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
+        # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
+        # client as a complete one
+        if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
+                && request_helper.hs_state.stream_response_started
+                && request_helper.handlerResponseSendsRefused()) {
+            request_helper.stream_error_sender.resetStream(s);
+        }
+
+        # the response of an HTTP/2 or HTTP/3 stream that the handler started through the socket of its request is
+        # the response of the stream, whatever the handler returns (qore#9540): the response that it returns is
+        # not sent (a second response on the stream is a malformed message), and a response that the handler did
+        # not end is ended, so that the client does not wait for a stream that is never ended, also for a handler
+        # that reads its request body in parts (want_streaming describes the input).  A handler whose response is
+        # a stream that continues after it returns (an event stream) returns streaming; an interactive streaming
+        # handler returns after it sent its response and half-closed the stream
+        if (is_multiplexed && !rv.streaming && request_helper.stream_error_sender
+                && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
+                && !request_helper.stream_error_sender.hasSubmittedError()
+                && !request_helper.handlerResponseSendsRefused()) {
+            if (!rv.reply_sent) {
+                logIntern("cid %d: handler %y returned a response after it started the response of its stream: "
+                    "the response that it returned is not sent", cx.id, cx.handler_name);
+            }
+            request_helper.stream_error_sender.endStream(s, request_helper.hs_state);
+        }
+
+        if (is_multiplexed && request_helper.stream_error_sender
+                && request_helper.stream_error_sender.hasSubmittedError()) {
+            if (rv.after_send) {
+                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
+                after_send.notify(False);
+            }
+            if (async_response_out) {
+                async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+            }
+            if (request_helper.upgrade_guard) {
+                (remove request_helper.upgrade_guard).fire("the stream of the request has failed", False, False);
+            }
+            return True;
+        }
+
+        # An opt-in interactive bidirectional streaming handler
+        # (AbstractStreamRequest::wantsInteractiveStreaming()) drives an interleaved
+        # read/reply loop on its dedicated thread and sends the full response itself
+        # (early 200 headers + DATA frames + END_STREAM) via the stream-context/wakeSocket
+        # model.  It signals completion with reply_sent; mark response-sent so the block
+        # below tells the controller to leave the now-half-closed stream alone.
+        # (a handler that returns reply_sent without having started a response through the socket of its
+        # request has sent none: it is answered with an error below, as any other handler, qore#9540)
+        if (want_streaming && rv.reply_sent
+                && (cx."header-info".http2 || cx."header-info".http3)
+                && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
+                && !request_helper.handlerResponseSendsRefused()) {
+            cx."response-sent" = True;
+        }
+
+        # Handle HTTP/2 bidirectional streaming: the handler managed the stream
+        # lifecycle directly (read body data, sent response).  Mark as dedicated
+        # so the controller leaves the stream alone.
+        if (want_streaming && cx."response-sent") {
+            request_helper.setDedicatedExternal();
+            if (async_response_out) {
+                delete async_response_out;
+            }
+            return True;
+        }
+
+        if (rv.reply_sent) {
+            # the handler sent the response itself: only an HTTP/1.x response has then been written on this
+            # thread; the transmission of an HTTP/2 or HTTP/3 response cannot be observed
+            if (rv.after_send) {
+                ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
+                after_send.notify(!is_multiplexed && rv."code" >= 200);
+            }
+            if (is_multiplexed && async_response_out) {
+                # a handler whose socket refused to send a response (qore#9253) has sent none: it is answered
+                # with an error below
+                if (rv.streaming && !request_helper.handlerResponseSendsRefused()) {
+                    # Streaming handler already sent response directly via protocol-specific
+                    # APIs (e.g., HTTP/3 QUIC submitQuicResponseStreaming + submitQuicStreamData
+                    # for SSE).  Signal the controller to acknowledge and continue.
+                    async_response_out = <HttpAsyncResponseInfo>{
+                        "streaming": True,
+                        "stream_type": rv.stream_type,
+                    };
+                } else if (request_helper.hs_state && request_helper.hs_state.stream_response_started) {
+                    # the handler submitted the response on its own stream itself: the controller sends no
+                    # other response on the stream, which would be a second response, a malformed message that
+                    # makes an HTTP/3 client fail the stream (qoretechnologies/qore#7212)
+                    async_response_out = <HttpAsyncResponseInfo>{
+                        "streaming": True,
+                    };
+                } else {
+                    # Async multiplexed mode: the handler claimed reply_sent but didn't actually
+                    # send a response; generate a 500 error for the controller to send
+                    string err = sprintf("handler %y set reply_sent without sending a response",
+                        cx.handler_name);
+                    logErrorIntern("%s", err);
+                    if (response_filter) {
+                        # route through sendReply() so the response filter sees the error response, matching
+                        # HTTP/1.x (qore#9253); its body names no handler, which is named in the log only
+                        # (qore#9540)
+                        sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, 500,
+                            HandlerSentNoResponseText, {"Content-Type": "text/plain"}, \async_response_out,
+                            False);
+                    } else {
+                        # the response is that of an HTTP/1.x request whose handler returned reply_sent without
+                        # sending one (the handler is named in the log only; qore#9540)
+                        async_response_out = buildAsyncErrorResponse(500, HandlerSentNoResponseText, cx, listener,
+                            s, False);
+                        async_response_out.body = HandlerSentNoResponseText;
+                        async_response_out.hdr."Content-Type" = "text/plain";
+                    }
+                }
+            } else if (!is_multiplexed && rv."code" >= 200) {
+                cx."response-sent" = True;
+            }
+            return True;
+        }
+        return False;
+    }
+
+    #! Handles an uncaught exception raised during handleRequest()
+    private:internal handleRequestException(RequestHelper request_helper, HttpListener listener, Socket s,
+            *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
+            bool is_multiplexed, *reference<hash<HttpAsyncResponseInfo>> async_response_out,
+            hash<ExceptionInfo> ex) {
+        string desc = !debug
+            ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
+            : get_exception_string(ex);
+
+        # a handoff that an error ended before the handler was started (qore#9111)
+        if (request_helper.upgrade_guard) {
+            (remove request_helper.upgrade_guard).fire(sprintf("%s: %s", ex.err, ex.desc), False, False);
+        }
+
+        string str = sprintf("handler: %s: %s", cx.handler_name, desc);
+        # the log message masks the credentials that the exception can carry; the response keeps its text
+        # (qore#9272)
+        string log_str = sprintf("handler: %s: %s", cx.handler_name, !debug
+            ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+            : log_get_masked_exception_string(ex));
+
+        if (ex.err == "ENCODING-CONVERSION-ERROR") {
+            s.setEncoding("utf8");
+            cx."response-encoding" = "utf8";
+        }
+
+        cx.close = True;
+        remove cx.persistent;
+
+        # Leaked persistent state when the handler became persistent during a failed request:
+        # handler.setPersistent() is called in RestStreamRequest::constructor() BEFORE stream data is read, so
+        # if stream I/O fails (e.g., HTTP2-STREAM-TIMEOUT), the handler is persistent but phi.handler was never
+        # set.  It is not granted, and is ended (with the SqlUtilPersistentDataHelper and its DB transaction) in
+        # this thread once the error response has been sent, as any persistence that is not granted (see the
+        # on_exit after the routing above; qore#7011)
+
+        # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
+        # response on it would be a second response, which the connection refuses (qore#9253)
+        if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
+                && request_helper.hs_state.isStreamResponseStarted()) {
+            # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
+            # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
+            # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
+            # that waits for flow control, is dropped with it); the stream is left to the connection
+            if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
                 if (async_response_out) {
                     async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
                 }
                 logHandlerException(listener, cx, ex, log_str);
                 return;
             }
-            # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
-            # sends no error response after it, and closes the connection (qore#7305)
-            # (a socket of the request that already ended: the state of its response; none for a request without
-            # one, whose handler_sock is NOTHING for HTTP/1.x)
-            if (request_helper.h1_view
-                    ? request_helper.endHandlerSocket()
-                    : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
-                cx."response-sent" = True;
-                cx.close = True;
-                logHandlerException(listener, cx, ex, log_str);
-                return;
-            }
-            # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
-            # next request (qore#7305)
-            if (!is_multiplexed && request_helper.handler_sock && request_helper.hs_state
-                    && request_helper.hs_state.h1_chunk_open) {
-                cx.close = True;
-            }
+            # a response that was not ended would never be: the stream is reset instead, so that the client gets
+            # an error
+            request_helper.stream_error_sender.resetStream(s);
+        }
 
-            # if there is a pending chunked body that has not yet been read on exit, then read it and discard before sending any response
-            on_exit if (s.pendingHttpChunkedBody())
-                s.readHTTPChunkedBodyBinary(HttpServer::ReadTimeout);
-
-            # a request body with an unsupported content encoding, that is too large, or that is not valid text in
-            # its encoding is an error of the client, raised when the body is decompressed or read here or by the
-            # handler with getMessageBody(); a handler's own INVALID-ENCODING or UNSUPPORTED-CONTENT-ENCODING error
-            # is not (qore#6604, qore#8745)
-            int err_code;
-            *hash<auto> err_hdr;
-            switch (ex.err) {
-                case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
-                    err_code = 415;
-                    err_hdr = {"Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings};
-                    break;
-                case "HTTP-BODY-TOO-LARGE": err_code = 413; break;
-                # the trailer section of a chunked request body is larger than the limit of the socket (qore#6867)
-                case "HTTP-HEADER-TOO-LARGE": err_code = 431; break;
-                case "HTTP-BODY-ENCODING-ERROR": err_code = 400; break;
-                # a chunked request body that cannot be framed: an invalid chunk size or line end, or a trailer
-                # section that is not valid; the connection is closed
-                case "READ-HTTP-CHUNK-ERROR": err_code = 400; break;
-                default: err_code = 500; break;
-            }
-            # the response gives the client the error and its description; the location of the exception in the
-            # server's code and its call stack only with debugging enabled; the log message has them (qore#6780)
-            string body = debug ? str : sprintf("%s: %s", ex.err, ex.desc);
-            if (response_filter) {
-                # the body has the handler's error and its description: the response passes the response filter as
-                # any other response of the handler (qore#9253)
-                sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, err_code, body,
-                    err_hdr, \async_response_out);
-            } else if (async_response_out) {
-                # Capture the error response for the async I/O controller to send
-                # Sending synchronously from the handler thread races with the
-                # I/O controller on multiplexed (HTTP/2, HTTP/3) connections
-                async_response_out = buildAsyncErrorResponse(err_code, body, cx, listener, s, !is_multiplexed,
-                    err_hdr);
-            } else {
-                sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
+        if (is_multiplexed && request_helper.stream_error_sender
+                && request_helper.stream_error_sender.hasSubmittedError()) {
+            if (async_response_out) {
+                async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
             }
             logHandlerException(listener, cx, ex, log_str);
+            return;
         }
+        # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
+        # sends no error response after it, and closes the connection (qore#7305)
+        # (a socket of the request that already ended: the state of its response; none for a request without
+        # one, whose handler_sock is NOTHING for HTTP/1.x)
+        if (request_helper.h1_view
+                ? request_helper.endHandlerSocket()
+                : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
+            cx."response-sent" = True;
+            cx.close = True;
+            logHandlerException(listener, cx, ex, log_str);
+            return;
+        }
+        # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
+        # next request (qore#7305)
+        if (!is_multiplexed && request_helper.handler_sock && request_helper.hs_state
+                && request_helper.hs_state.h1_chunk_open) {
+            cx.close = True;
+        }
+
+        # if there is a pending chunked body that has not yet been read on exit, then read it and discard before sending any response
+        on_exit if (s.pendingHttpChunkedBody())
+            s.readHTTPChunkedBodyBinary(HttpServer::ReadTimeout);
+
+        # a request body with an unsupported content encoding, that is too large, or that is not valid text in
+        # its encoding is an error of the client, raised when the body is decompressed or read here or by the
+        # handler with getMessageBody(); a handler's own INVALID-ENCODING or UNSUPPORTED-CONTENT-ENCODING error
+        # is not (qore#6604, qore#8745)
+        int err_code;
+        *hash<auto> err_hdr;
+        switch (ex.err) {
+            case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
+                err_code = 415;
+                err_hdr = {"Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings};
+                break;
+            case "HTTP-BODY-TOO-LARGE": err_code = 413; break;
+            # the trailer section of a chunked request body is larger than the limit of the socket (qore#6867)
+            case "HTTP-HEADER-TOO-LARGE": err_code = 431; break;
+            case "HTTP-BODY-ENCODING-ERROR": err_code = 400; break;
+            # a chunked request body that cannot be framed: an invalid chunk size or line end, or a trailer
+            # section that is not valid; the connection is closed
+            case "READ-HTTP-CHUNK-ERROR": err_code = 400; break;
+            default: err_code = 500; break;
+        }
+        # the response gives the client the error and its description; the location of the exception in the
+        # server's code and its call stack only with debugging enabled; the log message has them (qore#6780)
+        string body = debug ? str : sprintf("%s: %s", ex.err, ex.desc);
+        if (response_filter) {
+            # the body has the handler's error and its description: the response passes the response filter as
+            # any other response of the handler (qore#9253)
+            sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, err_code, body,
+                err_hdr, \async_response_out);
+        } else if (async_response_out) {
+            # Capture the error response for the async I/O controller to send
+            # Sending synchronously from the handler thread races with the
+            # I/O controller on multiplexed (HTTP/2, HTTP/3) connections
+            async_response_out = buildAsyncErrorResponse(err_code, body, cx, listener, s, !is_multiplexed,
+                err_hdr);
+        } else {
+            sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
+        }
+        logHandlerException(listener, cx, ex, log_str);
     }
 
     #! Sends a handler error response of handleRequest() through the response filter
@@ -9717,6 +9773,17 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Check for dedicated socket handlers: HTTP/1.1 WebSocket (101), SSE,
         # HTTP/2 extended CONNECT (200 + streaming), or HTTP/3 extended CONNECT (200 + streaming)
+        if ((rv.streaming && ext_connect) || (sse_flags & SseFlagStream) || rv."code" == 101) {
+            handleDedicatedSocketReply(request_helper, listener, s, handler, rv, \cx, hdr, handler_close,
+                ext_connect, sse_flags, \async_response_out);
+        }
+    }
+
+    #! Handles dedicated socket handoffs (extended CONNECT, SSE, and HTTP/1.1 WebSocket 101) for sendReply()
+    private:internal handleDedicatedSocketReply(RequestHelper request_helper, HttpListener listener, Socket s,
+            *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, reference<hash> cx, hash<auto> hdr,
+            bool handler_close, bool ext_connect, int sse_flags,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
         bool is_http3 = ext_connect && (cx."header-info".http3 ?? False);
         if (rv.streaming && ext_connect) {
             string proto_label = is_http3 ? "HTTP/3" : "HTTP/2";
@@ -15286,142 +15353,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     return;
                 }
 
-                # the request is resumed, and the socket of its HTTP/1.x request ended, on every path, also when an
-                # exception is raised before it is handled (qore#7011)
-                on_exit {
-                    # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
-                    if (request_helper.h1_view) {
-                        request_helper.endHandlerSocket();
-                    }
-                    resumeQueuedPersistentEntry(entry);
-                }
-
-                # the request holds the server until it ends (see processNativeRequest())
-                *HttpServer server_hold = serv;
-
-                # Extract request data from queue entry
-                hash<auto> conn_info = entry.conn_info;
-                bool is_multiplexed = (conn_info.header_info.http2 ?? False)
-                    || (conn_info.header_info.http3 ?? False);
-                hash<auto> req_hdr = setupQueuedRequest(\cx, cx_listener, conn_info, s);
-
-                # only a request that is routed to the session's handler is in the session: the handler is neither
-                # asked about nor given the requests of the connection for other handlers (qore#7011); the request
-                # is routed once, for this check and for its handling
-                *hash<auto> route = routeQueuedRequest(server_hold, req_hdr);
-                bool own = HttpListener::routeIsTo(route, phi.owner);
-
-                # Check for a handler-defined end-of-session signal — the
-                # client is explicitly ending the persistent session (e.g.,
-                # before clearing its client-side persistent flag).  The
-                # server does not interpret any application header itself;
-                # it asks the handler (isPersistentSessionEndRequest()).
-                # Send a 200 OK response and exit the loop; the on_exit
-                # block will call phi.clear() → persistentClosed() →
-                # release any handler-held context.
-                # a handler of restricted code gets the header fields of the request without its credentials, as
-                # its other methods do (qore#7303); it gets them as they were received
-                if (own && phi.owner.isPersistentSessionEndRequest(phi.owner.handlerCodeIsRestricted()
-                            ? phi.owner.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
-                            : conn_info.hdr)) {
-                    logIntern("cid %d: received end-persistent signal, terminating "
-                        "persistent session", cx.id);
-                    hash<auto> end_cx = cx_listener;
-                    end_cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info,
-                        (quic || conn_info.header_info.http2)
-                            ? http_handler_socket(s, conn_info.header_info) : NOTHING);
-                    end_cx.close = conn_info.header_info.close;
-                    hash<HttpAsyncResponseInfo> end_response = <HttpAsyncResponseInfo>{
-                        "code": 200,
-                        "hdr": {"content-type": "text/plain"},
-                        "body": "OK",
-                        "cx": end_cx,
-                    };
-                    if (is_multiplexed) {
-                        sendMultiplexedResponse(s, conn_info.header_info, end_response);
-                    } else {
-                        sendResponseSync(s, end_response);
-                    }
-                    resumeQueuedPersistentEntry(entry);
-                    deregister_fn(sock_key);
-                    drainOrphanedPersistentRequests(request_helper, pq, s,
-                        \cx, cx_listener, phi, info, \close_ack, thread_contexts);
-                    if (!is_multiplexed && s.isOpen()) {
-                        if (end_cx.close) {
-                            serv.closeConnectionAfterResponse(s, end_cx, self);
-                        } else {
-                            serv.returnConnectionToAsyncIo(s, end_cx, self);
-                        }
-                    }
+                if (!processQueuedPersistentEntry(request_helper, pq, s, \cx, cx_listener, phi, info,
+                        deregister_fn, sock_key, \close_ack, thread_contexts, keep_connection_dedicated, entry)) {
                     return;
-                }
-
-                logQueuedRequest(request_helper, s, cx, req_hdr, conn_info,
-                    is_multiplexed ? "persistent-mux" : "persistent-h1");
-
-                if (own) {
-                    # the thread context of the session's handler is the thread's again after the request
-                    on_exit thread_contexts.restore(phi.handler);
-                    runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
-                } else {
-                    # a request for another handler runs on a thread of its own, never on the session's thread, whose
-                    # thread resources (such as an open transaction) are the session's; this thread waits for it,
-                    # so the requests of the connection are answered in order (qore#7011)
-                    runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, route);
-                }
-
-                # If handler took over the socket (dedicated), we're done
-                if (request_helper.isDedicated()) {
-                    return;
-                }
-
-                # the request has been answered: the checks below see the thread context of the session's handler
-                thread_contexts.restore(phi.handler);
-
-                if (!is_multiplexed && (cx.close || !s.isOpen())) {
-                    # the response was sent, and the connection closes after it
-                    if (s.isOpen()) {
-                        serv.closeConnectionAfterResponse(s, cx, self);
-                    }
-                    return;
-                }
-
-                # Check if persistence was cleared by this request (e.g. commit/rollback).
-                # Multiplexed requests also check user thread context, since
-                # persistenceThreadTerminate() clears the uctx but not the handler's
-                # internal persistence flag.  Plain H1 persistent handlers may not
-                # use uctx at all, so their handler flag remains authoritative.
-                *hash<auto> uctx = get_thread_data("uctx");
-                bool persistence_data_cleared = is_multiplexed && !uctx.persistent_data;
-                # Handlers that opt into connection-lifetime dedication keep
-                # the dedicated thread bound across per-request persistence
-                # clears (e.g. between sequential transactions multiplexed on
-                # the same connection); the loop instead waits for the next
-                # request and releases only on connection close, an explicit
-                # end-of-session request, or the idle TTL.
-                if ((!phi.handler || !phi.handler.isPersistent()
-                            || persistence_data_cleared)
-                        && !keep_connection_dedicated) {
-                    logIntern("cid %d: persistence cleared after request, exiting "
-                        "dedicated mode", cx.id);
-                    # Deregister the persistent queue BEFORE returning to prevent
-                    # a race condition: the I/O thread could receive and dispatch
-                    # a new request to this queue between our return and the
-                    # caller's on_exit deregistration.  After deregistration, any
-                    # new requests go through the normal handler pool.
-                    deregister_fn(sock_key);
-                    # Process any requests that were pushed to the queue during the
-                    # brief window between the last pq.get() and the deregistration
-                    drainOrphanedPersistentRequests(request_helper, pq, s, \cx,
-                        cx_listener, phi, info, \close_ack, thread_contexts);
-                    if (!is_multiplexed && !cx.close && s.isOpen()) {
-                        serv.returnConnectionToAsyncIo(s, cx, self);
-                    }
-                    return;
-                }
-
-                if (!is_multiplexed && s.isOpen()) {
-                    serv.returnConnectionToAsyncIo(s, cx, self);
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -15443,6 +15377,151 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             drainOrphanedPersistentRequests(request_helper, pq, s, \cx,
                 cx_listener, phi, info, \close_ack, thread_contexts);
         }
+    }
+
+    #! Processes one queued request in handleQueuedPersistentConnection(); returns True to continue the loop
+    private:internal bool processQueuedPersistentEntry(RequestHelper request_helper, Queue pq, Socket s,
+            reference<hash<auto>> cx, hash<auto> cx_listener, HttpPersistentHandlerInfo phi, hash<auto> info,
+            code<nothing(string)> deregister_fn, string sock_key, reference<*Queue> close_ack,
+            HttpHandlerThreadContexts thread_contexts, bool keep_connection_dedicated, hash<auto> entry) {
+        # the request is resumed, and the socket of its HTTP/1.x request ended, on every path, also when an
+        # exception is raised before it is handled (qore#7011)
+        on_exit {
+            # the socket of an HTTP/1.x request that its handler got ends on every path (qore#7305)
+            if (request_helper.h1_view) {
+                request_helper.endHandlerSocket();
+            }
+            resumeQueuedPersistentEntry(entry);
+        }
+
+        # the request holds the server until it ends (see processNativeRequest())
+        *HttpServer server_hold = serv;
+
+        # Extract request data from queue entry
+        hash<auto> conn_info = entry.conn_info;
+        bool is_multiplexed = (conn_info.header_info.http2 ?? False)
+            || (conn_info.header_info.http3 ?? False);
+        hash<auto> req_hdr = setupQueuedRequest(\cx, cx_listener, conn_info, s);
+
+        # only a request that is routed to the session's handler is in the session: the handler is neither
+        # asked about nor given the requests of the connection for other handlers (qore#7011); the request
+        # is routed once, for this check and for its handling
+        *hash<auto> route = routeQueuedRequest(server_hold, req_hdr);
+        bool own = HttpListener::routeIsTo(route, phi.owner);
+
+        # Check for a handler-defined end-of-session signal — the
+        # client is explicitly ending the persistent session (e.g.,
+        # before clearing its client-side persistent flag).  The
+        # server does not interpret any application header itself;
+        # it asks the handler (isPersistentSessionEndRequest()).
+        # Send a 200 OK response and exit the loop; the on_exit
+        # block will call phi.clear() → persistentClosed() →
+        # release any handler-held context.
+        # a handler of restricted code gets the header fields of the request without its credentials, as
+        # its other methods do (qore#7303); it gets them as they were received
+        if (own && phi.owner.isPersistentSessionEndRequest(phi.owner.handlerCodeIsRestricted()
+                    ? phi.owner.withholdCredentialsForDispatch({}, conn_info.hdr).hdr
+                    : conn_info.hdr)) {
+            logIntern("cid %d: received end-persistent signal, terminating "
+                "persistent session", cx.id);
+            hash<auto> end_cx = cx_listener;
+            end_cx."header-info" = HttpListener::getHandlerHeaderInfo(conn_info.header_info,
+                (quic || conn_info.header_info.http2)
+                    ? http_handler_socket(s, conn_info.header_info) : NOTHING);
+            end_cx.close = conn_info.header_info.close;
+            hash<HttpAsyncResponseInfo> end_response = <HttpAsyncResponseInfo>{
+                "code": 200,
+                "hdr": {"content-type": "text/plain"},
+                "body": "OK",
+                "cx": end_cx,
+            };
+            if (is_multiplexed) {
+                sendMultiplexedResponse(s, conn_info.header_info, end_response);
+            } else {
+                sendResponseSync(s, end_response);
+            }
+            resumeQueuedPersistentEntry(entry);
+            deregister_fn(sock_key);
+            drainOrphanedPersistentRequests(request_helper, pq, s,
+                \cx, cx_listener, phi, info, \close_ack, thread_contexts);
+            if (!is_multiplexed && s.isOpen()) {
+                if (end_cx.close) {
+                    serv.closeConnectionAfterResponse(s, end_cx, self);
+                } else {
+                    serv.returnConnectionToAsyncIo(s, end_cx, self);
+                }
+            }
+            return False;
+        }
+
+        logQueuedRequest(request_helper, s, cx, req_hdr, conn_info,
+            is_multiplexed ? "persistent-mux" : "persistent-h1");
+
+        if (own) {
+            # the thread context of the session's handler is the thread's again after the request
+            on_exit thread_contexts.restore(phi.handler);
+            runQueuedRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, thread_contexts, route);
+        } else {
+            # a request for another handler runs on a thread of its own, never on the session's thread, whose
+            # thread resources (such as an open transaction) are the session's; this thread waits for it,
+            # so the requests of the connection are answered in order (qore#7011)
+            runOtherHandlerRequest(request_helper, s, \cx, req_hdr, conn_info, phi, info, route);
+        }
+
+        # If handler took over the socket (dedicated), we're done
+        if (request_helper.isDedicated()) {
+            return False;
+        }
+
+        # the request has been answered: the checks below see the thread context of the session's handler
+        thread_contexts.restore(phi.handler);
+
+        if (!is_multiplexed && (cx.close || !s.isOpen())) {
+            # the response was sent, and the connection closes after it
+            if (s.isOpen()) {
+                serv.closeConnectionAfterResponse(s, cx, self);
+            }
+            return False;
+        }
+
+        # Check if persistence was cleared by this request (e.g. commit/rollback).
+        # Multiplexed requests also check user thread context, since
+        # persistenceThreadTerminate() clears the uctx but not the handler's
+        # internal persistence flag.  Plain H1 persistent handlers may not
+        # use uctx at all, so their handler flag remains authoritative.
+        *hash<auto> uctx = get_thread_data("uctx");
+        bool persistence_data_cleared = is_multiplexed && !uctx.persistent_data;
+        # Handlers that opt into connection-lifetime dedication keep
+        # the dedicated thread bound across per-request persistence
+        # clears (e.g. between sequential transactions multiplexed on
+        # the same connection); the loop instead waits for the next
+        # request and releases only on connection close, an explicit
+        # end-of-session request, or the idle TTL.
+        if ((!phi.handler || !phi.handler.isPersistent()
+                    || persistence_data_cleared)
+                && !keep_connection_dedicated) {
+            logIntern("cid %d: persistence cleared after request, exiting "
+                "dedicated mode", cx.id);
+            # Deregister the persistent queue BEFORE returning to prevent
+            # a race condition: the I/O thread could receive and dispatch
+            # a new request to this queue between our return and the
+            # caller's on_exit deregistration.  After deregistration, any
+            # new requests go through the normal handler pool.
+            deregister_fn(sock_key);
+            # Process any requests that were pushed to the queue during the
+            # brief window between the last pq.get() and the deregistration
+            drainOrphanedPersistentRequests(request_helper, pq, s, \cx,
+                cx_listener, phi, info, \close_ack, thread_contexts);
+            if (!is_multiplexed && !cx.close && s.isOpen()) {
+                serv.returnConnectionToAsyncIo(s, cx, self);
+            }
+            return False;
+        }
+
+        if (!is_multiplexed && s.isOpen()) {
+            serv.returnConnectionToAsyncIo(s, cx, self);
+        }
+        return True;
     }
 
     #! Drains and processes any orphaned requests from a persistent queue
