@@ -576,9 +576,10 @@ class HttpClientPollGoalTest inherits QUnit::Test {
         acquired_release.dec();
         assertEq(0, started.waitForZero(HangGuard), "startPollSendRecv() returned");
         if (spop) {
-            # the request finds the connection that it kept closed
+            # the request finds the connection that it kept closed by hc.disconnect(), which reports SOCKET-NOT-OPEN
+            # consistently with the other user-disconnect poll paths (qore#9663)
             hash<SocketPollResultInfo> result = exec(hc, spop, HangGuard);
-            assertEq("HTTP-CLIENT-CONNECT-ERROR", result.ex.err, sprintf("the request reports the closed connection "
+            assertEq("SOCKET-NOT-OPEN", result.ex.err, sprintf("the request reports the disconnect "
                 "(%s: %s)", result.ex.err ?? "-", result.ex.desc ?? "-"));
         } else {
             assertTrue(exists start_ex, "startPollSendRecv() raised an exception if it returned no poll operation");
