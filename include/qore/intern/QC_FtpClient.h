@@ -69,4 +69,6 @@ protected:
     DLLLOCAL virtual ~QoreFtpClientClass() {}
 };
 
+DLLLOCAL QoreListNode* qore_ftp_client_check_values(AbstractPrivateData* pd);
+
 #endif // _QORE_CLASS_FTPCLIENT_H

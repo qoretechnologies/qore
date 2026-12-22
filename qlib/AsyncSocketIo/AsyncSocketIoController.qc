@@ -135,8 +135,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     /** The objects that set the logger that they are given on the process-wide controller as well (the constructors of
         this class, and \c HttpServer) set it with this method, and use a logger that it does not set only for
         themselves.  A logger is not set:
-        - if the calling code may not register it process-wide: code that is restricted or acts for restricted code,
-          and code that a sandbox governs with a logger that records the provenance of a sandbox (qore#7745)
+        - if the calling code may not register a logger process-wide: code that is restricted or acts for restricted
+          code, and code that a sandbox with an isolation domain governs (qore#7745)
         - if it cannot be published (frozen) as the controller's logger: a logger that reaches an object or code that
           records the provenance of a sandbox, such as an appender that restricted code created, or the restrictions
           of the code that created it, such as an appender that a %Program with restricting parse options created,
@@ -156,8 +156,11 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @since AsyncSocketIo 3.0
     */
     static *string trySetControllerLogger(LoggerInterface logger) [dom=PROCESS_CONTROL] {
-        # decided without an exception for code that may not register the logger (qore#7745)
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # decided without an exception for code that may not register a logger (qore#7745); the logger itself is
+        # judged by the setter, which publishes it with the rules of the calling code and marks nothing if it refuses
+        # it: a logger that trusted sandboxed code created in Qore::SandboxManager::callDetached() is set if it holds
+        # nothing that a sandbox governs (qore#6948, qore#8245)
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
             return "the calling code may not register it process-wide";
         }
         # the setter decides whether the logger can be published: no separate check, which another thread could make

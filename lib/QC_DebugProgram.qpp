@@ -262,6 +262,9 @@ DebugProgram::destructor() {
 /**
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
  * @ref sandbox_lent_program_information; since %Qore 3.0)
+ * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+ *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing DebugProgram::waitForTerminationAndClear() {
     // not in a lent call: it removes the Programs of the debugger, as removeProgram() does (qore#8782); the destructor
@@ -272,6 +275,11 @@ nothing DebugProgram::waitForTerminationAndClear() {
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
+        return QoreValue();
+    }
+    // the debugger is detached from every Program that it debugs: the debugging API changes no Program of the host for
+    // governed code (qore#6948)
+    if (qore_debug_program_private::checkProgramChange(dpgm, "detach a debugger from", xsink)) {
         return QoreValue();
     }
    dpgm->waitForTerminationAndClear(xsink);
@@ -295,6 +303,9 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
  * @param program the program to add to debugging
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
  * @ref sandbox_lent_program_information; since %Qore 3.0)
+ * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+ *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -310,6 +321,10 @@ nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAM
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
         return QoreValue();
     }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "attach a debugger to", xsink)) {
+        return QoreValue();
+    }
    dpgm->addProgram(*program, xsink);
 }
 
@@ -318,6 +333,9 @@ nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAM
  * @param program the program to remove from debugging
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
  * @ref sandbox_lent_program_information; since %Qore 3.0)
+ * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+ *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing DebugProgram::removeProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -331,6 +349,10 @@ nothing DebugProgram::removeProgram(ProgramControl[QoreProgram] program) [flags=
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "detach a debugger from", xsink)) {
         return QoreValue();
     }
    dpgm->removeProgram(*program);
@@ -554,6 +576,9 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -567,6 +592,10 @@ int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<Da
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "add a data breakpoint to", xsink)) {
         return QoreValue();
     }
     unsigned id = dpgm->addDataBreakpoint(*program, target, xsink);
@@ -624,6 +653,9 @@ hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QorePr
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, int id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -637,6 +669,10 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "remove a data breakpoint from", xsink)) {
         return QoreValue();
     }
     if (id <= 0 || id > UINT_MAX) {
@@ -662,6 +698,9 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] program, int id, bool enabled) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -675,6 +714,10 @@ nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] progr
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "change a data breakpoint of", xsink)) {
         return QoreValue();
     }
     if (id <= 0 || id > UINT_MAX) {
@@ -728,6 +771,9 @@ list<hash<DataBreakpointInfo>> DebugProgram::getDataBreakpoints(ProgramControl[Q
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 bool DebugProgram::attachThread(ProgramControl[QoreProgram] program, int thread_id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -741,6 +787,10 @@ bool DebugProgram::attachThread(ProgramControl[QoreProgram] program, int thread_
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "attach a debugger to a thread of", xsink)) {
         return QoreValue();
     }
    return dpgm->attachThread(*program, thread_id);
@@ -813,6 +863,9 @@ nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc]
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread_id, int statement_id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -823,6 +876,10 @@ nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread
         return QoreValue();
     }
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "move a thread of", xsink)) {
         return QoreValue();
     }
     std::string reason;
@@ -884,8 +941,11 @@ list<hash<JumpTargetInfo>> DebugProgram::getJumpTargets(ProgramControl[QoreProgr
   * @param thread_id the target thread ID to interrupt
   *
   * @return 0 if the operation was successful, returns -1 if the program does not allow debugging (i.e. @ref Qore::PO_NO_DEBUGGING is set), -2 if the program has not been set as a debug target, or -3 if the given thread is not active in the target program or cannot run debugger callbacks
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+  *     @ref sandbox_lent_program_information; since %Qore 3.0)
+  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+  *     @ref sandbox_registered_objects)
   */
 int DebugProgram::breakProgramThread(ProgramControl[QoreProgram] program, int thread_id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -899,6 +959,10 @@ int DebugProgram::breakProgramThread(ProgramControl[QoreProgram] program, int th
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "break a thread of", xsink)) {
         return QoreValue();
     }
    return dpgm->breakProgramThread(*program, thread_id);
@@ -919,6 +983,9 @@ int DebugProgram::breakProgramThread(ProgramControl[QoreProgram] program, int th
     @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+        change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -934,6 +1001,10 @@ int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [fl
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
         return QoreValue();
     }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "change the termination state of", xsink)) {
+        return QoreValue();
+    }
    return dpgm->setProgramTerminating(*program);
 }
 
@@ -942,8 +1013,11 @@ int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [fl
   * @param program the program to interrupt
   *
   * @return 0 if the operation was successful, returns -1 if the program does not allow debugging (i.e. @ref Qore::PO_NO_DEBUGGING is set), -2 if the program has not been set as a debug target, or -3 if no active target program thread can run debugger callbacks
-    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
-    @ref sandbox_lent_program_information; since %Qore 3.0)
+  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+  *     @ref sandbox_lent_program_information; since %Qore 3.0)
+  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
+  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
+  *     @ref sandbox_registered_objects)
   */
 int DebugProgram::breakProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -957,6 +1031,10 @@ int DebugProgram::breakProgram(ProgramControl[QoreProgram] program) [flags=NAMED
     }
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(*program, "break", xsink)) {
         return QoreValue();
     }
    return dpgm->breakProgram(*program);

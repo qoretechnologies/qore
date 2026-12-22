@@ -2316,6 +2316,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c getFields(), \c freeze()) outside the cache write lock during registration (unless the caller already holds
       the write lock) so concurrent cache operations are not stalled or deadlocked
       (<a href="https://github.com/qoretechnologies/qore/issues/9071">issue 9071</a>)
+    - the process-wide registries and caches of the module (the shared registrations of
+      @ref DataProvider::DataProvider::checkSharedRegistrationOf() "checkSharedRegistrationOf()", static
+      initializers, catalog change listeners and callbacks) check and mark as registered also the values that code
+      that no sandbox governs registers, so that sandboxed code cannot change them unchecked, and refuse such a value
+      that runs the code of a sandboxed Program (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+    - code that no sandbox governs registers in the process-wide catalog (with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()", for one) a value that trusted
+      sandboxed code created if it holds nothing that a sandbox governs, which is then marked as registered, and the
+      catalog refuses it if it does
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
 
     @section dataprovider_v3_26 DataProvider v3.26
     - @ref DataProvider::AbstractDataField::freeze() "AbstractDataField::freeze()" now tracks its own \c frozen

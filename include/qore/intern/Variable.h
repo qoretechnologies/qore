@@ -653,12 +653,27 @@ public:
 
     DLLLOCAL QoreValue eval() const;
 
+    //! the value of a variable that is neither thread_local nor a reference, with its lock held (see eval())
+    DLLLOCAL QoreValue evalHeldValue() const {
+        return evalHeldValue(val);
+    }
+
+    //! Returns the value that \a lv holds, or the target of the weak reference that it holds, for a caller that
+    //! holds its lock; instantiated for the values of global variables and of the static variables of classes
+    template <typename U>
+    DLLLOCAL static QoreValue evalHeldValue(const QoreLValue<U>& lv);
+
     //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to
     //! another variable), as eval() does, without giving the thread a value of it if it has none (qore#5565)
     /** Used by the data breakpoints of the debugger, which compare the value of each thread at its debugger events:
         a thread that has no value of the variable reads no value, which is the value that it would get
     */
     DLLLOCAL QoreValue evalThreadValueIfAny() const;
+
+    //! for the check of a process-wide registration: the value as eval(); with \a no_wait, returns -1 and does not
+    //! wait if the lock of the variable is held (by another thread, or by this one), as the thread then may hold the
+    //! lock of an object that the holder of the variable's lock waits for (qore#6948)
+    DLLLOCAL int evalForCheck(QoreValue& rv, bool no_wait) const;
 
     //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
     /** The variable is neither imported from another Program (its value is then that of the other Program's
@@ -1178,8 +1193,11 @@ struct QoreRegisteredObjectList {
     }
 
     //! Marks the objects that are not registered yet as registered with their contents still to be read
-    //! (WG_REGISTERED_PENDING), and the captured variables as registered; takes no lock
-    DLLLOCAL void markPending();
+    //! (WG_REGISTERED_PENDING), each once no builtin method of another thread is storing a value in it that it did
+    //! not check (qore_registered_store_mark(); waited for unless \a no_wait), and the captured variables as
+    //! registered; returns 0, or the code of qore_registration_raise() for an object that could not be marked, with
+    //! \a desc set (the objects marked before it stay marked)
+    DLLLOCAL int markPending(bool no_wait, std::string* desc);
 
     //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
     //! graphs a walk has read in full and accepted)
@@ -2286,6 +2304,11 @@ public:
     */
     DLLLOCAL LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, WeakSourceAccess);
 
+    //! Pins the list or the hash that the lvalue holds as the target of a weak reference that is taken of it, and marks
+    //! it if the path to it passes a value that a process-wide registration or a publication reaches (qore#6948); the
+    //! last step of pinWeakSource()
+    DLLLOCAL void pinWeakTarget();
+
     //! Resolves the path that navigatePath() is given as the source of a weak assignment (see WeakSourceAccess)
     DLLLOCAL void setWeakSourceResolution() {
         weak_source_resolution = true;
@@ -2789,6 +2812,10 @@ public:
     //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
     //! write is refused)
     DLLLOCAL __attribute__((cold)) QoreHashNode* lockWeakHash();
+
+    //! Refuses code that a sandbox governs a change through a weak reference of a list or a hash that a process-wide
+    //! registration or a publication reaches; returns -1 if refused (the exception is raised) (qore#6948)
+    DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakTarget(const AbstractQoreNode* container);
 
     //! Marks the lvalue's storage as unchanged by the operation (qore#7297, qore#7402)
     /** For an operation that changes the container that the weak reference held by the lvalue designates, after

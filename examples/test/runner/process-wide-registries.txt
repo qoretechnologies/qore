@@ -245,6 +245,7 @@ getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc C
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getScheme
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeEx
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeImpl
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::isRestrictedDeferredRegistrant  # the registration of code with restrictions and no sandbox runs its initialization at once, as restricted code, and does not keep it (qore#6948)
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runUnlocked
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
@@ -426,6 +427,7 @@ entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkDeferredInitOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublicationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
@@ -433,7 +435,11 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inTrustedDeferredInit
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::isRestrictedDeferredRegistrant  # the registration of code with restrictions and no sandbox runs its initialization at once, as restricted code, and does not keep it (qore#6948)
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markRegistration
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markSharedValue
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::marksSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayPublishShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
@@ -605,6 +611,7 @@ gate - qlib/HttpServerUtil.qm AbstractHttpSocketHandlerInterface::start  # the c
 gate - qlib/HttpServerUtil.qm AbstractStreamRequest::constructor
 gate - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsRestricted
 helper - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsSandboxed
+entry data-only qlib/HttpServerUtil.qm HttpRawRequestScope::registerHostViewClass
 gate - qlib/HttpServerUtil.qm HttpServerContextScope::get  # the thread-local contexts of the current request, for trusted code only (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::beginRequest
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter

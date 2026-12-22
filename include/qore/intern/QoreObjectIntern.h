@@ -75,7 +75,8 @@ class LValueHelper;
 #define QRCK_MEMBER_DATA 2
 //! Returns the decision of the registered-object rule for the calling code: 0 for code that no sandbox governs, 1
 //! for trusted (governed) code, whose changes are value-checked, -1 for code that changes no registered object
-//! (restricted code or code that acts for it, code under an isolation domain; fails closed)
+//! (restricted code or code that acts for it, code under an isolation domain but for the host code of a policy barrier
+//! that it called, see qore_sandbox_policy_elevated(); fails closed)
 DLLLOCAL int qore_registered_caller_decision();
 //! Checks whether trusted (governed) code may store \a count values in a registered object: plain data, or registered
 //! objects that pass the registration check's tests of the object itself (\a attach: each value must be such an
@@ -95,6 +96,262 @@ DLLLOCAL int qore_registered_values_check(const QoreValue* values, size_t count,
 DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
         std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
+class qore_object_private;
+
+//! Checks and marks the values that a builtin method stores in the private data of \a self, an object that a
+//! process-wide registration can have accepted; the one rule of every such setter (qore#6948)
+/** Called first, before the method changes anything.  If \a self is not registered, it returns 0 at the cost of one
+    atomic load.  Otherwise:
+    - the change is checked with qore_check_registered_object_change() (\a kind): code that a sandbox governs stores
+      only plain data or objects that are registered too, and no code
+    - each value is then marked with qore_registered_object_mark_store(): code that no sandbox governs has the whole
+      graph of what it stores marked as registered, which refuses an object of a class that sandboxed code declared
+      and code of a sandboxed Program, as a store in a member of a registered object does
+
+    @param self the object whose private data the method changes; nullptr: nothing is checked
+    @param kind \c QRCK_DATA for data (a value, a result, an option), \c QRCK_ATTACH for what the object uses (a
+    callback, a queue, a certificate, a child object), also its removal (\a count 0)
+    @param values the values stored, or nullptr if \a count is 0
+    @param count the number of values
+    @param what what the caller tried to do, phrased for an object (ex: \c "set the event queue of")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+    @param submit true for a submission of work to \a self (a task of a thread pool): the change is checked as
+    qore_check_registered_object_submit() checks it (qore#8245)
+
+    @return 0 if the method may store the values, -1 if an exception was raised
+*/
+DLLLOCAL int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind,
+        const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink, bool submit = false);
+
+//! Checks and marks the arguments of a builtin method that stores them in the private data of \a self (qore#6948)
+/** As qore_registered_object_store(), with each argument checked as what it is: an object, a call reference or a
+    closure as what the object uses (\c QRCK_ATTACH), any other value as data (\c QRCK_DATA); a call with no
+    arguments, or with only arguments that hold no value or an immediate value (an int, a float or a bool), removes
+    what the object uses (\c QRCK_ATTACH with no values), which code that a sandbox governs cannot do
+*/
+DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const QoreListNode* args, const char* what,
+        ExceptionSink* xsink, bool submit = false);
+
+//! The rule of every builtin method that stores values in the private data of an object that a process-wide
+//! registration can accept (qore#6948)
+/** A method checks the values that it stores only if the object is registered, and a registration marks an object
+    before it reads its private data (with the values visitor of the class), so a registration that marked the object
+    between the check and the store would not have seen the object as registered when the values were checked.  The
+    object is therefore pinned from the check to the end of the store (end(), or the destructor) when it was not
+    registered at the check, and every walk that marks an object marks it only once no store pins it
+    (qore_registered_store_mark()): the test of the mark (here) and the mark (there) are made under the lock of the
+    entry of the pin table of the object, so either the method sees the mark, and checks its values before it stores
+    them (a refusal stores nothing), or the walk waits for the end of the store, and marks and reads the object with
+    the values stored, as for a store made before the registration (qore#6948, qore#9569).  A store is never refused
+    after it was made.  A walk that cannot wait fails closed (\c QRMR_STORE_PENDING, \c QRMR_BUSY): one of the thread
+    that holds the pin (code that the store runs), one with a lock held that it cannot release (it is retried with no
+    lock held), and one of a thread that holds a pin of its own, which could wait for a store that waits for it.
+
+    Lock order: the lock of an entry of the pin table is taken last: with it held, a thread takes no other lock but
+    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()), and runs no
+    Qore code.  A walk waits for a pin (on the condition variable of the entry, signalled when a pin of the entry is
+    released) only with no lock held that it cannot release and no pin held, so no store that it waits for waits for
+    it.  Usage:
+    @code{.cpp}
+QoreRegisteredStore rs(self);
+if (rs.check(args, "set the event queue of", xsink)) {
+    return QoreValue();
+}
+// store the values
+rs.end();
+    @endcode
+*/
+#ifdef DEBUG
+//! Runs the code that qore_dbg_set_registered_store_hook() set once, if any; returns -1 if it raised an exception
+//! (tests, qore#6948)
+DLLLOCAL int qore_dbg_run_registered_store_hook(ExceptionSink* xsink);
+#endif
+
+class QoreRegisteredStore {
+public:
+    //! Pins \a self if it is not registered (see the class description)
+    DLLLOCAL QoreRegisteredStore(const QoreObject* self);
+
+    //! Releases the pin if the method returned before end(), also on an exception (a walk never waits for a store
+    //! that ended)
+    DLLLOCAL ~QoreRegisteredStore() {
+        if (pinned) {
+            unpin();
+        }
+    }
+
+    QoreRegisteredStore(const QoreRegisteredStore&) = delete;
+    QoreRegisteredStore& operator=(const QoreRegisteredStore&) = delete;
+
+    //! Checks and marks the values before they are stored; returns -1 if an exception was raised (nothing is stored)
+    DLLLOCAL int check(QoreRegisteredChangeKind kind, const QoreValue* values, size_t count, const char* what,
+            ExceptionSink* xsink) {
+        return qore_registered_object_store(self, kind, values, count, what, xsink) ? -1 : checked(xsink);
+    }
+
+    //! Checks and marks the arguments before they are stored; returns -1 if an exception was raised; \a submit: a
+    //! submission of work (see qore_registered_object_store())
+    DLLLOCAL int check(const QoreListNode* args, const char* what, ExceptionSink* xsink, bool submit = false) {
+        return qore_registered_object_store_args(self, args, what, xsink, submit) ? -1 : checked(xsink);
+    }
+
+    //! Ends the store: releases the pin, so that a walk that waits for it marks the object and reads the values stored
+    //! (see the class description)
+    DLLLOCAL void end() {
+        if (pinned) {
+            unpin();
+        }
+    }
+
+    //! Ends a change that stores no value that a walk could judge (code or storage attached by name: an import, a
+    //! load, a parse, a commit; or a removal) of an object that was not registered when the change was checked
+    /** The walk of a registration does not read code attached by name, so the object records the change instead:
+        if code that a sandbox governs made it, the object is marked as one that governed code attached code to
+        (qore_object_mark_governed_attach()) before the pin is released, and no registration accepts it from then
+        on, also one that marked it while the change ran and waits for the pin (qore#9569).  The change itself is not
+        refused: it was made to an object that was not registered, as one made before any registration is, and the
+        registration fails instead, so that no registered object holds code that governed code attached and code that
+        governed code was told was refused never stays in an object (qore#6948).  A change of host code (code that no
+        sandbox governs) records nothing.  Also a change that raised an exception (it can have been made in part) is
+        recorded (fails closed).  A change that attaches nothing (\a attaches false: a removal, as of the pending code
+        or of a saved object) records nothing either: it cannot put code in a registry.
+
+    */
+    DLLLOCAL void endAttach(const char* what, bool attaches = true);
+
+    //! Returns 2 if the calling thread pinned \a obj, 1 if another thread did, 0 if it is not pinned; called with the
+    //! lock of the pin table of \a obj held
+    DLLLOCAL static int pinnedBy(const QoreRegisteredStore* head, const QoreObject* obj, int tid);
+
+private:
+    const QoreObject* self;
+    bool was_registered = false;
+    bool pinned = false;
+    int pin_tid = 0;
+    //! the stores pinned in the same entry of the pin table
+    QoreRegisteredStore* pin_prev = nullptr;
+    QoreRegisteredStore* pin_next = nullptr;
+
+    friend struct QoreRegisteredStorePinStripe;
+
+    //! Releases the pin; \a governed_attach, if not null, marks the object as one that governed code attached code to
+    //! (the description of the change) before the pin is released, so that every walk that marks the object after the
+    //! pin sees the mark (qore#9569)
+    DLLLOCAL void unpin(const char* governed_attach = nullptr);
+
+    //! after a check that passed: runs the debug hook of a test (qore_dbg_set_registered_store_hook())
+    DLLLOCAL int checked(ExceptionSink* xsink) {
+#ifdef DEBUG
+        return qore_dbg_run_registered_store_hook(xsink);
+#else
+        return 0;
+#endif
+    }
+};
+
+//! The pinned check of a builtin method that attaches code or storage to \a self by name, or removes what it uses,
+//! with no value to mark: an import, a module load, a parse or a commit into a Program (qore#6948)
+/** As QoreRegisteredStore, with the recheck made when the object goes out of scope, so that it ends the change on
+    every return of the method:
+    @code{.cpp}
+QoreRegisteredAttach ra(self, "import a function into", xsink);
+if (ra.check()) {
+    return QoreValue();
+}
+// attach the code
+    @endcode
+*/
+class QoreRegisteredAttach : public QoreRegisteredStore {
+public:
+    //! \a attaches is false for a change that attaches no code or storage (a removal: see
+    //! QoreRegisteredStore::endAttach())
+    DLLLOCAL QoreRegisteredAttach(const QoreObject* self, const char* what, ExceptionSink* xsink,
+            bool attaches = true) : QoreRegisteredStore(self), what(what), xsink(xsink), attaches(attaches) {
+    }
+
+    //! Ends the change (see QoreRegisteredStore::endAttach())
+    DLLLOCAL ~QoreRegisteredAttach() {
+        if (passed) {
+            endAttach(what, attaches);
+        }
+    }
+
+    //! Checks the change; returns -1 if an exception was raised (nothing is changed)
+    DLLLOCAL int check() {
+        if (QoreRegisteredStore::check(QRCK_ATTACH, nullptr, 0, what, xsink)) {
+            return -1;
+        }
+        passed = true;
+        return 0;
+    }
+
+private:
+    const char* what;
+    ExceptionSink* xsink;
+    //! false for a removal (qore#9569)
+    bool attaches;
+    bool passed = false;
+};
+
+//! Marks \a obj for a registration once no builtin method of another thread is storing a value in it that it did not
+//! check, as \a obj was not registered when it checked it (see QoreRegisteredStore): \a mark is called with \a arg
+//! and the private data of \a obj under the lock of the entry of the pin table of \a obj, which a store takes to test
+//! the mark (qore#6948, qore#9569)
+/** Every walk that marks an object (the marking walk, and the marks of a governed registration) marks it here, so
+    that no store whose check did not see the mark stores in it after it is marked: the values that such a store
+    stores are in the object when it is marked and read, as those of a store made before the registration.
+
+    @param obj the object to mark
+    @param no_wait true if the thread holds a lock that it cannot release: it does not wait
+    @param refuse_governed_attach true to leave \a obj unmarked and return -4 if code that a sandbox governs attached
+    code to it by name (an import, a load, a parse) when it was not registered, which no registration accepts
+    (qore#9569)
+    @param mark marks \a obj; it takes no lock (a try-lock of \a obj at most) and runs no Qore code
+    @param arg the argument of \a mark
+
+    @return 0 if \a obj was marked, 1 if a store of another thread pins it and \a no_wait is true (the walk is retried
+    once the caller has waited for the store with qore_registered_store_wait_unpinned() with no lock held), -1 if a
+    store of the calling thread pins it (code that the store runs), -2 if the store of another thread did not end
+    within the wait limit, -3 if a store of another thread pins it and the calling thread holds a pin of its own (it
+    could wait for a store that waits for it), -4 (see \a refuse_governed_attach); \a obj is marked only if 0 is
+    returned
+*/
+DLLLOCAL int qore_registered_store_mark(const QoreObject* obj, bool no_wait, bool refuse_governed_attach,
+        void (*mark)(qore_object_private* opriv, void* arg), void* arg);
+
+//! Waits until no builtin method of another thread is storing a value in \a obj that it did not check (see
+//! QoreRegisteredStore), with no lock held, before a walk that could not wait for it is retried (qore#6948)
+/** @return 0 if no store of another thread pins \a obj (any more), -1 if a store of the calling thread does, -2 if the
+    store of another thread did not end within the wait limit, -3 if one of another thread does and the calling thread
+    holds a pin of its own
+*/
+DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj);
+
+//! Marks \a obj as an object that code that a sandbox governs attached code to by name (an import, a module load, a
+//! parse or a commit into a Program, by any path) when it was not registered, with the description of the change
+//! and the ID of the governed Program (qore#9569)
+/** Set once, never cleared: the walk of every registration that reaches the object fails
+    (qore_registered_store_mark() returns -4), so that no registered object holds code that governed code
+    attached.  Called with the lock of the pin table of \a obj held, before the pin of the change is released; does
+    not throw (the mark is set even if the description cannot be kept)
+*/
+DLLLOCAL void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept;
+
+//! Returns the description of the change that marked \a obj (see qore_object_mark_governed_attach()): the change and
+//! the ID of the governed Program that made it, or an empty string if it was not kept (qore#9569)
+DLLLOCAL std::string qore_object_governed_attach_desc(const QoreObject* obj);
+
+//! Returns true if code that a sandbox governs attached code to \a obj by name when it was not registered (see
+//! qore_object_mark_governed_attach(); qore#9569)
+DLLLOCAL bool qore_object_has_governed_attach(const QoreObject* obj);
+
+//! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
+DLLLOCAL int64 qore_registered_store_pin_waiters();
+
+#ifdef DEBUG
+//! Returns the index of the entry of the pin table of \a obj (tests, qore#9569)
+DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj);
+#endif
 
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
 enum : int {
@@ -134,18 +391,41 @@ enum QoreRegisteredMarkReason : int {
     //! be registered (a global variable; QoreRegisteredMarkFailure::reference_storage describes it), whose later writes
     //! would not be checked (qore#9043)
     QRMR_REFERENCE,
+    //! the value holds a weak reference to a list or a hash that the walk did not also reach through a strong
+    //! reference: the list or hash cannot be marked, so a change made to it through another reference would not be
+    //! checked (qore#6948)
+    QRMR_WEAK_TARGET,
+    //! the value is or holds an object of a class that sandboxed code declared, which no registration accepts, also
+    //! one of host code: its methods run the code of a sandboxed Program (qore#6948)
+    QRMR_SANDBOX_CLASS,
+    //! the value is or holds a closure or call reference whose code is a sandboxed Program's, which no registration
+    //! accepts, also from host code: it would run that code for every user of the registry (qore#6948)
+    QRMR_SANDBOX_CODE,
+    //! a builtin method is storing a value in an object of the value that it did not check, as the object was not
+    //! registered when it checked it: a method of the thread itself (code that its store runs), or of another thread
+    //! that did not end its store within the wait limit (qore#6948; see QoreRegisteredStore)
+    QRMR_STORE_PENDING,
+    //! code that a sandbox governs attached code to an object of the value by name (an import, a module load, a parse
+    //! or a commit into a Program) when it was not registered: no registration accepts it (qore#9569; see
+    //! qore_object_mark_governed_attach()); not a busy state: the change cannot be made again
+    QRMR_GOVERNED_ATTACH,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
 struct QoreRegisteredMarkFailure {
     QoreRegisteredMarkReason reason = QRMR_NONE;
-    //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused)
+    //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused; for
+    //! QRMR_SANDBOX_CLASS: the class of the object refused)
     std::string class_name;
-    //! for QRMR_NOT_DETACHED: the object refused is the one that the walk was made for, not one that it holds
+    //! for QRMR_NOT_DETACHED, QRMR_SANDBOX_CLASS and QRMR_SANDBOX_CODE: the value refused is the one that the walk was
+    //! made for, not one that it holds
     bool self = false;
     //! for QRMR_REFERENCE: the description of the storage that the reference designates (a string literal, ex: "a
     //! global variable"), or nullptr
     const char* reference_storage = nullptr;
+    //! for QRMR_GOVERNED_ATTACH: the change that governed code made and its Program (see
+    //! qore_object_governed_attach_desc())
+    std::string cause;
 };
 
 //! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
@@ -159,6 +439,12 @@ public:
 
     //! Adds a value to walk; may throw std::bad_alloc
     DLLLOCAL virtual void addValue(const QoreValue v) = 0;
+
+    //! Accepts a weak reference to a list or a hash of the values walked whose target another member of the object
+    //! that run() is given as locked (the members other than \a member, read under its lock when the walk ends) holds
+    //! through a strong reference of lists and hashes: the object is registered, so the target is part of the
+    //! registered graph, whose changes are checked (qore#6948); may throw std::bad_alloc
+    DLLLOCAL virtual void acceptWeakTargetsOfLockedObject(const std::string& member) = 0;
 
     //! Walks and marks
     /** @param locked the object whose write lock the thread holds (an lvalue write of a member of it), or nullptr; it
@@ -224,7 +510,17 @@ DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
         const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
 
+//! Returns true if \a pd is the private data of a Program (\a cid) that is sandboxed (qore#6948)
+DLLLOCAL bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPrivateData* pd);
+
 #ifdef DEBUG
+//! Sets the code that the next store of a Promise of the calling thread runs once, after the value is checked for the
+//! Promise and its Future and before the state is set under the lock of the Future (tests, qore#6948)
+DLLLOCAL void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook);
+//! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
+//! it checked them and before it stores them, with the object pinned if it was not registered (QoreRegisteredStore;
+//! tests, qore#6948)
+DLLLOCAL void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
 DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
@@ -446,6 +742,13 @@ public:
 
     DLLLOCAL bool checkData(qore_classid_t key) const {
         return keymap.find(key) != keymap.end();
+    }
+
+    //! returns the private data of the class \a key without a reference, for a caller that holds the lock of the
+    //! object (qore#6948)
+    DLLLOCAL AbstractPrivateData* peekPrivateData(qore_classid_t key) const {
+        keymap_t::const_iterator i = keymap.find(key);
+        return i == keymap.end() ? nullptr : i->second.first;
     }
 
     //! gives references to the private data with their class IDs (qore#7745), not the virtual entries of base classes,
@@ -813,6 +1116,15 @@ public:
         a bit of WG_MEMBER_WRITE: member writes do not test it
     */
     static constexpr uint8_t WG_LOGGER_PUBLISHED = 32;
+    //! write_gate: code that a sandbox governs attached code to the object by name (an import, a load, a parse or a
+    //! commit into a Program) when it was not registered; set once, never cleared, and no registration accepts the
+    //! object (qore#9569; see qore_object_mark_governed_attach()).  Not a member-write bit: it changes no write
+    static constexpr uint8_t WG_GOVERNED_ATTACH = 64;
+    //! write_gate: set with WG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
+    //! a governed parse or commit also makes the Program a sandboxed one, which host code may register as a handle,
+    //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
+    //! taken as a handle is of this bit (qore#9569)
+    static constexpr uint8_t WG_GOVERNED_ATTACH_BY_NAME = 128;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -822,8 +1134,13 @@ public:
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        + WG_LOGGER_PUBLISHED == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
-        | WG_LOGGER_PUBLISHED), "the write_gate bits must not overlap");
+        + WG_LOGGER_PUBLISHED + WG_GOVERNED_ATTACH + WG_GOVERNED_ATTACH_BY_NAME
+        == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
+            | WG_LOGGER_PUBLISHED | WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME),
+        "the write_gate bits must not overlap");
+    static_assert((WG_MEMBER_WRITE & (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME)) == 0
+        && (WG_SHARE_BITS & (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME)) == 0,
+        "the governed-attach mark changes no write and no share state");
     static_assert((WG_MEMBER_WRITE & (WG_PROCESS_CONSTANT | WG_LOGGER_PUBLISHED)) == 0
         && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
         "every share bit takes a member write off its fast path; a process constant is tested where it is written");
@@ -886,6 +1203,17 @@ public:
     */
     DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
 
+    //! Returns 1 if the object is a handle of a sandboxed Program and holds nothing else (no members), 0 if not, -1 if
+    //! another thread holds its lock now and \a wait is false, -2 if the calling thread does; decided with its read
+    //! lock held, which is waited for if \a wait is true (a walk that holds no lock, as for any lock that it reads)
+    //! and taken only if it is free otherwise, but for an object whose class does not inherit Program, which is none
+    //! (0) at once (qore#6948)
+    /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
+        an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
+        of the registry
+    */
+    DLLLOCAL int isSandboxedProgramHandle(bool wait = false);
+
     //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {
         return write_gate.load(std::memory_order_acquire) & WG_SHARE_BITS;
@@ -905,6 +1233,24 @@ public:
     //! Returns true if a process-wide registration accepted the object; see WG_REGISTERED
     DLLLOCAL bool isRegistered() const {
         return write_gate.load(std::memory_order_acquire) & WG_REGISTERED;
+    }
+
+    //! Marks the object as one that governed code attached code to (see WG_GOVERNED_ATTACH; qore#9569); \a by_name:
+    //! by a change other than a parse or a commit (see WG_GOVERNED_ATTACH_BY_NAME)
+    DLLLOCAL void setGovernedAttach(bool by_name) {
+        write_gate.fetch_or(by_name ? (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME) : WG_GOVERNED_ATTACH,
+            std::memory_order_release);
+    }
+
+    //! Returns true if governed code attached code to the object by a change other than a parse or a commit (see
+    //! WG_GOVERNED_ATTACH_BY_NAME; qore#9569)
+    DLLLOCAL bool hasGovernedAttachByName() const {
+        return write_gate.load(std::memory_order_acquire) & WG_GOVERNED_ATTACH_BY_NAME;
+    }
+
+    //! Returns true if governed code attached code to the object (see WG_GOVERNED_ATTACH; qore#9569)
+    DLLLOCAL bool hasGovernedAttach() const {
+        return write_gate.load(std::memory_order_acquire) & WG_GOVERNED_ATTACH;
     }
 
     //! Marks a registered object as one whose contents are still to be read; see WG_REGISTERED_PENDING

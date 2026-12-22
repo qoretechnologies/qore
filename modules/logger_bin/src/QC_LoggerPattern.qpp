@@ -61,7 +61,7 @@
 
     @since %Qore 2.0
 */
-qclass LoggerPattern [ns=Qore::Logger; arg=QoreLoggerPattern* pat; values_visitor=qore_logger_pattern_check_values];
+qclass LoggerPattern [ns=Qore::Logger; arg=QoreLoggerPattern* pat; flags=registrable; values_visitor=qore_logger_pattern_check_values];
 
 //! Creates the object
 /** @par Example:

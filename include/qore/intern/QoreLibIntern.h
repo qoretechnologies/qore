@@ -812,6 +812,9 @@ DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const Abst
     bool registered_path);
 //! returns true if \a n is a list or a hash that a weak reference pinned (qore#7318)
 DLLLOCAL bool qore_weak_target_is_pinned(const AbstractQoreNode* n);
+//! returns true if \a n is a list or a hash that a weak reference pinned and that a registered graph holds (or held):
+//! its weak_registered mark (qore#8936); a write through a weak reference to it follows the rule of its owner
+DLLLOCAL bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n);
 //! marks every pinned list and hash of the value \a v as part of a registered graph (qore#8936), not following
 //! objects or weak references; may throw std::bad_alloc, with the containers that it reached marked
 DLLLOCAL void qore_weak_target_mark_pinned_graph(const QoreValue& v);
@@ -821,6 +824,16 @@ DLLLOCAL void qore_weak_target_mark_registered(const QoreValue& v);
 //! marks the list or hash \a v as part of a registered graph if a weak reference pinned it (qore#8936): the walk that
 //! marks a registered graph reaches it; another value is left as it is
 DLLLOCAL void qore_weak_target_mark_registered_if_pinned(const QoreValue& v);
+
+//! Marks a list or a hash as reached by a process-wide registration or a publication (qore#6948)
+/** Code that a sandbox governs cannot change such a container through a weak reference (see
+    LValueHelper::lockWeakHash()): a weak reference is the only reference that shares a container with its holder, and
+    a change made through it passes no check of the holder; any other node is ignored
+*/
+DLLLOCAL void qore_container_mark_registered(const AbstractQoreNode* n);
+
+//! Returns true if \a n is a list or a hash that qore_container_mark_registered() marked (qore#6948)
+DLLLOCAL bool qore_container_is_registered(const AbstractQoreNode* n);
 //! Whether retaining a replaced return could postpone an object destructor (#5992, #7022).
 DLLLOCAL bool qore_return_release_observable(const QoreValue& value);
 

@@ -1,0 +1,559 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredProgramAttachTest
+
+#! Code that a sandbox governs attaches no code or storage to a registered Program by name (qore#6948)
+/** A Program that a process-wide registration accepted runs for every user of the registry: the methods that give it
+    code or storage by name (importFunction(), importGlobalVariable(), importClass(), importHashDecl(),
+    parseCommit(), the module loaders, the importSystem*() methods and issueModuleCmd()) are refused to code that a
+    sandbox governs as an attach to a registered object, and allowed for a Program that is not registered and to host
+    code.  The debugging API (ProgramControl) changes no Program that no sandbox governs for governed code, as its
+    object is not the registered one.
+*/
+
+#! a debugger that does nothing at its events
+class QuietDebugger inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) {}
+    onDetach(ProgramControl pgm, reference rs, reference rts) {}
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {}
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {}
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+#! the host lends its caller the registered value under \a key
+auto sub host_registry_get(string key) {
+    return get_app_registry(key);
+}
+
+#! the Programs that the host lends its callers, which are not registered
+our hash<string, Program> lent_programs;
+
+#! the host lends its caller a Program that is not registered
+Program sub host_program(string key) {
+    return lent_programs{key};
+}
+
+#! the ProgramControl objects that the host lends its callers
+our hash<string, ProgramControl> lent_controls;
+
+#! the host lends its caller a ProgramControl
+ProgramControl sub host_control(string key) {
+    return lent_controls{key};
+}
+
+#! the objects of the debugging API that the host lends its callers, bound to its Programs
+our hash<string, object> lent_objects;
+
+#! the host lends its caller an object of the debugging API
+object sub host_object(string key) {
+    return lent_objects{key};
+}
+
+class SandboxRegisteredProgramAttachTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+        const TenantSource = "
+class TBox {}
+
+hashdecl THash {
+    int a = 1;
+}
+
+our auto tg = 'tenant';
+
+string sub tenant_fn() {
+    return 'tenant';
+}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+Program sub get(string key, bool registered) {
+    return registered ? host_registry_get(key) : host_program(key);
+}
+
+string sub import_function(string key, bool registered) {
+    return run(sub () { get(key, registered).importFunction('tenant_fn'); return 'done'; });
+}
+
+string sub import_function_as(string key, bool registered) {
+    return run(sub () { get(key, registered).importFunction('tenant_fn', 'tenant_fn2'); return 'done'; });
+}
+
+string sub import_global(string key, bool registered) {
+    return run(sub () { get(key, registered).importGlobalVariable('tg'); return 'done'; });
+}
+
+string sub import_class(string key, bool registered) {
+    return run(sub () { get(key, registered).importClass('TBox'); return 'done'; });
+}
+
+string sub import_hashdecl(string key, bool registered) {
+    return run(sub () { get(key, registered).importHashDecl('THash'); return 'done'; });
+}
+
+string sub parse_commit(string key, bool registered) {
+    return run(sub () { get(key, registered).parseCommit(); return 'done'; });
+}
+
+string sub parse_rollback(string key, bool registered) {
+    return run(sub () { get(key, registered).parseRollback(); return 'done'; });
+}
+
+string sub clear_object_cache(string key, bool registered) {
+    return run(sub () { get(key, registered).clearObjectCache(); return 'done'; });
+}
+
+string sub clear_object_cache_cutoff(string key, bool registered) {
+    return run(sub () { get(key, registered).clearObjectCache(now_us()); return 'done'; });
+}
+
+string sub skip_pending(string key, bool registered) {
+    return run(sub () { get(key, registered).skipPendingStatements(); return 'done'; });
+}
+
+string sub unsubscribe_events(string key, bool registered) {
+    return run(sub () { get(key, registered).unsubscribeThreadEvents(-1); return 'done'; });
+}
+
+string sub load_mod(string key, bool registered) {
+    return run(sub () { get(key, registered).loadModule('Util'); return 'done'; });
+}
+
+string sub import_system_api(string key, bool registered) {
+    return run(sub () { get(key, registered).importSystemApi(); return 'done'; });
+}
+
+string sub import_system_functions(string key, bool registered) {
+    return run(sub () { get(key, registered).importSystemFunctions(); return 'done'; });
+}
+
+string sub issue_module_cmd(string key, bool registered) {
+    return run(sub () { get(key, registered).issueModuleCmd('Util', 'x'); return 'done'; });
+}
+
+string sub control_set_global(string key) {
+    return run(sub () { host_control(key).setGlobalVarValue('g', 1); return 'done'; });
+}
+
+string sub control_delete_breakpoints(string key) {
+    return run(sub () { host_control(key).deleteAllBreakpoints(); return 'done'; });
+}
+
+string sub control_assign_breakpoint(string key) {
+    return run(sub () { host_control(key).assignBreakpoint(new Breakpoint()); return 'done'; });
+}
+
+#! the tenant calls \a method with \a args on the Program
+string sub call_method(string key, bool registered, string method, *softlist<auto> args) {
+    return run(sub () { call_object_method_args(get(key, registered), method, args); return 'done'; });
+}
+
+#! the tenant calls \a method with \a args on an object of the debugging API that its host lends it
+string sub call_lent(string key, string method, *softlist<auto> args) {
+    return run(sub () { call_object_method_args(host_object(key), method, args); return 'done'; });
+}
+
+#! the tenant cancels a thread of a Program through a ProgramControl that its host lends it
+string sub control_cancel_thread(string key, int tid) {
+    return run(sub () { host_control(key).cancelThread(tid); return 'done'; });
+}
+
+#! the tenant assigns a breakpoint that its host lends it to its own Program
+string sub own_assign_lent(string bkey) {
+    return run(sub () { ProgramControl pc = ProgramControl::getProgram(); pc.assignBreakpoint(host_object(bkey)); return 'done'; });
+}
+
+#! the tenant assigns a breakpoint that its host lends it through a ProgramControl that its host lends it
+string sub control_assign_lent(string key, string bkey) {
+    return run(sub () { host_control(key).assignBreakpoint(host_object(bkey)); return 'done'; });
+}
+
+#! the tenant assigns a breakpoint of its own to a Program through a ProgramControl that its host lends it
+string sub bp_assign_program(string key) {
+    return run(sub () { Breakpoint b(); b.assignProgram(host_control(key)); return 'done'; });
+}
+
+#! a debugger of the tenant that does nothing at its events
+class TenantDebugger inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) {} onDetach(ProgramControl pgm, reference rs, reference rts) {} onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {} onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {} onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {} onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {} onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+#! the tenant attaches a debugger of its own to a Program through a ProgramControl that its host lends it
+string sub debug_add_program(string key) {
+    return run(sub () { TenantDebugger d(); d.addProgram(host_control(key)); return 'done'; });
+}
+";
+    }
+
+    constructor() : Test("SandboxRegisteredProgramAttachTest", "1.0") {
+        addTestCase("importFunction() into a registered Program", \importFunctionTest());
+        addTestCase("importGlobalVariable() into a registered Program", \importGlobalTest());
+        addTestCase("importClass() and importHashDecl() into a registered Program", \importTypeTest());
+        addTestCase("parseCommit() of a registered Program", \parseCommitTest());
+        addTestCase("parseRollback() of a registered Program", \parseRollbackTest());
+        addTestCase("removals of code, objects and queues from a registered Program", \removalTest());
+        addTestCase("module and system API loads into a registered Program", \loadTest());
+        addTestCase("the host attaches to its own registered Program", \hostTest());
+        addTestCase("ProgramControl of a Program of the host", \programControlTest());
+        addTestCase("every load, import and commit method for a registered Program", \eachMethodTest());
+        addTestCase("Breakpoint and DebugProgram of a Program of the host", \debuggerClassesTest());
+        addTestCase("threads and breakpoints of a Program of the host", \debuggerHostStateTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+        remove lent_programs;
+        remove lent_controls;
+        remove lent_objects;
+    }
+
+    #! a Program of the tenant, with the code \a extra added to its source and the parse options \a opts; run, so that
+    #! its globals have their values
+    private Program tenant(*string extra, int opts = 0) {
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | opts);
+        p.importFunction("host_registry_get");
+        p.importFunction("host_program");
+        p.importFunction("host_control");
+        p.importFunction("host_object");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        # trusted (governed): it may use the objects that its host lends it
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource + (extra ?? ""), "tenant");
+        p.run();
+        return p;
+    }
+
+    #! a Program of the host, with the parse options \a opts added
+    private Program hostProgram(*string pending, int opts = 0) {
+        Program hp(PO_NEW_STYLE | opts);
+        if (pending) {
+            # left pending: the commit is the call checked
+            hp.parsePending("our auto g; " + pending, "host-pending");
+            return hp;
+        }
+        hp.parse("our auto g;", "host-program");
+        hp.run();
+        return hp;
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test
+    private string register(string name, auto v) {
+        string k = sprintf("q6948fu9-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+        return k;
+    }
+
+    #! lends \a hp unregistered under \a name
+    private string lend(string name, Program hp) {
+        lent_programs{name} = hp;
+        return name;
+    }
+
+    #! the call \a func is refused for a registered Program, and allowed for one that is not
+    private checkPair(Program p, string func, Program reg, Program unreg) {
+        string k = register(func, reg);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction(func, k, True), func + " registered");
+        assertEq("\"done\"", p.callFunction(func, lend(func, unreg), False), func + " not registered");
+    }
+
+    importFunctionTest() {
+        Program p = tenant();
+        Program reg = hostProgram();
+        Program unreg = hostProgram();
+        checkPair(p, "import_function", reg, unreg);
+        # a reader of the registry would run the tenant's code as the host's
+        assertThrows("NO-FUNCTION", \reg.callFunction(), "tenant_fn");
+        assertEq("tenant", unreg.callFunction("tenant_fn"));
+
+        reg = hostProgram();
+        unreg = hostProgram();
+        checkPair(p, "import_function_as", reg, unreg);
+        assertThrows("NO-FUNCTION", \reg.callFunction(), "tenant_fn2");
+        assertEq("tenant", unreg.callFunction("tenant_fn2"));
+    }
+
+    importGlobalTest() {
+        Program p = tenant();
+        Program reg = hostProgram();
+        Program unreg = hostProgram();
+        checkPair(p, "import_global", reg, unreg);
+        assertEq(NOTHING, reg.getGlobalVariable("tg"));
+        assertEq("tenant", unreg.getGlobalVariable("tg"));
+    }
+
+    importTypeTest() {
+        Program p = tenant();
+        checkPair(p, "import_class", hostProgram(), hostProgram());
+        checkPair(p, "import_hashdecl", hostProgram(), hostProgram());
+    }
+
+    parseCommitTest() {
+        Program p = tenant();
+        Program reg = hostProgram("int sub pending_fn() { return 1; }");
+        Program unreg = hostProgram("int sub pending_fn() { return 1; }");
+        checkPair(p, "parse_commit", reg, unreg);
+        # the pending code is not committed: the Program is still being parsed
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \reg.callFunction(), "pending_fn");
+        assertEq(1, unreg.callFunction("pending_fn"));
+    }
+
+    parseRollbackTest() {
+        # a rollback drops the pending code: refused for the registered Program, which can still commit it
+        Program p = tenant();
+        Program reg = hostProgram("int sub pending_fn() { return 2; }");
+        Program unreg = hostProgram("int sub pending_fn() { return 2; }");
+        checkPair(p, "parse_rollback", reg, unreg);
+        reg.parseCommit();
+        assertEq(2, reg.callFunction("pending_fn"));
+        unreg.parseCommit();
+        assertThrows("NO-FUNCTION", \unreg.callFunction(), "pending_fn");
+    }
+
+    loadTest() {
+        Program p = tenant();
+        checkPair(p, "load_mod", hostProgram(), hostProgram());
+        # Programs without the system API whose options are not locked, into which it can be imported
+        checkPair(p, "import_system_api", hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS),
+            hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS));
+        checkPair(p, "import_system_functions", hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS),
+            hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS));
+        # issueModuleCmd() is refused before the module is asked; Util has no module command, so it fails when not
+        # registered
+        string k = register("issue_module_cmd", hostProgram());
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("issue_module_cmd", k, True));
+        assertNeq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("issue_module_cmd",
+            lend("issue_module_cmd", hostProgram()), False));
+    }
+
+    hostTest() {
+        Program hp = hostProgram("int sub pending_fn() { return 2; }");
+        register("host", hp);
+        hp.importGlobalVariable("lent_programs");
+        hp.parseCommit();
+        assertEq(2, hp.callFunction("pending_fn"));
+        hp.loadModule("Util");
+    }
+
+    removalTest() {
+        Program p = tenant();
+        foreach string func in ("clear_object_cache", "clear_object_cache_cutoff", "skip_pending",
+                "unsubscribe_events") {
+            checkPair(p, func, hostProgram(), hostProgram());
+        }
+    }
+
+    programControlTest() {
+        Program p = tenant();
+        Program hp = hostProgram();
+        lent_controls.host = ProgramControl::resolveProgramId(hp.getProgramId());
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_set_global", "host"));
+        assertEq(NOTHING, hp.getGlobalVariable("g"));
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_delete_breakpoints", "host"));
+        # the host changes it
+        lent_controls.host.setGlobalVarValue("g", 2);
+        assertEq(2, hp.getGlobalVariable("g"));
+        # a ProgramControl of a sandboxed Program: allowed
+        Program sp = tenant("our auto g;");
+        lent_controls.tenant = ProgramControl::resolveProgramId(sp.getProgramId());
+        assertEq("\"done\"", p.callFunction("control_set_global", "tenant"));
+        assertEq(1, sp.getGlobalVariable("g"));
+    }
+
+    #! each method of the class that loads, imports or commits code into a Program, with a call that does not reach
+    #! the registered-object check otherwise: refused for a registered Program before it does anything, and not
+    #! refused as a registered one when it is not (qore#6948)
+    eachMethodTest() {
+        # the methods of the INJECTION domain are available to it
+        Program p = tenant(NOTHING, PO_ALLOW_INJECTION);
+        Program arg(PO_NEW_STYLE);
+        list<list<auto>> calls = (
+            ("loadModuleWarn", ("Util",)),
+            ("loadUserModuleWithProgram", ("q6948-no-such-module", arg)),
+            ("loadUserModuleWithProgramWarn", ("q6948-no-such-module", arg)),
+            ("loadApplyToUserModule", ("q6948-no-such-module",)),
+            ("loadApplyToUserModuleWarn", ("q6948-no-such-module",)),
+            ("loadApplyToPrivateUserModule", ("q6948-no-such-module",)),
+            ("loadApplyToPrivateUserModuleWarn", ("q6948-no-such-module",)),
+            ("importSystemClasses", ()),
+            ("importSystemHashDecls", ()),
+            ("importSystemConstants", ()),
+            ("importGlobalVariable", ("tg", "tg2")),
+            ("parseCommit", (WARN_DEFAULT,)),
+        );
+        foreach list<auto> c in (calls) {
+            string method = c[0];
+            *string pending = method == "parseCommit" ? "int sub pending_fn() { return 3; }" : NOTHING;
+            int opts = method =~ /^importSystem/ ? PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS : 0;
+            string k = register("each-" + method, hostProgram(pending, opts));
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_method", k, True, method, c[1]),
+                method + " registered");
+            assertNeq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_method",
+                lend("each-" + method, hostProgram(pending, opts)), False, method, c[1]), method + " not registered");
+        }
+        # what the calls that succeed attach to the Program that is not registered
+        assertEq("tenant", lent_programs."each-importGlobalVariable".getGlobalVariable("tg2"));
+        assertEq(3, lent_programs."each-parseCommit".callFunction("pending_fn"));
+        # ProgramControl::assignBreakpoint() for a Program of the host
+        Program hp = hostProgram(NOTHING, PO_ALLOW_DEBUGGER);
+        lent_controls.assign = ProgramControl::resolveProgramId(hp.getProgramId());
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_assign_breakpoint", "assign"));
+        assertEq((), lent_controls.assign.getBreakpoints());
+    }
+
+    #! the debugging API outside ProgramControl changes no Program of the host for code that a sandbox governs: a
+    #! Breakpoint or DebugProgram object is not the registered Program object either (qore#6948)
+    debuggerClassesTest() {
+        Program p = tenant();
+        Program hp = hostProgram(NOTHING, PO_ALLOW_DEBUGGER);
+        ProgramControl pc = ProgramControl::resolveProgramId(hp.getProgramId());
+        lent_controls.dbg = pc;
+        # the tenant's own objects, bound to a Program of the host
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("bp_assign_program", "dbg"));
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("debug_add_program", "dbg"));
+
+        # a breakpoint of the host assigned to its Program, lent to the tenant
+        Breakpoint b();
+        b.assignProgram(pc);
+        lent_objects.bp = b;
+        Breakpoint b2();
+        lent_objects.bp2 = b2;
+        list<list<auto>> bp_calls = (
+            ("setEnabled", (True,)),
+            ("setPolicy", (BreakpointPolicyAccept,)),
+            ("unassignProgram", ()),
+            ("assignStatement", (1,)),
+            ("unassignStatement", (1,)),
+            ("setThreadIds", ((1,),)),
+            ("addThreadId", (1,)),
+            ("removeThreadId", (1,)),
+            ("clearThreadIds", ()),
+        );
+        foreach list<auto> c in (bp_calls) {
+            assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("call_lent", "bp", c[0], c[1]),
+                "Breakpoint::" + c[0]);
+        }
+        # a breakpoint of the host that no Program has: the Program that it would be assigned to is checked
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("call_lent", "bp2", "assignProgram", pc));
+        assertEq(hp.getProgramId(), b.getProgram().getProgramId());
+        assertFalse(b.getEnabled());
+        assertEq(BreakpointPolicyNone, b.getPolicy());
+        assertThrows("BREAKPOINT-ERROR", \b2.getProgram());
+
+        # a debugger of the host that debugs its Program, lent to the tenant
+        QuietDebugger d();
+        d.addProgram(pc);
+        on_exit d.waitForTerminationAndClear();
+        lent_objects.dp = d;
+        list<list<auto>> dp_calls = (
+            ("removeProgram", (pc,)),
+            ("addDataBreakpoint", (pc, <DataBreakpointTarget>{"var": "g"})),
+            ("removeDataBreakpoint", (pc, 1)),
+            ("setDataBreakpointEnabled", (pc, 1, False)),
+            ("attachThread", (pc, gettid())),
+            ("jumpThread", (pc, gettid(), 1)),
+            ("breakProgramThread", (pc, gettid())),
+            ("setProgramTerminating", (pc,)),
+            ("breakProgram", (pc,)),
+            ("waitForTerminationAndClear", ()),
+        );
+        foreach list<auto> c in (dp_calls) {
+            assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("call_lent", "dp", c[0], c[1]),
+                "DebugProgram::" + c[0]);
+        }
+        assertEq(1, d.getAllPrograms().size());
+        assertEq((), d.getDataBreakpoints(pc));
+
+        # a sandboxed Program: allowed
+        Program sp = tenant("our auto g;");
+        lent_controls.tenant = ProgramControl::resolveProgramId(sp.getProgramId());
+        assertEq("\"done\"", p.callFunction("bp_assign_program", "tenant"));
+        assertEq("\"done\"", p.callFunction("debug_add_program", "tenant"));
+        # the host changes its own
+        b.setEnabled(True);
+        assertTrue(b.getEnabled());
+        assertGt(0, d.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "g"}));
+    }
+
+    #! the debugging API cancels no thread of a Program of the host, and takes no breakpoint away from one, for code
+    #! that a sandbox governs; ProgramControl::assignBreakpoint() and Breakpoint::assignProgram() check the Program
+    #! that the breakpoint is assigned to as well as the one that it is assigned to then (qore#6948)
+    debuggerHostStateTest() {
+        Program p = tenant();
+        # a thread of a Program of the host, waiting for its gate
+        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Counter entered(1);
+        Counter gate(1);
+        Queue done();
+        # the thread starts in run(), after the globals are set
+        hp.parse("our Counter entered; our Counter gate; our Queue done; "
+            "background sub () { try { entered.dec(); gate.waitForZero(); done.push('finished'); } "
+            "catch (hash<ExceptionInfo> ex) { clear_thread_cancel(); done.push(ex.err); } }();", "worker");
+        hp.setGlobalVarValue("entered", entered);
+        hp.setGlobalVarValue("gate", gate);
+        hp.setGlobalVarValue("done", done);
+        hp.run();
+        entered.waitForZero();
+        list<int> tids = hp.getThreadList();
+        assertEq(1, tids.size());
+        lent_controls.cancel = ProgramControl::resolveProgramId(hp.getProgramId());
+        {
+            on_exit gate.dec();
+            assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_cancel_thread", "cancel", tids[0]));
+        }
+        # the thread was not cancelled
+        assertEq("finished", done.get(5000));
+        assertTrue(hp.waitForThreads(5000));
+
+        # a Program of the tenant's sandbox: not refused (the thread ID is checked then)
+        Program sp = tenant("our auto g;");
+        lent_controls.own = ProgramControl::resolveProgramId(sp.getProgramId());
+        assertEq("error: PROGRAM-THREAD-ERROR", p.callFunction("control_cancel_thread", "own", -1));
+
+        # a breakpoint of the host assigned to its Program, lent to the tenant
+        ProgramControl pc = ProgramControl::resolveProgramId(hp.getProgramId());
+        Breakpoint b();
+        b.assignProgram(pc);
+        lent_objects.hbp = b;
+        # neither the tenant's own Program nor one of its sandbox takes it, which would unassign it from the host's
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("own_assign_lent", "hbp"));
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_assign_lent", "own", "hbp"));
+        # nor does Breakpoint::assignProgram() move it to one
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("call_lent", "hbp", "assignProgram",
+            lent_controls.own));
+        assertEq(hp.getProgramId(), b.getProgram().getProgramId());
+        assertEq(1, pc.getBreakpoints().size());
+        assertEq((), lent_controls.own.getBreakpoints());
+
+        # a breakpoint of a Program of the tenant's sandbox moves to the tenant's own Program
+        Breakpoint tb();
+        tb.assignProgram(lent_controls.own);
+        lent_objects.tbp = tb;
+        assertEq("\"done\"", p.callFunction("own_assign_lent", "tbp"));
+        assertEq(p.getProgramId(), tb.getProgram().getProgramId());
+        assertEq((), lent_controls.own.getBreakpoints());
+    }
+}

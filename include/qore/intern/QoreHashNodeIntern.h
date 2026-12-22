@@ -658,6 +658,11 @@ public:
     //! (or held): a write through a weak reference to it applies the rule of its owner, which the write does not
     //! resolve (see LValueHelper::lockWeakHash(), qore#8936); never cleared
     std::atomic<bool> weak_registered{false};
+    //! set when a process-wide registration or a publication reaches the hash, or a weak reference to it is taken
+    //! through one (see qore_container_mark_registered()): code that a sandbox governs cannot change it through a weak
+    //! reference, which no check of the registered values sees (qore#6948); never cleared; unlike weak_registered,
+    //! also set on a hash that no weak reference pinned; in the padding before weak_commits
+    std::atomic<bool> registry_reached{false};
     //! the number of the commits of changes made to the hash through weak references while it is part of a registered
     //! graph (LValueHelper::commitWeakRegistered(), qore#8936), modulo 2^16: a commit that waited with the lvalue's lock
     //! released tells by it that another one was made meanwhile; in the padding before weak_holders
@@ -2007,6 +2012,16 @@ public:
                 a->incScanCount(1);
             }
         }
+    }
+
+    //! marks the hash as reached by a process-wide registration or a publication (see registry_reached)
+    DLLLOCAL static void markRegistryReached(const QoreHashNode& h) {
+        h.priv->weak_registered.store(true, std::memory_order_release);
+    }
+
+    //! returns true if the hash is reached by a process-wide registration or a publication (see registry_reached)
+    DLLLOCAL static bool isRegistryReached(const QoreHashNode& h) {
+        return h.priv->weak_registered.load(std::memory_order_acquire);
     }
 
     DLLLOCAL static unsigned getScanCount(const QoreHashNode& h) {

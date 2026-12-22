@@ -1739,7 +1739,9 @@ object sub make_obj() {
         # a logger that a sandboxed tenant created is still refused for its sandbox
         Program t = tenant();
         object tenant_logger = t.callFunction("new_logger");
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "provenance of a sandbox", \set_async_io_logger(),
+        # refused for its sandbox: the class that the tenant declared is found first (qore#6948)
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "provenance of a sandbox|runs the code of a sandboxed Program",
+            \set_async_io_logger(),
             (tenant_logger,));
         assertEq(logger, get_async_io_logger());
     }

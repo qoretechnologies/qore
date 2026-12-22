@@ -97,6 +97,21 @@ public:
         return values ? values->getKeyValue(key).refSelf() : QoreValue();
     }
 
+    // returns the values that the storage holds for the value-aware registration checks (qore#6948); the mutex is a
+    // leaf lock: no Qore code runs while it is held (a replaced value is released after it)
+    DLLLOCAL QoreListNode* getValuesForCheck() {
+        std::lock_guard<std::mutex> lock(mutex);
+        try {
+            QoreListNode* rv = new QoreListNode(autoTypeInfo);
+            if (values) {
+                rv->push(values->hashRefSelf(), nullptr);
+            }
+            return rv;
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
+
     DLLLOCAL void clear(ExceptionSink* xsink) {
         QoreHashNode* old;
         {
@@ -309,13 +324,19 @@ void init_member_accessor_probe_members(QoreClass& qc) {
     add_probe_member(qc, "fail", Public, autoTypeInfo, MemberAccessorProbeMember::FailWrite);
 }
 
+// the values of the external storage, for the value-aware registration checks (qore#6948)
+static QoreListNode* member_accessor_probe_check_values(AbstractPrivateData* pd) {
+    return static_cast<MemberAccessorProbeData*>(pd)->getValuesForCheck();
+}
+
 //! builtin test class with declared members held in its private data
 /** The static variables \c scount (int), \c sany (auto) and \c sstr (*string) are read and written through accessors.
     The members \c count (int), \c h (*hash), \c any (auto), \c bad (int, whose getter returns a string),
     \c fail (auto, whose setter raises an exception) and the private member \c secret (int) are read and written
     through accessors; \c declared is an ordinary member.
 */
-qclass MemberAccessorProbe [arg=MemberAccessorProbeData* probe; ns=Qore::CppApiTest];
+qclass MemberAccessorProbe [arg=MemberAccessorProbeData* probe; ns=Qore::CppApiTest;
+    values_visitor=member_accessor_probe_check_values];
 
 //! creates the external storage
 /** @throw none */

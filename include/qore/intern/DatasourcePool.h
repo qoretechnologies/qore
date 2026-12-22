@@ -100,8 +100,10 @@ protected:
     Queue* q;
     // Queue argument
     QoreValue arg{};
-    // mutation observer context shared by every connection in the pool; nullptr = unmonitored
-    SqlMutationContext* mctx = nullptr;
+    // mutation observer context shared by every connection in the pool; nullptr = unmonitored.  Created with values_m
+    // held, also by the registration walk of the pool, which holds no other lock of it (qore#6948), so read
+    // atomically by the code that holds the pool lock only
+    std::atomic<SqlMutationContext*> mctx{nullptr};
 
 public:
     //! creates the configuration of a pool; the calling code is recorded as the setter of the options
@@ -161,20 +163,48 @@ public:
         once released.
     */
     DLLLOCAL void del(ExceptionSink* xsink) {
-        if (q) {
-            q->deref(xsink);
-            q = nullptr;
+        visited_values v;
+        takeVisitedValues(v);
+        v.del(xsink);
+    }
+
+    //! the values of the configuration that the private-data visitor of the pool reads under its values_m (qore#6948)
+    struct visited_values {
+        Queue* q = nullptr;
+        QoreValue arg;
+        QoreHashNode* opts = nullptr;
+        SqlMutationContext* mctx = nullptr;
+
+        DLLLOCAL void del(ExceptionSink* xsink) {
+            if (q) {
+                q->deref(xsink);
+                q = nullptr;
+            }
+            arg.discard(xsink);
+            arg = QoreValue();
+            if (opts) {
+                opts->deref(xsink);
+                opts = nullptr;
+            }
+            if (mctx) {
+                mctx->deref(xsink);
+                mctx = nullptr;
+            }
         }
-        arg.discard(xsink);
+    };
+
+    //! takes the values that the visitor reads without releasing them (qore#6948)
+    /** The pool calls it under values_m and releases the values after it, as the visitor reads them under values_m
+        only, and releasing a value can run Qore code
+    */
+    DLLLOCAL void takeVisitedValues(visited_values& v) {
+        v.q = q;
+        q = nullptr;
+        v.arg = arg;
         arg = QoreValue();
-        if (opts) {
-            opts->deref(xsink);
-            opts = nullptr;
-        }
-        if (mctx) {
-            mctx->deref(xsink);
-            mctx = nullptr;
-        }
+        v.opts = opts;
+        opts = nullptr;
+        v.mctx = mctx.exchange(nullptr, std::memory_order_acq_rel);
     }
 
     // the first connection (opened in the DatasourcePool constructor) is passed with an xsink obj
@@ -196,27 +226,45 @@ public:
         arg = n_arg;
     }
 
+    //! swaps q/arg without releasing the old values (caller releases them outside values_m; qore#6948, #8061)
+    DLLLOCAL void swapQueue(Queue* n_q, QoreValue n_arg, Queue*& old_q, QoreValue& old_arg) {
+        old_q = q;
+        old_arg = arg;
+        q = n_q;
+        arg = n_arg;
+    }
+
     //! returns the mutation context, creating it if necessary; the config keeps the reference
     /** New connections created from this config inherit the context, which is what makes an
         observer registered on the pool apply to connections opened later, and what keeps a
         per-thread declaration valid across connection allocation and release
     */
+    /** Called with values_m of the pool held; also by the registration walk of the pool (qore#6948), which gives a
+        registered pool a context in which it is recorded, so that a context shared or inherited later by a copy is
+        one that its registration reads; DatasourcePool::getOrCreateMutationContext() shares it with the connections
+
+        @throw std::bad_alloc if the context cannot be allocated
+    */
     DLLLOCAL SqlMutationContext* getOrCreateMutationContext() {
-        if (!mctx) {
-            mctx = new SqlMutationContext;
+        SqlMutationContext* ctx = mctx.load(std::memory_order_acquire);
+        if (!ctx) {
+            ctx = new SqlMutationContext;
+            mctx.store(ctx, std::memory_order_release);
         }
-        return mctx;
+        return ctx;
     }
 
     DLLLOCAL SqlMutationContext* getMutationContext() const {
-        return mctx;
+        return mctx.load(std::memory_order_acquire);
     }
+
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const;
 
     //! sets the mutation context of a configuration that has none, before its first connection is created; takes the
     //! reference passed (qore#9040)
     DLLLOCAL void setMutationContext(SqlMutationContext* ctx) {
-        assert(!mctx);
-        mctx = ctx;
+        assert(!getMutationContext());
+        mctx.store(ctx, std::memory_order_release);
     }
 };
 
@@ -242,6 +290,9 @@ protected:
     std::unique_ptr<int64[]> tx_id_list;
     //! monotonic counter for per-allocation transaction IDs (0 means no allocation); protected by the pool lock
     int64 next_tx_id = 0;
+    //! leaf lock protecting visitor-read fields (warning_callback, callback_arg, config q/arg/mctx) so
+    //! getValuesForCheck() never blocks on or deadlocks with the main pool lock (qore#6948, #8061)
+    mutable QoreThreadLock values_m;
     //! the first connection of the pool, opened by init(); nullptr if it could not be opened
     /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
         replaced when it grows
@@ -289,6 +340,10 @@ protected:
     QoreDsConnectionName connection_name;
 
     bool valid;
+    //! true once the mutation context of the configuration is shared with the connections of the pool, with the pool
+    //! lock held (getOrCreateMutationContext()); the registration walk creates the context without sharing it
+    //! (qore#6948)
+    bool mctx_shared = false;
 
     //! the fork generation of the process that the pool's connections belong to; see forkCheckUnlocked()
     unsigned fork_generation = qore_fork_get_generation();
@@ -472,7 +527,13 @@ public:
         if (ROdereference()) {
             // the connections are closed here, where an error closing one can be raised
             closeConnections(xsink);
-            config.del(xsink);
+            // taken under values_m, which the private-data visitor reads them under, and released after it (qore#6948)
+            DatasourceConfig::visited_values old_config_values;
+            {
+                AutoLocker vl(values_m);
+                config.takeVisitedValues(old_config_values);
+            }
+            old_config_values.del(xsink);
             delete this;
         }
     }
@@ -551,6 +612,13 @@ public:
     DLLLOCAL bool hasMutationObserver() const;
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, ExceptionSink* xsink);
     DLLLOCAL int popMutationDeclaration(ExceptionSink* xsink);
+
+    //! returns the mutation context of the pool, or nullptr if it has none yet, for the check of a change of it
+    //! (SqlMutationGuardedChange; qore#6948); valid while the pool exists
+    DLLLOCAL const SqlMutationContext* getMutationContextForCheck() const {
+        AutoLocker vl(values_m);
+        return config.getMutationContext();
+    }
     //! pushes a declaration of the calling code, which \a scope describes (qore#9040); see
     //! SqlMutationContext::pushDeclaration()
     DLLLOCAL int pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
@@ -676,7 +744,13 @@ public:
     }
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink);
+
+    //! returns the Qore values held by the pool (warning callback/arg, options, event queue/arg, mutation observer/arg)
+    //! for the sandbox trusted-value check, or nullptr if the lock is contended or allocation fails
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
 };
+
+DLLLOCAL QoreListNode* qore_datasource_pool_check_values(AbstractPrivateData* pd);
 
 class DatasourcePoolActionHelper {
 protected:

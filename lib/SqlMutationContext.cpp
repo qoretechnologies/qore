@@ -43,8 +43,10 @@
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 #include <cstdio>
+#include <mutex>
 
 constinit thread_local SqlMutationDeclarationTicket* sql_mutation_declaration_ticket = nullptr;
 
@@ -130,6 +132,9 @@ int64 SqlMutationEvent::getMaskBit() const {
 SqlMutationContext::~SqlMutationContext() {
     assert(!observer);
     assert(!observer_arg);
+    for (Guard& g : guards) {
+        g.obj->tDeref();
+    }
 #ifdef DEBUG
     for (auto& i : tmap) {
         assert(i.second.decls.empty());
@@ -138,13 +143,202 @@ SqlMutationContext::~SqlMutationContext() {
 #endif
 }
 
+#ifdef DEBUG
+//! the code that the next guarded change of a mutation context of the thread runs after its check (tests, qore#6948)
+static constinit thread_local ResolvedCallReferenceNode* qore_dbg_mutation_guard_hook = nullptr;
+
+namespace {
+//! releases a hook that the thread set and no change used when the thread ends (qore#6948)
+void qore_dbg_release_mutation_guard_hook(void*) {
+    qore_dbg_set_mutation_guard_hook(nullptr);
+}
+}
+
+void qore_dbg_set_mutation_guard_hook(ResolvedCallReferenceNode* hook) {
+    // registered once, when a test sets a hook first
+    static std::once_flag cleanup_once;
+    if (hook) {
+        std::call_once(cleanup_once, [] () {
+            tclist.push(qore_dbg_release_mutation_guard_hook, nullptr);
+        });
+    }
+    if (qore_dbg_mutation_guard_hook) {
+        ExceptionSink xsink;
+        qore_dbg_mutation_guard_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_mutation_guard_hook = hook;
+}
+
+int qore_dbg_run_mutation_guard_hook(ExceptionSink* xsink) {
+    if (!qore_dbg_mutation_guard_hook) {
+        return 0;
+    }
+    ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_mutation_guard_hook, xsink);
+    qore_dbg_mutation_guard_hook = nullptr;
+    hook->execValue(nullptr, xsink).discard(xsink);
+    return *xsink ? -1 : 0;
+}
+#endif
+
+bool SqlMutationContext::addGuardLocked(QoreObject* guard, bool own, std::vector<QoreObject*>& dead) const {
+    for (Guard& g : guards) {
+        if (g.obj == guard) {
+            // an object recorded as one that inherits the context that shares it now cannot be: a context is the own
+            // context of the objects that it was made for only; kept as recorded
+            return true;
+        }
+    }
+    if (guards.size() >= guard_prune_at) {
+        // the objects that were deleted are removed first: a long-lived context that the walks of many short-lived
+        // objects read would otherwise keep them all, and every change of it would check them all (qore#6948); a
+        // change checked before keeps its own references to the objects that it checks (SqlMutationGuardedChange)
+        size_t n = 0;
+        for (const Guard& g : guards) {
+            if (!g.obj->isValid()) {
+                ++n;
+            }
+        }
+        if (n) {
+            try {
+                dead.reserve(dead.size() + n);
+            } catch (const std::bad_alloc&) {
+                return false;
+            }
+            // no allocation below: an object deleted since it was counted is kept for the next pass
+            size_t j = 0;
+            for (size_t i = 0, e = guards.size(); i < e; ++i) {
+                if (dead.size() < dead.capacity() && !guards[i].obj->isValid()) {
+                    dead.push_back(guards[i].obj);
+                    continue;
+                }
+                if (i != j) {
+                    guards[j] = guards[i];
+                }
+                ++j;
+            }
+            guards.resize(j);
+        }
+        // the next pass runs when the list has doubled: the cost of the passes stays linear in the additions
+        guard_prune_at = std::max<size_t>(16, guards.size() * 2);
+    }
+    try {
+        guards.push_back(Guard{guard, own});
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+    guard->tRef();
+    ++guard_gen;
+    return true;
+}
+
+bool SqlMutationContext::appendValuesForCheck(QoreListNode& rv, QoreObject* guard) const {
+    // the references of the deleted objects that the contexts drop, released after their locks
+    std::vector<QoreObject*> dead;
+    bool rc = true;
+    // the chain of inherited contexts is walked in a loop: it can be of any length (qore#9040)
+    for (const SqlMutationContext* c = this; c; c = c->inherited) {
+        // Leaf lock, never held while invoking observer callbacks; wait on it so concurrent queries do not refuse.
+        AutoLocker al(c->m);
+        // the object is recorded before the values are read, with the lock held: a change that is made after the
+        // read is checked against it (SqlMutationGuardedChange)
+        if (guard && !c->addGuardLocked(guard, c == this, dead)) {
+            rc = false;
+            break;
+        }
+        if (c->observer) {
+            rv.push(c->observer->refRefSelf(), nullptr);
+        }
+        if (c->observer_arg) {
+            rv.push(c->observer_arg.refSelf(), nullptr);
+        }
+    }
+    for (QoreObject* o : dead) {
+        o->tDeref();
+    }
+    return rc;
+}
+
+//! the guarded change of the mutation context of an object that the thread makes now, if any (qore#6948)
+static constinit thread_local SqlMutationGuardedChange* qore_sql_mutation_guarded_scope = nullptr;
+
+SqlMutationGuardedChange::SqlMutationGuardedChange(bool declaration) : prev(qore_sql_mutation_guarded_scope),
+        declaration(declaration) {
+    qore_sql_mutation_guarded_scope = this;
+}
+
+SqlMutationGuardedChange::~SqlMutationGuardedChange() {
+    qore_sql_mutation_guarded_scope = prev;
+    for (QoreObject* o : objs) {
+        o->tDeref();
+    }
+}
+
+int SqlMutationGuardedChange::check(const QoreObject* self, const SqlMutationContext* c, const QoreListNode* args,
+        const char* what, ExceptionSink* xsink) {
+    assert(!checked);
+    checked = true;
+    ctx = c;
+    if (c) {
+        AutoLocker al(c->m);
+        gen = c->guard_gen;
+        try {
+            objs.reserve(c->guards.size());
+            was.reserve(c->guards.size());
+        } catch (const std::bad_alloc&) {
+            qore_raise_allocation_failure(xsink, what);
+            return -1;
+        }
+        for (const SqlMutationContext::Guard& g : c->guards) {
+            // the declarations of a context reach only the objects that share it
+            if (g.obj == self || (declaration && !g.own)) {
+                continue;
+            }
+            g.obj->tRef();
+            objs.push_back(g.obj);
+        }
+    }
+    // checked without the lock: the check of a store marks the values of code that no sandbox governs
+    for (QoreObject* o : objs) {
+        bool reg = qore_object_is_registered(o);
+        was.push_back(reg);
+        if (reg && qore_registered_object_store_args(o, args, what, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+bool SqlMutationGuardedChange::staleLocked(const SqlMutationContext* c) {
+    SqlMutationGuardedChange* gc = qore_sql_mutation_guarded_scope;
+    // the first change of a context in the scope is the guarded one: a change that it causes (the release of the
+    // values that it replaces) is not
+    if (!gc || !gc->checked || gc->consumed || (gc->ctx && gc->ctx != c)) {
+        return false;
+    }
+    gc->consumed = true;
+    if (c->guard_gen != (gc->ctx ? gc->gen : 0)) {
+        // an object was recorded in the context after the check (also in one made or shared since: the object had no
+        // context then)
+        gc->is_stale = true;
+        return true;
+    }
+    for (size_t i = 0, e = gc->objs.size(); i < e; ++i) {
+        if (!gc->was[i] && qore_object_is_registered(gc->objs[i])) {
+            gc->is_stale = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 void SqlMutationContext::deref(ExceptionSink* xsink) {
     // the contexts that this one inherits from are released in a loop, not recursively: a chain of inherited contexts
     // can be as long as the code that makes new objects from new objects wants (qore#9040)
     SqlMutationContext* ctx = this;
     while (ctx && ctx->refs.ROdereference()) {
         // clear any observer and any remaining declarations before deleting
-        ctx->clearObserver(xsink);
+        ctx->clearObserverIntern(xsink);
         {
             AutoLocker al(ctx->m);
             for (auto& i : ctx->tmap) {
@@ -180,6 +374,13 @@ void SqlMutationContext::setObserver(ResolvedCallReferenceNode* cb, int64 mask, 
     }
     {
         AutoLocker al(m);
+        // an object that reads the context was registered after the change was checked: not made, the caller checks
+        // it again (qore#6948)
+        if (SqlMutationGuardedChange::staleLocked(this)) {
+            old_cb = cb;
+            old_arg = arg;
+            return;
+        }
         old_cb = observer;
         old_arg = observer_arg;
         observer = cb;
@@ -192,6 +393,18 @@ void SqlMutationContext::setObserver(ResolvedCallReferenceNode* cb, int64 mask, 
 }
 
 void SqlMutationContext::clearObserver(ExceptionSink* xsink) {
+    {
+        AutoLocker al(m);
+        // an object that reads the context was registered after the change was checked: not made, the caller checks
+        // it again (qore#6948)
+        if (SqlMutationGuardedChange::staleLocked(this)) {
+            return;
+        }
+    }
+    clearObserverIntern(xsink);
+}
+
+void SqlMutationContext::clearObserverIntern(ExceptionSink* xsink) {
     ReferenceHolder<ResolvedCallReferenceNode> old_cb(xsink);
     ValueHolder old_arg(xsink);
     {
@@ -311,6 +524,11 @@ int SqlMutationContext::pushDeclaration(const QoreHashNode* info, SqlMutationDec
     ThreadState* ts;
     {
         AutoLocker al(m);
+        // an object that shares the context was registered after the declaration was checked: not pushed, the caller
+        // checks it again (qore#6948)
+        if (SqlMutationGuardedChange::staleLocked(this)) {
+            return 0;
+        }
         ts = &tmap[tid];
         // room is made before the sandbox reference is taken, so that the entry cannot leak it
         if (ts->decls.size() == ts->decls.capacity()) {

@@ -32,6 +32,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ManagedDatasource.h"
 #include "qore/intern/qore_ds_private.h"
+#include "qore/intern/QoreQueueIntern.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -782,6 +783,57 @@ QoreValue ManagedDatasource::getOption(const char* opt, ExceptionSink* xsink) {
 void ManagedDatasource::setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink) {
     DsLocker al(*this);
     Datasource::setEventQueue(q, arg, xsink);
+}
+
+QoreListNode* ManagedDatasource::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // Consistent with #8061: read visitor fields under dedicated leaf locks (p->m for opt, p->values_m for
+    // event_queue/event_arg, atomic acquire for mutation_ctx) instead of ds_lock, so registrations succeed even
+    // while another thread or the same thread (inside a mutation observer callback) holds ds_lock.
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        qore_ds_private* p = qore_ds_private::get(*const_cast<ManagedDatasource*>(this));
+        {
+            QoreDsLock al(p->m);
+            if (p->opt) {
+                rv->push(p->opt->copy(), nullptr);
+            }
+        }
+        {
+            AutoLocker vl(p->values_m);
+            if (p->event_arg) {
+                rv->push(p->event_arg.refSelf(), nullptr);
+            }
+            if (p->event_queue) {
+                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(p->event_queue), &xs);
+                if (!qv) {
+                    return nullptr;
+                }
+                ConstListIterator i(*qv);
+                while (i.next()) {
+                    rv->push(i.getReferencedValue(), nullptr);
+                }
+            }
+        }
+        // also the observers that the datasource inherits; the object that a registration walk reads is recorded in
+        // each context, so that a change made through another object that shares or is the original of one is
+        // checked against it (qore#6948).  The walk of a registration gives the datasource its context if it has none
+        // yet, so that a context that a copy made later shares is one in which it is recorded
+        QoreObject* guard = qore_private_data_visit_object();
+        if (SqlMutationContext* mctx = guard ? p->getOrCreateMutationContext() : p->getMutationCtx()) {
+            if (!mctx->appendValuesForCheck(**rv, guard)) {
+                return nullptr;
+            }
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_datasource_check_values(AbstractPrivateData* pd) {
+    return static_cast<ManagedDatasource*>(pd)->getValuesForCheck();
 }
 
 void ManagedDatasource::setMutationObserver(ResolvedCallReferenceNode* observer, int64 event_mask, QoreValue arg,

@@ -58,7 +58,7 @@
 
     @since %Qore 0.8.13
  */
-qclass EncodingConversionOutputStream [arg=EncodingConversionOutputStream* os; ns=Qore; vparent=OutputStream; flags=final; internal_members=OutputStream os;];
+qclass EncodingConversionOutputStream [arg=EncodingConversionOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues; internal_members=OutputStream os;];
 
 //! Creates the EncodingConversionOutputStream based on the \ref OutputStream given
 /**

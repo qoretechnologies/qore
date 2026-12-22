@@ -748,12 +748,15 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         int acq_tid;
         int commit_tid;
         *bool h3_ready;
+        # the hook is process-wide: it calls the manager through a call reference bound to it, as the registration
+        # check refuses a closure that captures an object with builtin private data (qore#6948)
+        code wait_h3_ready = \mgr.waitForAsyncRaceH3Ready();
         setAsyncRaceStepHook(sub (string key, string point) {
             if (gettid() != acq_tid) {
                 return;
             }
             if (point == "claim" && !exists h3_ready) {
-                h3_ready = mgr.waitForAsyncRaceH3Ready(url, 30s);
+                h3_ready = wait_h3_ready(url, 30s);
                 return;
             }
             if (point != "commit" || commit_tid) {
@@ -1092,12 +1095,15 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
 
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
     private code closeWinnerOnce(HttpClientConnectionManager mgr, string target, Counter closed) {
+        # the hook is process-wide: it calls the manager through a call reference bound to it, as the registration
+        # check refuses a closure that captures an object with builtin private data (qore#6948)
+        code acquire_async = \mgr.acquireConnectionAsync();
         return sub (string u, *int deadline) {
             if (gettid() == main_tid || closed.getCount()) {
                 return;
             }
             *HttpClientConnection conn;
-            *EventNotifier n = mgr.acquireConnectionAsync(target, \conn);
+            *EventNotifier n = acquire_async(target, \conn);
             # the race was won: the winner is pooled and ready
             if (!n && conn && conn.isReady()) {
                 closed.inc();
