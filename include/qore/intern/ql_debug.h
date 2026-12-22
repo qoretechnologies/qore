@@ -342,6 +342,15 @@ DLLLOCAL extern std::atomic<int> qore_dbg_quic_idle_waiters;
 */
 DLLLOCAL void qore_dbg_quic_notify_idle_waiters();
 
+//! the number of threads waiting in dbg_quic_wait_stream_written(); a QUIC session wakes them only while it is not 0
+DLLLOCAL extern std::atomic<int> qore_dbg_quic_written_waiters;
+
+//! wakes the threads waiting in dbg_quic_wait_stream_written(); called by a QUIC session when ngtcp2 has written
+//! content of a handler-pushed response body (qore#9650)
+/** Takes only the lock of the waiters, so that a session can call it with its own lock held
+*/
+DLLLOCAL void qore_dbg_quic_notify_written_waiters();
+
 class QuicSession;
 
 //! records a QUIC session, so that dbg_quic_wait_idle() can find it by its ID (issue #7354), and

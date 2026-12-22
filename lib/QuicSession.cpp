@@ -3170,6 +3170,12 @@ void QuicSession::accountBodyWriteLocked(int64_t stream_id, ngtcp2_ssize ndatale
         }
     }
     assert(sbd.written <= sbd.provided);
+#ifdef DEBUG
+    // a test can wait for the data written (dbg_quic_wait_stream_written(); qore#9650)
+    if (qore_dbg_quic_written_waiters.load(std::memory_order_acquire)) {
+        qore_dbg_quic_notify_written_waiters();
+    }
+#endif
     // the body stops waiting once all its data is written: the wait of the connection is closed out now, so that the
     // time until the next write or the client's acknowledgements is not charged (qore#9520)
     if (sbd.written >= sbd.provided && sbd.data.empty() && !bound_bodies_.empty()) {
@@ -8626,6 +8632,12 @@ int64_t QuicSession::dbgNsUntilExpiry() {
     }
     ngtcp2_tstamp now = timestamp();
     return expiry > now ? static_cast<int64_t>(std::min<ngtcp2_tstamp>(expiry - now, INT64_MAX)) : 0;
+}
+
+int64_t QuicSession::dbgStreamBodyWritten(int64_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    auto i = streaming_body_data_.find(stream_id);
+    return i == streaming_body_data_.end() ? -1 : static_cast<int64_t>(i->second.written);
 }
 #endif
 

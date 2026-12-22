@@ -49,6 +49,9 @@ const H3BigWrite = 1024 * 1024;
 const H3ReadStep = 128 * 1024;
 # the stall timeout of the stall cases (dbg_quic_stall_timeout())
 const H3StallMs = 1000;
+# the stall timeout of the cases whose client reads the large write in steps: real time passes in each step too, as
+# the stall bound counts the time of the monotonic clock with the test clock's advance (qore#9650)
+const H3ReadStallMs = 2000;
 
 #! handles requests by calling submitHttp2StreamingResponseHeaders() and sendHttp2StreamData() directly on its
 #! Http2HandlerSocket
@@ -62,6 +65,8 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
         Counter end_gate();
         binary chunk = binary(strmul("d", ChunkSize));
         int small_writes = 120;
+        #! the stream ID of the last HTTP/3 paced response (dbg_quic_wait_stream_written())
+        int h3_stream_id;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -157,6 +162,7 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 hash<auto> hi = cx."header-info";
                 s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
                     {"content-type": "application/octet-stream"});
+                h3_stream_id = hi.stream_id;
                 received.push(hi.session_id);
                 binary b = binary(strmul("p", H3SmallWrite));
                 int sent = 0;
@@ -424,14 +430,21 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         int start_us = clock_get_monotonic_us();
         int sid = c.get(path);
         assertEq(path, h.received.get(ClientTimeout), "handler received request");
+        # the handler made its write before it reported the request: the upper bound is timed from here, so that the
+        # time that a slow host takes to dispatch the request is not counted, only the rate window and its checks;
+        # the lower bound is timed from the request, before the write (qore#9650)
+        int write_us = clock_get_monotonic_us();
         hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
-        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        int end_us = clock_get_monotonic_us();
+        int elapsed_ms = (end_us - start_us) / 1000;
+        int since_write_ms = (end_us - write_us) / 1000;
 
         assertEq(H2Cancel, r.reset_code, sprintf("%s: stalled stream was reset with CANCEL (elapsed %d ms)",
             path, elapsed_ms));
         assertFalse(r.ended, sprintf("%s: stream did not finish with END_STREAM", path));
         assertGe(900, elapsed_ms, sprintf("%s: reset occurred after rate window (elapsed %d ms)", path, elapsed_ms));
-        assertLt(6000, elapsed_ms, sprintf("%s: stream reset within rate window (elapsed %d ms)", path, elapsed_ms));
+        assertLt(6000, since_write_ms, sprintf("%s: stream reset within rate window after the write (%d ms)", path,
+            since_write_ms));
     }
 
     testStalledSocketWritesDropConnection() {
@@ -850,7 +863,7 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
     private hash<auto> startH3Paced(DirectSendHandler h, int port, HttpClientIo::HttpClientConnectionManager mgr) {
         HttpClientIo::HttpClientResponseStream st = mgr.openStream("https://127.0.0.1:" + port + "/h3-paced");
         int session_id = h.received.get(ClientTimeout);
-        return {"stream": st, "session_id": session_id};
+        return {"stream": st, "session_id": session_id, "stream_id": h.h3_stream_id};
     }
 
     #! reads the given number of bytes from an HTTP/3 response stream
@@ -1012,6 +1025,19 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         return p;
     }
 
+    #! waits until the server has written more than the given bytes of the large write of a paced HTTP/3 response, and
+    #! returns the bytes written (qore#9650)
+    /** After a read of the client, the server writes the data that the client's new credit allows; a test waits for
+        it before it moves the clock, so that the time of the write is not left to the scheduling of the threads
+    */
+    private int waitH3Written(hash<auto> p, int more_than) {
+        # debug-builtin-guard: the callers skip when Option::HAVE_LIBRARY_DEBUGGING is False
+        int written = call_function("dbg_quic_wait_stream_written", p.session_id, p.stream_id, more_than,
+            ClientTimeout);
+        assertGt(more_than, written, sprintf("the server wrote more than %d bytes of the large write", more_than));
+        return written;
+    }
+
     #! lets the given time pass on the QUIC test clock in steps of 100 ms, each followed by a check of the bounds
     private passTime(int ms) {
         for (int i = 0; i < ms / 100; ++i) {
@@ -1123,7 +1149,7 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             testSkip("requires a debug build of libqore (dbg_quic_stall_timeout)");
         }
         DirectSendHandler h();
-        call_function("dbg_quic_stall_timeout", H3StallMs);
+        call_function("dbg_quic_stall_timeout", H3ReadStallMs);
         on_exit call_function("dbg_quic_stall_timeout", 0);
         hash<auto> srv = startServer(h, 0);
         on_exit srv.server.stop();
@@ -1133,13 +1159,17 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         on_exit delete mgr;
 
         hash<auto> p = startH3BigWrite(h, srv.port, mgr);
+        int written = waitH3Written(p, 0);
         int got = 0;
         # more than three stall timeouts pass in all; each step is less than one, and the client's read in it lets
-        # the server write more of the data
+        # the server write more of the data, which it has written before the clock moves again (qore#9650)
         int steps = 0;
         while (got < H3BigWrite - H3ReadStep) {
-            passTime(H3StallMs * 6 / 10);
+            passTime(H3ReadStallMs * 6 / 10);
             got += readH3(p.stream, H3ReadStep);
+            if (written < H3BigWrite) {
+                written = waitH3Written(p, min(got + H3ReadStep, H3BigWrite - 1));
+            }
             ++steps;
         }
         assertGt(5, steps, "the reads took more than three stall timeouts");

@@ -55046,6 +55046,28 @@ void qore_dbg_quic_notify_idle_waiters() {
     dbg_quic_idle_cv.notify_all();
 }
 
+std::atomic<int> qore_dbg_quic_written_waiters{0};
+
+namespace {
+//! the lock and condition of the threads waiting in dbg_quic_wait_stream_written(), with the count of the wakes, so
+//! that a waiter that checks its predicate before it waits misses no wake (qore#9650)
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_written_m_storage;
+std::mutex& dbg_quic_written_m = dbg_quic_written_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_quic_written_cv_storage;
+std::condition_variable& dbg_quic_written_cv = dbg_quic_written_cv_storage.value;
+uint64_t dbg_quic_written_gen = 0;
+}
+
+void qore_dbg_quic_notify_written_waiters() {
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_written_m);
+        ++dbg_quic_written_gen;
+    }
+    dbg_quic_written_cv.notify_all();
+}
+
 namespace {
 //! the QUIC sessions recorded for dbg_quic_wait_idle(), by their ID
 // never destroyed: code run at exit can use it (qore#8458)
@@ -55267,6 +55289,76 @@ static QoreValue f_dbg_quic_wait_send_ready(const QoreListNode* params, RuntimeC
         bool woken = dbg_quic_idle_cv.wait_until(lk, until, [gen] { return dbg_quic_idle_gen != gen; });
         if (!woken && std::chrono::steady_clock::now() >= deadline) {
             return false;
+        }
+    }
+}
+
+//! Debug-only: waits until ngtcp2 has written more than the given bytes of the content of the handler-pushed response
+//! body of an HTTP/3 stream (qore#9650)
+/** The stall bound of such a body counts its time from the last data written (QuicStreamingBodyData::written), and
+    its I/O thread writes the data that a client's credit allows after the client's read: a test that moves the QUIC
+    test clock waits here first, so that the time of a write is not left to the scheduling of the threads.
+
+    @param session_id the QUIC session ID
+    @param stream_id the stream ID
+    @param more_than the bytes to wait past; with -1, the current count is returned at once
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return the bytes written: more than \a more_than unless the wait timed out, or -1 if the stream has no
+    handler-pushed body (any longer)
+
+    @throw QUIC-ERROR there is no such QUIC session
+*/
+static QoreValue f_dbg_quic_wait_stream_written(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    int64_t stream_id = get_param_value(params, 1).getAsBigInt();
+    int64_t more_than = get_param_value(params, 2).getAsBigInt();
+    int64_t timeout_ms = get_param_value(params, 3).getAsBigInt();
+    if (session_id <= 0 || stream_id < 0 || more_than < -1 || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_stream_written(): invalid session ID %lld, "
+            "stream ID %lld, byte count %lld or timeout %lld", (long long)session_id, (long long)stream_id,
+            (long long)more_than, (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_stream_written", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::shared_ptr<QuicSession> session;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        auto i = dbg_quic_sessions.find(session_id);
+        if (i != dbg_quic_sessions.end()) {
+            session = i->second.lock();
+        }
+    }
+    if (!session) {
+        xsink->raiseException("QUIC-ERROR", "dbg_quic_wait_stream_written(): no QUIC session with id %lld",
+            (long long)session_id);
+        return QoreValue();
+    }
+    qore_dbg_quic_written_waiters.fetch_add(1, std::memory_order_acq_rel);
+    ON_BLOCK_EXIT([] { qore_dbg_quic_written_waiters.fetch_sub(1, std::memory_order_acq_rel); });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (true) {
+        uint64_t gen;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_written_m);
+            gen = dbg_quic_written_gen;
+        }
+        // read without the waiters' lock: it takes the session's lock, under which the session wakes the waiters
+        int64_t written = session->dbgStreamBodyWritten(stream_id);
+        if (written < 0 || written > more_than) {
+            return written;
+        }
+        bool woken;
+        {
+            std::unique_lock<std::mutex> lk(dbg_quic_written_m);
+            woken = dbg_quic_written_cv.wait_until(lk, deadline, [gen] { return dbg_quic_written_gen != gen; });
+        }
+        if (!woken) {
+            return session->dbgStreamBodyWritten(stream_id);
         }
     }
 }
@@ -63183,6 +63275,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_wait_send_ready", f_dbg_quic_wait_send_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG,
         "timeout_ms");
+    qns.addBuiltinVariant("dbg_quic_wait_stream_written", f_dbg_quic_wait_stream_written, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "stream_id", bigIntTypeInfo, QORE_PARAM_NO_ARG, "more_than", timeoutTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_all_idle", f_dbg_quic_wait_all_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_set_client_peer_response_timeout", f_dbg_quic_set_client_peer_response_timeout,

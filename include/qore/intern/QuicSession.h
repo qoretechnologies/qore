@@ -703,6 +703,10 @@ public:
     //! Returns the nanoseconds until the session's earliest ngtcp2 timer (the pacing of its next send, for example),
     //! 0 if it is due, or INT64_MAX if it has none (debug builds only; qore#7638)
     DLLLOCAL int64_t dbgNsUntilExpiry();
+
+    //! Returns the bytes of the content of the handler-pushed response body of a stream that ngtcp2 has written
+    //! (QuicStreamingBodyData::written), or -1 if the stream has no such body (debug builds only; qore#9650)
+    DLLLOCAL int64_t dbgStreamBodyWritten(int64_t stream_id);
 #endif
 
     //! Sets the limit of the data of a streaming response that is staged for sending (for example an SSE stream)
