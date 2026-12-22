@@ -37,12 +37,12 @@
 %requires DataProvider >= 3.9
 %requires HttpClientStreamingIo
 # the structured-output schema helpers shared with the Anthropic provider (structuredOutputSchema())
-%requires AnthropicRestClient
+%requires AnthropicRestClient >= 1.5
 
 %requires json
 
 module BedrockRestClient {
-    version = "1.4.0";
+    version = "1.5.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,13 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_5_0 BedrockRestClient v1.5.0
+    - the Claude thinking, tool choice and temperature rules follow those of
+      @ref AnthropicRestClient::AnthropicLlmProvider "AnthropicLlmProvider", which compare model versions: Claude
+      Opus 5.6 and Claude Sonnet 5.6 cannot turn thinking off and reject a forced tool choice, as do later versions of
+      Claude Opus and Sonnet 5.5 and of Claude Fable and Mythos; requires AnthropicRestClient 1.5
+      (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
 
     @subsection bedrockrestclient_v1_4_0 BedrockRestClient v1.4.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -1584,6 +1591,24 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         return id;
     }
 
+    #! Returns the Anthropic model ID of a Claude model on Bedrock, or @ref nothing for a model of another vendor
+    /** Removes the inference profile prefix (\c us., \c global. ...), the \c anthropic. vendor prefix and the
+        \c -v<n>[:<n>] version suffix, so that the Claude model rules of
+        @ref AnthropicRestClient::AnthropicLlmProvider "AnthropicLlmProvider" apply (qore#9662).
+
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
+
+        @since BedrockRestClient 1.5.0
+    */
+    static *string claudeModelId(string model_id) {
+        string id = capabilityModelId(model_id);
+        if (id !~ /^([a-z-]+\.)?anthropic\.claude-/) {
+            return;
+        }
+        id = regex_subst(id, "^([a-z-]+\\.)?anthropic\\.", "");
+        return regex_subst(id, "-v[0-9]+(:[0-9]+)?$", "");
+    }
+
     #! Returns the configured (or default) Bedrock model ID
     #! True for the Claude models that reject a temperature
     /** Evidence, measured on Bedrock on 2026-10-13: Claude Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5
@@ -1594,8 +1619,17 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
     */
     static bool rejectsTemperature(string model_id) {
-        string id = capabilityModelId(model_id);
-        return id =~ /^([a-z-]+\.)?anthropic\.claude-(opus-4-[78]|(opus|sonnet|haiku)-5|fable|mythos)([-.]|$)/;
+        *string id = claudeModelId(model_id);
+        if (!id) {
+            return False;
+        }
+        if (id =~ /^claude-(fable|mythos)-/) {
+            return True;
+        }
+        # Claude Opus 4.7 and 4.8, and Claude Opus, Sonnet and Haiku 5 and later
+        *hash<AnthropicRestClient::ClaudeModelVersion> v
+            = AnthropicRestClient::AnthropicLlmProvider::parseClaudeModelId(id);
+        return v && (v.major >= 5 || (v.family == "opus" && v.major == 4 && (v.minor == 7 || v.minor == 8)));
     }
 
     #! Returns the model request fields that turn thinking off for a Claude model, or select its least thinking
@@ -1624,22 +1658,8 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         been verified
     */
     static *hash<auto> getClaudeReasoningOffFields(string model_id) {
-        string id = capabilityModelId(model_id);
-        if (id !~ /^([a-z-]+\.)?anthropic\.claude-/) {
-            return NOTHING;
-        }
-        id = regex_subst(id, "^([a-z-]+\\.)?anthropic\\.", "");
-        id = regex_subst(id, "-v[0-9]+(:[0-9]+)?$", "");
-        if (id =~ /^claude-((fable|mythos)-5(-[12])?|mythos-preview|opus-5-5)(-[0-9]{8})?$/) {
-            return {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
-        }
-        if (id =~ /^claude-sonnet-5-5(-[0-9]{8})?$/) {
-            return {"thinking": {"type": "between_tools"}};
-        }
-        if (id =~ /^claude-(opus-5|sonnet-5|haiku-5-5|opus-4-[5-8]|sonnet-4-[56]|haiku-4-5)(-[0-9]{8})?$/) {
-            return {"thinking": {"type": "disabled"}};
-        }
-        return NOTHING;
+        *string id = claudeModelId(model_id);
+        return id ? AnthropicRestClient::AnthropicLlmProvider::getReasoningOffFields(id) : NOTHING;
     }
 
     #! Returns the \c additionalModelRequestFields that ask a Claude model for adaptive thinking at an effort
@@ -1673,7 +1693,14 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         }
         id = regex_subst(id, "^([a-z-]+\\.)?anthropic\\.", "");
         id = regex_subst(id, "-v[0-9]+(:[0-9]+)?$", "");
-        if (id =~ /^claude-((opus|sonnet|haiku|fable|mythos)-5(-[0-9])?|mythos-preview|opus-4-[6-8]|sonnet-4-6)(-[0-9]{8})?$/) {
+        if (id =~ /^claude-mythos-preview(-[0-9]{8})?$/) {
+            return {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}};
+        }
+        # the Claude 5 and later models, Claude Opus 4.6 to 4.8 and Claude Sonnet 4.6
+        *hash<AnthropicRestClient::ClaudeModelVersion> v
+            = AnthropicRestClient::AnthropicLlmProvider::parseClaudeModelId(id);
+        if (v && (v.major >= 5 || (v.major == 4 && ((v.family == "opus" && v.minor >= 6 && v.minor <= 8)
+                || (v.family == "sonnet" && v.minor == 6))))) {
             return {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}};
         }
         return NOTHING;
@@ -2456,13 +2483,19 @@ public class BedrockLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
           5.1, Claude Mythos 5.1, Claude Mythos 5, and Claude Fable 5 only support adaptive thinking"; Claude Mythos
           Preview, Claude Opus 5.5 and Claude Sonnet 5.5 cannot turn thinking off either (see
           https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting)
+        - the Claude model rules are those of
+          @ref AnthropicRestClient::AnthropicLlmProvider::reasoningAlwaysOn() "AnthropicLlmProvider::reasoningAlwaysOn()"
+          and @ref AnthropicRestClient::AnthropicLlmProvider::rejectsForcedToolChoice(), which also cover the later
+          versions of each family
+          (Claude Opus 5.6 and Claude Sonnet 5.6 included)
         - https://platform.claude.com/docs/en/build-with-claude/thinking ("Configuring thinking"):
           Claude Fable 5.2 and Claude Mythos 5.2 support only adaptive thinking
         - Amazon Nova 2 turns reasoning off with \c reasoningConfig \c {"type": "disabled"}, its default
           (https://docs.aws.amazon.com/nova/latest/nova2-userguide/extended-thinking.html), and Claude Opus 5 and
           Claude Sonnet 5 accept \c thinking \c {"type": "disabled"}
 
-        Claude Opus 5.5, Claude Sonnet 5.5, and Claude Fable and Mythos (5.1 and 5.2) reject a forced tool choice
+        Claude Opus 5.5 and later, Claude Sonnet 5.5 and later, and Claude Fable and Mythos 5.1 and later reject a
+        forced tool choice
         (@ref QoreLlmUtils::LlmProviderInfo::rejects_forced_tool_choice "LlmProviderInfo::rejects_forced_tool_choice"):
         https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools ("Forcing tool use").
         As measured on Bedrock on 2026-10-13, Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced
@@ -2481,11 +2514,12 @@ public class BedrockLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
     hash<QoreLlmUtils::LlmProviderInfo> getModelInfo(string model) {
         hash<QoreLlmUtils::LlmProviderInfo> info = getInfo();
         string id = BedrockLlmProvider::capabilityModelId(model);
+        *string claude_id = BedrockLlmProvider::claudeModelId(model);
         info.reasoning_always_on = id =~ /^([a-z-]+\.)?deepseek\.r1-v1:0$/
             || id =~ /^([a-z-]+\.)?openai\.gpt-oss-(20b|120b)-1:0$/
-            || id =~ /^([a-z-]+\.)?anthropic\.claude-((fable|mythos)-5(-[12])?|mythos-preview|opus-5-5|sonnet-5-5)(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
-        info.rejects_forced_tool_choice
-            = id =~ /^([a-z-]+\.)?anthropic\.claude-(opus-5-5|sonnet-5-5|(fable|mythos)-5-[12])(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
+            || (claude_id && AnthropicRestClient::AnthropicLlmProvider::reasoningAlwaysOn(claude_id));
+        info.rejects_forced_tool_choice = claude_id
+            && AnthropicRestClient::AnthropicLlmProvider::rejectsForcedToolChoice(claude_id);
         return info;
     }
 }

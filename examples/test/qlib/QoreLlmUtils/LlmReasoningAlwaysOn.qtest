@@ -44,6 +44,8 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "claude-fable-5-2-20261201", "claude-mythos-5-2-20261201",
                 "claude-fable-5", "claude-fable-5-1", "claude-mythos-5", "claude-mythos-5-1", "claude-mythos-preview",
                 "claude-opus-5-5", "claude-opus-5-5-20261015", "claude-sonnet-5-5",
+                # later versions of a family follow its latest verified model (qore#9662)
+                "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-7", "claude-sonnet-5-55", "claude-fable-5-3",
             ),
             "gemini": (
                 "gemini-3.7-flash", "gemini-3.1-pro-preview", "models/gemini-3.5-flash", "gemini-2.5-pro",
@@ -83,6 +85,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "deepseek.r1-v1:0", "us.deepseek.r1-v1:0", "openai.gpt-oss-20b-1:0", "openai.gpt-oss-120b-1:0",
                 "gov.openai.gpt-oss-120b-1:0", "anthropic.claude-fable-5", "anthropic.claude-mythos-5-1",
                 "us.anthropic.claude-opus-5-5", "anthropic.claude-sonnet-5-5-v1:0", "global.anthropic.claude-fable-5-1",
+                "global.anthropic.claude-opus-5-6", "us.anthropic.claude-sonnet-5-6-v1:0", "anthropic.claude-fable-5-3",
             ),
             "sglang": (
                 "deepseek-ai/DeepSeek-R1", "deepseek-ai/DeepSeek-R1-0528", "Qwen/Qwen3-235B-A22B-Thinking-2507",
@@ -113,7 +116,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-4-7",
                 "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-5-20251101",
                 # not verified
-                "claude-fable-5-3", "claude-opus-5-6", "claude-sonnet-5-55", "custom-model", "",
+                "claude-haiku-5-6", "custom-model", "",
             ),
             "gemini": (
                 "gemini-2.5-flash", "gemini-2.5-flash-lite", "models/gemini-2.5-flash", "custom-model", "",
@@ -181,7 +184,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "anthropic.claude-opus-5", "us.anthropic.claude-sonnet-5", "anthropic.claude-opus-4-6-v1",
                 "amazon.nova-2-lite-v1:0",
                 # not verified
-                "openai.gpt-6.1-sol", "anthropic.claude-fable-5-3", "",
+                "openai.gpt-6.1-sol", "anthropic.claude-haiku-5-6", "",
             ),
             "sglang": (
                 # enable_thinking, or not verified
@@ -199,6 +202,8 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "claude-fable-5-2-20261201", "claude-mythos-5-2-20261201",
                 "claude-opus-5-5", "claude-opus-5-5-20261015", "claude-sonnet-5-5", "claude-fable-5-1",
                 "claude-mythos-5-1",
+                # later versions of a family follow its latest verified model (qore#9662)
+                "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-7", "claude-fable-5-3",
             ),
             "bedrock": (
                 "anthropic.claude-fable-5-2", "anthropic.claude-mythos-5-2",
@@ -206,6 +211,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.anthropic.claude-fable-5-2-v1:0",
                 "anthropic.claude-opus-5-5", "us.anthropic.claude-opus-5-5", "global.anthropic.claude-sonnet-5-5",
                 "anthropic.claude-sonnet-5-5-v1:0", "us.anthropic.claude-fable-5-1", "anthropic.claude-mythos-5-1",
+                "global.anthropic.claude-opus-5-6", "us.anthropic.claude-sonnet-5-6-v1:0", "anthropic.claude-fable-5-3",
             ),
         };
 
@@ -213,11 +219,11 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
         const AcceptsForcedToolChoice = {
             "anthropic": (
                 "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-mythos-5", "claude-mythos-preview",
-                "claude-haiku-5-5", "claude-opus-4-8", "claude-fable-5-3", "claude-opus-5-6", "custom-model", "",
+                "claude-haiku-5-5", "claude-opus-4-8", "claude-haiku-5-6", "custom-model", "",
             ),
             "bedrock": (
                 "us.anthropic.claude-opus-5", "anthropic.claude-fable-5", "us.deepseek.r1-v1:0",
-                "anthropic.claude-fable-5-3",
+                "anthropic.claude-haiku-5-6",
                 "amazon.nova-2-lite-v1:0", "",
             ),
         };

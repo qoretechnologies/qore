@@ -1,0 +1,420 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Claude model versions (qore#9662).  The thinking and tool choice rules of AnthropicRestClient (and of
+# BedrockRestClient, which uses them) matched exact model versions, so Claude Opus 5.6 and Claude Sonnet 5.6 were
+# sent thinking "disabled" (HTTP 400) and a forced tool choice (HTTP 400).  The rules now compare the family and
+# version of the model ID, so a later model of a family follows the family's latest verified model.  These models also
+# have a new stop reason, "schema_enforcement_failed", whose response must be discarded.  Offline: the request bodies
+# are captured by a local server.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires AnthropicRestClient
+%requires BedrockRestClient
+%requires json
+
+%exec-class AnthropicModelVersionsTest
+
+#! answers Anthropic Messages API requests, as JSON or as an event stream, and keeps the request bodies
+class AnthropicModelVersionsHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<hash<auto>> bodies = ();
+        Mutex m();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> parsed = body.val() ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : {};
+        {
+            AutoLock al(m);
+            push bodies, parsed;
+        }
+        # a forced tool is answered with a call of the tool, else with text that is the JSON of the output schema
+        hash<auto> block = parsed.tool_choice.type == "tool"
+            ? {"type": "tool_use", "id": "toolu_1", "name": parsed.tool_choice.name, "input": {"answer": "ok"}}
+            : {"type": "text", "text": "{\"answer\": \"ok\"}"};
+        string stop = block.type == "tool_use" ? "tool_use" : "end_turn";
+        # output that never matched its schema: an earlier tool call stays, and the text is cut short
+        *list<hash<auto>> failed_blocks;
+        if (parsed.messages.last().content == AnthropicModelVersionsTest::SchemaFailurePrompt) {
+            stop = "schema_enforcement_failed";
+            failed_blocks = (
+                {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"key": "a"}},
+                {"type": "text", "text": "{\"ans"},
+            );
+        }
+        if (!parsed.stream) {
+            return makeResponse(200, make_json({
+                "id": "msg_1",
+                "type": "message",
+                "model": parsed.model,
+                "role": "assistant",
+                "content": failed_blocks ?? (block,),
+                "stop_reason": stop,
+                "usage": {"input_tokens": 7, "output_tokens": 3},
+            }), {"Content-Type": MimeTypeJson});
+        }
+        list<hash<auto>> events = (
+            {"type": "message_start", "message": {"id": "msg_1", "model": parsed.model, "role": "assistant",
+                "content": (), "usage": {"input_tokens": 1, "output_tokens": 0}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": stop},
+                "usage": {"input_tokens": 7, "output_tokens": 3}},
+            {"type": "message_stop"},
+        );
+        string sse = foldl $1 + $2, (map sprintf("event: %s\ndata: %s\n\n", $1.type, make_json($1)), events);
+        return makeResponse(200, sse, {"Content-Type": "text/event-stream"});
+    }
+
+    #! returns the number of requests received and forgets their bodies
+    int takeCount() {
+        AutoLock al(m);
+        on_exit bodies = ();
+        return bodies.size();
+    }
+
+    #! returns the body of the last request and forgets the bodies
+    hash<auto> takeLastBody() {
+        AutoLock al(m);
+        on_exit bodies = ();
+        if (!bodies) {
+            throw "TEST-ERROR", "no request was received";
+        }
+        return bodies[bodies.size() - 1];
+    }
+}
+
+class AnthropicModelVersionsTest inherits QUnit::Test {
+    public {
+        #! the prompt that the server answers with output that never matched its schema
+        const SchemaFailurePrompt = "fail the schema";
+
+        #! the least thinking of the models whose thinking is always on
+        const Adaptive = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
+
+        #! model ID: family, major and minor version, or NOTHING for an ID of another form
+        const Versions = {
+            "claude-opus-5-6": ("opus", 5, 6),
+            "claude-sonnet-5-6": ("sonnet", 5, 6),
+            "claude-opus-5-7": ("opus", 5, 7),
+            "claude-opus-5": ("opus", 5, 0),
+            "claude-opus-5-20261001": ("opus", 5, 0),
+            "claude-opus-5-6-20270101": ("opus", 5, 6),
+            "CLAUDE-Sonnet-5-6": ("sonnet", 5, 6),
+            "claude-haiku-4-5-20251001": ("haiku", 4, 5),
+            "claude-fable-5-12": ("fable", 5, 12),
+            "claude-mythos-6": ("mythos", 6, 0),
+            "claude-mythos-preview": NOTHING,
+            "claude-3-7-sonnet-20250219": NOTHING,
+            "claude-opus-5-6-v1": NOTHING,
+            "claude-opus-5-123": NOTHING,
+            "claude-opus": NOTHING,
+            "us.anthropic.claude-opus-5-6": NOTHING,
+            "gpt-5.5": NOTHING,
+            "": NOTHING,
+        };
+
+        #! model ID: reasoning always on, rejects a forced tool choice, fields that turn reasoning off
+        const Rules = {
+            # Claude Opus: 5.5 and later cannot turn thinking off and reject a forced tool choice
+            "claude-opus-4-8": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-opus-5": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-opus-5-20261001": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-opus-5-5": (True, True, Adaptive),
+            "claude-opus-5-5-20261015": (True, True, Adaptive),
+            "claude-opus-5-6": (True, True, Adaptive),
+            "claude-opus-5-7": (True, True, Adaptive),
+            "claude-opus-6": (True, True, Adaptive),
+            "claude-opus-6-1": (True, True, Adaptive),
+            # Claude Sonnet: 5.5 turns thinking off only before its first answer; 5.6 and later cannot turn it off
+            "claude-sonnet-4-6": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-sonnet-5": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-sonnet-5-5": (True, True, {"thinking": {"type": "between_tools"}}),
+            "claude-sonnet-5-6": (True, True, Adaptive),
+            "CLAUDE-SONNET-5-6": (True, True, Adaptive),
+            "claude-sonnet-5-7": (True, True, Adaptive),
+            "claude-sonnet-5-55": (True, True, Adaptive),
+            "claude-sonnet-6": (True, True, Adaptive),
+            # Claude Fable and Mythos: 5 and later cannot turn thinking off; 5.1 and later reject a forced tool choice
+            "claude-fable-5": (True, False, Adaptive),
+            "claude-mythos-5": (True, False, Adaptive),
+            "claude-fable-5-1": (True, True, Adaptive),
+            "claude-mythos-5-2-20261201": (True, True, Adaptive),
+            "claude-fable-5-3": (True, True, Adaptive),
+            "claude-mythos-6": (True, True, Adaptive),
+            "claude-mythos-preview": (True, False, Adaptive),
+            # Claude Haiku: later versions than 5.5 have not been verified
+            "claude-haiku-4-5": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-haiku-5-5": (False, False, {"thinking": {"type": "disabled"}}),
+            "claude-haiku-5-6": (False, False, NOTHING),
+            # not verified, or not Claude
+            "claude-3-7-sonnet-20250219": (False, False, NOTHING),
+            "custom-model": (False, False, NOTHING),
+            "": (False, False, NOTHING),
+        };
+
+        #! Bedrock model IDs: the Anthropic model ID of the rules, or NOTHING for a model of another vendor
+        const BedrockIds = {
+            "anthropic.claude-opus-5-6": "claude-opus-5-6",
+            "global.anthropic.claude-opus-5-6": "claude-opus-5-6",
+            "us.anthropic.claude-sonnet-5-6-v1:0": "claude-sonnet-5-6",
+            "eu.anthropic.claude-sonnet-5-7": "claude-sonnet-5-7",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.anthropic.claude-opus-5-7-v1:0":
+                "claude-opus-5-7",
+            "anthropic.claude-sonnet-5-5-v1:0": "claude-sonnet-5-5",
+            "us.anthropic.claude-opus-5": "claude-opus-5",
+            "anthropic.claude-haiku-5-6": "claude-haiku-5-6",
+            "amazon.nova-2-lite-v1:0": NOTHING,
+            "us.deepseek.r1-v1:0": NOTHING,
+        };
+
+        #! the models whose request bodies are checked: the fields that turn reasoning off
+        const BodyModels = {
+            "claude-opus-5-6": Adaptive,
+            "claude-sonnet-5-6": Adaptive,
+            "claude-opus-5-7": Adaptive,
+            "claude-sonnet-5-7": Adaptive,
+            "claude-sonnet-5-5": {"thinking": {"type": "between_tools"}},
+            "claude-opus-5": {"thinking": {"type": "disabled"}},
+        };
+
+        const Tools = (
+            <ToolDefinition>{
+                "name": "lookup",
+                "description": "looks something up",
+                "parameters": {"type": "object", "properties": {"key": {"type": "string"}}},
+            },
+        );
+
+        const Schema = {
+            "name": "result",
+            "type": "object",
+            "properties": {"answer": {"type": "string"}},
+            "required": ("answer",),
+        };
+    }
+
+    private {
+        HttpServer server;
+        AnthropicModelVersionsHandler handler();
+        string url;
+    }
+
+    constructor() : QUnit::Test("AnthropicModelVersions", "1.0", \ARGV) {
+        addTestCase("model IDs are parsed into a family and a version", \parseTest());
+        addTestCase("the thinking and tool choice rules follow the version", \rulesTest());
+        addTestCase("the provider information follows the rules", \modelInfoTest());
+        addTestCase("Bedrock model IDs follow the Anthropic rules", \bedrockTest());
+        addTestCase("request bodies of chat() and chatStreamCollect()", \chatBodyTest());
+        addTestCase("request bodies of complete() with an output schema", \completeBodyTest());
+        addTestCase("output that never matched its schema is an error", \schemaFailureTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("anthropic", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    parseTest() {
+        foreach hash<auto> i in (Versions.pairIterator()) {
+            *hash<ClaudeModelVersion> v = AnthropicLlmProvider::parseClaudeModelId(i.key);
+            if (!i.value) {
+                assertNothing(v, i.key);
+                continue;
+            }
+            assertEq(<ClaudeModelVersion>{"family": i.value[0], "major": i.value[1], "minor": i.value[2]}, v, i.key);
+        }
+    }
+
+    rulesTest() {
+        foreach hash<auto> i in (Rules.pairIterator()) {
+            assertEq(i.value[0], AnthropicLlmProvider::reasoningAlwaysOn(i.key), i.key + ": reasoning always on");
+            assertEq(i.value[1], AnthropicLlmProvider::rejectsForcedToolChoice(i.key), i.key + ": forced tool choice");
+            assertEq(i.value[2], AnthropicLlmProvider::getReasoningOffFields(i.key), i.key + ": reasoning off");
+        }
+    }
+
+    modelInfoTest() {
+        AbstractLlmProviderFactory factory = LlmProviderRegistry::getFactory("anthropic");
+        hash<LlmProviderInfo> info = factory.getInfo();
+        assertFalse(info.reasoning_always_on, "the provider as a whole");
+        assertFalse(info.rejects_forced_tool_choice, "the provider as a whole");
+        foreach hash<auto> i in (Rules.pairIterator()) {
+            hash<LlmProviderInfo> model_info = factory.getModelInfo(i.key);
+            assertEq(i.value[0], model_info.reasoning_always_on, i.key);
+            assertEq(i.value[1], model_info.rejects_forced_tool_choice, i.key);
+        }
+    }
+
+    bedrockTest() {
+        AbstractLlmProviderFactory factory = LlmProviderRegistry::getFactory("bedrock");
+        foreach hash<auto> i in (BedrockIds.pairIterator()) {
+            assertEq(i.value, BedrockLlmProvider::claudeModelId(i.key), i.key);
+            hash<LlmProviderInfo> model_info = factory.getModelInfo(i.key);
+            if (!i.value) {
+                assertNothing(BedrockLlmProvider::getClaudeReasoningOffFields(i.key), i.key);
+                assertNothing(BedrockLlmProvider::getClaudeReasoningEffortFields(i.key, "high"), i.key);
+                assertFalse(BedrockLlmProvider::rejectsTemperature(i.key), i.key);
+                assertFalse(model_info.rejects_forced_tool_choice, i.key);
+                continue;
+            }
+            list<auto> rule = Rules{i.value};
+            assertEq(rule[0], model_info.reasoning_always_on, i.key + ": reasoning always on");
+            assertEq(rule[1], model_info.rejects_forced_tool_choice, i.key + ": forced tool choice");
+            assertEq(rule[2], BedrockLlmProvider::getClaudeReasoningOffFields(i.key), i.key + ": reasoning off");
+            # every Claude 5 model takes adaptive thinking and refuses a temperature
+            assertEq({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+                BedrockLlmProvider::getClaudeReasoningEffortFields(i.key, "high"), i.key + ": effort");
+            assertTrue(BedrockLlmProvider::rejectsTemperature(i.key), i.key + ": temperature");
+        }
+        # the Claude 4 models keep their rules
+        assertTrue(BedrockLlmProvider::rejectsTemperature("anthropic.claude-opus-4-7"));
+        assertFalse(BedrockLlmProvider::rejectsTemperature("anthropic.claude-opus-4-6-v1"));
+        assertFalse(BedrockLlmProvider::rejectsTemperature("anthropic.claude-sonnet-4-6"));
+        assertEq({"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
+            BedrockLlmProvider::getClaudeReasoningEffortFields("anthropic.claude-sonnet-4-6", "minimal"));
+        assertNothing(BedrockLlmProvider::getClaudeReasoningEffortFields("anthropic.claude-opus-4-5-20251101-v1:0",
+            "high"), "Claude Opus 4.5 does not take adaptive thinking");
+        assertEq({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+            BedrockLlmProvider::getClaudeReasoningEffortFields("us.anthropic.claude-mythos-preview", "high"));
+    }
+
+    chatBodyTest() {
+        foreach hash<auto> i in (BodyModels.pairIterator()) {
+            bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice(i.key);
+            LlmBackend llm = newBackend(i.key);
+            hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+                "disable_reasoning": True,
+                "body_options": {"tool_choice": {"type": "any"}},
+            };
+            # non-streaming
+            llm.chat((<ChatMessage>{"role": "user", "content": "hi"},), Tools, opts);
+            hash<auto> body = handler.takeLastBody();
+            checkBody(i.key, "chat", body, i.value, rejects);
+            assertNothing(body.stream, i.key + ": no stream");
+            # streaming
+            hash<ChatResponse> r = llm.chatStreamCollect((<ChatMessage>{"role": "user", "content": "hi"},), NOTHING,
+                Tools, opts);
+            assertEq("ok", r.content, i.key + ": stream");
+            body = handler.takeLastBody();
+            checkBody(i.key, "stream", body, i.value, rejects);
+            assertTrue(body.stream, i.key);
+        }
+    }
+
+    completeBodyTest() {
+        foreach string model in (keys BodyModels) {
+            LlmBackend llm = newBackend(model);
+            llm.complete("system", "answer", Schema);
+            hash<auto> body = handler.takeLastBody();
+            if (AnthropicLlmProvider::rejectsForcedToolChoice(model)) {
+                # the schema goes in as structured output, not as a forced tool
+                assertTrue(body.tool_choice.type != "tool" && body.tool_choice.type != "any", model);
+                assertEq("json_schema", body.output_config.format.type, model);
+            } else {
+                assertEq({"type": "tool", "name": "result"}, body.tool_choice, model);
+            }
+        }
+    }
+
+    # the response must be discarded: no content, no tool call, no normal end, and no second billed request
+    schemaFailureTest() {
+        list<hash<auto>> telemetry = ();
+        Mutex telemetry_lock();
+        LlmBackend llm = newBackend("claude-opus-5-6", <LlmTelemetryObserver>{
+            "event_callback": sub (hash<LlmTelemetryEvent> event) {
+                AutoLock al(telemetry_lock);
+                push telemetry, {"type": event.type, "raw_usage": event.raw_usage};
+            },
+        });
+        list<hash<ChatMessage>> messages = (<ChatMessage>{"role": "user", "content": SchemaFailurePrompt},);
+        list<hash<ChatStreamEvent>> events = ();
+        code on_event = sub (hash<ChatStreamEvent> event) {
+            push events, event;
+        };
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{"output_schema": Schema};
+        hash<auto> facade = {
+            "model": "claude-opus-5-6",
+            "messages": ({"role": "user", "content": SchemaFailurePrompt},),
+        };
+        LlmThreadPoolExecutor executor(2);
+        on_exit executor.shutdown();
+        hash<LlmAsyncCallOptions> async_opts = <LlmAsyncCallOptions>{"executor": executor};
+
+        hash<string, code> calls = {
+            "complete": sub () { llm.complete("system", SchemaFailurePrompt, Schema); },
+            "chat": sub () { llm.chat(messages, Tools, opts); },
+            "chatStream": sub () { llm.chatStream(messages, on_event, Tools, opts); },
+            "chatStreamCollect": sub () { llm.chatStreamCollect(messages, NOTHING, Tools, opts); },
+            "chatAsync": sub () { llm.chatAsync(messages, Tools, opts, async_opts).get(60s); },
+            "chatStreamAsync": sub () {
+                llm.chatStreamAsync(messages, on_event, Tools, opts, async_opts).get(60s);
+            },
+            "chatCompletions": sub () { llm.chatCompletions(facade); },
+        };
+        handler.takeCount();
+        foreach hash<auto> i in (calls.pairIterator()) {
+            telemetry = ();
+            events = ();
+            *hash<ExceptionInfo> ex;
+            try {
+                call_function(i.value);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("LLM-ERROR", ex.err, i.key);
+            assertRegex("schema_enforcement_failed", ex.desc, i.key);
+            # the response is billed, so its usage is kept; its content is not
+            assertEq({"input_tokens": 7, "output_tokens": 3}, ex.arg._qore_llm_response.usage, i.key + ": usage");
+            assertFalse(ex.arg._qore_llm_response.hasKey("content"), i.key + ": content");
+            assertEq(1, handler.takeCount(), i.key + ": requests");
+            assertEq((), (select events, $1.done || $1.raw.type == "message_delta"), i.key + ": no end of the stream");
+            assertEq("error", telemetry.last().type, i.key + ": telemetry");
+            assertEq({"input_tokens": 7, "output_tokens": 3},
+                telemetry.last().raw_usage{"input_tokens", "output_tokens"}, i.key + ": telemetry usage");
+        }
+        # the backend stays usable
+        assertEq("{\"answer\": \"ok\"}", llm.chat((<ChatMessage>{"role": "user", "content": "hi"},)).content);
+    }
+
+    private checkBody(string model, string kind, hash<auto> body, hash<auto> off, bool rejects) {
+        string label = sprintf("%s %s", model, kind);
+        assertEq(model, body.model, label);
+        assertEq(off.thinking, body.thinking, label + ": thinking");
+        assertEq(off.output_config.effort, body.output_config.effort, label + ": effort");
+        assertEq(rejects ? {"type": "auto"} : {"type": "any"}, body.tool_choice, label + ": tool choice");
+        assertEq("lookup", body.tools[0].name, label);
+    }
+
+    private LlmBackend newBackend(string model, *hash<LlmTelemetryObserver> observer) {
+        return new LlmBackend(<LlmBackendConfig>{
+            "mode": "anthropic",
+            "url": url,
+            "model": model,
+            "api_key": "test-key",
+            # a request that must not be sent again is not, also with retries
+            "max_retries": observer ? 2 : 0,
+            "telemetry_observer": observer,
+        });
+    }
+}
