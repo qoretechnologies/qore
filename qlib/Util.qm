@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.7";
+    version = "3.8";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_8 Util 3.8
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads the white space before a placeholder as a
+      separator, as at \c "," and \c "=": <tt>1, $hexdata&lt;0a&gt;</tt> is the list <tt>(1, &lt;0a&gt;)</tt>, not
+      <tt>(1, " ", &lt;0a&gt;)</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section util_3_7 Util 3.7
     - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
@@ -1323,10 +1328,13 @@ list<hash> sub scan_exp(string arg) {
                         ++j;
                     }
                     if (j < len && arg.getByte(j) == ord("<")) {
+                        # the white space before a placeholder separates it, as at "," and "=": it is no value of its
+                        # own (quoted white space is a quoted string)
+                        trim str;
                         if (str.val()) {
                             l += {"type": ET_RawString, "val": str};
-                            str = "";
                         }
+                        str = "";
                         # ft = TYPE (without trailing '<'); ASCII chars only
                         string ft = "";
                         for (int k = i + 1; k < j; ++k) {
