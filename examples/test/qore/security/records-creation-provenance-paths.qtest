@@ -18,7 +18,8 @@
     (of a class of a module and of a builtin class) that the same path creates (SandboxManager::checkPublication()).
     The answer is one-sided (the key \c q is its negation): False guarantees that the objects can be published; True
     is also the answer where they record restrictions that refuse nothing (a restricting parse option without a
-    sandbox: only a sandbox refuses a value for its origin, qore#8245 Part 1).  The paths: the host's thread, a background thread of the
+    sandbox: only a sandbox refuses a value for its origin, qore#8245 Part 1), and where they record a trusted sandbox,
+    as the host may publish an object of a class of the host or a module that its code created (qore#6948).  The paths: the host's thread, a background thread of the
     host, a method of a library object, the initialization of a library module that restricted code loads, sandboxed
     and trusted-sandbox readers, readers with restricting parse options (the code of the reader, the host's code that
     it calls directly, under callWithSystemPolicy(), on a background thread, as a closure or through a lent library
@@ -81,11 +82,12 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
                 rv{po + " " + path} = {"q": True, "publishable": True};
             }
         }
-        # code that a sandbox governs
-        foreach string sb in ("sandboxed", "trusted_sandbox") {
-            foreach string path in (SandboxPaths) {
-                rv{sb + " " + path} = {"q": False, "publishable": False};
-            }
+        # code that a sandbox governs: what it creates records the sandbox.  Code that no sandbox governs may publish an
+        # object of a class of the host or a module that the code of a trusted sandbox created (one that restricts
+        # nothing and has no isolation domain), as it may register it: what the object holds is judged (qore#6948)
+        foreach string path in (SandboxPaths) {
+            rv{"sandboxed " + path} = {"q": False, "publishable": False};
+            rv{"trusted_sandbox " + path} = {"q": False, "publishable": True};
         }
         # the initialization of a module that is not library code, loaded first by code that only a parse option
         # restricts, records nothing either
