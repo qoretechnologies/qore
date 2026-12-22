@@ -85,6 +85,7 @@ protected:
 
 private:
     friend class QorePromise;
+    friend class qore_future_private;
 
     //! private constructor - only created via QorePromise::getFuture()
     DLLLOCAL QoreFuture(qore_future_private* p);
@@ -110,7 +111,12 @@ public:
     DLLEXPORT QorePromise();
 
     //! Resolves the future with a value
-    /** @param val the value to set as the result of the Future
+    /** When a process-wide registration accepted the Promise or the Future object that hands the state out, the value
+        is checked and marked for it first, as a store in a registered object is; a value that is refused rejects the
+        future with \c SANDBOX-REGISTRATION-ERROR instead (not raised in \a xsink), as setError() and setException()
+        do with an argument that is refused (qore#6948)
+
+        @param val the value to set as the result of the Future
         @param xsink exception sink
 
         @throw PROMISE-ERROR Promise has already been resolved or rejected

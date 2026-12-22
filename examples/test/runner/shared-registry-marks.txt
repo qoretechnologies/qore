@@ -1,0 +1,7 @@
+# The checked mutators of process-wide registries of the standard modules that store a value that is not a scalar
+# without marking it, and why; see test_shared_registry_checks.py (qore#6948).  Format: <category> <path> <name>
+# the type cache keeps the caller-only check until qore#6948 part 2 (see DataProviderTypeCache::checkChange())
+deferred qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerOrReplaceType
+deferred qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerType
+# a debug-build test hook that code that a sandbox governs cannot set
+host-hook qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setTempPathTestHook

@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.14";
+    version = "1.15";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -516,6 +516,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_15 HttpServerUtil 1.15
+    - the classes of the sockets of a request that the dispatch capability of a host registers
+      (\c registerStreamViewClass()) are a checked process-wide registration: code that acts for sandboxed code cannot
+      add one either (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section httputil1_14 HttpServerUtil 1.14
     - the \c stream_send_min_rate and \c stream_send_min_rate_window listener options
@@ -4494,6 +4500,8 @@ class HttpRawRequestScope {
 
     #! registers the name of a class of the sockets of a request alone that a host gives (see isStreamView())
     static registerHostViewClass(string cls) {
+        # host_view_classes is a process-wide allowlist (qore#6948)
+        SandboxManager::checkProcessWideRegistration("register a host view class of HTTP requests");
         AutoLock al(host_view_lck);
         host_view_classes{cls} = True;
     }

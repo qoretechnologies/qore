@@ -269,7 +269,8 @@ foreach int cp in (text.codePointIterator()) {
 
     @since %Qore 3.0
 */
-qclass StringCharIterator [arg=StringCharIterator* i; ns=Qore; vparent=AbstractIterator<int>];
+qclass StringCharIterator [arg=StringCharIterator* i; ns=Qore; vparent=AbstractIterator<int>;
+    flags=noQoreValues];
 
 //! Creates the iterator from a source string.
 /** @param source the string to iterate over (captured by reference)
@@ -338,7 +339,8 @@ foreach char c in (text.iterator()) {
 
     @since %Qore 3.0
 */
-qclass StringIterator [arg=StringIterator* i; ns=Qore; vparent=AbstractIterator<char>];
+qclass StringIterator [arg=StringIterator* i; ns=Qore; vparent=AbstractIterator<char>;
+    flags=noQoreValues];
 
 //! Creates the iterator from a source string.
 /** @param source the string to iterate over

@@ -136,7 +136,12 @@
     string as it is until it is rebuilt;
     QoreEnumMember::getIdentity() and the identity field it reads, which grows the layout of QoreEnumMember (#8633; no
     feature macro): earlier 2.4 libraries, whose members do not have the field, are incompatible with a module built
-    with these headers that calls getIdentity(); a module built with the earlier headers is not affected
+    with these headers that calls getIdentity(); a module built with the earlier headers is not affected;
+    QoreDeclarationValuesForCheck, whose constructor, destructor and methods are exported, with its feature macro
+    QORE_HAVE_DECLARATION_VALUES_FOR_CHECK, and qore_register_sandbox_held_class_descriptor() with its feature macro
+    QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR, which hold the Program of a declaration that a reflection object designates
+    while a registration check reads it; qore_register_sandbox_class_descriptor() keeps its 2.4 signature, and the
+    checks refuse the objects of a class registered with it (#6948)
 */
 #define QORE_MODULE_API_MINOR 4
 

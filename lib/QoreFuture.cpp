@@ -32,6 +32,9 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreFuture.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreObjectIntern.h"
+
+#include <mutex>
 
 // --- QoreFuture ---
 
@@ -42,58 +45,225 @@ QoreFuture::QoreFuture(qore_future_private* p) : priv(p) {
 QoreFuture::~QoreFuture() {
 }
 
-void qore_future_private::setError(const char* err, const char* desc, QoreValue arg, bool n_err_host_origin,
-        ExceptionSink* xsink) {
-    // whether code that is sandboxed or acts for sandboxed code chooses the text (qore#7139); not under the lock
-    qore_program_id_t n_err_pgm_id = 0;
-    const bool n_err_sandboxed = qore_code_origin_sandboxed(&n_err_pgm_id);
-    AutoLocker al(&lock);
-    if (state != PENDING) {
-        arg.discard(xsink);
-        xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
-            state == RESOLVED ? "resolved" : "rejected");
-        return;
+namespace {
+//! releases the transient references of the guard objects of a state
+struct QoreFutureGuardObjects {
+    QoreObject* objs[2] = {nullptr, nullptr};
+
+    ~QoreFutureGuardObjects() {
+        for (QoreObject* o : objs) {
+            if (o) {
+                o->tDeref();
+            }
+        }
     }
-    err_code = err;
-    err_desc = desc;
-    err_arg = arg;
-    err_sandboxed = n_err_sandboxed;
-    err_pgm_id = n_err_pgm_id;
-    err_host_origin = n_err_host_origin;
-    state = REJECTED;
-    cond.broadcast();
+
+    //! checks and marks \a val for each object; returns -1 with the refusal raised in \a xs if refused (qore#6948)
+    int check(const QoreValue& val, bool* was, const char* what, ExceptionSink& xs) const {
+        for (unsigned i = 0; i < 2; ++i) {
+            was[i] = objs[i] && qore_object_is_registered(objs[i]);
+            if (objs[i] && val.hasNode() && qore_registered_object_store(objs[i], QRCK_DATA, &val, 1, what, &xs)) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    //! returns true if an object that was not registered when the value was checked is registered now
+    bool registeredMeanwhile(const bool* was) const {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (objs[i] && !was[i] && qore_object_is_registered(objs[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+}
+
+void qore_future_private::storeChecked(QoreValue val, const char* err, const char* desc, bool host_origin,
+        ExceptionSink* xsink) {
+    QoreFutureGuardObjects g;
+    getGuardObjects(g.objs);
+    const QoreObject* objs[2] = {g.objs[0], g.objs[1]};
+    while (true) {
+        bool was[2];
+        ExceptionSink refusal;
+        if (g.check(val, was, err ? "reject" : "resolve", refusal)) {
+            // the value is not stored: the future is rejected with the refusal, as a writer in the background cannot
+            // make the store again, and the state would otherwise stay pending
+            val.discard(xsink);
+            setException(refusal);
+            return;
+        }
+        if (!setGuarded(val.refSelf(), err, desc, host_origin, objs, was, 2, xsink)) {
+            val.discard(xsink);
+            return;
+        }
+        // an object was registered after the check: the value is checked again
+    }
+}
+
+#ifdef DEBUG
+// the code that the next store of a Promise of the thread runs before it sets the state (tests, qore#6948)
+DLLLOCAL constinit thread_local ResolvedCallReferenceNode* qore_dbg_promise_store_hook = nullptr;
+
+namespace {
+//! releases a hook that the thread set and no store used when the thread ends (qore#6948)
+void qore_dbg_release_promise_store_hook(void*) {
+    qore_dbg_set_promise_store_hook(nullptr);
+}
+}
+
+void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook) {
+    // registered once, when a test sets a hook first
+    static std::once_flag cleanup_once;
+    if (hook) {
+        std::call_once(cleanup_once, [] () {
+            tclist.push(qore_dbg_release_promise_store_hook, nullptr);
+        });
+    }
+    if (qore_dbg_promise_store_hook) {
+        ExceptionSink xsink;
+        qore_dbg_promise_store_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_promise_store_hook = hook;
+}
+#endif
+
+int qore_future_private::setGuarded(QoreValue val, const char* err, const char* desc, bool host_origin,
+        const QoreObject* const* objs, const bool* was, size_t n, ExceptionSink* xsink) {
+    // as in setError(), not under the lock
+    qore_program_id_t n_err_pgm_id = 0;
+    const bool n_err_sandboxed = err ? qore_code_origin_sandboxed(&n_err_pgm_id) : false;
+    State old_state;
+    {
+        AutoLocker al(&lock);
+        for (size_t i = 0; i < n; ++i) {
+            if (objs[i] && !was[i] && qore_object_is_registered(objs[i])) {
+                old_state = PENDING;
+                goto retry;
+            }
+        }
+        old_state = state;
+        if (state == PENDING) {
+            if (err) {
+                err_code = err;
+                err_desc = desc;
+                err_arg = val;
+                err_sandboxed = n_err_sandboxed;
+                err_pgm_id = n_err_pgm_id;
+                err_host_origin = host_origin;
+                state = REJECTED;
+            } else {
+                result = val;
+                state = RESOLVED;
+            }
+            cond.broadcast();
+            return 0;
+        }
+    }
+    // the value that is not stored is released after the lock (see set())
+    val.discard(xsink);
+    xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
+        old_state == RESOLVED ? "resolved" : "rejected");
+    return 0;
+retry:
+    val.discard(xsink);
+    return *xsink ? 0 : 1;
 }
 
 void qore_future_private::setException(ExceptionSink& xs) {
-    AutoLocker al(&lock);
-    if (state != PENDING) {
-        xs.clear();
-        return;
-    }
+    // the exception is read and released without the lock, which only stores the values: releasing a value can run
+    // Qore code (a destructor), and the lock is waited for by the private-data visitor of the value-aware registration
+    // checks, which must never wait for a lock that is held while Qore code runs (qore#6948)
+    qore_program_id_t n_err_pgm_id = 0;
     // the exception of code that is sandboxed or acts for sandboxed code is raised marked by get() (qore#7139)
-    err_sandboxed = qore_exception_sandboxed_origin(xs, err_pgm_id);
+    bool n_err_sandboxed = qore_exception_sandboxed_origin(xs, n_err_pgm_id);
     // the text is stored as it was raised and scrubbed for the code that receives it from get() (qore#9181)
-    err_host_origin = qore_exception_host_origin(xs);
+    bool n_err_host_origin = qore_exception_host_origin(xs);
+    std::string n_err_code, n_err_desc;
+    bool has_code = false, has_desc = false;
+    QoreValue n_err_arg;
     // Store the exception info from the sink
-    QoreHashNode* ex = qore_exception_take_raw_info(xs);
-    if (ex) {
-        QoreValue errv = ex->getKeyValue("err");
-        QoreValue descv = ex->getKeyValue("desc");
-        QoreValue argv = ex->getKeyValue("arg");
-        if (errv.getType() == NT_STRING) {
-            QoreStringValueHelper err(errv);
-            err_code = err->c_str();
+    auto read_exception = [&] (ExceptionSink& sink) {
+        QoreHashNode* ex = qore_exception_take_raw_info(sink);
+        if (ex) {
+            QoreValue errv = ex->getKeyValue("err");
+            QoreValue descv = ex->getKeyValue("desc");
+            QoreValue argv = ex->getKeyValue("arg");
+            if (errv.getType() == NT_STRING) {
+                QoreStringValueHelper err(errv);
+                n_err_code = err->c_str();
+                has_code = true;
+            }
+            if (descv.getType() == NT_STRING) {
+                QoreStringValueHelper desc(descv);
+                n_err_desc = desc->c_str();
+                has_desc = true;
+            }
+            n_err_arg = argv.refSelf();
+            ex->deref(nullptr);
         }
-        if (descv.getType() == NT_STRING) {
-            QoreStringValueHelper desc(descv);
-            err_desc = desc->c_str();
+    };
+    read_exception(xs);
+    // the argument is handed out by get() as the result is: it is checked and marked for the Promise and the Future
+    // objects that hand the state out, either of which a process-wide registration can have accepted (qore#6948)
+    QoreFutureGuardObjects g;
+    getGuardObjects(g.objs);
+    while (true) {
+        bool was[2];
+        ExceptionSink refusal;
+        if (g.check(n_err_arg, was, "reject", refusal)) {
+            // the refusal is stored in place of the exception: it has no argument
+            ExceptionSink discard_xsink;
+            n_err_arg.discard(&discard_xsink);
+            discard_xsink.clear();
+            n_err_arg = QoreValue();
+            has_code = has_desc = false;
+            n_err_sandboxed = false;
+            n_err_pgm_id = 0;
+            n_err_host_origin = qore_exception_host_origin(refusal);
+            read_exception(refusal);
+            refusal.clear();
+            if (n_err_arg) {
+                n_err_arg.discard(&discard_xsink);
+                discard_xsink.clear();
+                n_err_arg = QoreValue();
+            }
         }
-        err_arg = argv.refSelf();
-        ex->deref(nullptr);
+        {
+            AutoLocker al(&lock);
+            // registered after the check: the argument is checked again (see setGuarded())
+            if (n_err_arg && g.registeredMeanwhile(was)) {
+                continue;
+            }
+            if (state == PENDING) {
+                err_sandboxed = n_err_sandboxed;
+                err_pgm_id = n_err_pgm_id;
+                err_host_origin = n_err_host_origin;
+                if (has_code) {
+                    err_code = std::move(n_err_code);
+                }
+                if (has_desc) {
+                    err_desc = std::move(n_err_desc);
+                }
+                err_arg = n_err_arg;
+                n_err_arg.clear();
+                state = REJECTED;
+                cond.broadcast();
+            }
+        }
+        break;
+    }
+    // an argument that was not stored and the exception are released after the lock
+    if (n_err_arg) {
+        ExceptionSink discard_xsink;
+        n_err_arg.discard(&discard_xsink);
+        discard_xsink.clear();
     }
     xs.clear();
-    state = REJECTED;
-    cond.broadcast();
 }
 
 QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
@@ -224,12 +394,6 @@ void QorePromise::setError(const char* err, const char* desc, QoreValue arg, Exc
     priv->setError(err, desc, arg, false, xsink);
 }
 
-void qore_future_private::setErrorFromRunningCode(QorePromise* p, const char* err, const char* desc, QoreValue arg,
-        ExceptionSink* xsink) {
-    // whether trusted code chooses the text, whose paths of the host restricted code gets by file name (qore#9181)
-    getFromPromise(p)->setError(err, desc, arg, qore_running_code_is_trusted(), xsink);
-}
-
 void QorePromise::setException(ExceptionSink& xs) {
     priv->setException(xs);
 }
@@ -255,4 +419,40 @@ void QorePromise::deref(ExceptionSink* xsink) {
 
 qore_future_private* qore_future_private::getFromPromise(QorePromise* p) {
     return p->priv;
+}
+
+qore_future_private* qore_future_private::getFromFuture(QoreFuture* f) {
+    return f->priv;
+}
+
+QoreListNode* qore_future_private::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // Leaf lock, never held across user callbacks; wait on it so concurrent set()/get() does not spuriously refuse.
+    AutoLocker al(lock);
+    if (err_sandboxed) {
+        return nullptr;
+    }
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (result) {
+            rv->push(result.refSelf(), nullptr);
+        }
+        if (err_arg) {
+            rv->push(err_arg.refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_promise_check_values(AbstractPrivateData* pd) {
+    qore_future_private* p = qore_future_private::getFromPromise(static_cast<QorePromise*>(pd));
+    return p ? p->getValuesForCheck() : nullptr;
+}
+
+QoreListNode* qore_future_check_values(AbstractPrivateData* pd) {
+    qore_future_private* p = qore_future_private::getFromFuture(static_cast<QoreFuture*>(pd));
+    return p ? p->getValuesForCheck() : nullptr;
 }

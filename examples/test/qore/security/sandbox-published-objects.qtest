@@ -699,7 +699,8 @@ string sub get_lazy(LazySharedValue v) {
             assertTrue(SandboxManager::isRegisteredObject(o), "not selected: registered: " + $#);
         }
 
-        # a weak reference to a hash is not followed; a reference that a closure captured is followed to the variable
+        # a weak reference to a hash is accepted only if the value also holds the hash through a strong reference,
+        # through which it is published (qore#6948); a reference that a closure captured is followed to the variable
         # that it designates, which the publication registers with what it holds (qore#9043)
         Model by_ref();
         Model by_weak();
@@ -707,15 +708,28 @@ string sub get_lazy(LazySharedValue v) {
         auto target = by_ref;
         reference<auto> r = \target;
         code c = auto sub () { return r; };
+        # (a hash that a weak reference designates is stored as a copy of its own in another holder, qore#7342, so
+        # the value holds it only where it was created)
         hash<auto> weak_target = {"m": by_weak};
-        hash<auto> h = {"c": c, "d": direct};
-        h.w := weak_target;
+        hash<auto> weak_only = {};
+        weak_only.d = direct;
+        weak_only.w := weak_target;
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \SandboxManager::freezePublishedObjects(),
+            (weak_only, Classes));
+        assertFalse(SandboxManager::isSharedObject(by_weak));
+        assertFalse(SandboxManager::isSharedObject(direct));
+        hash<auto> h = {};
+        h.c = c;
+        h.d = direct;
+        h.s = {"m": by_weak};
+        h.w := h.s;
         SandboxManager::freezePublishedObjects(h, Classes);
         assertTrue(SandboxManager::isSharedObject(direct));
         assertTrue(SandboxManager::isSharedObject(by_ref));
-        assertFalse(SandboxManager::isSharedObject(by_weak));
+        assertTrue(SandboxManager::isSharedObject(by_weak));
         assertTrue(SandboxManager::isRegisteredObject(by_ref));
-        assertFalse(SandboxManager::isRegisteredObject(by_weak));
+        # reached through the strong reference, it is published and registered as any object of the value
+        assertTrue(SandboxManager::isRegisteredObject(by_weak));
 
         # a reference to a global variable, which cannot be registered, refuses the publication before any mark
         Model by_global();
@@ -1141,9 +1155,10 @@ string sub get_lazy(LazySharedValue v) {
         assertFalse(SandboxManager::isRegisteredObject(po));
     }
 
-    #! a model object that a Queue's contents reach before a member does is frozen as well, in every order; a
-    #! tenant's object in a Queue's contents (channel data) does not refuse a host publication, as it does not refuse
-    #! the host registration
+    #! a model object that a Queue's contents reach before a member does is frozen as well, in every order; the
+    #! contents of a Queue are part of the value (qore#6948): a host registration marks a tenant's object in them,
+    #! and a host publication refuses it, as it refuses an object that records the provenance of a sandbox anywhere
+    #! in the value
     queueHostTest() {
         foreach string kind in (("q-first", "m-first", "nested", "list")) {
             hash<auto> h = host_queue_value(kind);
@@ -1159,14 +1174,15 @@ string sub get_lazy(LazySharedValue v) {
         q.push(channel_model);
         Model m();
         SandboxManager::checkProcessWideRegistrationOf("q6945-queue", {"q": q, "m": m});
+        assertTrue(SandboxManager::isRegisteredObject(channel_model));
+        object channel_model2 = restricted_pgm.callFunction("make_model");
         Queue q2();
-        q2.push(channel_model);
+        q2.push(channel_model2);
         Model m2();
-        SandboxManager::freezePublishedObjects({"q": q2, "m": m2}, Classes);
-        assertTrue(SandboxManager::isSharedObject(m2));
-        # the channel data is neither registered nor frozen
-        assertFalse(SandboxManager::isRegisteredObject(channel_model));
-        assertFalse(SandboxManager::isSharedObject(channel_model));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "provenance of a sandbox",
+            \SandboxManager::freezePublishedObjects(), ({"q": q2, "m": m2}, Classes));
+        assertFalse(SandboxManager::isSharedObject(m2));
+        assertFalse(SandboxManager::isSharedObject(channel_model2));
     }
 
     #! a governed publication: the model object is registered and frozen in every order, and the tenant cannot then
