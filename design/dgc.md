@@ -231,6 +231,52 @@ runs when a destructor raises a Qore exception. Graphs with unshared containers 
 dereference path. Mandatory reference release cannot be cancelled partway
 through. This applies to both objects and closure-bound variables.
 
+### A deletion that invalidates a set
+
+An object deleted while its recursive set is valid - with `delete`, by `obliterateMembers()`, by the teardown of a
+Program that deletes the targets of opaque references (`clearOpaqueTargets()`) - and a closure-bound variable whose
+last reference is released while its set is valid take themselves out of the set and invalidate it. The other members
+keep the invalid set and are rescanned by their next dereference. Releasing the deleted object's members need not make
+one: the deleted object can reach the rest of a cycle only through a list or hash that a remaining member holds as
+well, and the release only lowers the container's count. A cycle left with references from its own members only would
+then never be dereferenced again.
+
+A closure-bound variable is deleted with its set valid when a method of a member of the set releases the variable's
+last reference, for example by assigning the member that holds the closure: the scan of that change is deferred while
+the member has the real reference of the call (`RSetHelper::deferred()`, from `LValueHelper::~LValueHelper()`), and
+the old value, the closure, is released at the end of the assignment, while the set is still valid.
+
+So the deletion takes the other members from the set as it invalidates it, with the set's weak references to them
+(`RSetOrphans`). Once the deleted object's members have been released, outside every lock, `RSetOrphans::recheck()`
+rechecks each member that still has the invalid set (`RObject::recheckInvalidatedSet()`): with no lock held it skips
+one that has been rescanned since (it has another set or none) or that has a real reference (the release of the last
+one rescans); then it takes the member's rsection, as a dereference does, and skips one with more references than the
+set counted as internal (the release of the outside reference finds the set invalid and rescans); otherwise it takes
+and releases a temporary reference, with a compare-and-swap while the object still has references, as
+`recheckOrphans()` does. The release finds the set invalid and rescans, and collects the cycle if it is garbage. The
+first rescan gives every member of a component a new set, so the others of that component are skipped: the recheck
+scans each remaining component once.
+
+Only the deletion of a member of a valid set does any of this, and almost no deletion is one: the deletion tests the
+object's set in its rsection (`RObject::removeInvalidateRSetInternIfNotValid()`, inline: a load, and the set's `valid`
+flag when there is a set), and an object with no set or with an invalid set is taken out of it as before. A member of
+a valid set is deleted by a function of its own, out of line and cold (`qore_object_private::cleanupInValidSet()`,
+`ClosureVarValue::deleteInValidSet()`), so that the frame, the code and the tail call of the common deletion are those
+it had before. The `RSetOrphans` is a local variable of that function and keeps up to `RSetOrphans::InlineMembers`
+members in place; only a larger set allocates room for its members, before any of them is handed over, under the
+set's write lock. Without memory for them the weak references are released as before and no recheck is made. A set
+that another thread invalidated between the test and the deletion is found invalid under its lock, and nothing is
+kept.
+
+The recheck takes only the member's rsection, and the dereference it makes takes the locks of any dereference, never
+while another lock is held, so it is ordered against concurrent scans and dereferences like an ordinary dereference.
+A member deleted or collected meanwhile stays allocated through the weak reference; with no references left, it is
+not referenced again, and a deleted one decides nothing in its dereference. A collection that deletes a member
+invalidates its set in `RSet::canDelete()` first, so the deletions of a collection take no members.
+`examples/test/qore/misc/dgc-deleted-member-orphans.qtest` covers explicit deletion, sets of 3 to 40 members (in place
+and allocated), the deletion of a closure-bound variable from a method of a member, a failed deserialization, the
+teardown of a Program, and deletions concurrent with real references, held containers and each other.
+
 ### Knowing that a set's counts are current
 
 `rcount` is computed once, when the rset is built, and `RSet::canDelete()` then compares it against the object's

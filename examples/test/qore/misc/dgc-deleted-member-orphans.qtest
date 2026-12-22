@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class DgcDeletedMemberOrphansTest
+
+#! Deleting a member of a recursive set rechecks the members that are left (qore#9077)
+/** Deleting an object takes it out of its recursive set and invalidates the set; the other members were rescanned
+    only by their next dereference.  When the deleted object reached the rest of a cycle through a list or hash that a
+    remaining member holds as well, releasing its members dereferenced no member, and a cycle left with references
+    from its own members only was never collected.  The scenarios (dgc-deleted-member-orphans/scenarios.q) delete such
+    a member explicitly, also while other threads hold a reference to a remaining member or to the shared container
+    and release it later, while two threads delete two members of the same set at once, and in several threads at
+    once, with sets of 3 to 40 members, and have a failed deserialization clear the members of such a member; one
+    releases the last reference to a closure-bound variable of a set from a method of a member, which deletes the
+    variable while its set is valid; dgc-deleted-member-orphans/teardown.q
+    has the teardown of a Program delete such a member as the target of an opaque reference.  In
+    dgc-deleted-member-orphans/holds.q (debug builds only), dbg_hold_object_cleanup() holds a deletion in another
+    thread after it invalidated the set and before it releases the deleted object's members and rechecks the rest,
+    while the test rescans, deletes or references another member, and the objects that the recheck scans are counted.
+    Each runs in a child process in every execution mode, and the nodes left alive are counted.
+*/
+class DgcDeletedMemberOrphansTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! the output of scenarios.q: the nodes left after each scenario, and while one is held
+        const ScenarioOutput = "delete_shared: 0\n"
+            "delete_shared_list: 0\n"
+            "delete_direct: 0\n"
+            "delete_shared_held (held): 2\n"
+            "delete_shared_held: 0\n"
+            "delete_shared_ref_thread (held): 2\n"
+            "delete_shared_ref_thread: 0\n"
+            "delete_shared_container_thread (held): 2\n"
+            "delete_shared_container_thread: 0\n"
+            "delete_shared_concurrent: 0\n"
+            "delete_shared_threads: 0\n"
+            "delete_shared_deserialize: 0\n"
+            "delete_shared_sizes: 0\n"
+            "delete_closure_var (held): 1\n"
+            "delete_closure_var: 0\n";
+
+        #! the output of holds.q
+        const HoldOutput = "held_rescan (held): 2\n"
+            "held_rescan: 0\n"
+            "held_delete_other (held): 1\n"
+            "held_delete_other: 0\n"
+            "held_outside_ref (held): 2\n"
+            "held_outside_ref (after the deletion): 2\n"
+            "held_outside_ref: 0\n"
+            "recheck_work_outside_refs (objects scanned): 0\n"
+            "recheck_work_outside_refs: 0\n"
+            "recheck_work_one_scan (objects scanned): 2\n"
+            "recheck_work_one_scan: 0\n";
+
+        #! the output of teardown.q, sorted: the destructors run in the order of the teardown
+        const TeardownOutput = ("built", "destroyed a", "destroyed b", "destroyed x");
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string dir;
+    }
+
+    constructor() : QUnit::Test("DgcDeletedMemberOrphans", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        dir = get_script_dir() + DirSep + "dgc-deleted-member-orphans" + DirSep;
+
+        addTestCase("deleting a member rechecks the rest of its set", \testScenarios());
+        addTestCase("the teardown of a Program rechecks the rest of a set", \testTeardown());
+        addTestCase("a member rescanned, deleted or referenced during the deletion", \testHolds());
+        set_return_value(main());
+    }
+
+    testScenarios() {
+        foreach string mode in (ExecModes) {
+            assertEq(ScenarioOutput, run(mode, "scenarios.q"), mode);
+        }
+    }
+
+    testTeardown() {
+        foreach string mode in (ExecModes) {
+            list<string> lines = sort(run(mode, "teardown.q").split("\n"));
+            assertEq(TeardownOutput, lines, mode);
+        }
+    }
+
+    testHolds() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_hold_object_cleanup() requires a debug build");
+        }
+        foreach string mode in (ExecModes) {
+            assertEq(HoldOutput, run(mode, "holds.q") + "\n", mode);
+        }
+    }
+
+    private string run(string mode, string script) {
+        return trim(backquote(sprintf("%s %s --exec-mode=%s %s 2>&1", env, qore_bin, mode, dir + script)))
+            + (script == "scenarios.q" ? "\n" : "");
+    }
+}

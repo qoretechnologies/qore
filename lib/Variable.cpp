@@ -9922,8 +9922,13 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
     }
 
     if (do_del) {
-        // first invalidate any rset
-        removeInvalidateRSet();
+        // first invalidate any rset; the deletion of a variable in a valid recursive set rechecks the set's other
+        // members, in a function of its own, so that the deletion of any other variable runs the instructions that it
+        // ran before (qore#9077)
+        if (!removeInvalidateRSetIfNotValid()) [[unlikely]] {
+            deleteInValidSet(xsink, ref_copy, cycle_cleanup);
+            return;
+        }
         // the deletion releases a weak reference that keeps the variable allocated until it is made, as it can be
         // deferred: when this was the last reference, the initial weak reference, after whose release the variable
         // is deleted when no other weak reference remains (one held by an LValueHelper or by the watch of a
@@ -9937,6 +9942,25 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
         // now delete the value which should cause the entire chain to be destroyed
         deleteOrDefer(xsink, cycle_cleanup);
     }
+}
+
+void ClosureVarValue::deleteInValidSet(ExceptionSink* xsink, int ref_copy, RSetDerefHelper& cycle_cleanup) {
+    // the other members of the set are rechecked once the value is released (see RSetOrphans); the set can have been
+    // invalidated by another thread since removeInvalidateRSetIfNotValid() found it valid, in which case nothing is
+    // kept
+    RSetOrphans orphans;
+    removeInvalidateRSet(orphans);
+    // as in deref()
+    if (ref_copy) {
+        tRef();
+    } else {
+        printd(QORE_DEBUG_OBJ_REFS, "ClosureVarValue::deleteInValidSet() this: %p deleting\n", this);
+    }
+    deleteOrDefer(xsink, cycle_cleanup);
+    // a member held through the value has a reference from outside the remaining set while the value is not
+    // released, as when the deletion is deferred to an enclosing deletion loop, and is not rechecked here: the
+    // release of the value dereferences it, or it is rescanned by its next dereference, as without a recheck
+    orphans.recheck(xsink);
 }
 
 bool ClosureVarValue::scanMembers(RSetHelper& rsh) {

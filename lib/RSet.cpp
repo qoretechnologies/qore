@@ -47,6 +47,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <new>
 #include <condition_variable>
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2129,9 +2130,14 @@ RObject* RSet::findPinnedMember(RObject* exclude) {
     return nullptr;
 }
 
-void RObject::removeInvalidateRSet() {
+bool RObject::removeInvalidateRSetIfNotValid() {
     QoreAutoVarRWWriteLocker al(rml);
-    removeInvalidateRSetIntern();
+    return removeInvalidateRSetInternIfNotValid();
+}
+
+void RObject::removeInvalidateRSet(RSetOrphans& keep) {
+    QoreAutoVarRWWriteLocker al(rml);
+    removeInvalidateRSetIntern(keep);
 }
 
 void RObject::removeInvalidateRSetIntern() {
@@ -2144,6 +2150,135 @@ void RObject::removeInvalidateRSetIntern() {
         // published last with release ordering, so that a dereference that reads a null set with acquire
         // ordering never sees the rcount that went with the set just released
         rset.store(nullptr, std::memory_order_release);
+    }
+}
+
+void RObject::removeInvalidateRSetIntern(RSetOrphans& keep) {
+    assert(rml.checkRSectionExclusive());
+    assert(keep.empty());
+    RSet* rs = rset.load(std::memory_order_relaxed);
+    if (rs) {
+        // invalidating the rset hands the weak references to the other members to the caller, which rechecks them
+        // (see RSetOrphans), unless another thread invalidated it first
+        rs->invalidateDerefKeep(keep, this);
+        rcount = 0;
+        // as in removeInvalidateRSetIntern()
+        rset.store(nullptr, std::memory_order_release);
+    }
+}
+
+void RSet::invalidateDerefKeep(RSetOrphans& keep, RObject* except) {
+    bool del = false;
+    {
+        QoreAutoRWWriteLocker al(rwl);
+        if (valid) {
+            invalidateInternKeep(&keep, except);
+            valid = false;
+        }
+        assert(acnt > 0);
+        del = !--acnt;
+    }
+    if (del) {
+        delete this;
+    }
+}
+
+void RSet::invalidateInternKeep(RSetOrphans* keep, RObject* except) {
+    // without memory for a set larger than the inline buffer, the set's weak references are released as when no
+    // recheck is made
+    if (keep->reserve(size())) {
+        keep->old = this;
+        invalidateInternImpl<true>(keep, except);
+    } else {
+        invalidateIntern();
+    }
+}
+
+bool RSetOrphans::reserve(size_t n) noexcept {
+    assert(!count && members == inline_members);
+    if (n <= InlineMembers) {
+        return true;
+    }
+    RObject** m = new (std::nothrow) RObject*[n];
+    if (!m) {
+        return false;
+    }
+    members = m;
+    return true;
+}
+
+RSetOrphans::~RSetOrphans() {
+    for (size_t i = 0; i < count; ++i) {
+        members[i]->tDeref();
+    }
+    if (members != inline_members) {
+        delete[] members;
+    }
+}
+
+namespace {
+//! Releases the weak references to the members that RSetOrphans::recheck() rechecks, whatever a recheck does
+class RSetOrphanRefs {
+public:
+    RSetOrphanRefs(RObject** members, size_t count) : members(members), count(count) {
+    }
+
+    ~RSetOrphanRefs() {
+        for (size_t i = 0; i < count; ++i) {
+            members[i]->tDeref();
+        }
+    }
+
+    RSetOrphanRefs(const RSetOrphanRefs&) = delete;
+    RSetOrphanRefs& operator=(const RSetOrphanRefs&) = delete;
+
+    RObject** const members;
+    const size_t count;
+};
+}
+
+void RSetOrphans::recheckIntern(ExceptionSink* xsink) {
+    assert(count);
+    // the members are taken first, so that nothing is released twice
+    RSetOrphanRefs refs(members, count);
+    count = 0;
+    const RSet* rs = old;
+    old = nullptr;
+    for (size_t i = 0; i < refs.count; ++i) {
+        refs.members[i]->recheckInvalidatedSet(rs, xsink);
+    }
+}
+
+void RObject::recheckInvalidatedSet(const RSet* old_rs, ExceptionSink* xsink) {
+    // a member that has been rescanned since has a set of its own (or none), and one with real references is
+    // rescanned by the release of the last of them; a set freed and allocated again at the same address only costs a
+    // recheck that decides nothing
+    if (rset.load(std::memory_order_acquire) != old_rs || rrefs.load(std::memory_order_acquire)) {
+        return;
+    }
+    {
+        // the count of recursive references is read in the rsection, as a dereference reads it
+        QoreSafeRSectionReadLocker sl(rml);
+        if (!sl.acquireRSection()) {
+            return;
+        }
+        // a member with references from outside the set is rechecked by the release of the last of them, which
+        // finds the set invalid and rescans
+        if (rset.load(std::memory_order_relaxed) != old_rs || rrefs.load(std::memory_order_acquire)
+                || references.load(std::memory_order_acquire) > rcount) {
+            return;
+        }
+    }
+    // a temporary reference is released like any other reference, which finds the set invalid, rescans and collects
+    // what is garbage; it is only taken if the object still has references, which dereferences can release with no
+    // lock (tryFastDeref()), so the test and the increment are one compare-and-swap, as in
+    // RSetHelper::recheckOrphans()
+    int r = references.load(std::memory_order_relaxed);
+    while (r > 0) {
+        if (references.compare_exchange_weak(r, r + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            releaseCycleReference(xsink);
+            return;
+        }
     }
 }
 

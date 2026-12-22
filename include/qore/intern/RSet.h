@@ -99,6 +99,7 @@ DLLLOCAL int64 q_get_deref_locked_count();
 #endif
 
 class RObject;
+class RSetOrphans;
 
 //! A closed region: the part of the graph walked by a committed scan that cannot reach the scan's root
 /** A scan that commits has found the strongly connected components of everything reachable from its root; a
@@ -690,7 +691,11 @@ public:
         return false;
     }
 
-    DLLLOCAL void removeInvalidateRSet();
+    //! Takes the object's rsection exclusively and calls removeInvalidateRSetInternIfNotValid()
+    DLLLOCAL bool removeInvalidateRSetIfNotValid();
+
+    //! Takes the object's rsection exclusively and calls removeInvalidateRSetIntern(RSetOrphans&)
+    DLLLOCAL void removeInvalidateRSet(RSetOrphans& keep);
 
     //! Marks the object's recursive set stale, and not closed, instead of invalidating it; see RSet::markStale()
     DLLLOCAL void markRSetStale();
@@ -718,6 +723,37 @@ public:
     DLLLOCAL bool hasInValidSet(const RObject& o);
 
     DLLLOCAL void removeInvalidateRSetIntern();
+
+    //! Takes the object out of its recursive set and invalidates the set, unless the set is valid
+    /** Called by a deletion, in the object's rsection held exclusively.  A deletion that invalidates a valid set
+        keeps the set's other members to recheck them (removeInvalidateRSetIntern(RSetOrphans&), see RSetOrphans);
+        it does so in a function of its own, called only when this returns false, so that the deletion of an object
+        with no set or with an invalid set, which is the deletion of almost every object, runs the instructions that
+        it ran before.
+
+        @return false if the object is in a valid set, which is left as it is; true if the object had no set, or had
+        an invalid set and has been taken out of it
+    */
+    DLLLOCAL bool removeInvalidateRSetInternIfNotValid();
+
+    //! Takes the object out of its recursive set and invalidates the set, keeping the set's other members
+    /** Called in the object's rsection held exclusively.
+
+        @param keep takes the other members of a set that this call invalidates, with the set's weak references to
+        them, so that the caller can recheck them once the object's members have been released (see RSetOrphans);
+        nothing is kept if the set is already invalid, or if no memory can be allocated for a set with more members
+        than RSetOrphans::InlineMembers, in which case the weak references are released as by
+        removeInvalidateRSetIntern()
+    */
+    DLLLOCAL void removeInvalidateRSetIntern(RSetOrphans& keep);
+
+    //! Rechecks this object after a deletion invalidated its recursive set; see RSetOrphans::recheck()
+    /** Called with no lock held and with a weak reference to the object held by the caller.
+
+        @param old the set that the deletion invalidated; the object is rechecked only if it still has it
+        @param xsink for the exceptions of the destructors that a collection runs
+    */
+    DLLLOCAL void recheckInvalidatedSet(const RSet* old, ExceptionSink* xsink);
 
     //! Takes this object's recursive set out of the closed state, so that scans enter it again
     /** Called when a value is removed from the object, which can take a reference out of the set: the scan that
@@ -959,6 +995,74 @@ private:
    See design/dgc.md.
  */
 
+//! The members of a recursive set that the deletion of one of its members invalidated
+/** Deleting an object takes it out of its recursive set and invalidates the set (RObject::removeInvalidateRSetIntern()).
+    The other members keep the invalid set, and each is rescanned by its next dereference; but releasing the members
+    of the deleted object need not dereference any of them: the deleted object can reach the rest of a cycle through a
+    list or hash that a remaining member holds as well, whose release only lowers its count.  A cycle that the
+    deletion left with references from its own members only would then never be dereferenced again, and would never
+    be collected.  So the deletion keeps the other members, with the set's weak references to them, and rechecks those
+    that still have the invalid set once the deleted object's members have been released (recheck()), as a scan that
+    replaces a set rechecks the members that it did not reach (RSetHelper::recheckOrphans()).
+
+    An object of this class is a local variable of the function that makes such a deletion, which is called only for
+    an object in a valid set (RObject::removeInvalidateRSetInternIfNotValid()); it keeps up to InlineMembers members
+    without allocating memory.  The weak references are released by recheck() or, if it is not called, by the
+    destructor.
+*/
+class RSetOrphans {
+public:
+    //! The number of members kept without allocating memory
+    /** The sets that deletions invalidate are small: in the 22508 such deletions in the tests of qore/misc,
+        qore/classes, qore/closures, qore/threads and qlib/RestSchemaActions, over 97 percent of the sets had at most 8
+        members, and all but 197 (most of them made to test larger sets) at most 16.  The 128 bytes are on the stack of
+        the cold function that deletes a member of a valid set only.  A set with more members is kept in memory
+        allocated for it.
+    */
+    static constexpr size_t InlineMembers = 16;
+
+    DLLLOCAL RSetOrphans() = default;
+
+    //! Releases the weak references to the members that recheck() did not take, and the memory allocated for them
+    DLLLOCAL ~RSetOrphans();
+
+    RSetOrphans(const RSetOrphans&) = delete;
+    RSetOrphans& operator=(const RSetOrphans&) = delete;
+
+    //! Rechecks the members that still have the invalidated set, then releases the weak references to all of them
+    /** Called with no lock held, after the members of the deleted object have been released.  See
+        RObject::recheckInvalidatedSet().
+    */
+    DLLLOCAL void recheck(ExceptionSink* xsink) {
+        if (count) {
+            recheckIntern(xsink);
+        }
+    }
+
+    //! Returns true if no member is kept
+    DLLLOCAL bool empty() const {
+        return !count;
+    }
+
+private:
+    friend class RSet;
+
+    //! the invalidated set, only compared with the members' sets; it is not referenced
+    const RSet* old = nullptr;
+    //! the members, each with a weak reference: inline_members, or memory allocated for a larger set
+    RObject** members = inline_members;
+    //! the number of members kept
+    size_t count = 0;
+    //! the members of a set with up to InlineMembers members
+    RObject* inline_members[InlineMembers];
+
+    //! Makes room for \a n members; returns false if there is no memory for them
+    DLLLOCAL bool reserve(size_t n) noexcept;
+
+    //! Rechecks the members; called with at least one member kept
+    DLLLOCAL void recheckIntern(ExceptionSink* xsink);
+};
+
 // set of objects in a recursive directed graph
 class RSet {
 public:
@@ -999,6 +1103,13 @@ public:
             delete this;
         }
     }
+
+    //! As invalidateDeref(), for a member leaving a valid set: takes the other members if it invalidates the set
+    /** @param keep takes the members other than \a except with the set's weak references to them, if the set is
+        invalidated here (see RSetOrphans)
+        @param except the member leaving the set, whose weak reference is released here
+    */
+    DLLLOCAL void invalidateDerefKeep(RSetOrphans& keep, RObject* except);
 
     DLLLOCAL void ref() {
         QoreAutoRWWriteLocker al(rwl);
@@ -1099,6 +1210,11 @@ public:
     }
 #endif
 
+    //! Returns true if the set is valid now; read with no lock, as a set never becomes valid again once it is invalid
+    DLLLOCAL bool isValidNow() const {
+        return valid.load(std::memory_order_acquire);
+    }
+
     DLLLOCAL bool assigned() const {
         return (bool)acnt;
     }
@@ -1180,14 +1296,35 @@ protected:
 
     // called with the write lock held
     DLLLOCAL void invalidateIntern() {
+        invalidateInternImpl<false>(nullptr, nullptr);
+    }
+
+    //! Invalidates the set with the write lock held, keeping the members other than \a except in \a keep
+    /** The weak references to the members are handed to \a keep, unless it cannot make room for them, in which case
+        they are released as by invalidateIntern(); the weak reference to \a except is released in any case
+    */
+    DLLLOCAL void invalidateInternKeep(RSetOrphans* keep, RObject* except);
+
+    //! Invalidates the set with the write lock held, keeping the weak references to the members in \a keep if \a Keep
+    /** \a keep has room for every member; a template, so that invalidateIntern() has no test of its own for it
+    */
+    template <bool Keep>
+    DLLLOCAL void invalidateInternImpl(RSetOrphans* keep, RObject* except) {
         assert(valid);
         valid = false;
-        // remove the weak references to all contained objects
+        // remove the weak references to all contained objects, or hand them to the caller
         bool was_closed = false;
         for (rset_t::iterator i = begin(), e = end(); i != e; ++i) {
             // the set is gone, so scans must enter its objects again
             if ((*i)->rclosed.exchange(nullptr, std::memory_order_relaxed)) {
                 was_closed = true;
+            }
+            if constexpr (Keep) {
+                if (*i != except) {
+                    // the caller made room for every member
+                    keep->members[keep->count++] = *i;
+                    continue;
+                }
             }
             (*i)->tDeref();
         }
@@ -1206,6 +1343,21 @@ protected:
 
 typedef std::vector<RObject*> rvec_t;
 typedef vector_set_t<RSet*> rs_set_t;
+
+inline bool RObject::removeInvalidateRSetInternIfNotValid() {
+    assert(rml.checkRSectionExclusive());
+    RSet* rs = rset.load(std::memory_order_relaxed);
+    if (!rs) {
+        return true;
+    }
+    // read with no lock: a set read as invalid is never valid again, and a set read as valid is invalidated, or
+    // found invalid, under its lock by removeInvalidateRSetIntern(RSetOrphans&)
+    if (rs->isValidNow()) {
+        return false;
+    }
+    removeInvalidateRSetIntern();
+    return true;
+}
 
 //! The number of watched lists, hashes, closures and references
 /** A watched node is part of a recursive set that cannot be collected because the node has references from outside
