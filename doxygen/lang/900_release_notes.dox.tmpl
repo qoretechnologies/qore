@@ -4774,7 +4774,8 @@
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
     - threads that change one list or hash only through @ref weak_assignment_operator "weak references" to it no longer
-      corrupt it or crash the process; such changes are serialized with each other
+      corrupt it or crash the process, as such changes are serialized with each other, except in a
+      @ref sandbox_registered_objects "registered object or closure"
       (<a href="https://github.com/qoretechnologies/qore/issues/9641">issue 9641</a>)
 
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",

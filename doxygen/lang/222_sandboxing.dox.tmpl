@@ -2115,7 +2115,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     thread holds, the lock of the variable or object that holds the weak reference is released while it waits, as for
     a member write of a registered object, and the change is refused (\c SANDBOX-REGISTRATION-ERROR, changed
     meanwhile) if another change of the container made through a weak reference was committed in the meantime, as it
-    was computed from its contents before; writers of the same container must be serialized.  A write through the
+    was computed from its contents before.  The program must serialize the threads that change the same container of a
+    registered graph itself, also if all of them change it through weak references (which the library serializes only
+    for a container that no registered graph holds, see @ref weak_assignment_operator), as the process can crash
+    otherwise.
+    A write through the
     owner itself (the member or the variable) stores a copy of the container in the owner, so that the container that
     earlier weak references designate is no longer the owner's value; likewise a value that a member write, a merge
     or a variable assignment of a registered graph stores, and that holds a list or a hash that a weak reference

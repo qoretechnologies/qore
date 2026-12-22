@@ -2820,7 +2820,8 @@ public:
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
     //! takes the lock that serializes the changes of the list or hash \a container that are made through weak references
-    //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds
+    //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds; not taken for a
+    //! container of a registered graph (see weakRegisteredTarget()), whose changes are not serialized (qore#9670)
     /** The container has no lock of its own, and each weak reference is held by an lvalue with a lock of its own, so
         without it two threads changing the container through two weak references change it at once.  A path that goes
         on from one such container to another one takes the lock of the second one with that of the first one held if no

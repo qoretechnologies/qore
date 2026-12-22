@@ -231,6 +231,8 @@ DLLLOCAL std::mutex* qore_cache_stripe_dbg_lock(size_t i);
     threads changing the container through two weak references would otherwise change it at once.  A container uses the
     stripe its address selects.  The lock is recursive: a thread that changes a container through a weak reference can
     change it again through another one while it does (the code of a conversion).  See LValueHelper::lockWeakWrite().
+
+    The changes of a container of a registered graph do not take it (qore#9670).
 */
 DLLLOCAL std::recursive_mutex& qore_weak_write_lock(const void* container);
 
