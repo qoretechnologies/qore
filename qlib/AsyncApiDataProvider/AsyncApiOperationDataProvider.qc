@@ -110,6 +110,11 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         self.op = op;
     }
 
+    #! Stops any active receive subscription when the provider is destroyed
+    destructor() {
+        stopEvents();
+    }
+
     #! Returns the data provider name
     string getName() {
         return operation_id;
@@ -202,6 +207,14 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             transport.unsubscribe(subscription);
         }
         subscription = NOTHING;
+    }
+
+    #! Returns True while the receive operation has an active subscription on a connected transport
+    bool isActive() {
+        if (op.action != "receive" || !subscription) {
+            return False;
+        }
+        return transport ? transport.isConnected() : False;
     }
 
     # process-wide registry getter (qore#8245)

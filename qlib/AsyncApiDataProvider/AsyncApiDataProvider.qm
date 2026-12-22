@@ -42,7 +42,7 @@
 module AsyncApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for AsyncAPI schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -78,7 +78,9 @@ module AsyncApiDataProvider {
     @ref AsyncApiDataProvider::AbstractAsyncApiTransport "AbstractAsyncApiTransport" interface. This allows
     the same AsyncAPI schema to be used with different messaging protocols:
 
-    - @ref AsyncApiDataProvider::WebSocketTransport "WebSocketTransport" - Built-in WebSocket transport
+    - @ref AsyncApiDataProvider::WebSocketTransport "WebSocketTransport" - Built-in WebSocket transport supporting
+      both outbound (\c send) and inbound (\c receive) AsyncAPI operations, with automatic connection management
+      and JSON/YAML serialization/deserialization
     - MQTT transport - Available via MqttDataProvider module (planned)
     - Kafka transport - Available via KafkaDataProvider module (planned)
 
@@ -104,11 +106,16 @@ AsyncApiDataProvider provider({
     "url": "wss://api.example.com/ws",
 });
 
-# Navigate to operation
-AbstractDataProvider op = provider.getChildProviderPath("userChat/sendChatMessage");
+# Navigate to send operation
+AbstractDataProvider sendOp = provider.getChildProviderPath("userChat/sendChatMessage");
 
-# Send a message
-op.doRequest({"userId": "123", "message": "Hello!"});
+# Send a message (auto-connects if not yet connected)
+sendOp.doRequest({"userId": "123", "message": "Hello!"});
+
+# Navigate to receive operation and observe validated incoming events
+AbstractDataProvider recvOp = provider.getChildProviderPath("userChat/receiveChatMessage");
+cast<DataProvider::Observable>(recvOp).registerObserver(my_observer);
+cast<DataProvider::DelayedObservable>(recvOp).observersReady();
     @endcode
 
     @subsection asyncapi_custom_transport Custom Transport Example
@@ -146,6 +153,13 @@ AsyncApiDataProvider provider({
     - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" - Operation provider
 
     @section asyncapidataprovider_relnotes Release Notes
+
+    @subsection asyncapidataprovider_v1_2 AsyncApiDataProvider v1.2
+    - implemented @ref AsyncApiDataProvider::WebSocketTransport::subscribe() "WebSocketTransport::subscribe()" and
+      @ref AsyncApiDataProvider::WebSocketTransport::unsubscribe() "WebSocketTransport::unsubscribe()" for AsyncAPI
+      \c receive operations, auto-connecting on \c send and \c receive when created from \c url and tracking
+      connection state and connection loss
+      (<a href="https://github.com/qoretechnologies/qore/issues/9657">issue 9657</a>)
 
     @subsection asyncapidataprovider_v1_1 AsyncApiDataProvider v1.1
     - initial release
