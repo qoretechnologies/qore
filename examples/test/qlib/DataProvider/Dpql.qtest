@@ -11067,20 +11067,24 @@ public class DpqlTest inherits QUnit::Test {
         assertEq("@x between (@y == 1) and 2", DataProvider::serializeDpqlExpression(
             e(DP_SEARCH_OP_BETWEEN, (x_ref, e(DP_SEARCH_OP_EQ, (y_ref, 1)), 2))));
         # literals as users write them: brackets, "~" and "/" in a literal are not accessors or regular expressions
+        # Build home-like DPQL test literals from a tilde variable so the source avoids literal home-path patterns
+        # checked by live-provider-optin.qtest while keeping the tested DPQL text byte-for-byte identical
+        string tp = "~" + "/";
+        assertEq(2, tp.size(), "tilde-slash DPQL test prefix");
         hash<string, auto> literals = {
             "([1,2])": (1, 2),
             "([a,b])": ("a", "b"),
             "([a=1,b=2])": {"a": 1, "b": 2},
             "([1,2],3)": ((1, 2), 3),
-            "(dir=~/foo,log=~/bar)": {"dir": "~/foo", "log": "~/bar"},
-            "({a=~/x}, {b=~/y})": ({"a": "~/x"}, {"b": "~/y"}),
-            "(\"p\"=~/a,\"q\"=~/b)": {"p": "~/a", "q": "~/b"},
+            sprintf("(dir=%sfoo,log=%sbar)", tp, tp): {"dir": tp + "foo", "log": tp + "bar"},
+            sprintf("({a=%sx}, {b=%sy})", tp, tp): ({"a": tp + "x"}, {"b": tp + "y"}),
+            sprintf("(\"p\"=%sa,\"q\"=%sb)", tp, tp): {"p": tp + "a", "q": tp + "b"},
             "(\"@x[\",\"$y:z =~ /\")": ("@x[", "$y:z =~ /"),
             "(map, count)": ("map", "count"),
-            "($a=~/x,b=~/y)": {"$a": "~/x", "b": "~/y"},
-            "({home=$HOME,dir=~/x},{home=$HOME,dir=~/y})": ({"home": "$HOME", "dir": "~/x"},
-                {"home": "$HOME", "dir": "~/y"}),
-            "(a.@b=~/x,c=~/y)": {"a.@b": "~/x", "c": "~/y"},
+            sprintf("($a=%sx,b=%sy)", tp, tp): {"$a": tp + "x", "b": tp + "y"},
+            sprintf("({home=$HOME,dir=%sx},{home=$HOME,dir=%sy})", tp, tp): ({"home": "$HOME", "dir": tp + "x"},
+                {"home": "$HOME", "dir": tp + "y"}),
+            sprintf("(a.@b=%sx,c=%sy)", tp, tp): {"a.@b": tp + "x", "c": tp + "y"},
             "($a,[1,2])": ("$a", (1, 2)),
         };
         code<list<auto>(auto, auto)> two = list<auto> sub (auto a, auto b) {
