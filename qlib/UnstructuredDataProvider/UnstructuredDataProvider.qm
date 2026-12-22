@@ -462,6 +462,9 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     @section UnstructuredDataProviderRelnotes Release Notes
 
     @subsection UnstructuredDataProviderv1_2 UnstructuredDataProvider v1.2
+    - the \c setPlatformClient() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      sandboxed code whose sandbox did not create the provider (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires

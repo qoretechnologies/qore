@@ -562,8 +562,11 @@ ServerSentEventClient sse(\event(), {
     #! Sets an AsyncAPI validator for received SSE event data
     /** @param validator the AsyncAPI schema validator
         @param channel the channel name to use for validation
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
         asyncapi_validator = validator;
         asyncapi_channel = channel;
     }
@@ -579,9 +582,12 @@ ServerSentEventClient sse(\event(), {
     }
 
     #! Clears the AsyncAPI validator
+    /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     clearAsyncApiValidator() {
-        delete asyncapi_validator;
-        delete asyncapi_channel;
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
+        remove asyncapi_validator;
+        remove asyncapi_channel;
     }
 
     #! returns the URL given in the constructor

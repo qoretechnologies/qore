@@ -256,9 +256,10 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
             "class M inherits HttpClientConnectionManager {\n"
             "    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {}\n"
             "}\n"
-            "string sub run(int port, LoggerInterface logger, *Queue closing) {\n"
+            "string sub run(int port, LoggerInterface logger, *Queue closing, *Queue may_close) {\n"
             "    M m(<HttpClientConnectionManagerOptions>{\"logger\": logger});\n"
             "    on_exit if (exists closing) {\n"
+            "        may_close.get();\n"
             "        closing.push(True);\n"
             "        m.closeAll();\n"
             "    }\n"
@@ -334,6 +335,10 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
         HoldingLogger logger(GuardMs);
         on_exit logger.release();
         Queue closing();
+        # run() calls closeAll() only when the failure is held: closeAll() discards the callbacks of the manager that
+        # are queued and not started, so a failure that it overtakes is never processed
+        Queue may_close();
+        on_exit may_close.push(True);
         # the result of run(): a string, or the exception that it raised
         Queue done();
         {
@@ -342,7 +347,7 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
             p.parse(Code, "manager");
             background sub () {
                 try {
-                    done.push(p.callFunction("run", refused.port, logger, closing));
+                    done.push(p.callFunction("run", refused.port, logger, closing, may_close));
                     # closeAll() returned: the failure was processed without a hold if none came before
                     logger.entered.push(False);
                 } catch (hash<ExceptionInfo> ex) {
@@ -353,6 +358,7 @@ class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
             }();
             assertEq(True, logger.entered.get(GuardMs), sprintf("the failure is held before run() returns, %s; the "
                 "logger was given: %y; run() returned: %y", mode, logger.getSeen(), done.size() > 0));
+            may_close.push(True);
             assertEq(True, closing.get(GuardMs), "closeAll() is called while the failure is held, " + mode);
             logger.release();
             # a timeout raises QUEUE-TIMEOUT here, and an exception of closeAll() is not the error of the request

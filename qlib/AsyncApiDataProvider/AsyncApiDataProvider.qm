@@ -157,6 +157,9 @@ AsyncApiDataProvider provider({
     @section asyncapidataprovider_relnotes Release Notes
 
     @subsection asyncapidataprovider_v1_4 AsyncApiDataProvider v1.4
+    - the \c setTransport() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      sandboxed code whose sandbox did not create the provider (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
     - message types lazily cached on
       @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" are frozen before
       caching and published with

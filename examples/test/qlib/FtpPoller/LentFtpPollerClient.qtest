@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires FtpPoller
+
+%exec-class LentFtpPollerClientTest
+
+# the pollers and clients; the host and the borrowers parse the same code
+const CommonCode = '%modern
+%requires DataProvider
+%requires FtpPoller
+
+class TestPoller inherits FtpPoller::FtpPoller {
+    constructor(string url) : FtpPoller(new Qore::FtpClient(url), {}) {
+    }
+
+    # the client that the next poll takes
+    *object next() {
+        return new_ftp;
+    }
+
+    singleFileEvent(hash<FtpPoller::FtpPollerFileEventInfo> file_info) {
+    }
+
+    postSingleFileEvent(hash<FtpPoller::FtpPollerFileEventInfo> file_info) {
+    }
+}
+
+object sub make_client(string url) {
+    return new Qore::FtpClient(url);
+}
+
+object sub make_poller(string url) {
+    return new TestPoller(url);
+}
+
+object sub make_provider(string url) {
+    return new FtpPoller::FtpPollerDataProvider({"url": url});
+}
+
+string sub update(object o, object client) {
+    try {
+        if (o instanceof FtpPoller::FtpPoller) {
+            cast<FtpPoller::FtpPoller>(o).updateOptions(cast<Qore::FtpClient>(client));
+        } else {
+            cast<FtpPoller::FtpPollerDataProvider>(o).updateConnectionObjects(client, client);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "updated";
+}
+';
+
+#! Only the owner of an FTP poller replaces the client that its files come from (qore#9701)
+class LentFtpPollerClientTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LentFtpPollerClient", "1.0", \ARGV) {
+        addTestCase("borrowers and owners", \clientTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    clientTest() {
+        FtpServer serv(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit {
+            serv.shutdown();
+        }
+        string url = "ftp://user:pass@127.0.0.1:" + serv.getPort();
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            object poller = host.callFunction("make_poller", url);
+            object provider = host.callFunction("make_provider", url);
+            # a client of the borrower's own, or one that it was lent
+            foreach object client in ((tenant.callFunction("make_client", url), host.callFunction("make_client", url))) {
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("update", poller, client), label);
+                assertNothing(poller.next(), label);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("update", provider, client), label);
+            }
+            # the owner replaces it
+            object client = host.callFunction("make_client", url);
+            assertEq("updated", host.callFunction("update", poller, client), label);
+            assertTrue(poller.next() === client, label);
+            assertEq("updated", host.callFunction("update", provider, client), label);
+        }
+        # sandboxed code with a poller and a provider of its own
+        Program tenant = program(True);
+        object client = tenant.callFunction("make_client", url);
+        object poller = tenant.callFunction("make_poller", url);
+        assertEq("updated", tenant.callFunction("update", poller, client));
+        assertTrue(poller.next() === client);
+        assertEq("updated", tenant.callFunction("update", tenant.callFunction("make_provider", url), client));
+    }
+}

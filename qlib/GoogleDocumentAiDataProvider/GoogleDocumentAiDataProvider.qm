@@ -208,6 +208,10 @@ GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider dp({
       which the catalog publishes with the lock of that description's schema held, so that the first read of the
       application waits for a type build of the schema in another thread instead of failing as busy
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the \c setSleeper() and \c setClock() methods of the provider that waits for an operation now raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection GoogleDocumentAiDataProviderv1_2 GoogleDocumentAiDataProvider v1.2
     - \c GoogleDocumentAiDataProviderCommon forwards the host's \c logger only in a \c Logger::RestrictedLogger to a client built for a borrower

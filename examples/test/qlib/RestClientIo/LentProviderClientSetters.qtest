@@ -1,0 +1,258 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires RestClientIo
+%requires WebSocketClient
+%requires GoogleDataProvider
+%requires EmpathicBuildingDataProvider
+%requires UnstructuredRestClient
+%requires UnstructuredDataProvider
+%requires AsyncApiDataProvider
+
+%exec-class LentProviderClientSettersTest
+
+#! Only the owner of a data provider replaces the client that it uses for all of its users (qore#9701)
+
+# the providers and clients; the host and the borrowers parse the same code
+const CommonCode = '
+class TestGoogleProvider inherits GoogleDataProvider::GoogleDataProviderBase {
+    constructor(object rest) : GoogleDataProviderBase(cast<RestClientIo::RestClientIo>(rest)) {
+    }
+
+    object current() {
+        return rest;
+    }
+
+    string getName() {
+        return "g";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "g", "type": "TestGoogleProvider"};
+    }
+}
+
+class TestEmpathicProvider inherits EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase {
+    constructor(object rest) : EmpathicBuildingDataProviderBase(cast<RestClientIo::RestClientIo>(rest)) {
+    }
+
+    object current() {
+        return rest;
+    }
+
+    string getName() {
+        return "e";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "e", "type": "TestEmpathicProvider"};
+    }
+}
+
+class TestUnstructuredProvider inherits UnstructuredDataProvider::UnstructuredDataProvider {
+    constructor(object platform) : UnstructuredDataProvider({"apikey": "k", "url": "http://127.0.0.1:1"}) {
+        setPlatformClient(cast<UnstructuredRestClient::UnstructuredPlatformRestClientIo>(platform));
+    }
+
+    object current() {
+        return getPlatformClient();
+    }
+}
+
+class TestAsyncApiProvider inherits AsyncApiDataProvider::AsyncApiDataProviderCommon {
+    constructor(object transport)
+            : AsyncApiDataProviderCommon(cast<AsyncApiDataProvider::AbstractAsyncApiTransport>(transport)) {
+    }
+
+    *object current() {
+        return getTransport();
+    }
+
+    string getName() {
+        return "a";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "a", "type": "TestAsyncApiProvider"};
+    }
+}
+
+class TestWsProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
+    constructor(object client) : WebSocketClientDataProviderBase({"wsclient": client}) {
+    }
+
+    object current() {
+        return client;
+    }
+
+    string getName() {
+        return "w";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "w", "type": "TestWsProvider"};
+    }
+}
+
+class TestTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
+    send(string channel, auto msg, *hash<auto> headers) {
+    }
+
+    string getProtocol() {
+        return "test";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+}
+
+class TestObserver inherits DataProvider::Observer {
+    update(string event_id, hash<auto> data_) {
+    }
+}
+
+# a client that does not connect
+class TestWsClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        return {};
+    }
+}
+
+object sub make_client(string kind) {
+    switch (kind) {
+        case "unstructured":
+            return new UnstructuredRestClient::UnstructuredPlatformRestClientIo({"apikey": "k",
+                "platform_url": "http://127.0.0.1:1"});
+        case "asyncapi":
+            return new TestTransport();
+        case "ws":
+            return new TestWsClient();
+    }
+    return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"});
+}
+
+object sub make_provider(string kind) {
+    object client = make_client(kind);
+    switch (kind) {
+        case "google":
+            return new TestGoogleProvider(client);
+        case "empathic":
+            return new TestEmpathicProvider(client);
+        case "unstructured":
+            return new TestUnstructuredProvider(client);
+        case "asyncapi":
+            return new TestAsyncApiProvider(client);
+    }
+    # the provider hands the observers of its client over to the new client
+    cast<DataProvider::Observable>(client).registerObserver(new TestObserver());
+    return new TestWsProvider(client);
+}
+
+string sub set_client(object provider, string method, object client) {
+    try {
+        call_object_method_args(provider, method, method == "updateConnectionObjects" ? (client, client) : (client,));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return provider.current() === client ? "set" : "not set";
+}
+
+# a provider of the calling code
+string sub set_own(string kind, string method) {
+    return set_client(make_provider(kind), method, make_client(kind));
+}
+';
+
+const BorrowerHeader = "%modern
+%requires DataProvider
+%requires RestClientIo
+%requires WebSocketClient
+%requires GoogleDataProvider
+%requires EmpathicBuildingDataProvider
+%requires UnstructuredRestClient
+%requires UnstructuredDataProvider
+%requires AsyncApiDataProvider
+";
+
+class LentProviderClientSettersTest inherits QUnit::Test {
+    public {
+        const Setters = {
+            "google": ("setRestClient", "updateConnectionObjects"),
+            "empathic": ("updateConnectionObjects",),
+            "unstructured": ("setPlatformClient",),
+            "asyncapi": ("setTransport",),
+            "ws": ("updateConnectionObjects",),
+        };
+    }
+
+    constructor() : QUnit::Test("LentProviderClientSetters", "1.0", \ARGV) {
+        addTestCase("borrowers", \borrowerTest());
+        addTestCase("owners", \ownerTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerHeader + CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! Sandboxed code does not replace the client of a provider that it was lent, with a client of its own or a lent one
+    borrowerTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            foreach hash<auto> i in (Setters.pairIterator()) {
+                foreach string method in (i.value) {
+                    string label = sprintf("%s %s uncontrolled: %y", i.key, method, uncontrolled);
+                    object provider = host.callFunction("make_provider", i.key);
+                    object client = provider.current();
+                    foreach object other in ((tenant.callFunction("make_client", i.key),
+                            host.callFunction("make_client", i.key))) {
+                        assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+                            tenant.callFunction("set_client", provider, method, other), label);
+                        assertTrue(provider.current() === client, label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! The host, and sandboxed code for a provider of its own, replace the client
+    ownerTest() {
+        hash<string, Program> pgms = {
+            "host": program(),
+            "tenant": program(True),
+        };
+        foreach hash<auto> p in (pgms.pairIterator()) {
+            foreach hash<auto> i in (Setters.pairIterator()) {
+                foreach string method in (i.value) {
+                    assertEq("set", p.value.callFunction("set_own", i.key, method),
+                        sprintf("%s %s %s", p.key, i.key, method));
+                }
+            }
+        }
+    }
+}

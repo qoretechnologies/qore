@@ -3749,6 +3749,9 @@
       - see @ref elasticsearchdataprovider_v1_3 for all changes
 
     - @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider" module
+      - the \c updateConnectionObjects() method of a data provider raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - see @ref empathicbuildingdataprovider_v1_5, @ref empathicbuildingdataprovider_v1_4,
         @ref empathicbuildingdataprovider_v1_3 and @ref empathicbuildingdataprovider_v1_2 for all changes
 
@@ -3826,6 +3829,9 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - @ref FtpPoller::FtpPoller::updateOptions() "updateOptions()" and the \c updateConnectionObjects() method of the
+        data providers raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
+        (see @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - URL user information is decoded once and omitted from poller logs (see @ref ftppollerv2_4)
       - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
@@ -3875,6 +3881,9 @@
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
+      - the \c setRestClient() and \c updateConnectionObjects() methods of a data provider raise
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - Discovery documents are fetched with the TLS peer verified
       - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
@@ -4222,9 +4231,18 @@
       - @ref RestClient::RestClient::setValidator() "RestClient::setValidator()" raises
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client
         (see @ref restclientv2_15)
-      - see @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of REST clients and connections raise
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
+        (see @ref restclientv2_18)
+      - see @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13,
+        @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
+
+    - @ref swaggerdataproviderintro "SwaggerDataProvider" module
+      - the \c setRestClient() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose
+        sandbox did not create the provider (see @ref sandbox_object_ownership;
+        <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     - @ref resthandlerintro "RestHandler" module
       - cached masked request argument log strings across multi-hop REST class dispatch so large bodies are not
@@ -4439,6 +4457,9 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - the \c updateConnectionObjects() method of a data provider raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
+        @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - the \c cookie connection option is declared sensitive and masked in the information of a connection
         (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;

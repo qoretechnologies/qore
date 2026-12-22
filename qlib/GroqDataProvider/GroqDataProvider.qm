@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) GroqRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.9
 
 module GroqDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -233,6 +233,9 @@ printf("%s\n", transcript.text);
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
       DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a file download uses a copy of the client that is created with the validator of the download (see
+      @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"); requires
+      RestClientIo 1.9 (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection groqdataproviderv1_1 GroqDataProvider v1.1
     - initial release

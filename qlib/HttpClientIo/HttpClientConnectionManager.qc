@@ -2046,9 +2046,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         } catch (hash<ExceptionInfo> ex) {
             restricted = True;
         }
-        if (!restricted) {
-            return True;
-        }
+        return !restricted || isOwnerCaller(proof);
+    }
+
+    #! Returns @ref True if the calling code owns the manager or gives the proof of the manager's owner
+    private:internal bool isOwnerCaller(*HttpClientCreatorProof proof) {
         # the proof that the host's connection or client holds is given by the module code that creates and watches the
         # client for the code that the connection is lent to; that code cannot take it, and a proof is the host's only
         # if its owner is the manager's (qore#7262)
@@ -2337,10 +2339,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @param cb the code to call, or @ref nothing to remove the code set before
 
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the manager
+
         @since HttpClientIo 1.0
     */
     setFirstConnectionCallback(*code<nothing()> cb, *HttpClientCreatorProof proof) {
         checkStateCaller("set the first connection callback of", proof);
+        # the code runs in the thread of any user of the manager, so a sandbox that allows uncontrolled APIs does not
+        # let its code set it either (qore#9686)
+        if (!isOwnerCaller(proof)) {
+            SandboxManager::checkObjectOwnedByCaller(self, "set the first connection callback of");
+        }
         Mutex al = HttpClientDeferredLog::lock(first_connection_lock);
         on_exit HttpClientDeferredLog::unlock(al);
         first_connection_callback = cb;

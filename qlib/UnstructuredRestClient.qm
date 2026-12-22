@@ -36,7 +36,7 @@
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -177,6 +177,13 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_3 UnstructuredRestClient v1.3
+    - \c UnstructuredRestClientIo::setSleeper() and
+      \c UnstructuredRestClientIo::setClock() now raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection UnstructuredRestClientv1_2 UnstructuredRestClient v1.2
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
@@ -461,8 +468,11 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         when the thread is cancelled
 
         @since %UnstructuredRestClient 1.0
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setSleeper(code<nothing(timeout)> s) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the sleeper of");
         sleeper = s;
     }
 
@@ -472,8 +482,11 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @param c returns the current time; by default @ref Qore::now_us() "now_us()"
 
         @since %UnstructuredRestClient 1.0
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setClock(code<date()> c) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the clock of");
         clock = c;
     }
 

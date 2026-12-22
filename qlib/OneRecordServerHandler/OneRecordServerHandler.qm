@@ -39,7 +39,7 @@
 %modern
 
 module OneRecordServerHandler {
-    version = "1.1";
+    version = "1.2";
     desc = "OneRecordServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -208,6 +208,13 @@ module OneRecordServerHandler {
     well, and no code can opt in to the \c Authorization field for it, so its authorizer does not get the field.
 
     @section onerecordserverhandlerrelnotes OneRecordServerHandler Release Notes
+
+    @subsection onerecordserverhandlerv1_2 OneRecordServerHandler v1.2
+    - @ref OneRecordServerHandler::OneRecordServerHandler::setNotificationHandler() "setNotificationHandler()" and
+      @ref OneRecordServerHandler::OneRecordServerHandler::setNotificationConnectionManager()
+      "setNotificationConnectionManager()" raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did
+      not create the handler (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @subsection onerecordserverhandlerv1_1 OneRecordServerHandler v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

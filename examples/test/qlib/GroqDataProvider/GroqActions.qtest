@@ -23,6 +23,9 @@ class GroqActionMock inherits RestClientIo::RestClientIo {
     RestClient::AbstractRestClient copyWithUrl(string url) {
         return self;
     }
+    RestClient::AbstractRestClient copyWithValidator(RestSchemaValidator::AbstractRestSchemaValidator validator) {
+        return self;
+    }
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
         ++calls;
         request = {"method": method, "path": path, "body": body, "headers": hdr};
