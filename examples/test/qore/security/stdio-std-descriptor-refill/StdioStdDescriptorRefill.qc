@@ -1,23 +1,8 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - standard descriptors closed by native code and reopened on the null device when a sandbox manager is given to a Program, descriptor numbering of sockets, pipes and files, the close-on-exec flag of the reopened descriptors, and concurrent changes of the descriptor table
-# test-exec-mode: children - the checks run in child processes that set their own --exec-mode, started with standard descriptors closed
-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires FsUtil
-%requires ../../TestSocketDir.qm
-%requires ../../TestInterpreter.qm
-# the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
-# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
-%requires cppapiuser
-
-%exec-class StdioStdDescriptorRefillTest
+# the cases of the StdioStdDescriptorRefill-<n>.qtest tests: each runs one part of them, so that each takes a short
+# time, and together they run every case (see addPartCase())
 
 #! A standard descriptor that is closed when a sandbox is activated is reopened on the null device (qore#8347)
 /** When a sandbox manager is given to a Program (Program::setSandboxManager(), QoreProgram::setSandboxManager()), each
@@ -42,8 +27,12 @@
     such threads of their own (the async I/O threads that run the socket operations, for example), so what a closed
     standard descriptor refers to after the activation is checked only when the record of the reopening (debug builds)
     shows that it was reopened.
+
+    The cases run about 210 children one after the other, in three parts (see addPartCase()),
+    StdioStdDescriptorRefill-<n>.qtest, of about the same number of children.  Children at the same time would not
+    help where the time is needed: with one CPU they take longer than one after the other.
 */
-class StdioStdDescriptorRefillTest inherits QUnit::Test {
+class StdioStdDescriptorRefillBase inherits QUnit::Test {
     public {
         #! the execution modes of the child processes
         const Modes = ("ast", "ir", "jit", "tiered");
@@ -63,18 +52,30 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
             "poll-accept-late", "pipe", "file", "host-socket");
     }
 
-    constructor() : QUnit::Test("StdioStdDescriptorRefillTest", "1.0") {
-        addTestCase("a sandbox activated with standard descriptors closed", \activatedTest());
-        addTestCase("no sandbox activated", \noSandboxTest());
-        addTestCase("no sandbox activated, another thread holding the lowest closed standard descriptor",
+    private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0") {
+        self.part = part;
+        addPartCase(1, "a sandbox activated with standard descriptors closed", \activatedTest());
+        addPartCase(1, "the activation is refused if a descriptor cannot be reopened", \failureTest());
+        addPartCase(2, "a descriptor held on a closed standard number across the activation", \transientTest());
+        addPartCase(2, "the C++ API", \cppApiTest());
+        addPartCase(3, "no sandbox activated", \noSandboxTest());
+        addPartCase(3, "no sandbox activated, another thread holding the lowest closed standard descriptor",
             \noSandboxHeldTest());
-        addTestCase("the activation is refused if a descriptor cannot be reopened", \failureTest());
-        addTestCase("the C++ API", \cppApiTest());
-        addTestCase("concurrent changes of the descriptor table and faults", \branchTest());
-        addTestCase("a refused replacement of a manager changes no descriptor", \unauthorizedTest());
-        addTestCase("a descriptor held on a closed standard number across the activation", \transientTest());
-        addTestCase("the records of a reopening that another thread's descriptor met", \foundClosedTest());
+        addPartCase(3, "concurrent changes of the descriptor table and faults", \branchTest());
+        addPartCase(3, "a refused replacement of a manager changes no descriptor", \unauthorizedTest());
+        addPartCase(3, "the records of a reopening that another thread's descriptor met", \foundClosedTest());
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! returns the descriptors that \a closed names

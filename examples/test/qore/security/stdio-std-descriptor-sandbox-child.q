@@ -198,7 +198,7 @@ code cap = SandboxManager::createSystemPolicyCall(auto sub (string func, string 
 
 # native code closes the standard descriptor, which the parent opened on /dev/null, once the sandbox is set up: a
 # standard descriptor that is closed when a sandbox manager is given to a Program is reopened on the null device
-# (stdio-std-descriptor-refill.qtest)
+# (stdio-std-descriptor-refill/)
 {
     hash<auto> c = cpp_api_fd_write_and_close(closed_fd, "/dev/null", "");
     if (!c.same_file || c.close_rc) {
