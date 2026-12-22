@@ -8393,9 +8393,14 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
     }
     size_t value_returns = value_specs.size();
     for (const QoreTypeInfo* ti : key) {
-        // Add accept types from this member
+        // Both date validators and soft conversions have an NT_DATE spec with a map. Keep the subtype on
+        // the validator so a mismatched date can try the next member (qore#9739). Nested unions copy it.
+        int subtype = QoreTypeInfo::getDateSubtype(ti);
         for (const auto& a : ti->getAcceptSpecs()) {
             accept_vec.push_back(a);
+            if (subtype && a.spec.isRuntimeBaseType(NT_DATE)) {
+                accept_vec.back().union_date_subtype = subtype;
+            }
         }
         // Add return types from this member
         for (const auto& r : ti->return_vec) {
@@ -8509,7 +8514,8 @@ const QoreTypeInfo* qore_get_union_type(const type_vec_t& member_types, bool or_
         value_types.reserve(key.size());
         for (const QoreTypeInfo* ti : key) {
             // a union member (also an or-nothing union, whose value type is not a union) gives its exact members
-            value_types.push_back(dynamic_cast<const QoreUnionTypeInfo*>(ti) ? ti : get_value_type(ti));
+            // Optional date subtypes have no entry in the or-nothing map. Keep their validator as well.
+            value_types.push_back(ti->isUnion() || QoreTypeInfo::getDateSubtype(ti) ? ti : get_value_type(ti));
         }
     }
 }
@@ -9589,9 +9595,26 @@ void QoreUnionTypeInfo::initExactMembers(const type_vec_t& value_types) {
     }
 }
 
+// Both date subtypes have the base type NT_DATE. Check the actual date only for a union validator.
+static bool qore_union_date_mismatch(const QoreAcceptSpec& a, const QoreValue& n) {
+    return a.union_date_subtype && n.getType() == NT_DATE
+        && a.union_date_subtype != QoreTypeInfo::getDateSubtype(QoreTypeInfo::getKnownValueType(n));
+}
+
 bool QoreUnionTypeInfo::hasExactMember(const QoreValue& n) const {
     // an enum value is kept by an enum type of the union with qore_type_info_has_enum_spec_for() (qore#6277)
     if (n.isEnum()) {
+        return false;
+    }
+    // An unrestricted date member already matched the scalar mask. The return specs alone cannot tell
+    // date<absolute> and date<relative> apart, so check the member before the plain value comparison.
+    if (n.getType() == NT_DATE) {
+        int subtype = getDateSubtype(getKnownValueType(n));
+        for (const QoreTypeInfo* m : orphanable_type_vec_view_t(exact_members)) {
+            if (getDateSubtype(m) == subtype) {
+                return true;
+            }
+        }
         return false;
     }
     const QoreTypeInfo* vt = n.getFullTypeInfo();
@@ -10166,7 +10189,9 @@ static qore_type_result_e qore_union_kept_plain_value_score(const QoreTypeInfo* 
     // class of which the value is an object (see QoreUnionTypeInfo::hasExactMember())
     const auto& specs = ti->getAcceptSpecs();
     for (const QoreAcceptSpec* u = &t + 1, *e = specs.data() + specs.size(); u != e; ++u) {
-        if (u->map || !qore_union_member_spec_keeps_plain_value(u->spec, n, vt)) {
+        // A date validator keeps a matching date even though the spec has a map.
+        if ((u->map && !u->union_date_subtype) || qore_union_date_mismatch(*u, n)
+                || !qore_union_member_spec_keeps_plain_value(u->spec, n, vt)) {
             continue;
         }
         qore_type_result_e urv = u->spec.runtimeAcceptsValueImpl(n, u->exact, fold, policy);
@@ -10223,6 +10248,9 @@ struct CallArgTypeMatchPolicy : BasePolicy {
             return QTI_WILDCARD;
         }
         for (auto& t : ti->getAcceptSpecs()) {
+            if (qore_union_date_mismatch(t, n)) {
+                continue;
+            }
             qore_type_result_e rv = t.spec.runtimeAcceptsValueImpl(n, t.exact, fold, *this);
             if (rv != QTI_NOT_EQUAL) {
                 // a union keeps a value of a member's own type as it is, whatever the order of its members
@@ -11498,6 +11526,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
             if (typeInfo.unionAcceptsExactly(n, typespec == QTS_TYPE && u.t != NT_ALL ? u.t : n.getType())) {
                 return true;
             }
+            // A matching date member would have kept the value above. A validator for the other
+            // subtype must not raise before a later member has had the chance to convert it.
+            if (accept.union_date_subtype) {
+                return false;
+            }
             policy.map(accept, n, xsink);
             if (xsink && *xsink) {
                 xsink->appendLastDescription(" (while converting types for type '%s')",
@@ -12282,6 +12315,9 @@ dead_value:
 
 qore_type_result_e QoreTypeInfo::runtimeAcceptsValue(const QoreValue& n) const {
     for (auto& t : accept_vec) {
+        if (qore_union_date_mismatch(t, n)) {
+            continue;
+        }
         qore_type_result_e rv = t.spec.runtimeAcceptsValue(n, t.exact);
         if (rv != QTI_NOT_EQUAL)
             return complexCodeAcceptsCallable(n) ? rv : QTI_NOT_EQUAL;
@@ -12291,6 +12327,9 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsValue(const QoreValue& n) const {
 
 qore_type_result_e QoreTypeInfo::runtimeAcceptsValueOrFold(const QoreValue& n) const {
     for (auto& t : accept_vec) {
+        if (qore_union_date_mismatch(t, n)) {
+            continue;
+        }
         qore_type_result_e rv = t.spec.runtimeAcceptsValue(n, t.exact, true);
         if (rv != QTI_NOT_EQUAL) {
             return complexCodeAcceptsCallable(n) ? rv : QTI_NOT_EQUAL;
@@ -12305,6 +12344,9 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsValue(const QoreTypeInfo* ti, con
         return QTI_WILDCARD;
     }
     for (auto& t : ti->accept_vec) {
+        if (qore_union_date_mismatch(t, n)) {
+            continue;
+        }
         qore_type_result_e rv = t.spec.runtimeAcceptsValue(n, t.exact, fold, policy);
         if (rv != QTI_NOT_EQUAL) {
             return ti->complexCodeAcceptsCallable(n) ? rv : QTI_NOT_EQUAL;
@@ -12735,6 +12777,11 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
     // a value that is not a container, and any value for a parameter without a type, has the match of its value
     // (the fast path of scalar arguments, which tests nothing else)
     if (!qore_get_call_arg_container(n, ot, l, h, untyped, weak_target) || !hasType(ti)) {
+        // The overload cache keys both kinds of date as NT_DATE. A restricted union can score them
+        // differently, even when the first member converts both, so do not reuse that choice (qore#9739).
+        if (n.getType() == NT_DATE && ti && ti->isUnion() && ti->validatesInputImpl()) {
+            content_dependent = true;
+        }
         qore_type_result_e rv = policy.value(ti, n, true);
         quality = rv;
         return rv;
@@ -15787,6 +15834,14 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
     container_rank = false;
     if (rc <= QTI_WILDCARD || may_not_match || !hasType(param) || !hasType(arg)) {
         return rc;
+    }
+    // A date return spec alone does not say whether a restricted union keeps or converts the argument.
+    // Let the runtime rank the actual date, including for a call through a plain date variable.
+    if (param->isUnion() && param->validatesInputImpl() && parseReturns(arg, NT_DATE) != QTI_NOT_EQUAL) {
+        may_not_match = true;
+        max_result = QTI_IDENT;
+        quality = QTI_AMBIGUOUS;
+        return QTI_AMBIGUOUS;
     }
     // Unwrap bounded type parameter arguments identically to parseAccepts() so generic functions calling overloaded
     // functions with T: hash<Foo> / T: list<int> get the same container ranking and max_result.

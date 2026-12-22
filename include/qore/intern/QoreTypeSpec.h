@@ -703,6 +703,8 @@ struct QoreAcceptSpec {
     const QoreTypeSpec spec;
     const q_type_map_t map;
     bool exact = false;
+    //! Date subtype of a flattened union member (QoreTypeInfo::getDateSubtype()), zero for all other specs
+    uint8_t union_date_subtype = 0;
     //! the base type of a plain type spec without a map (QoreTypeSpec::getRuntimeBaseType()), whose values the fast
     //! path of parameters accepts as they are, or -1 (QoreTypeInfo::acceptsRuntimeValueWithoutFilter())
     qore_type_t fast_t = -1;

@@ -784,6 +784,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreScalarCastOperatorNode::castValueToTypeI
     }
 
     const QoreTypeInfo* conversionTypeInfo = getConversionTypeInfo(typeInfo, or_nothing);
+    // A cast normally converts through the first member. For a date of the wrong subtype that would
+    // use softdate and keep the rejected value. Let the union try its remaining members (qore#9739).
+    if (conversionTypeInfo == softDateOrNothingTypeInfo && inner.getType() == NT_DATE && typeInfo->isUnion()) {
+        conversionTypeInfo = typeInfo;
+    }
     if (!conversionTypeInfo) {
         return inner.needsRef() ? inner.refSelf() : inner;
     }
