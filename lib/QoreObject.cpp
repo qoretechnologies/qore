@@ -2725,6 +2725,27 @@ void qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h, Reference
     }
 }
 
+qore_object_lock_handoff_helper::qore_object_lock_handoff_helper(qore_object_private* n_pobj, LValueHelper& lvh)
+        : pobj(n_pobj), vl(lvh.vl) {
+    if (pobj->obj == qore_auto_vlock_ops(vl).getObject()) {
+        assert(qore_auto_vlock_ops(vl).getRWL() == &pobj->rml);
+        qore_auto_vlock_ops(vl).clear();
+        return;
+    }
+
+    // reference current object
+    pobj->obj->tRef();
+
+    // the lock of the changes through weak references first: the object lock is never taken with it held
+    lvh.releaseWeakWrite();
+
+    // unlock previous lock and release from AutoVLock structure
+    vl.del();
+
+    // lock current object
+    qore_var_rwlock_ops(pobj->rml).wrlock();
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int qore_object_private::mergeAccessorMembersImpl(const QoreHashNode* ext, const qore_class_private* class_ctx,
         AutoVLock& vl, ExceptionSink* xsink,
@@ -4120,7 +4141,7 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
     }
 
     // do lock handoff
-    qore_object_lock_handoff_helper qolhh(const_cast<qore_object_private*>(this), lvh.vl);
+    qore_object_lock_handoff_helper qolhh(const_cast<qore_object_private*>(this), lvh);
 
     if (status == OS_DELETED) {
         qore_raise_deleted_object_for(xsink, obj, "write attempted to member \"%s\" in an already-deleted object", key);
@@ -4576,7 +4597,7 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
         info.getStorageTypeInfo(key, member_class_ctx),
         instantiated_type ? instantiated_type.get() : theclass->getTypeInfo());
 
-    qore_object_lock_handoff_helper qolhh(this, lvh.vl);
+    qore_object_lock_handoff_helper qolhh(this, lvh);
     if (status == OS_DELETED) {
         qore_raise_deleted_object_for(xsink, obj,
             "write attempted to member \"%s\" in an already-deleted object",

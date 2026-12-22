@@ -1663,6 +1663,10 @@ namespace {
 thread_local std::vector<std::pair<const LValueHelper*, LValueHelper::WeakRegisteredWrite*>> weak_registered_table;
 }
 
+//! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
+//! hold, by helper; innermost last
+static thread_local std::vector<std::pair<const LValueHelper*, std::recursive_mutex*>> weak_write_table;
+
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
@@ -1687,6 +1691,16 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
     o.qv = nullptr;
+    // the lock of the changes through weak references that the old helper holds belongs to the new one (qore#9641)
+    if (o.cold_flags & ColdWeakWriteLocked) {
+        for (auto i = weak_write_table.rbegin(); i != weak_write_table.rend(); ++i) {
+            if (i->first == &o) {
+                i->first = this;
+                break;
+            }
+        }
+        o.cold_flags &= ~ColdWeakWriteLocked;
+    }
     // the marking of the value that a write of a registered path leaves belongs to the new helper (qore#8936): the
     // old one holds no lock of the lvalue anymore
     o.cold_flags &= ~ColdRegisteredPath;
@@ -3217,10 +3231,6 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
     }
     cold_flags |= ColdHoldsWeakLocks;
 }
-
-//! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
-//! hold, by helper; innermost last
-static thread_local std::vector<std::pair<const LValueHelper*, std::recursive_mutex*>> weak_write_table;
 
 void LValueHelper::lockWeakWrite(const void* container) {
     releaseWeakWrite();
