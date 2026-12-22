@@ -2042,6 +2042,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
                 case "properties":
                 case "$defs":
                 case "definitions":
+                case "dependentSchemas":
                     # a map of names to schemas
                     if (i.value.typeCode() == NT_HASH) {
                         rv{i.key} = map {$1.key: reduceSchemaNode($1.value, \ok)}, i.value.pairIterator();
@@ -2051,6 +2052,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
                 case "enum":
                 case "const":
                 case "required":
+                case "dependentRequired":
                 case "default":
                 case "examples":
                     # values, not schemas
@@ -2116,6 +2118,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
                 case "patternProperties":
                 case "$defs":
                 case "definitions":
+                case "dependentSchemas":
                     # a map of names to schemas
                     if (i.value.typeCode() == NT_HASH) {
                         rv{i.key} = map {$1.key: standardSchemaNode($1.value)}, i.value.pairIterator();
@@ -2125,6 +2128,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
                 case "enum":
                 case "const":
                 case "required":
+                case "dependentRequired":
                 case "default":
                 case "examples":
                     # values, not schemas
@@ -2138,28 +2142,40 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
 
     #! Returns a schema node that also accepts \c null
     private static hash<auto> nullableSchemaNode(hash<auto> node) {
-        if (node.type.typeCode() == NT_LIST) {
-            return inlist("null", node.type) ? node : node + {"type": node.type + "null"};
-        }
         if (node.type == "null") {
             return node;
         }
         # these restrict the value whatever its type is, or cannot be used beside a list of types
         bool restricted = exists node."enum" || exists node."const" || exists node.allOf || exists node."$ref"
             || exists node.properties;
+        if (node.type.typeCode() == NT_LIST && !restricted && !exists node.anyOf) {
+            return inlist("null", node.type) ? node : node + {"type": node.type + "null"};
+        }
         if (node.type.typeCode() == NT_STRING && !restricted && !exists node.anyOf) {
             return node + {"type": (node.type, "null")};
         }
         if (node.anyOf.typeCode() == NT_LIST && !restricted && !exists node.type) {
+            foreach auto branch in (node.anyOf) {
+                if (branch == {"type": "null"}) {
+                    return node;
+                }
+            }
             return node + {"anyOf": node.anyOf + {"type": "null"}};
         }
         if (!node) {
             # a schema with no restriction accepts null already
             return node;
         }
-        hash<auto!> rv = {"anyOf": (node - "description", {"type": "null"})};
+        hash<auto!> inner = node - ("description", "$defs", "definitions");
+        hash<auto!> rv = {"anyOf": (inner, {"type": "null"})};
         if (exists node.description) {
             rv.description = node.description;
+        }
+        if (exists node."$defs") {
+            rv."$defs" = node."$defs";
+        }
+        if (exists node.definitions) {
+            rv.definitions = node.definitions;
         }
         return rv;
     }

@@ -77,7 +77,10 @@ class AnthropicModelVersionsHandler inherits AbstractHttpRequestHandler {
                 "content": (), "usage": Usage + {"output_tokens": 1}}},
         );
         # each text block in two fragments
-        list<string> texts = parsed.output_config.format ? (map $1.text, blocks) : ("ok",);
+        list<string> texts = parsed.output_config.format
+            ? (map $1.text, blocks)
+            : (parsed.messages.last().content == AnthropicModelVersionsTest::MultiTextPrompt
+                ? ("part1 ", "part2") : ("ok",));
         foreach string text in (texts) {
             int index = $#;
             events += {"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}};
@@ -118,6 +121,9 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
     public {
         #! the prompt that the server answers with output that never matched its schema
         const SchemaFailurePrompt = "fail the schema";
+
+        #! the prompt that the server answers with two text blocks in a non-schema stream
+        const MultiTextPrompt = "two text blocks";
 
         #! the least thinking of the models whose thinking is always on
         const Adaptive = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
@@ -241,6 +247,8 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
         addTestCase("request bodies of chat() and chatStreamCollect()", \chatBodyTest());
         addTestCase("request bodies of complete() with an output schema", \completeBodyTest());
         addTestCase("the last text block holds the JSON output", \lastTextBlockTest());
+        addTestCase("schema normalization handles nullable type lists, dependent keywords, and root $defs",
+            \schemaNormalizationEdgeTest());
         addTestCase("output that never matched its schema is an error", \schemaFailureTest());
         set_return_value(main());
     }
@@ -384,6 +392,87 @@ class AnthropicModelVersionsTest inherits QUnit::Test {
         assertEq({"answer": "ok"},
             parse_json(llm.chatCompletionsStreamAsync(body, ignore, async_opts).get().choices[0].message.content),
             "chatCompletionsStreamAsync");
+
+        # without an output schema, streaming joins all text blocks rather than discarding earlier ones
+        list<hash<ChatMessage>> multi_msgs = (<ChatMessage>{"role": "user", "content": MultiTextPrompt},);
+        assertEq("part1 part2", llm.chatStreamCollect(multi_msgs).content, "chatStreamCollect without schema joins");
+        hash<auto> multi_body = {"messages": ({"role": "user", "content": MultiTextPrompt},)};
+        assertEq("part1 part2", llm.chatCompletionsStream(multi_body, ignore).choices[0].message.content,
+            "chatCompletionsStream without schema joins");
+        assertEq("part1 part2",
+            llm.chatCompletionsStreamAsync(multi_body, ignore, async_opts).get().choices[0].message.content,
+            "chatCompletionsStreamAsync without schema joins");
+    }
+
+    schemaNormalizationEdgeTest() {
+        # 1. type list with enum/const + nullable must wrap in anyOf so null is allowed
+        hash<auto> type_list_enum = AnthropicLlmProvider::standardSchemaKeywords({
+            "type": ("string", "integer"),
+            "enum": ("a", 1),
+            "nullable": True,
+        });
+        assertEq({
+            "anyOf": ({"type": ("string", "integer"), "enum": ("a", 1)}, {"type": "null"}),
+        }, type_list_enum, "type list + enum + nullable wraps in anyOf");
+
+        hash<auto> type_list_const = AnthropicLlmProvider::standardSchemaKeywords({
+            "type": ("string", "integer"),
+            "const": "a",
+            "nullable": True,
+        });
+        assertEq({
+            "anyOf": ({"type": ("string", "integer"), "const": "a"}, {"type": "null"}),
+        }, type_list_const, "type list + const + nullable wraps in anyOf");
+
+        # anyOf already containing {"type": "null"} is not duplicated
+        hash<auto> dup_null = AnthropicLlmProvider::standardSchemaKeywords({
+            "anyOf": ({"type": "string"}, {"type": "null"}),
+            "nullable": True,
+        });
+        assertEq({"anyOf": ({"type": "string"}, {"type": "null"})}, dup_null,
+            "existing null branch in anyOf not duplicated");
+
+        # 2. root $defs and definitions stay at the wrapper root when nullable wraps in anyOf
+        hash<auto> root_defs = AnthropicLlmProvider::standardSchemaKeywords({
+            "type": "object",
+            "description": "root obj",
+            "properties": {"x": {"$ref": "#/$defs/item"}},
+            "$defs": {"item": {"type": "string"}},
+            "definitions": {"legacy": {"type": "integer"}},
+            "nullable": True,
+        });
+        assertEq({"item": {"type": "string"}}, root_defs."$defs", "root $defs kept at wrapper root");
+        assertEq({"legacy": {"type": "integer"}}, root_defs.definitions, "root definitions kept at wrapper root");
+        assertEq("root obj", root_defs.description, "description kept at wrapper root");
+        assertFalse(exists root_defs.anyOf[0]."$defs", "$defs not buried in anyOf[0]");
+        assertFalse(exists root_defs.anyOf[0].definitions, "definitions not buried in anyOf[0]");
+
+        # 3. dependentRequired and dependentSchemas preserve property names like "name", "ge", "x-ext"
+        hash<auto> dep_schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "ge": {"type": "string"}},
+            "dependentRequired": {"name": ("ge",), "x-ext": ("name",)},
+            "dependentSchemas": {
+                "name": {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": False},
+                "ge": {"type": "object", "properties": {"b": {"type": "integer"}}, "additionalProperties": False},
+            },
+            "additionalProperties": False,
+        };
+        hash<auto> std_dep = AnthropicLlmProvider::standardSchemaKeywords(dep_schema);
+        assertEq({"name": ("ge",), "x-ext": ("name",)}, std_dep.dependentRequired,
+            "standardSchemaKeywords preserves dependentRequired property names");
+        assertTrue(exists std_dep.dependentSchemas.name,
+            "standardSchemaKeywords preserves dependentSchemas 'name' key");
+        assertTrue(exists std_dep.dependentSchemas.ge,
+            "standardSchemaKeywords preserves dependentSchemas 'ge' key");
+
+        *hash<auto> red_dep = AnthropicLlmProvider::structuredOutputSchema(dep_schema);
+        assertEq({"name": ("ge",), "x-ext": ("name",)}, red_dep.dependentRequired,
+            "toAnthropicStructuredSchema preserves dependentRequired");
+        assertTrue(exists red_dep.dependentSchemas.name,
+            "toAnthropicStructuredSchema preserves dependentSchemas 'name' key");
+        assertTrue(exists red_dep.dependentSchemas.ge,
+            "toAnthropicStructuredSchema preserves dependentSchemas 'ge' key");
     }
 
     schemaFailureTest() {
