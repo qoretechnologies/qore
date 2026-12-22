@@ -287,6 +287,9 @@ struct QuicStreamingBodyData {
     int64_t content_length = -1;
     //! the bytes of the response's content provided to nghttp3 so far
     uint64_t provided = 0;
+    //! the bytes of the content provided to nghttp3 that ngtcp2 has written to the network so far (retransmissions
+    //! not counted); kept for a handler-pushed body only (see QuicSession::accountBodyWriteLocked(); qore#9520)
+    uint64_t written = 0;
     //! true once the content is longer or shorter than declared: the stream is reset instead of ended (qore#7212)
     bool length_error = false;
 };
@@ -700,6 +703,10 @@ public:
     //! Returns the nanoseconds until the session's earliest ngtcp2 timer (the pacing of its next send, for example),
     //! 0 if it is due, or INT64_MAX if it has none (debug builds only; qore#7638)
     DLLLOCAL int64_t dbgNsUntilExpiry();
+
+    //! Returns the bytes of the content of the handler-pushed response body of a stream that ngtcp2 has written
+    //! (QuicStreamingBodyData::written), or -1 if the stream has no such body (debug builds only; qore#9650)
+    DLLLOCAL int64_t dbgStreamBodyWritten(int64_t stream_id);
 #endif
 
     //! Sets the limit of the data of a streaming response that is staged for sending (for example an SSE stream)
@@ -1018,6 +1025,10 @@ public:
     //! Records request bytes written for a client stream (see QuicStreamInfo::tx_bytes); caller holds mtx_
     DLLLOCAL void accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, int fin, const nghttp3_vec* vec,
         nghttp3_ssize sveccnt);
+    //! Records the content bytes of a server's handler-pushed response body that ngtcp2 has written for the first
+    //! time (QuicStreamingBodyData::written); caller holds mtx_ (qore#9520)
+    DLLLOCAL void accountBodyWriteLocked(int64_t stream_id, ngtcp2_ssize ndatalen, const nghttp3_vec* vec,
+        nghttp3_ssize sveccnt);
 
     //! ngtcp2 log_printf callback that appends to the connection's stall trace ring
     DLLLOCAL static void traceRingPrintf(void* user_data, const char* fmt, ...);
@@ -1252,6 +1263,14 @@ public:
     /** In a DEBUG build, the offset set with qore_quic_test_advance_clock() is added
     */
     DLLLOCAL static ngtcp2_tstamp timestamp();
+
+    //! The time of the send-rate and stall checks of the bounds, in milliseconds on the clock of timestamp()
+    /** In a DEBUG build it includes the advance of the QUIC test clock, so that a test lets the bounds' time pass with
+        dbg_quic_advance_clock() instead of waiting for it (qore#9520)
+    */
+    DLLLOCAL static int64_t sendRateNowMs() {
+        return static_cast<int64_t>(timestamp() / NGTCP2_MILLISECONDS);
+    }
 
     //! Copy the stored remote peer address into caller-provided buffers
     /** Thread-safe: acquires mtx_ to ensure the address and length are read
@@ -2718,22 +2737,27 @@ private:
 
     //! A response body that the bounds charge to its client until the client has acknowledged it (qore#7653)
     struct BoundBody {
-        //! the size of a buffered body, whose acknowledged bytes are counted in acked; 0 for a pumped body, whose
-        //! acknowledged bytes are those of its streaming_body_data_ entry
+        //! the size of a buffered body, whose acknowledged bytes are counted in acked; 0 for a pumped or
+        //! handler-pushed body, whose progress is tracked in streaming_body_data_
         uint64_t buffered_size = 0;
         uint64_t acked = 0;
-        //! the body's acknowledged bytes when it last made progress, and the time of it on the monotonic clock in ms
-        //! (0: not seen waiting yet)
+        //! the body's acknowledged bytes (for a handler-pushed body: written bytes) when it last made progress, and the time of it on the monotonic
+        //! clock in ms (0: not seen waiting yet)
         int64_t bound_acked = -1;
         int64_t bound_progress_ms = 0;
+        //! true for direct handler-pushed writes (sendStreamData / SSE / WebSocket / Connect), which are charged only
+        //! while they have data that ngtcp2 has not written to the network yet, staged or provided to nghttp3 (not
+        //! while their written data awaits ACK; qore#9520); their progress is the data written
+        bool handler_pushed = false;
     };
     //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
     //! removed when its client has acknowledged all its data, when its stream is cancelled or closes, and when a bound
     //! ends it (qore#7653)
     std::unordered_map<int64_t, BoundBody> bound_bodies_;
 
-    //! Registers a response body for the bounds if they are set; \a buffered_size is 0 for a pumped body (qore#7653)
-    DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size);
+    //! Registers a response body for the bounds if they are set; \a buffered_size is 0 for a pumped or handler-pushed
+    //! body (qore#7653, qore#9520)
+    DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size, bool handler_pushed = false);
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int64_t stream_id);
 
@@ -3273,6 +3297,15 @@ DLLLOCAL bool qore_quic_test_wait_delivered_woken(int timeout_ms, const std::fun
 //! instead of calling ngtcp2_conn_read_pkt().
 using QuicReadPktTestHook = int (*)(QuicSession* session, int pkt_index, bool& handled);
 DLLLOCAL extern std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook;
+
+//! Debug-only, for tests: the ID of the server QUIC session whose received packets are dropped unread, as when its
+//! client's packets are lost, so that the data the session sent stays unacknowledged; 0: none (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_drop_input_session;
+//! Debug-only, for tests: the packets dropped for qore_dbg_quic_drop_input_session (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_dropped_input;
+//! Debug-only, for tests: the ID of the server QUIC session whose checks of the bounds of its response bodies do not
+//! run, as when no event wakes its connection; 0: none (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_pause_checks_session;
 
 //! Debug-only, for tests: exercises recvAndDispatchQuicPackets()'s handleDispatchReadError() helper (qore#8355)
 DLLLOCAL void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink,

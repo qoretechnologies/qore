@@ -1726,6 +1726,8 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
 #endif
             printd(5, "sendPendingData() nghttp2_session_mem_send len=%zd\n", (ssize_t)len);
             if (len < 0) {
+                response_end_streams_serialized.clear();
+                bound_data_frames_serialized.clear();
 #ifdef QORE_USE_NGHTTP2_MEM_SEND2
                 xsink->raiseException("HTTP2-ERROR", "nghttp2_session_mem_send2 failed: %s",
 #else
@@ -1767,6 +1769,19 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
         }
         response_end_streams_serialized.clear();
 
+        if (!bound_data_frames_serialized.empty()) {
+            // conservatively mark the end of the whole collection pass; safe because the send rate is connection-wide
+            // (conn_client_taken), so it cannot cause a false disconnect while the connection is writing (qore#9520)
+            uint64_t buf_end = send_buffer_base + send_buffer.size();
+            for (int32_t stream_id : bound_data_frames_serialized) {
+                auto bi = bound_bodies.find(stream_id);
+                if (bi != bound_bodies.end()) {
+                    bi->second.data_end_pos = buf_end;
+                }
+            }
+            bound_data_frames_serialized.clear();
+        }
+
         // Compact send buffer when consumed prefix exceeds threshold
         if (!retrying && send_offset > SEND_BUFFER_COMPACTION_THRESHOLD) {
             send_buffer.erase(send_buffer.begin(), send_buffer.begin() + send_offset);
@@ -1779,10 +1794,26 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
             total_collected, pending);
 
 #ifdef DEBUG
-        // held output stays in the send buffer (dbgHoldWrites(); qore#7653)
+        // held output stays in the send buffer (dbgHoldWrites(); qore#7653), except for the bytes that
+        // dbgAllowHeldWrites() lets through (qore#9520)
+        size_t dbg_budget = SIZE_MAX;
         if (dbg_hold_writes.load(std::memory_order_acquire)) {
-            break;
+            int64_t budget = dbg_write_budget.load(std::memory_order_acquire);
+            if (budget <= 0) {
+                break;
+            }
+            dbg_budget = static_cast<size_t>(budget);
         }
+        // takes the bytes written from the budget; returns true when it is used up
+        auto dbg_use_budget = [this, &dbg_budget](size_t sent) -> bool {
+            if (dbg_budget == SIZE_MAX) {
+                return false;
+            }
+            size_t used = sent < dbg_budget ? sent : dbg_budget;
+            dbg_budget -= used;
+            dbg_write_budget.fetch_sub(static_cast<int64_t>(used), std::memory_order_acq_rel);
+            return !dbg_budget;
+        };
 #endif
         // Send buffered data using proper async I/O pattern (like SocketSendPollState::continuePoll)
         if (send_offset < send_buffer.size()) {
@@ -1823,6 +1854,11 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
             while (send_offset < send_buffer.size()) {
                 ssize_t rc;
                 size_t to_send = send_buffer.size() - send_offset;
+#ifdef DEBUG
+                if (to_send > dbg_budget) {
+                    to_send = dbg_budget;
+                }
+#endif
                 if (SSLSocketHelper* ssl = io_use.getSsl()) {
                     // Use doNonBlockingIo for proper async SSL I/O
                     // Returns: SOCK_POLLIN/SOCK_POLLOUT if need to poll, 0 if done, < 0 on error
@@ -1853,6 +1889,11 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
                         printd(5, "sendPendingData() sent %zu bytes, remaining=%zu\n",
                             real_io, send_buffer.size() - send_offset);
                     }
+#ifdef DEBUG
+                    if (dbg_use_budget(real_io)) {
+                        break;
+                    }
+#endif
 
                     if (!rc) {
                         // Data was written successfully and SSL doesn't need to poll - continue loop
@@ -1877,6 +1918,11 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
                         if (rc > 0) {
                             send_offset += rc;
                         }
+#ifdef DEBUG
+                        if (dbg_use_budget(static_cast<size_t>(rc))) {
+                            break;
+                        }
+#endif
                         continue;
                     }
                     sock_get_error();
@@ -2826,9 +2872,10 @@ bool Http2Session::wantRead() const {
 bool Http2Session::wantWrite() const {
     std::lock_guard<std::recursive_mutex> lg(m);
 #ifdef DEBUG
-    // held output waits for no event (dbgHoldWrites(); qore#7653)
+    // held output waits for no event (dbgHoldWrites(); qore#7653), unless some of it may be written
+    // (dbgAllowHeldWrites(); qore#9520)
     if (dbg_hold_writes.load(std::memory_order_acquire)) {
-        return false;
+        return !dbgWritesHeld() && send_offset < send_buffer.size();
     }
     // dbg_http2_hold_stream_reset(): sendPendingData() collects nothing from nghttp2 while the hold lasts, so the
     // frames that nghttp2 has do not make the I/O thread poll for a write in a loop
@@ -2933,6 +2980,17 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
         }
     } else if (frame->hd.type == NGHTTP2_DATA) {
         bool end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0;
+        if (h2 && h2->is_server && !end_stream) {
+            auto bi = h2->bound_bodies.find(frame->hd.stream_id);
+            if (bi != h2->bound_bodies.end() && bi->second.handler_pushed) {
+                // this callback is called from nghttp2's C code: no exception may leave it
+                try {
+                    h2->bound_data_frames_serialized.push_back(frame->hd.stream_id);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
             Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
             if (s && !s->is_connect && !s->send_progress_consumed) {
@@ -4207,6 +4265,15 @@ int Http2Session::sendStreamData(int32_t stream_id, const void* data, size_t len
             bd.end_stream = true;
         }
     }
+    // Direct server-side sendStreamData() writes are charged against the connection's minimum send rate (qore#9520)
+    if (is_server && pump_bound_set && (len > 0 || end_stream)) {
+        auto bi = bound_bodies.find(stream_id);
+        if (bi == bound_bodies.end()) {
+            addBoundBody(stream_id, !end_stream);
+        } else if (end_stream && bi->second.handler_pushed) {
+            bi->second.handler_pushed = false;
+        }
+    }
     {
         auto it2 = pending_body_data.find(stream_id);
         [[maybe_unused]] size_t pending = it2 == pending_body_data.end() ? 0 : (it2->second.data.size() - it2->second.offset);
@@ -5011,7 +5078,7 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
     // ready waits for its source, so that the time until its source is readable again is not charged to the client
     // (qore#7809); the bodies that a verdict ends are ended by the next check
     if (rate_enabled && isConnectionWaitingUnlocked(-1) != was_waiting) {
-        updateSendRateUnlocked(q_clock_getmicros_monotonic() / 1000, rate_ended_bodies);
+        updateSendRateUnlocked(sendRateNowMs(), rate_ended_bodies);
     }
 
     // Clean up completed streams (unassignThread + erase)
@@ -5160,7 +5227,10 @@ bool Http2Session::updateSendRateUnlocked(int64_t now_ms, std::vector<int32_t>& 
     // only the rate of the bounds ends bodies (see isConnectionWaitingUnlocked())
     if (pump_rate_bounds) {
         for (auto& [stream_id, b] : bound_bodies) {
-            if (isBoundBodyWaiting(stream_id)) {
+            // a body whose handler waits for the client (StreamSendBound::send()) is not ended here: the handler is told
+            // of the verdict below (STREAM-SEND-TIMEOUT with the rate that decided) and ends the stream itself, as a
+            // reset first would give it a stream error instead (qore#9520, qore#7280)
+            if (isBoundBodyWaiting(stream_id) && !send_rate_waiters.count(stream_id)) {
                 ended_bodies.push_back(stream_id);
             }
         }
@@ -5193,7 +5263,7 @@ bool Http2Session::checkStreamSendRate(int32_t stream_id, bool waiting, int64_t 
     }
     // the time is read under the lock, so that the measurement's samples are in order whatever thread takes them; the
     // bodies that a verdict ends are ended by the I/O thread, which ending one can make end the connection
-    verdict = updateSendRateUnlocked(q_clock_getmicros_monotonic() / 1000, rate_ended_bodies,
+    verdict = updateSendRateUnlocked(sendRateNowMs(), rate_ended_bodies,
         waiting ? -1 : stream_id);
     if (!waiting) {
         send_rate_waiters.erase(stream_id);
@@ -5213,7 +5283,7 @@ void Http2Session::endSendRateWaitUnlocked(int32_t stream_id) {
         // a verdict is not reached here; with other waits it is reached by their next check, and without one the
         // debt is not left for a later, unrelated wait
         if (pump_send_rate.update(static_cast<int64_t>(conn_client_taken), waiting,
-                q_clock_getmicros_monotonic() / 1000) && !waiting) {
+                sendRateNowMs()) && !waiting) {
             pump_send_rate.restart();
         }
     }
@@ -5227,12 +5297,14 @@ void Http2Session::updateActiveInputStreams() {
         || !deferred_bound_error.empty(), std::memory_order_release);
 }
 
-void Http2Session::addBoundBody(int32_t stream_id) {
+void Http2Session::addBoundBody(int32_t stream_id, bool handler_pushed) {
     // a body is bounded only while the bounds are set: without them it is not bounded, as before (qore#7653)
     if (!pump_bound_set || !is_server) {
         return;
     }
-    bound_bodies[stream_id] = BoundBody();
+    BoundBody& b = bound_bodies[stream_id];
+    b = BoundBody();
+    b.handler_pushed = handler_pushed;
     has_active_input_streams_.store(true, std::memory_order_release);
 }
 
@@ -5252,7 +5324,7 @@ void Http2Session::endSendRateWaitIfIdleUnlocked() {
         return;
     }
     refreshClientTakenUnlocked();
-    if (pump_send_rate.update(static_cast<int64_t>(conn_client_taken), false, q_clock_getmicros_monotonic() / 1000)) {
+    if (pump_send_rate.update(static_cast<int64_t>(conn_client_taken), false, sendRateNowMs())) {
         pump_send_rate.restart();
     }
 }
@@ -5275,6 +5347,8 @@ void Http2Session::updateBoundBodiesWritten() {
             i = bound_bodies.erase(i);
             erased = true;
         } else {
+            // a handler-pushed chunk whose DATA frames have been written (data_end_pos <= written, which only grows)
+            // no longer waits (isBoundBodyWaiting()), so ~ResponseSendWatchUpdater() ends the wait (qore#9520)
             ++i;
         }
     }
@@ -5300,6 +5374,19 @@ bool Http2Session::isBoundBodyWaiting(int32_t stream_id) const {
         auto pit = pending_body_data.find(stream_id);
         return pit != pending_body_data.end() && pit->second.data.size() > pit->second.offset;
     }
+    // a handler-pushed stream waits for its client only while data is queued in pending_body_data or serialized
+    // in the connection's send buffer; between chunks once drained, it waits for the handler (qore#9520)
+    auto bi = bound_bodies.find(stream_id);
+    if (bi != bound_bodies.end() && bi->second.handler_pushed
+            && !bi->second.end_pos_set && !bi->second.reset_pending) {
+        auto pit = pending_body_data.find(stream_id);
+        if (pit != pending_body_data.end()
+                && (pit->second.data.size() > pit->second.offset || pit->second.end_stream)) {
+            return true;
+        }
+        uint64_t written = send_buffer_base + send_offset;
+        return bi->second.data_end_pos > written;
+    }
     // a body whose data is all buffered or sent waits for its client until its END_STREAM frame has been written to
     // the socket, when it is removed (qore#7653)
     return true;
@@ -5317,7 +5404,7 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
     if (!pump_bound_set) {
         return -1;
     }
-    int64_t now = q_clock_getmicros_monotonic() / 1000;
+    int64_t now = sendRateNowMs();
     int64_t rv = -1;
     for (auto& [stream_id, b] : bound_bodies) {
         if (!isBoundBodyWaiting(stream_id)) {
@@ -5432,6 +5519,67 @@ void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
     updateActiveInputStreams();
 }
 
+#ifdef DEBUG
+namespace {
+//! the offset of the clock of the HTTP/2 bounds from the monotonic clock in milliseconds (qore#9520)
+std::atomic<int64_t> qore_dbg_http2_send_rate_clock_offset_ms{0};
+
+//! the checks of the bounds of HTTP/2 connections done in the process, which tests wait for (qore#9520)
+struct QoreDbgHttp2BoundChecks {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    int64 count = 0;
+
+    static QoreDbgHttp2BoundChecks& get() {
+        // never destroyed: code run at exit can still use an HTTP/2 connection (qore#8450)
+        static QoreNeverDestroyed<QoreDbgHttp2BoundChecks> state;
+        return state.value;
+    }
+};
+
+//! counts a check of the bounds and wakes the threads waiting for it
+void qore_dbg_http2_bound_checked() {
+    QoreDbgHttp2BoundChecks& state = QoreDbgHttp2BoundChecks::get();
+    AutoLocker al(state.lock);
+    ++state.count;
+    state.cond.broadcast();
+}
+}
+
+void qore_dbg_set_http2_send_rate_clock_offset(int64 offset_ms) {
+    qore_dbg_http2_send_rate_clock_offset_ms.store(offset_ms, std::memory_order_release);
+}
+
+int64 qore_dbg_http2_bound_checks() {
+    QoreDbgHttp2BoundChecks& state = QoreDbgHttp2BoundChecks::get();
+    AutoLocker al(state.lock);
+    return state.count;
+}
+
+bool qore_dbg_wait_http2_bound_checks(int64 count, int64 timeout_ms) {
+    QoreDbgHttp2BoundChecks& state = QoreDbgHttp2BoundChecks::get();
+    // on the monotonic clock, which the offset does not move
+    int64 deadline = q_get_monotonic_us() / 1000 + timeout_ms;
+    AutoLocker al(state.lock);
+    while (state.count < count) {
+        int64 remaining = deadline - q_get_monotonic_us() / 1000;
+        if (remaining <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>(std::min<int64>(remaining, INT_MAX)));
+    }
+    return true;
+}
+#endif
+
+int64_t Http2Session::sendRateNowMs() {
+    int64_t now_ms = q_clock_getmicros_monotonic() / 1000;
+#ifdef DEBUG
+    now_ms += qore_dbg_http2_send_rate_clock_offset_ms.load(std::memory_order_acquire);
+#endif
+    return now_ms;
+}
+
 void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
     // an error found outside the connection's operation ends the connection now (qore#7280)
@@ -5445,7 +5593,7 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     if (!pump_bound_set && send_rate_waiters.empty() && rate_ended_bodies.empty()) {
         return;
     }
-    int64_t now = q_clock_getmicros_monotonic() / 1000;
+    int64_t now = sendRateNowMs();
     uint64_t written = send_buffer_base + send_offset;
     // the bodies that a bound ends, with the reason, which are ended after the iterations
     std::vector<std::pair<int32_t, std::string>> ended;
@@ -5455,8 +5603,15 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
             b.bound_progress_ms = 0;
             continue;
         }
-        // a body whose ending frame waits in the connection's output progresses with the connection's writes
+        // a body whose ending frame (or a handler-pushed chunk's serialized DATA frames) waits in the connection's
+        // output progresses with the connection's writes
         bool by_written = b.end_pos_set || b.reset_pending;
+        if (!by_written && b.handler_pushed && b.data_end_pos > written) {
+            auto pit = pending_body_data.find(stream_id);
+            if (pit == pending_body_data.end() || pit->second.data.size() <= pit->second.offset) {
+                by_written = true;
+            }
+        }
         uint64_t progress;
         if (by_written) {
             progress = written;
@@ -5499,6 +5654,9 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     for (auto& e : ended) {
         endBoundBody(e.first, e.second.c_str(), xsink);
     }
+#ifdef DEBUG
+    qore_dbg_http2_bound_checked();
+#endif
 }
 
 bool Http2Session::needsInputStreamPass() const {

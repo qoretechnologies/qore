@@ -945,9 +945,32 @@ public:
         wake the session's operation: the held output is written with its next event
     */
     DLLLOCAL void dbgHoldWrites(bool hold) {
+        dbg_write_budget.store(0, std::memory_order_release);
         dbg_hold_writes.store(hold, std::memory_order_release);
     }
+
+    //! Debug-only: lets the held output (dbgHoldWrites()) be written up to the given number of bytes more (qore#9520)
+    /** The session then waits for the socket to be writable as without the hold until the bytes are written, so that a
+        test makes the connection's writes progress one step at a time
+    */
+    DLLLOCAL void dbgAllowHeldWrites(int64_t bytes) {
+        if (bytes > 0) {
+            dbg_write_budget.fetch_add(bytes, std::memory_order_acq_rel);
+        }
+    }
+
+    //! Debug-only: true if the session's writes are held with no bytes allowed (dbgHoldWrites(), dbgAllowHeldWrites())
+    DLLLOCAL bool dbgWritesHeld() const {
+        return dbg_hold_writes.load(std::memory_order_acquire)
+            && dbg_write_budget.load(std::memory_order_acquire) <= 0;
+    }
 #endif
+
+    //! The time of the send-rate and stall checks of the bounds, in milliseconds on a monotonic clock
+    /** In a DEBUG build it includes the offset set with dbg_http2_send_rate_clock_offset(), so that a test lets the
+        bounds' time pass instead of waiting for it (qore#9520)
+    */
+    DLLLOCAL static int64_t sendRateNowMs();
 
     //! Drains the stream IDs reset by the peer since the last call (one-shot)
     /** Lets the H2 server poll operation surface peer RST_STREAMs to the
@@ -1278,8 +1301,8 @@ public:
     */
     DLLLOCAL bool hasPendingData() const {
 #ifdef DEBUG
-        // held output waits for no event (dbgHoldWrites())
-        if (dbg_hold_writes.load(std::memory_order_acquire)) {
+        // held output waits for no event (dbgHoldWrites()), unless some of it may be written (dbgAllowHeldWrites())
+        if (dbgWritesHeld()) {
             return false;
         }
 #endif
@@ -1488,6 +1511,9 @@ private:
 
     //! Watched streams whose END_STREAM frame was serialized in the current sendPendingData() collection pass
     std::vector<int32_t> response_end_streams_serialized;
+
+    //! Handler-pushed bounded streams whose DATA frame was serialized in the current sendPendingData() pass (qore#9520)
+    std::vector<int32_t> bound_data_frames_serialized;
 
     //! Transmission results awaiting takeResponseSendResults(); accessed under m
     std::vector<std::pair<int32_t, bool>> response_send_results;
@@ -1812,6 +1838,8 @@ private:
 #ifdef DEBUG
     //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
     std::atomic<bool> dbg_hold_writes{false};
+    //! Debug-only: the bytes of held output that may still be written (dbgAllowHeldWrites(); qore#9520)
+    std::atomic<int64_t> dbg_write_budget{0};
 #endif
 
     //! A response body that the bounds charge to its client until the client has taken it (qore#7653)
@@ -1829,8 +1857,15 @@ private:
         //! the connection's writes until the RST_STREAM frame has been written
         bool reset_pending = false;
         bool end_pos_set = false;
+        //! true for a stream whose data is pushed directly via sendStreamData() (not a single submitResponse() body
+        //! or InputStream): waits for the client only while data is pending in pending_body_data or serialized in
+        //! send_buffer, and is idle between chunks once drained (qore#9520)
+        bool handler_pushed = false;
         //! the absolute position in the outgoing byte stream after the END_STREAM frame
         uint64_t end_pos = 0;
+        //! the absolute position in the outgoing byte stream after the last serialized DATA frame of a
+        //! handler_pushed body (0 when drained) (qore#9520)
+        uint64_t data_end_pos = 0;
     };
     //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
     //! removed when its END_STREAM frame has been written to the socket, when its stream is reset or closes without
@@ -1869,8 +1904,8 @@ private:
     */
     DLLLOCAL void endSendRateWaitUnlocked(int32_t stream_id);
 
-    //! Registers a response body for the bounds if they are set (qore#7653)
-    DLLLOCAL void addBoundBody(int32_t stream_id);
+    //! Registers a response body for the bounds if they are set (qore#7653, qore#9520)
+    DLLLOCAL void addBoundBody(int32_t stream_id, bool handler_pushed = false);
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int32_t stream_id);
 
