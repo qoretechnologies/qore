@@ -36,7 +36,7 @@
 %define NoXml
 %endtry
 
-%requires(reexport) Mime >= 1.8
+%requires(reexport) Mime >= 1.9
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.6
@@ -148,7 +148,8 @@ RestHandler handler(NOTHING, swagger);
 
     @section swagger_2_13 Swagger v2.13
     - Clients and servers now use the declared \c collectionFormat for array parameters in
-      <tt>application/x-www-form-urlencoded</tt> request bodies (qore#9681).
+      <tt>application/x-www-form-urlencoded</tt> and <tt>multipart/form-data</tt> request bodies (qore#9681).
+      Multipart arrays with \c multi use a separate part for each item. Arrays of files are invalid in Swagger 2.0.
       An empty field represents an empty array.
 
     @section swagger_2_12 Swagger v2.12
@@ -2035,6 +2036,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 }
             }
         }
+        setFormArrays(op, path, method, arrays, \body);
+    }
+
+    private setFormArrays(OperationObject op, string path, string method, hash<auto> arrays,
+            reference<hash<auto>> body) {
         foreach hash<auto> field in (arrays.pairIterator()) {
             auto param = op.formData{field.key};
             # A single empty field represents an empty list. Keep empty items among repeated fields.
@@ -2046,6 +2052,30 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 : RestSchemaValidator::AbstractParameterObject::convertQueryArg("array", NOTHING, param.items,
                     path, method, field.key, field.value);
         }
+    }
+
+    #! Read repeated fields in wire order. A scalar field still takes the last part of that name.
+    private hash<auto> decodeMultipart(OperationObject op, string path, string method, string ct, data payload) {
+        hash<auto> body = {};
+        hash<auto> arrays;
+        foreach hash<FormDataMessageInfo> part in (MultiPartFormDataMessage::parseMessageParts(ct, payload)) {
+            auto param = op.formData{part.name};
+            if (param.type != "array") {
+                body{part.name} = part.body;
+                continue;
+            }
+            if (!exists arrays{part.name}) {
+                arrays{part.name} = ();
+            }
+            string text = part.body.toString();
+            if (param.collectionFormat == "multi" || text == "") {
+                arrays{part.name} += text;
+            } else {
+                arrays{part.name} += text.split(decode_url(param.getCollectionSeparator(part.name)));
+            }
+        }
+        setFormArrays(op, path, method, arrays, \body);
+        return body;
     }
 
     #! processes and parses a client request and returns the deserialized message body (if any)
@@ -2064,6 +2094,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             *data http_body, reference<hash> headers) {
         auto body;
         *string encoded_form;
+        *string multipart;
         # deserialize body according to Content-Type
         if (exists http_body) {
             # the fields of a request received are read from its "headers" key (qore#6851)
@@ -2073,9 +2104,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             }
             string ct = ct_field;
             if (ct =~ /^multipart\/form-data/) {
-                hash<string, hash<FormDataMessageInfo>> h =
-                    MultiPartFormDataMessage::parseMessage(ct, http_body.toString());
-                body = map {$1.key: $1.value.body}, h.pairIterator();
+                multipart = ct;
             } else {
                 # remove any qualifiers from the content type
                 ct =~ s/[;,].*$//;
@@ -2116,7 +2145,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         PathItemObject pio = paths.match(h.method);
         OperationObject op = pio.getOperation(method, h.method);
 
-        if (exists encoded_form && op.formData) {
+        if (multipart) {
+            if (op.formData && (select op.formData.pairIterator(), cast<TypedParameter>($1.value).type == "array")) {
+                body = decodeMultipart(op, h.method, method, multipart, http_body);
+            } else {
+                hash<string, hash<FormDataMessageInfo>> parts =
+                    MultiPartFormDataMessage::parseMessage(multipart, http_body.toString());
+                body = map {$1.key: $1.value.body}, parts.pairIterator();
+            }
+        } else if (exists encoded_form && op.formData) {
             decodeFormArrays(op, h.method, method, encoded_form, \body);
         }
         op.parseRequest(pio, \h, \body, \headers);
@@ -2548,14 +2585,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 continue;
             }
             if (content == MimeTypeMultipartFormData) {
-                # only send binary values with a "filename" attribute
-                hash<string, hash<FormDataMessageInfo>> parts =
-                    cast<hash<string, hash<FormDataMessageInfo>>>(map {$1.key: cast<hash<FormDataMessageInfo>>({
-                        "name": $1.key,
-                        "hdr": {"Content-Type": MimeTypeText},
-                        "body": remove body{$1.key},
-                    } + ($1.value.typeCode() == NT_BINARY ? {"filename": $1.key} : NOTHING))}, body.pairIterator());
-                hash<MessageInfo> mh = MultiPartFormDataMessage::makeMessage(parts).getMsgAndHeaders();
+                hash<MessageInfo> mh = encode_multipart_form(op, body, False);
                 return rv += {
                     "body": mh.body,
                     "content": mh.hdr."Content-Type",
@@ -3303,6 +3333,41 @@ public class PathItemObject inherits ParameterGroup, RestSchemaValidator::Abstra
     }
 }
 
+#! Format a validated form item as text before applying the media type's escaping rules.
+string sub form_item_text(auto item) {
+    return item.typeCode() == NT_BOOLEAN ? (item ? "true" : "false") : item.toString();
+}
+
+#! Array parts are text fields. Keep the existing filename policy for scalar fields in each client.
+hash<MessageInfo> sub encode_multipart_form(OperationObject op, hash<auto> body, bool all_filenames) {
+    MultiPartFormDataMessage message();
+    hash<auto> hdr = {"Content-Type": MimeTypeText};
+    foreach hash<auto> field in (body.pairIterator()) {
+        auto param = op.formData{field.key};
+        if (param.type == "array" && field.value.typeCode() == NT_LIST) {
+            list<string> values = map form_item_text($1), field.value;
+            if (!values) {
+                message.addPart("", field.key, hdr);
+            } else if (param.collectionFormat == "multi") {
+                foreach string value in (values) {
+                    message.addRepeatedPart(value, field.key, hdr);
+                }
+            } else {
+                string sep = decode_url(param.getCollectionSeparator(field.key));
+                message.addPart(join(sep, values), field.key, hdr);
+            }
+        } else {
+            message.addPart(<FormDataMessageInfo>{
+                "name": field.key,
+                "filename": all_filenames || field.value.typeCode() == NT_BINARY ? field.key : NOTHING,
+                "hdr": hdr,
+                "body": field.value,
+            });
+        }
+    }
+    return message.getMsgAndHeaders();
+}
+
 #! Both client paths supply validated values, with date and byte formats already serialized.
 string sub encode_form_body(OperationObject op, hash<auto> body) {
     list<string> pairs = ();
@@ -3315,8 +3380,7 @@ string sub encode_form_body(OperationObject op, hash<auto> body) {
         string name = encode_url(field.key, True);
         list<string> parts = ();
         foreach auto item in (field.value) {
-            string text = item.typeCode() == NT_BOOLEAN ? (item ? "true" : "false") : item.toString();
-            parts += encode_url(text, True);
+            parts += encode_url(form_item_text(item), True);
         }
         pairs += name + "=" + join(param.getCollectionSeparator(name), parts);
     }
@@ -3635,15 +3699,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         }
 
         if (consumes{MimeTypeMultipartFormData}) {
-            hash<string, hash<FormDataMessageInfo>> parts =
-                cast<hash<string, hash<FormDataMessageInfo>>>(map {$1.key: cast<hash<FormDataMessageInfo>>({
-                    "name": $1.key,
-                    "filename": $1.key,
-                    "hdr": {"Content-Type": MimeTypeText},
-                    "body": $1.value,
-                })}, body.pairIterator());
-
-            hash<MessageInfo> mh = MultiPartFormDataMessage::makeMessage(parts).getMsgAndHeaders();
+            hash<MessageInfo> mh = encode_multipart_form(self, body, True);
             headers."Content-Type" = mh.hdr."Content-Type";
             return mh.body;
         }
@@ -4340,6 +4396,10 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
             if (exists oh.items) {
                 items = ParameterItemsSchemaObject::newSchemaObject("items", oh.items ?? {"type": "object"}, swagger,
                     oh."in");
+                if (inLoc == "formData" && items.type == "file") {
+                    throw "INVALID-FIELD-VALUE", sprintf("Swagger 2.0 form parameter %y cannot be an array of files",
+                        name);
+                }
             }
             if (optional_field(objType, oh, "collectionFormat", NT_STRING, \collectionFormat)) {
                 if (!ParameterCollectionFormats{collectionFormat})

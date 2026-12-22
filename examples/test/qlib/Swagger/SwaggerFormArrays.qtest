@@ -14,12 +14,14 @@
 class FormArrayClient inherits RestClientIo::RestClientIo {
     public {
         *data sent;
+        *string content;
     }
     constructor() : RestClientIo({"url": "https://example.com"}) {
     }
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> headers) {
         sent = body;
+        content = headers."Content-Type";
         return <RestClient::RestResponseInfo>{"status_code": 200, "body": {}, "headers": {}};
     }
 }
@@ -34,10 +36,13 @@ class SwaggerFormArrays inherits QUnit::Test {
             {"format": "tsv", "sep": "%09"}, {"format": "pipes", "sep": "%7C"},
             {"format": "multi", "sep": "&ids="},
         )) {
+            addTestCase("multipart " + (row.format ?? "default"), \multipart(), (row,));
             addTestCase("round trip " + (row.format ?? "default"), \roundTrip(), (row,));
         }
         addTestCase("server types", \types());
         addTestCase("typed arrays", \typedArrays());
+        addTestCase("file arrays are invalid", \fileItems());
+        addTestCase("mixed fields", \mixedFields());
         set_return_value(main());
     }
 
@@ -98,6 +103,64 @@ class SwaggerFormArrays inherits QUnit::Test {
             RestSchemaDataProvider root(meta.getSchema(), client);
             root.getChildProviderPath("items/POST").doRequest({"formData": {"ids": test.ids}});
             assertEq(body, client.sent, make_json(test.item));
+
+            src = schema(test.item, "multi", MimeTypeMultipartFormData);
+            doc = Swagger::SwaggerLoader::fromString(src);
+            hash<auto> req = doc.processRequest("POST", "/items", {"ids": test.ids});
+            hash<auto> hdr = {"content-type": req.content};
+            assertEq(test.ids, doc.parseRequest("POST", "/items", req.body, \hdr).body.ids, make_json(test.item));
+        }
+    }
+
+    private multipart(hash<auto> row) {
+        foreach hash<auto> test in ((
+            {"type": "string", "ids": ("a+b", "c&d")},
+            {"type": "integer", "ids": (1, 2)},
+            {"type": "integer", "ids": (0,)},
+            {"type": "string", "ids": ()},
+        )) {
+            string src = schema({"type": test.type}, row.format, MimeTypeMultipartFormData);
+            object doc = Swagger::SwaggerLoader::fromString(src);
+            hash<auto> req = doc.processRequest("POST", "/items", {"ids": test.ids});
+            FormArrayClient client();
+            RestSchemaDataProvider meta({"schema": src});
+            RestSchemaDataProvider root(meta.getSchema(), client);
+            root.getChildProviderPath("items/POST").doRequest({"formData": {"ids": test.ids}});
+            foreach hash<auto> msg in ((req, {"content": client.content, "body": client.sent})) {
+                list<auto> parts = MultiPartFormDataMessage::parseMessageParts(msg.content, msg.body);
+                list<string> values = map $1.toString(), test.ids;
+                list<string> expected = row.format == "multi" && values ? values
+                    : (join(decode_url(row.sep), values),);
+                assertEq(expected, map $1.body, parts);
+                foreach auto part in (parts) {
+                    assertEq("ids", part.name);
+                    assertFalse(exists part.filename);
+                }
+                hash<auto> hdr = {"content-type": msg.content};
+                assertEq(test.ids, doc.parseRequest("POST", "/items", msg.body, \hdr).body.ids);
+            }
+        }
+    }
+
+    private fileItems() {
+        string src = schema({"type": "file"}, "multi", MimeTypeMultipartFormData);
+        assertThrows("INVALID-FIELD-VALUE", "file", sub () { Swagger::SwaggerLoader::fromString(src); });
+    }
+
+    private mixedFields() {
+        foreach string mime in ((Form, MimeTypeMultipartFormData)) {
+            hash<auto!> data = parse_json(schema({"type": "integer"}, "multi", mime));
+            data.paths."/items".post.parameters += {"name": "note", "in": "formData", "type": "string"};
+            data.paths."/items".post.parameters += {"name": "absent", "in": "formData", "type": "array",
+                "items": {"type": "string"}};
+            object doc = Swagger::SwaggerLoader::fromString(make_json(data));
+            hash<auto> input = {"note": "a&b=c", "ids": (2, 1, 2)};
+            hash<auto> req = doc.processRequest("POST", "/items", input);
+            hash<auto> hdr = {"content-type": req.content};
+            hash<auto> result = doc.parseRequest("POST", "/items", req.body, \hdr).body;
+            assertEq(input.ids, result.ids);
+            assertEq(input.note, result.note);
+            assertFalse(result.hasKey("absent"));
         }
     }
 
