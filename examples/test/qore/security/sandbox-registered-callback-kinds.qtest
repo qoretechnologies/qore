@@ -110,6 +110,11 @@ code sub host_governed_thread_cap() {
     return RegisteredCapabilityFixture::Fixture::governed_thread_cap;
 }
 
+#! wraps \a cb in a host-created bound callback (outer enters no sandboxed Program, inner is walked; qore#9037)
+code sub host_wrap_cap(code cb) {
+    return SandboxManager::bindCall(cb);
+}
+
 #! returns a call reference of a kind that the registration check does not know: \c "function" or \c "method"
 code sub host_unclassified(string which) {
     return unclassified_refs{which};
@@ -143,6 +148,10 @@ code sub make(string kind) {
         case 'build-cap':
             return SandboxManager::callDetached(sub () { return SandboxManager::createTrustedBuildCall(host_fn_ref()); });
         case 'system-thread-cap': return host_governed_thread_cap();
+        case 'host-wrapped-policy-cap':
+            return SandboxManager::callDetached(sub () {
+                return host_wrap_cap(SandboxManager::createSystemPolicyCall(host_fn_ref()));
+            });
         # made by the tenant outside callDetached(): records its sandbox
         case 'function-tenant': return \\host_fn();
         case 'closure-tenant': return sub () { return 'tenant'; };
@@ -258,6 +267,9 @@ string sub lazy(string kind) {
                 case 'thread-cap-static': return host_thread_cap_static();
                 case 'thread-guard-mref': return get_thread_capability('rvcap');
                 case 'thread-guard-fn': return get_thread_capability('rvfn');
+                case 'policy-cap': return SandboxManager::createSystemPolicyCall(host_fn_ref());
+                case 'build-cap': return SandboxManager::createTrustedBuildCall(host_fn_ref());
+                case 'system-thread-cap': return host_governed_thread_cap();
                 case 'unclassified': return host_unclassified('function');
             }
             throw 'UNKNOWN-KIND', kind;
@@ -265,6 +277,12 @@ string sub lazy(string kind) {
         code c = v.get();
         return c ? 'ok' : 'none';
     } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'SHARED-INIT-ERROR'
+                && ex.desc =~ /a capability that enters a sandboxed Program/
+                && ex.desc =~ /that Program's sandbox would govern every later caller; create the capability in code that no sandbox governs/
+                && ex.desc !~ /return a function, a static method or a closure built in trusted code/) {
+            return 'refused: program';
+        }
         if (ex.err == 'SHARED-INIT-ERROR'
                 && ex.desc =~ /return a function, a static method or a closure built in trusted code/) {
             if (ex.desc =~ /a call reference to a method bound to an object/) {
@@ -286,12 +304,21 @@ string sub lazy_map(string kind) {
                 case 'function': return host_fn_ref();
                 case 'method-host': return host_method_ref(host_obj());
                 case 'thread-guard-mref': return get_thread_capability('rvcap');
+                case 'policy-cap': return SandboxManager::createSystemPolicyCall(host_fn_ref());
+                case 'build-cap': return SandboxManager::createTrustedBuildCall(host_fn_ref());
+                case 'system-thread-cap': return host_governed_thread_cap();
             }
             throw 'UNKNOWN-KIND', key;
         }, 0, True);
         code c = m.get(kind);
         return c ? 'ok' : 'none';
     } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'SHARED-INIT-ERROR'
+                && ex.desc =~ /a capability that enters a sandboxed Program/
+                && ex.desc =~ /that Program's sandbox would govern every later caller; create the capability in code that no sandbox governs/
+                && ex.desc !~ /return a function, a static method or a closure built in trusted code/) {
+            return 'refused: program';
+        }
         if (ex.err == 'SHARED-INIT-ERROR'
                 && ex.desc =~ /a call reference to a method bound to an object/) {
             return 'refused: method';
@@ -302,10 +329,13 @@ string sub lazy_map(string kind) {
 
 string sub outcome(hash<ExceptionInfo> ex) {
     if (ex.err == 'SANDBOX-REGISTRATION-ERROR'
+            && ex.desc =~ /a capability that enters a sandboxed Program/
+            && ex.desc =~ /that Program's sandbox would govern every later caller; create the capability in code that no sandbox governs/
+            && ex.desc !~ /register a function, a static method or a closure built in trusted code/) {
+        return 'refused: program';
+    }
+    if (ex.err == 'SANDBOX-REGISTRATION-ERROR'
             && ex.desc =~ /register a function, a static method or a closure built in trusted code/) {
-        if (ex.desc =~ /a capability that enters a sandboxed Program/) {
-            return 'refused: program';
-        }
         if (ex.desc =~ /a call reference to a method bound to an object/) {
             return 'refused: method';
         }
@@ -348,6 +378,9 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "pseudo-object": "refused: method",
             "thread-cap-bound": "refused: method",
             "thread-guard-mref": "refused: method",
+            "policy-cap": "refused: program",
+            "build-cap": "refused: program",
+            "system-thread-cap": "refused: program",
         };
 
         #! the kinds of capability bound to an object (qore#8245)
@@ -394,6 +427,7 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "policy-cap": "refused: program",
             "build-cap": "refused: program",
             "system-thread-cap": "refused: program",
+            "host-wrapped-policy-cap": "refused: program",
             # a capability is judged by its callback (qore#8245)
             "thread-cap-bound": "refused: method",
             "bound-thread-cap-bound": "refused: method",
@@ -432,7 +466,7 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_fn", "host_fn_ref", "host_obj", "host_method_ref", "host_pseudo_obj", "host_pseudo_data",
                 "host_closure", "host_thread_cap_bound", "host_thread_cap_static", "host_governed_thread_cap",
-                "host_unclassified")) {
+                "host_wrap_cap", "host_unclassified")) {
             p.importFunction(f);
         }
         p.importClass("HostCb");
@@ -541,6 +575,9 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "function": "ok",
             "method-host": "refused: method",
             "thread-guard-mref": "refused: method",
+            "policy-cap": "refused: program",
+            "build-cap": "refused: program",
+            "system-thread-cap": "refused: program",
         };
         hash<auto> map_got;
         foreach string kind in (keys map_want) {

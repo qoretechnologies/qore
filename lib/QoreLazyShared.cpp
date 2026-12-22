@@ -256,10 +256,18 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
         std::string desc;
         bool provenance_failure = false;
         bool bound_callback = false;
+        bool sandboxed_capability = false;
         if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
                 "separately, for example the entries of a LazySharedMap", &provenance_failure, governed,
-                &bound_callback)) {
+                &bound_callback, &sandboxed_capability)) {
             return 0;
+        }
+        if (sandboxed_capability) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s that code which a sandbox governs created "
+                "returned %s: a process-shared value is shared by the code of every Program in the process, and that "
+                "Program's sandbox would govern every later caller; create the capability in code that no sandbox "
+                "governs; it is not published", what, desc.c_str());
+            return -1;
         }
         if (bound_callback) {
             xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s that code which a sandbox governs created "

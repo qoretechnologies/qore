@@ -249,12 +249,14 @@ private:
     @param governed true if code that a sandbox governs makes the value process-wide (a lazy shared value that it
     created, qore#8245): a callback is then also refused if it is bound to an object or of a kind that the check does
     not know (the rule of a registration of such code)
-    @param bound_callback if not nullptr, set to true if the value was refused for such a callback
+    @param bound_callback if not nullptr, set to true if the value was refused for a bound or unknown-kind callback
+    @param sandboxed_capability if not nullptr, set to true if the value was refused for a capability that enters a
+    sandboxed Program (qore#9037)
 
     @return true if the value passes
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
-        bool governed = false, bool* bound_callback = nullptr);
+        bool governed = false, bool* bound_callback = nullptr, bool* sandboxed_capability = nullptr);
 
 //! The check of qore_sandbox_value_is_detached() with the remedy of a value that exceeds a limit of the check (qore#8245)
 /** For a value whose refusal is not raised as a registration's: the value of a lazy shared value
@@ -270,11 +272,14 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     @param governed true if code that a sandbox governs makes the value process-wide (a lazy shared value that it
     created): a callback is then also refused if it is bound to an object or of a kind that the check does not know
     @param bound_callback if not nullptr, set to true if the value was refused for such a callback
+    @param sandboxed_capability if not nullptr, set to true if the value was refused for a capability holder that
+    enters a sandboxed Program (qore#9037)
 
     @return true if the value passes; may throw std::bad_alloc
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
-    bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr);
+    bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr,
+    bool* sandboxed_capability = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
