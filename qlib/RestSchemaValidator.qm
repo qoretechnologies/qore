@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_12 RestSchemaValidator v2.12
+    - a view can give the schema's own base path and logger, also inside the view of another user of the schema (the
+      \c schema_base_path and \c schema_logger keys of
+      @ref RestSchemaValidator::RestSchemaViewInfo "RestSchemaViewInfo"; see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
 
     @subsection restschemavalidator_2_11 RestSchemaValidator v2.11
     - a type build that is stopped by the cancellation or the interruption of its thread leaves no incomplete types in
@@ -461,6 +468,18 @@ public namespace RestSchemaValidator {
 
         #! the logger of the user, if \a set_logger is @ref True
         *Logger::LoggerInterface logger;
+
+        #! @ref True if the schema's own base path applies, also inside a view around it that gives another one;
+        #! \a base_path is then ignored
+        /** @since RestSchemaValidator 2.12
+        */
+        bool schema_base_path = False;
+
+        #! @ref True if the schema's own logger applies, also inside a view around it that gives another one;
+        #! \a set_logger and \a logger are then ignored
+        /** @since RestSchemaValidator 2.12
+        */
+        bool schema_logger = False;
     }
 
     #! The views of the schemas that the thread runs code in (see AbstractRestSchemaValidator::runInView())
@@ -5348,15 +5367,18 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             the schema of a module that every REST client of an API uses, serves each of them with the settings of its
             own: while \a code runs in the calling thread, getBasePath(), the request and response processing and the
             logging of the schema use the base path and the logger of \a view instead of its own.  Views nest: a view
-            keeps the settings that it does not give from the view of this schema around it.  Other threads see the
-            schema unchanged.
+            keeps the settings that it does not give from the view of this schema around it; a view that gives the
+            schema's own base path or logger (the \c schema_base_path and \c schema_logger keys of
+            @ref RestSchemaViewInfo) does not.  Other threads see the schema unchanged.
 
             A view applies to all code that uses the schema in the thread while \a code runs, also to code of another
-            user that runs there (such as host code that \a code calls, and that uses the same schema through a REST
-            client without a base path or logger of its own): that code then gets the base path of the view and logs
-            to its logger.  This includes the views that sandboxed code makes, also of a published schema: host code
-            that sandboxed code can call, and that depends on the base path or the logger of a schema, gives both in a
-            view of its own.
+            user that runs there (such as host code that \a code calls) and that does not run in a view of its own:
+            that code then gets the base path of the view and logs to its logger.  The REST clients run their calls of
+            the schema in a view of their own that gives both settings: the client's, or the schema's own if the
+            client has none (see @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()"),
+            so a client used in the view of another user of the schema does not get the settings of that user.
+            This includes the views that sandboxed code makes, also of a published schema: host code that sandboxed
+            code can call, and that depends on the base path or the logger of a schema, gives both in a view of its own.
 
             @param view the base path and logger of the user
             @param code the code to run, called with no arguments
@@ -5373,13 +5395,19 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             if (outer) {
                 v += outer;
             }
-            if (view.set_logger) {
+            if (view.schema_logger) {
+                remove v.set_logger;
+                remove v.logger;
+            } else if (view.set_logger) {
                 v.set_logger = True;
                 # a schema that sandboxed code or a tenant created or declared gets the logger only in a
                 # RestrictedLogger, whoever runs the view (qore#9606)
                 v.logger = LoggerWrapper::getLoggerForObject(view.logger, self);
             }
-            if (exists view.base_path) {
+            if (view.schema_base_path) {
+                remove v.base_path;
+                remove v.has_base_path;
+            } else if (exists view.base_path) {
                 string bp = view.base_path;
                 # normalized as setBasePath() normalizes it: no trailing slash, a leading slash
                 bp =~ s/\/+$//;

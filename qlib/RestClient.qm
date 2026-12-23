@@ -42,7 +42,7 @@
 %requires(reexport) ConnectionProvider >= 3.19
 %requires HttpClientIo >= 1.6
 %requires reflection
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger >= 1.8
@@ -364,6 +364,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       without its argument or chained exceptions (see
       @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
       <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a client without a base path or a logger of its own uses those of its schema validator also when it is used in
+      the view of another client of the same validator, and not those of the other client (see
+      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()"; requires
+      RestSchemaValidator 2.12; <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
 
     @section restclientv2_22 RestClient v2.22
     - the default trust store that is kept for
@@ -6418,6 +6422,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         The client's own calls of the validator run in this view; code that calls the validator returned by
         getValidator() itself runs them in it with this method.
 
+        The view gives both settings: the client's base path, or the validator's own if the client has none, and the
+        client's logger, or the validator's own if the client has none; a client used in the view of another user of
+        the same validator (such as code of another client that runs in its view) therefore gets neither of its
+        settings.
+
         @param code the code to run, called with no arguments
 
         @return the value that \a code returns
@@ -6439,9 +6448,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (!v) {
             return code();
         }
+        # the view gives both settings, so that the client gets neither from the view of another user of the same
+        # validator that the code runs in (qore#9730)
         hash<RestSchemaViewInfo> view();
         if (exists base_path) {
             view.base_path = base_path;
+        } else {
+            view.schema_base_path = True;
         }
         # a validator logs into the client's logger only if the client has one (a validator keeps its own logger
         # otherwise); a validator that code which may not receive the logger itself set, or that sandboxed code or a
@@ -6452,6 +6465,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (l) {
             view.set_logger = True;
             view.logger = LoggerWrapper::getLoggerForObject(validatorLogger(log_masker ?? l, restricted), v);
+        } else {
+            view.schema_logger = True;
         }
         return v.runInView(view, code);
     }
@@ -8074,18 +8089,37 @@ hash<auto> ans = rest.del("/orders/1");
     */
     string getValidatorBasePath(RestSchemaValidator::AbstractRestSchemaValidator validator) {
         *string base_path;
+        bool own;
+        bool restricted;
         {
             AutoLock al(validator_state_lock);
             if (validator === self.validator) {
                 base_path = validator_base_path;
+                own = True;
+                restricted = validator_logger_restricted;
             } else if (validator === token_validator) {
                 base_path = token_validator_base_path;
             }
         }
-        # the base path is normalized in the view as setBasePath() normalizes it
-        return exists base_path
-            ? validator.runInView(<RestSchemaViewInfo>{"base_path": base_path}, \validator.getBasePath())
-            : validator.getBasePath();
+        # the view gives both settings, also in the view of another user of the validator (qore#9730): the base path
+        # is normalized in it as setBasePath() normalizes it, or is the validator's own; what the validator logs goes
+        # to the client's logger for the client's own validator, as in runInValidatorView(), and to the validator's
+        # own logger otherwise
+        hash<RestSchemaViewInfo> view();
+        if (exists base_path) {
+            view.base_path = base_path;
+        } else {
+            view.schema_base_path = True;
+        }
+        # the logger is read once, and given restricted as runInValidatorView() gives it
+        *LoggerInterface l = logger;
+        if (own && l) {
+            view.set_logger = True;
+            view.logger = LoggerWrapper::getLoggerForObject(validatorLogger(log_masker ?? l, restricted), validator);
+        } else {
+            view.schema_logger = True;
+        }
+        return validator.runInView(view, \validator.getBasePath());
     }
 
     #! Sets the schema validator of another client, which this client uses as the other client does

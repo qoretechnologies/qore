@@ -32,7 +32,7 @@
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.16
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.12
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
@@ -259,6 +259,10 @@ resp = rc.restGet("/api/data");
     - a URL path mask that the client registers with its connection manager is removed also when the thread is
       cancelled, such as after a failed change of the mask, which left it registered; requires HttpClientIo 1.16
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a client without a base path of its own uses the base path of its schema validator, and the validator its own
+      logger, also when the client is used in the view of another client of the same validator, and not those of the
+      other client (requires RestSchemaValidator 2.12;
+      <a href="https://github.com/qoretechnologies/qore/issues/9730">issue 9730</a>)
 
     @subsection restclientio_v1_13 Version 1.13
     - @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" accepts the logger that trusted code
@@ -3256,17 +3260,25 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
             return RestClientIo::runInValidatorView(v, base_path, \v.getBasePath());
         }
 
-        #! Runs code with the base path that this client gives a validator, if any (qore#6947)
+        #! Runs code with the view of this client of a validator: its base path or the validator's own, and the
+        #! validator's own logger (qore#6947, qore#9730)
         /** @param v the validator
             @param base_path the base path of the client for \a v, or @ref nothing "NOTHING" for none
             @param code the code to run
         */
         private static auto runInValidatorView(RestSchemaValidator::AbstractRestSchemaValidator v, *string base_path,
                 code code) {
-            if (!exists base_path) {
-                return code();
+            # the view gives both settings, so that the client gets neither from the view of another user of the same
+            # validator that the code runs in: its base path or the validator's own, and the validator's own logger,
+            # which the client does not replace (qore#9730)
+            hash<RestSchemaValidator::RestSchemaViewInfo> view();
+            if (exists base_path) {
+                view.base_path = base_path;
+            } else {
+                view.schema_base_path = True;
             }
-            return v.runInView(<RestSchemaValidator::RestSchemaViewInfo>{"base_path": base_path}, code);
+            view.schema_logger = True;
+            return v.runInView(view, code);
         }
 
         #! Sets the connection path prepended to all request paths
