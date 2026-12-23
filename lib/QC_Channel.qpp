@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreObjectIntern.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QC_Channel.h"
@@ -316,9 +317,15 @@ ch.send(42);
     @throw CHANNEL-ERROR channel deleted in another thread
     @throw CHANNEL-TIMEOUT timed out waiting to send
     @throw PROGRAM-INTERRUPTED interrupted by SandboxManager
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the channel (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to send a value, or
+    code that a sandbox governs tried to send an object that is not registered or code
  */
 nothing Channel::send(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    ch->send(value.refSelf(), timeout_ms, xsink);
+    // a channel that a process-wide registration accepted gets plain data or registered objects only from code that a
+    // sandbox governs, as a Queue does; tested when the value is stored (qore#9746)
+    QoreStoredValueCheck check(self, value, "send a value to");
+    ch->send(value.refSelf(), timeout_ms, xsink, &check);
 }
 
 //! Receives a value from the channel, blocking until a value is available
@@ -357,10 +364,14 @@ if (ch.trySend(42)) {
     printf("sent!\n");
 }
     @endcode
+
+    @throw SANDBOX-REGISTRATION-ERROR as for @ref send()
  */
 bool Channel::trySend(T value) [flags=NAMED_ARGS] {
+    // as send() (qore#9746)
+    QoreStoredValueCheck check(self, value, "send a value to");
     QoreValue v = value.refSelf();
-    if (ch->trySend(v)) {
+    if (ch->trySend(v, &check, xsink)) {
         return true;
     }
     v.discard(xsink);
@@ -411,8 +422,16 @@ if (exists result) {
     @code{.py}
 ch.close();
     @endcode
+
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the channel (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to close it
  */
 nothing Channel::close() {
+    // a data change of a channel that a process-wide registration accepted (qore#9746)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close", xsink)) {
+        return QoreValue();
+    }
     ch->close();
 }
 

@@ -45,6 +45,8 @@
 #include <optional>
 #include <vector>
 
+class QoreStoredValueCheck;
+
 //! Heap-allocated, refcounted waiter for channel_select deterministic wakeup
 /** channel_select creates one SelectWaiter, registers it with all channels.
     Channel operations copy the pointer (bumping refcount), release channel lock,
@@ -116,10 +118,15 @@ public:
         @param val the value to send; the channel takes the reference in every case
         @param timeout_ms timeout in milliseconds for the whole call; 0 = infinite
         @param xsink exception sink
+        @param check the check of the value for a caller that has the object of the channel (see
+        QoreStoredValueCheck); nullptr for a value that the library sends
         @return 0 on success, -1 on error/timeout
     */
-    DLLLOCAL int send(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
-        SendResult rc = cap ? sendBuffered(val, timeout_ms, xsink) : sendUnbuffered(val, timeout_ms, xsink);
+    DLLLOCAL int send(QoreValue val, int64 timeout_ms, ExceptionSink* xsink,
+            QoreStoredValueCheck* check = nullptr) {
+        SendResult rc = cap
+            ? sendBuffered(val, timeout_ms, xsink, check)
+            : sendUnbuffered(val, timeout_ms, xsink, check);
         if (rc == SendResult::NotSent) {
             // released here, after the lock
             val.discard(xsink);
@@ -174,10 +181,25 @@ public:
         return rv;
     }
 
-    //! Non-blocking send
+    //! Non-blocking send of a value that the library sends
     DLLLOCAL bool trySend(QoreValue val) {
+        return trySend(val, nullptr, nullptr);
+    }
+
+    //! Non-blocking send
+    /** @param val the value
+        @param check the check of the value; see send()
+        @param xsink exception sink for the check
+
+        @return true if the channel took the value; if not, the caller still has it, and an exception was raised if it
+        was refused
+    */
+    DLLLOCAL bool trySend(QoreValue val, QoreStoredValueCheck* check, ExceptionSink* xsink) {
         WaiterNotifyHelper wnh;
-        AutoLocker al(&lck);
+        SafeLocker sl(&lck);
+        if (runCheckLocked(sl, check, xsink) < 0) {
+            return false;
+        }
         if (closed || deleted) {
             return false;
         }
@@ -617,15 +639,61 @@ private:
         return rv;
     }
 
-    //! Waits until a sender can store its value; called with the lock held
-    /** @return 0 if there is room, -1 if an exception was raised
+    //! Checks a value before it is stored, if the object of the channel is registered; called with the lock held
+    /** The one place where the senders of a registered channel are checked; see QoreStoredValueCheck for why no
+        value is stored unchecked if it is called after every wait.  The slot of an unbuffered channel is a store like
+        any other: also a value for a receiver that waits passes through it, and the receiver can be code of the host
+        that takes what the registered channel gives it.
+
+        @param sl the lock, which is released while the value is checked and held again when the call returns
+
+        @return 0 if there was nothing to check, and the lock was held all the time; 1 if the value was checked, so that
+        the state of the channel can have changed; -1 if an exception was raised
     */
-    DLLLOCAL int waitForRoomLocked(std::optional<QoreWaitDeadline>& deadline, int64 timeout_ms,
-            ExceptionSink* xsink) {
-        if (closed) {
-            xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
-            return -1;
+    DLLLOCAL int runCheckLocked(SafeLocker& sl, QoreStoredValueCheck* check, ExceptionSink* xsink);
+
+    //! Waits until a sender can store its value, and checks it; called with the lock held
+    /** @param sl the lock, which is held when the call returns
+        @param deadline the time for the whole send, also if it waits again after the check
+        @param timeout_ms the timeout for the exception
+        @param xsink exception sink
+        @param check the check of the value or nullptr
+
+        @return 0 if the value can be stored now, -1 if an exception was raised
+    */
+    DLLLOCAL int waitForRoomLocked(SafeLocker& sl, std::optional<QoreWaitDeadline>& deadline, int64 timeout_ms,
+            ExceptionSink* xsink, QoreStoredValueCheck* check) {
+        while (true) {
+            // before the wait, so that a refused value does not wait, and after it, as the channel can be registered
+            // meanwhile
+            int rc = runCheckLocked(sl, check, xsink);
+            if (rc < 0) {
+                // the signal of room can have woken this sender: it is for the next one then
+                if (send_waiting && hasRoomLocked()) {
+                    send_cond.signal();
+                }
+                return -1;
+            }
+            if (rc && deleted) {
+                xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
+                return -1;
+            }
+            if (closed) {
+                xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
+                return -1;
+            }
+            if (hasRoomLocked()) {
+                return 0;
+            }
+            if (waitForSignalLocked(deadline, timeout_ms, xsink)) {
+                return -1;
+            }
         }
+    }
+
+    //! Waits until there is room; called with the lock held; returns -1 if an exception was raised
+    DLLLOCAL int waitForSignalLocked(std::optional<QoreWaitDeadline>& deadline, int64 timeout_ms,
+            ExceptionSink* xsink) {
         while (!hasRoomLocked()) {
             int64 wait_ms = nextWaitMs(deadline, timeout_ms);
             int rc = QORE_COND_RESULT_TIMEOUT;
@@ -662,11 +730,12 @@ private:
     }
 
     //! send() for a channel with a buffer
-    DLLLOCAL SendResult sendBuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
+    DLLLOCAL SendResult sendBuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink,
+            QoreStoredValueCheck* check) {
         std::optional<QoreWaitDeadline> deadline;
         WaiterNotifyHelper wnh;
-        AutoLocker al(&lck);
-        if (waitForRoomLocked(deadline, timeout_ms, xsink)) {
+        SafeLocker sl(&lck);
+        if (waitForRoomLocked(sl, deadline, timeout_ms, xsink, check)) {
             return SendResult::NotSent;
         }
         buffer.push_back(val);
@@ -676,14 +745,15 @@ private:
     }
 
     //! send() for a channel without a buffer: returns when a receiver has taken the value
-    DLLLOCAL SendResult sendUnbuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
+    DLLLOCAL SendResult sendUnbuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink,
+            QoreStoredValueCheck* check) {
         std::optional<QoreWaitDeadline> deadline;
         uint64_t handoff;
         {
             // the external waiters are told once the lock is released, before this sender waits
             WaiterNotifyHelper wnh;
-            AutoLocker al(&lck);
-            if (waitForRoomLocked(deadline, timeout_ms, xsink)) {
+            SafeLocker sl(&lck);
+            if (waitForRoomLocked(sl, deadline, timeout_ms, xsink, check)) {
                 return SendResult::NotSent;
             }
             handoff = handoffs_completed;
@@ -762,10 +832,24 @@ private:
 };
 
 //! The values visitor of the Channel class (qpp class property \c values_visitor; qore#9732)
-/** The class is not registrable: send() stores values that are not checked against a registered object
+/** The methods that store or take values check them against a registered channel (see QoreStoredValueCheck), but the
+    class is not registrable for code that a sandbox governs
 
     @return a new list of the values; nullptr if they cannot be read
 */
 DLLLOCAL QoreListNode* qore_channel_check_values(AbstractPrivateData* pd);
+
+// defined after the class of the object, which the check needs
+#include "qore/intern/QoreObjectIntern.h"
+
+inline int QoreChannel::runCheckLocked(SafeLocker& sl, QoreStoredValueCheck* check, ExceptionSink* xsink) {
+    if (!check || !check->neededLocked()) [[likely]] {
+        return 0;
+    }
+    sl.unlock();
+    int rc = check->run(xsink);
+    sl.lock();
+    return rc ? -1 : 1;
+}
 
 #endif // _QORE_INTERN_QORECHANNEL_H
