@@ -470,7 +470,7 @@ check-third-party-sources:
 
 # Early fail-fast stage (qore#9395): runs the whole-tree check list in examples/test/docker_test/whole-tree-checks.txt
 # on the Debug build from build-ubuntu-amd64 (once, default mode), plus the data-provider i18n catalog check and the language
-# release-notes check.  The full test matrix depends on it via needs so a whole-tree failure stops the pipeline early.
+# release-notes check.  The Linux test jobs depend on it via needs. Both macOS shards build their own tree.
 early-checks:
   extends: .not-nightly
   stage: early-checks
@@ -857,6 +857,8 @@ test-cmake-ubuntu-amd64:
 # the runner mounts the cache directory and the image has ccache (ccache-ci.sh; same mount and trust levels as the qmod
 # build cache, design/qmod-build-cache-runners.md).
 test-macos:
+  # Each VM builds its own tree. Start both alongside the Linux builds, keeping the duplicate-tree guard.
+  parallel: 2
   extends: .qmod-cache
   # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
   rules:
@@ -865,7 +867,7 @@ test-macos:
     - !reference [.qmod-cache, rules]
   stage: test
   timeout: 150 minutes
-  needs: [{job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [{job: tree-already-tested, optional: true}]
   tags:
     - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
   services: []
@@ -880,18 +882,18 @@ test-macos:
     - |
         curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
         -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-macos\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
+        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-macos-${CI_NODE_INDEX}\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
   script:
     - |
         if test/docker_test/test-macos.sh; then
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-macos\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-macos-${CI_NODE_INDEX}\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 0
         else
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-macos\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-macos-${CI_NODE_INDEX}\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 1
         fi
   # the crash dumps of failed tests, and the compiler output, for check-build-warnings

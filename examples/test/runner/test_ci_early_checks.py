@@ -6,8 +6,8 @@ Verifies:
 2. The early-checks job runs on build-ubuntu-amd64's Debug build, once, in the default execution mode,
    extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
    gated into pipeline-passed.
-3. Every non-nightly test job in the test stage depends on early-checks via
-   needs (with artifacts: false), while nightly-security does not.
+3. Every non-nightly Linux test job in the test stage depends on early-checks via
+   needs (with artifacts: false). The two macOS shards build independently.
 4. examples/test/docker_test/whole-tree-checks.txt contains valid, unique repo
    paths including all initial required checks.
 5. examples/test/docker_test/test-early-checks.sh runs .qtest (default execution mode), .py,
@@ -99,6 +99,19 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertIn("tree-already-tested", job_needs)
         self.assertTrue(job_needs["tree-already-tested"]["optional"])
 
+    def test_macos_shards_build_independently(self):
+        block = self.blocks["test-macos"]
+        self.assertRegex(block, r"(?m)^  parallel: 2$")
+        self.assertEqual({"tree-already-tested": {"optional": True, "artifacts": True}}, needs(block))
+        self.assertNotIn("allow_failure", block)
+        # Each shard posts its own status, so the last shard cannot overwrite a failure of the first.
+        self.assertEqual(3, block.count("${REPO_NAME}-macos-${CI_NODE_INDEX}"))
+        for job in ("check-build-warnings", "pipeline-passed"):
+            with self.subTest(job=job):
+                # A need on the entire parallel job waits for both shards. Fetch logs by job ID.
+                self.assertNotRegex(self.blocks[job], r"(?m)^    - job: test-macos\n(?:      .*\n)*?      parallel:")
+                self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks[job])["test-macos"])
+
     def test_later_test_stage_jobs_depend_on_early_checks(self):
         non_nightly_test_jobs = []
         for name, body in self.blocks.items():
@@ -110,6 +123,8 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
             if match and match.group(1) == "test":
                 non_nightly_test_jobs.append(name)
         self.assertGreaterEqual(len(non_nightly_test_jobs), 13)
+        self.assertIn("test-macos", non_nightly_test_jobs)
+        non_nightly_test_jobs.remove("test-macos")
         for job in non_nightly_test_jobs:
             with self.subTest(job=job):
                 job_needs = needs(self.blocks[job])

@@ -162,8 +162,10 @@ class PlatformDeclarationTest(unittest.TestCase):
         extra = " ".join(sorted(str(d.relative_to(ROOT)) for d in (ROOT / "modules").glob("*/test") if d.is_dir()))
         env = {"PATH": os.defpath, "QORE_TEST_EXTRA_DIRS": extra}
 
-        def listed(subset):
+        def listed(subset, shard=None):
             run_env = dict(env)
+            if shard is not None:
+                run_env.update(CI_JOB_NAME=f"test-macos {shard}/2", CI_NODE_INDEX=str(shard), CI_NODE_TOTAL="2")
             if subset is not None:
                 run_env["QORE_TEST_PLATFORM_SUBSET"] = subset
             result = subprocess.run(["sh", "./run_tests.sh", "-l"], cwd=ROOT, env=run_env, capture_output=True,
@@ -174,7 +176,12 @@ class PlatformDeclarationTest(unittest.TestCase):
         everything = sorted(str(test.relative_to(ROOT)) for test in all_tests())
         self.assertEqual(everything, listed(None))
         self.assertEqual(everything, listed(""))
-        self.assertEqual(sorted(str(test.relative_to(ROOT)) for test in declared("macos")), listed("macos"))
+        macos = listed("macos")
+        self.assertEqual(sorted(str(test.relative_to(ROOT)) for test in declared("macos")), macos)
+        first, second = listed("macos", 1), listed("macos", 2)
+        self.assertTrue(first and second)
+        self.assertFalse(set(first).intersection(second))
+        self.assertCountEqual(macos, first + second)
 
 
 class RunnerSelectionTest(unittest.TestCase):
