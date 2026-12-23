@@ -77,6 +77,33 @@ class RegisteredUrlSchemesTest(unittest.TestCase):
         self.assertEqual([("1r", "registerScheme()"), ("1rs", "\"schemes\" key"),
                           ("1rs", "\"base_scheme_map\" value")], invalid_schemes(text))
 
+    def test_scheme_map(self):
+        """Every local registration has the right loader and every local loader registers its scheme (#9837)."""
+        modules = set()
+        registered = set()
+        cache = QLIB / "ConnectionProvider" / "ConnectionSchemeCache.qc"
+        mapping = cache.read_text().split("SchemeMap = {", 1)[1].split("};", 1)[0]
+        entries = re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', COMMENT.sub("", mapping))
+        self.assertEqual(len(entries), len(dict(entries)), "duplicate scheme in SchemeMap")
+
+        for path in source_files():
+            module = Path(path.relative_to(QLIB).parts[0]).stem
+            modules.add(module)
+            if path == cache:
+                continue  # recursive calls in the implementation
+            source = COMMENT.sub("", path.read_text())
+            for arg in re.findall(r'ConnectionSchemeCache::register(?:Pending)?Scheme\s*\(\s*([^,)]+),', source):
+                if arg == "MongoDbConnection::SrvScheme":
+                    definition = (QLIB / module / "MongoDbConnection.qc").read_text()
+                    arg = re.search(r'const SrvScheme = ("[^"]+");', definition).group(1)
+                self.assertRegex(arg, r'^"[^"]+"$', str(path))
+                registered.add((arg[1:-1], module))
+
+        self.assertGreater(len({mod for _, mod in registered}), 100)
+        self.assertIn(("connect", "ConnectDataProvider"), registered)
+        # Optional modules from other repositories have no source here.
+        self.assertSetEqual(registered, {(scheme, mod) for scheme, mod in entries if mod in modules})
+
     def test_qlib(self):
         errors = []
         count = 0

@@ -422,6 +422,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       and \c negotiate_*), and removed HTTP-only options from @ref ConnectionProvider::FtpConnection "FtpConnection"
       (previously accepted HTTP-only options on stored FTP connections now log a warning instead of failing;
       <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
+    - @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap now names the registering module for each local
+      scheme, including JSON-RPC, YAML-RPC I/O, MongoDB SRV, A2A, Azure OpenAI, Connect, DataStream I/O, IMAP,
+      ONE Record, OpenSearch and Vertex AI, and omits four unregistered aliases
+      (<a href="https://github.com/qoretechnologies/qore/issues/9837">issue 9837</a>)
 
     @section connectionprovider_3_15 ConnectionProvider 3.15
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
