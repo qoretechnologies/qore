@@ -135,7 +135,9 @@ module UnstructuredRestClient {
     Both parse and extract wait for accepted jobs. After a timeout, use the exception argument's
     <tt>job_id</tt> with <tt>getJob()</tt> for one status check or <tt>waitJob()</tt> to resume polling.
     <tt>deleteJob()</tt> requests asynchronous deletion of a terminal job and <tt>deleteUpload()</tt>
-    removes an uploaded source. Both return the HTTP status. A nonterminal job raises
+    removes an uploaded source. Both return the HTTP status. These methods act with the client's API key on any job
+    or upload of its account whose ID the caller has, also on those of other users of the key: lend a client only to
+    code that may do this, or use a key of its own for that code. A nonterminal job raises
     <tt>UNSTRUCTURED-JOB-CONFLICT</tt>. Expired parses and results raise <tt>UNSTRUCTURED-PARSE-EXPIRED</tt>
     and <tt>UNSTRUCTURED-EXTRACT-RESULT-EXPIRED</tt> respectively. HTTP 413 raises
     <tt>UNSTRUCTURED-FILE-TOO-LARGE</tt>. HTTP 422 distinguishes <tt>UNSTRUCTURED-COULD-NOT-PARSE</tt>,
