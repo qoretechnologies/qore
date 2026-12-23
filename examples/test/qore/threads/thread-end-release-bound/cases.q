@@ -308,6 +308,9 @@ our string module_path;
 #! a Program of a case that exists until its thread has ended
 our *Program third_pgm;
 
+#! Programs of a case that exist until its thread has ended
+our list<auto> held_pgms;
+
 #! holds a Program
 class ProgramHolder {
     public {
@@ -405,6 +408,135 @@ sub start(code f) {
 }
 ", "third");
         third_pgm.callFunction("start", sub () { derived.callFunction("set"); });
+    },
+    "inherited-cleanup-two-entries": sub () {
+        # the resource uses up its passes and is left, while the data of both of its Programs is released; it is then
+        # cleaned up by a destructor of a third Program, so that both Programs are entered again by its last cleanup
+        Program class_pgm(PO_NEW_STYLE);
+        class_pgm.parse("
+class CalledResource inherits AbstractThreadResource {
+    private { int n = 0; code in_last_pass; }
+    constructor(code in_last_pass) {
+        self.in_last_pass = in_last_pass;
+    }
+    cleanup() {
+        stderr.printf(\"+pass\\n\");
+        if (++n >= 1000) {
+            return;
+        }
+        try {
+            set_thread_resource(self);
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf(\"+refused %s\\n\", ex.err);
+            return;
+        }
+        if (n == 100) {
+            in_last_pass();
+        }
+    }
+}
+sub import_into(Program p) {
+    p.importClass(\"CalledResource\");
+}
+", "class");
+        Program object_pgm(PO_NEW_STYLE);
+        class_pgm.callFunction("import_into", object_pgm);
+        object_pgm.parse("
+class DerivedResource inherits CalledResource {
+    constructor(code in_last_pass) : CalledResource(in_last_pass) {
+    }
+}
+our auto r;
+sub set(code in_last_pass) {
+    r = new DerivedResource(in_last_pass);
+    set_thread_resource(r);
+}
+", "object");
+        Program cleaning_pgm(PO_NEW_STYLE);
+        cleaning_pgm.parse("
+# its destructor saves another one, whose destructor cleans the thread's resources up
+class Cleaner {
+    private { bool last; }
+    constructor(bool last) {
+        self.last = last;
+    }
+    destructor() {
+        if (!last) {
+            save_thread_data(\"cleaner\", new Cleaner(True));
+            return;
+        }
+        stderr.printf(\"+cleaned by a destructor\\n\");
+        throw_thread_resource_exceptions();
+    }
+}
+# released with the data of the Program, after the thread-local data
+auto first;
+sub save() {
+    first = new Cleaner(False);
+}
+", "cleaning");
+        # the Programs of the resource share a count, the third one has its own
+        SandboxManager sm();
+        class_pgm.setSandboxManager(sm);
+        object_pgm.setSandboxManager(sm);
+        cleaning_pgm.setSandboxManager(new SandboxManager());
+        class_pgm.setThreadInit(sub () { stderr.printf("+entry class\n"); });
+        object_pgm.setThreadInit(sub () { stderr.printf("+entry object\n"); });
+        held_pgms = (class_pgm, object_pgm, cleaning_pgm);
+        code in_last_pass = sub () { cleaning_pgm.callFunction("save"); };
+        background sub () { object_pgm.callFunction("set", in_last_pass); }();
+    },
+    "data-in-last-pass": sub () {
+        # the resource is set when the data of the thread is released: it uses up its passes in the rounds that follow
+        # the first release of the data; the data that its cleanup saves in the last of these passes is released as a
+        # part of that pass, so that its destructor can save a value
+        Program p(PO_NEW_STYLE);
+        p.parse("
+class SavingResource inherits AbstractThreadResource {
+    private { int n = 0; }
+    cleanup() {
+        stderr.printf(\"+pass\\n\");
+        if (++n >= 1000) {
+            return;
+        }
+        try {
+            set_thread_resource(self);
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf(\"+refused %s\\n\", ex.err);
+            return;
+        }
+        if (n == 100) {
+            save_thread_data(\"last\", new LastValue());
+        }
+    }
+}
+class LastValue {
+    destructor() {
+        try {
+            save_thread_data(\"other\", 1);
+            stderr.printf(\"+saved in the last pass\\n\");
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf(\"+refused in the last pass %s\\n\", ex.err);
+        }
+    }
+}
+class ResourceSetter {
+    private { SavingResource r; }
+    constructor(SavingResource r) {
+        self.r = r;
+    }
+    destructor() {
+        set_thread_resource(r);
+    }
+}
+our auto held;
+sub set() {
+    held = new SavingResource();
+    save_thread_data(\"setter\", new ResourceSetter(held));
+}
+", "saving");
+        held_pgms = (p,);
+        background sub () { p.callFunction("set"); }();
     },
     "handler-renews": sub () {
         background sub () { set_thread_resource(\delete_in_handler(), new ProgramHolder()); }();

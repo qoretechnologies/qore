@@ -60,9 +60,14 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             # released
             "inherited-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
             "inherited-module-cleanup": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
-            # the thread is one of a third Program: the last cleanup enters the Program of the object, then that of the
-            # class
+            # the thread is one of a third Program: the last cleanup enters only the Program of the class (see
+            # "inherited-cleanup-two-entries" for both Programs)
             "inherited-cleanup-third-program": {"events": ("+refused THREAD-RESOURCE-ERROR",), "passes": (2, 101)},
+            # both Programs of the resource are entered again by its last cleanup
+            "inherited-cleanup-two-entries": {"events": ("+entry object", "+entry class", "+cleaned by a destructor",
+                "+entry object", "+entry class", "+refused THREAD-RESOURCE-ERROR"), "passes": (101, 101)},
+            "data-in-last-pass": {"events": ("+saved in the last pass", "+refused THREAD-RESOURCE-ERROR"),
+                "passes": (101, 101)},
             "handler-renews": {"events": ("+handler called", EntryRefused), "passes": (2, 101)},
             "handler-renews-function": {"events": ("+handler called", "+caught " + EntryRefused),
                 "passes": (2, 101)},
