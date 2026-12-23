@@ -338,10 +338,16 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     }
 
     #! From now on, writing data opens the destination
-    /** Called before a record is written, so that a record that cannot be formatted does not open the destination
+    /** Called when the writer has been created and has written its headers. A record that cannot be formatted does not
+        open the destination, as nothing is written then
     */
     start() {
         started = True;
+    }
+
+    #! Returns @ref True if the destination has been opened, also if it is closed again
+    bool isOpened() {
+        return opened;
     }
 
     #! Writes bytes, keeping constructor output until start() or open()

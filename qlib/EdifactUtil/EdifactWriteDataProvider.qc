@@ -113,6 +113,9 @@ public namespace EdifactUtil {
         private:internal {
             #! The checked output destination
             ProviderOutputStream output;
+
+            #! The writer of the output; if a derived class has replaced the inherited one, an unused output is not opened
+            EdifactAbstractWriter output_writer;
         }
 
         #! Creates the data provider
@@ -133,12 +136,15 @@ public namespace EdifactUtil {
             m_opts = opts;
             m_path = path;
             output = new ProviderOutputStream(path, opts.file_flags ?? (O_CREAT | O_WRONLY | O_TRUNC), 0644);
-            m_writer = new EdifactWriter(output, opts);
+            m_writer = output_writer = new EdifactWriter(output, opts);
+            output.start();
         }
 
         private auto finishCreateImpl() {
-            # more records can follow
-            output.finish(True);
+            if (m_writer == output_writer || output.isOpened()) {
+                # more records can follow
+                output.finish(True);
+            }
         }
 
         #! Returns the data provider name
@@ -154,7 +160,6 @@ public namespace EdifactUtil {
         #! Creates a record (writes a segment)
         *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
             if (rec.tag && rec.elements) {
-                output.start();
                 m_writer.writeSegment(rec.tag, rec.elements);
             } else {
                 throw "EDIFACT-WRITE-ERROR", "record must have 'tag' and 'elements' keys";
