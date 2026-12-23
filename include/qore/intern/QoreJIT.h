@@ -852,6 +852,7 @@ DLLLOCAL std::vector<BatchCalleeParamKind> qore_ir_get_signature_param_kinds(
 DLLLOCAL BatchCalleeParamKind qore_ir_get_scalar_local_kind(const LocalVar* local);
 
 //! Derive fast-entry parameter NOTHING rejection metadata from the signature.
+//! The result is always complete: a 0 element means that the parameter takes NOTHING (qore#9787).
 DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
         const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
 

@@ -560,6 +560,60 @@ DLLLOCAL unsigned qore_get_cancel_found_count();
 */
 DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation);
 
+//! Lets the lowering and the optimization of the IR of a small function run to their end (qore#9787)
+/** The work of the lowering is counted while it is made: the instructions, and the checks that the hold answers.  The
+    work of the passes is given to startPasses(), in the units of qore_ir_get_pass_work(), and takes the place of the
+    work of the lowering if it is more.  A hold ends when its work is over MaxWork.  The work of consecutive holds is
+    added up.
+
+    A hold can be made while another one is in effect: the work of both is added up.  A hold with \a start = false ends
+    the caller's hold for its own lifetime: for a call that a pass evaluates, whose time the work does not tell.  An
+    exception of such a call is not seen by the code that runs in the thread.  The object is used only by the thread
+    that makes it.
+*/
+class QorePendingRequestHold {
+public:
+    //! the largest work of a hold, and of consecutive holds, in the units of qore_ir_get_pass_work()
+    static constexpr size_t MaxWork = 500;
+
+    //! Starts the hold for the lowering of a function, or ends the caller's hold
+    DLLLOCAL explicit QorePendingRequestHold(bool start = false);
+
+    //! Restores the state of the caller
+    DLLLOCAL ~QorePendingRequestHold();
+
+    //! The lowering was made to its end: \a work is that of the passes that follow
+    DLLLOCAL void startPasses(size_t work);
+
+    //! Counts an instruction that the lowering creates, if a hold is in effect in the current thread
+    DLLLOCAL static void addInstruction();
+
+    //! Adds work of a pass that startPasses() was not given, if a hold is in effect in the current thread
+    DLLLOCAL static void add(size_t work);
+
+    //! Called by a check that the hold answers; returns false if the hold has ended
+    DLLLOCAL bool answersCheck();
+
+    QorePendingRequestHold(const QorePendingRequestHold&) = delete;
+    QorePendingRequestHold& operator=(const QorePendingRequestHold&) = delete;
+
+private:
+    ThreadData* td;
+    // the hold of the caller
+    QorePendingRequestHold* previous = nullptr;
+    // the work that this hold added
+    size_t counted = 0;
+    // the number of requests raised in the thread when a hold that ends the caller's was made
+    unsigned raise_count = 0;
+    // false for a hold that ends the caller's
+    const bool start;
+    // true until startPasses()
+    bool lowering;
+
+    // adds work; the hold ends if there is too much
+    DLLLOCAL void addWork(size_t work);
+};
+
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 

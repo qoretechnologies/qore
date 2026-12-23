@@ -90,11 +90,15 @@ public:
         T* inst = block->template appendInstruction<T>(std::forward<Args>(args)...);
         inst->temp_scope_id = exception_temp_scope_id;
         inst->stmt_loc = stmt_loc;
+        countInstruction();
         if (region_record) {
             recordRegionInstruction(inst);
         }
         return inst;
     }
+
+    //! counts an instruction for the work of the lowering in progress (see QorePendingRequestHold::addInstruction())
+    static void countInstruction();
 
     //! sets the record of the body of a functional loop that the instructions appended from now on go to
     /** @param record the record, or nullptr to end the region (see QoreIRRegionRecord)

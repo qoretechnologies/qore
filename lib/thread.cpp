@@ -2184,6 +2184,13 @@ public:
     // See "Destructors" in design/cooperative-cancellation.md
     unsigned dtor_cancel_defer_count = 0;
 
+    // the QorePendingRequestHold in effect, if any (qore#9787); only the owning thread reads or writes these members
+    QorePendingRequestHold* request_hold = nullptr;
+    // the work of the consecutive holds
+    size_t request_hold_work = 0;
+    // cancel_raise_count when request_hold_work was last set to zero
+    unsigned request_hold_raise_count = 0;
+
     // the number of destructors that the thread started (QoreDestructorCancelHelper: a class's destructor or system
     // destructor); the teardown of a Program's constants compares it to tell that no code ran between two deletions
     // (qore_program_private::deleteConstantOnlyObjects(), qore#8792).  Only the owning thread reads or writes it.
@@ -29571,6 +29578,17 @@ static const qore_cancel_scope* qore_find_requested_scope(const ThreadData* td) 
     return nullptr;
 }
 
+//! Counts the work of the holds anew if no request is left for the current thread (see QorePendingRequestHold)
+/** The bit of a scope stays set after its release, until a check finds that no scope is requested: the scopes are
+    looked at
+*/
+static void qore_reset_request_hold_work(ThreadData* td) {
+    const unsigned bits = thread_list.getCancelBits(td->tid);
+    if (!(bits & QCR_THREAD_CANCEL) && (!(bits & QCR_SCOPE_CANCEL) || !qore_find_requested_scope(td))) {
+        td->request_hold_work = 0;
+    }
+}
+
 bool QoreThreadList::clearScopeCancel(int tid, const ThreadData* td) {
     assert(tid > 0 && tid < MAX_QORE_THREADS);
     AutoLocker al(lck);
@@ -30771,8 +30789,10 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
         return false;
     }
     // one test for both requests that raise THREAD-CANCELLED, so that a check with no request pending makes no more
-    // tests than before cancellation scopes existed
-    if (bits & (QCR_THREAD_CANCEL | QCR_SCOPE_CANCEL)) {
+    // tests than before cancellation scopes existed; a QorePendingRequestHold answers a check without an exception sink
+    // for these two requests only
+    if ((bits & (QCR_THREAD_CANCEL | QCR_SCOPE_CANCEL))
+            && (xsink || !td || !td->request_hold || !td->request_hold->answersCheck())) {
         if (bits & QCR_THREAD_CANCEL) {
             // the reason of the request that applies is taken with it under the lock; the reference is held while
             // formatting, as a concurrent cancelThread() call could otherwise replace and free the string
@@ -30894,6 +30914,89 @@ bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char*
     return qore_check_cancel(xsink, operation) || found;
 }
 
+// documented in qore_thread_intern.h
+QorePendingRequestHold::QorePendingRequestHold(bool start) : td(thread_data.get()), start(start), lowering(start) {
+    if (!td) {
+        return;
+    }
+    previous = td->request_hold;
+    td->request_hold = nullptr;
+    raise_count = td->cancel_raise_count;
+    // while the thread's requests are deferred, no check reports one: a hold is not needed, and it is not known whether
+    // the request that the work is counted for is still pending
+    if (!start || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+        return;
+    }
+    // the check itself, not qore_check_cancel(): what it finds ends no work, so it is not counted
+    // (qore_get_cancel_found_count())
+    if (td->request_hold_raise_count != td->cancel_raise_count
+            || !qore_check_cancel_intern<true>(td, nullptr, "IR optimization")) {
+        td->request_hold_raise_count = td->cancel_raise_count;
+        td->request_hold_work = 0;
+    }
+    assert(td->request_hold_work <= MaxWork);
+    if (td->request_hold_work < MaxWork) {
+        td->request_hold = this;
+    }
+}
+
+QorePendingRequestHold::~QorePendingRequestHold() {
+    if (!td) {
+        return;
+    }
+    assert(!td->request_hold || td->request_hold == this);
+    td->request_hold = previous;
+    if (!start) {
+        // what was raised meanwhile was raised in the evaluated call only
+        if (td->request_hold_raise_count == raise_count) {
+            td->request_hold_raise_count = td->cancel_raise_count;
+        }
+    } else if (!previous) {
+        qore_reset_request_hold_work(td);
+    }
+}
+
+void QorePendingRequestHold::addWork(size_t work) {
+    assert(td->request_hold == this);
+    if (work > MaxWork - td->request_hold_work) {
+        td->request_hold_work = MaxWork;
+        td->request_hold = nullptr;
+        return;
+    }
+    td->request_hold_work += work;
+    counted += work;
+}
+
+void QorePendingRequestHold::startPasses(size_t work) {
+    lowering = false;
+    if (td && td->request_hold == this && work > counted) {
+        addWork(work - counted);
+    }
+}
+
+bool QorePendingRequestHold::answersCheck() {
+    // the number of the checks of the lowering is not bounded by that of the instructions: a check can be made in the
+    // walk of a constant value or of an expression; the passes make theirs in the instructions counted
+    if (lowering) {
+        addWork(1);
+    }
+    return td->request_hold == this;
+}
+
+void QorePendingRequestHold::addInstruction() {
+    ThreadData* td = thread_data.get();
+    if (td && td->request_hold && td->request_hold->lowering) {
+        td->request_hold->addWork(1);
+    }
+}
+
+void QorePendingRequestHold::add(size_t work) {
+    ThreadData* td = thread_data.get();
+    if (td && td->request_hold) {
+        td->request_hold->addWork(work);
+    }
+}
+
 bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operation) {
     return qore_check_cancel(xsink, operation);
 }
@@ -30952,6 +31055,9 @@ int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisi
 void qore_clear_thread_cancel() {
     // code with a sandbox scope withdraws only the request of its own Program (see QoreThreadList::clearCancel())
     thread_list.clearCancel(q_gettid(), get_cancel_scope_pgm_id());
+    if (ThreadData* td = thread_data.get()) {
+        qore_reset_request_hold_work(td);
+    }
 }
 
 int qore_push_cancel_deferral() {
@@ -31456,6 +31562,7 @@ void qore_cancel_scope::release() {
         ThreadData* td = thread_data.get();
         assert(td);
         td->unlinkCancelScope(this);
+        qore_reset_request_hold_work(td);
         // the list's reference; the caller holds another one
         deref();
     }

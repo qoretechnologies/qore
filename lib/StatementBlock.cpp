@@ -1581,8 +1581,11 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             QoreIRFunction* ir_func = nullptr;
             // true if this run's lowering was stopped by a request pending for the thread
             bool stopped = false;
+            // true if the lowering completed but one of its passes ended early: the run runs in the AST interpreter,
+            // as a function whose IR is not published does (qore#9787)
+            bool passes_ended = false;
             {
-                toplevel_ir_once.call([this, pgm, &stopped]() {
+                toplevel_ir_once.call([this, pgm, &stopped, &passes_ended]() {
                     // a failure after one of the lowering's cancellation checks found a request is not a failure of
                     // the lowering
                     const unsigned found_count = qore_get_cancel_found_count();
@@ -1709,6 +1712,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
                         qore_ir_fuse_call_target_checks(*func);
                         qore_ir_compact_source_statement_ends(*func);
+                        // IR whose passes did not run to their end is not the code's final IR: it is not kept, and the
+                        // next run lowers the code again (qore#9787)
+                        if (qore_get_cancel_found_count() != found_count) {
+                            delete func;
+                            stopped = passes_ended = true;
+                            return nullptr;
+                        }
                         // the options of the code, which the lowered code runs with, as the code of a function runs with
                         // those of its declaration (see execIR())
                         if (!statement_list.empty()) {
@@ -1734,8 +1744,9 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                 // lowering the code now
                 if (stopped) {
                     // the request is raised if it is still pending; otherwise this run runs the code in the AST
-                    // interpreter, as the request no longer applies
-                    if (qore_check_cancel(xsink, "top-level code IR lowering")) {
+                    // interpreter, as the request no longer applies.  Code whose lowering completed, but not all of
+                    // its passes, always runs in the AST interpreter (qore#9787)
+                    if (!passes_ended && qore_check_cancel(xsink, "top-level code IR lowering")) {
                         return -1;
                     }
                 } else {

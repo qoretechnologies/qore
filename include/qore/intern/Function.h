@@ -2340,11 +2340,15 @@ protected:
         with qore_ir_lowering_retry_budget(); see lowerIR()
     */
     mutable std::atomic<size_t> ir_lower_retry_budget{0};
+    //! true once a lowering of the variant was not made to its end (irLoweringStopped()), or the search for the callees
+    //! of its JIT batch (attemptJITCompilation()): a later call makes it again (see irLoweringDeferred(), qore#9787)
+    mutable std::atomic<bool> ir_lower_stopped{false};
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
     /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
         jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994); a claim whose split copy's
         lowering stopped for lack of stack, or that a thread with less stack than jit_split_retry_budget took, goes
-        back from 1 to 0 as well (releaseJITClaim(), qore#8033)
+        back from 1 to 0 as well (releaseJITClaim(), qore#8033), and so does one whose batch was not prepared to its
+        end (qore#9787)
     */
     mutable std::atomic<int> jit_compile_state{0};
     //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
@@ -2515,7 +2519,8 @@ protected:
         @param stopped if not null, set to true when the lowering failed because a request pending for the thread
         stopped it (see qore_cancel_stopped()): the failure is then neither recorded as an IR fallback nor marked
         (\a ir_lower_failed), and with @p raise_on_failure a request that is still pending is raised as a parse
-        exception instead of IR-COMPILATION-ERROR (qore#8321)
+        exception instead of IR-COMPILATION-ERROR (qore#8321); also set to true, and nothing is raised, when the
+        lowering was made to its end but not all of the passes after it (qore#9787)
     */
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
@@ -2537,6 +2542,11 @@ protected:
         @param stopped set to true if the lowering was stopped; may be null
     */
     DLLLOCAL bool irLoweringStopped(unsigned found_count, bool raise_on_failure, bool* stopped) const;
+    //! Returns true if a lowering of the variant would not be made to its end in this thread now
+    /** True only after a lowering of the variant was not made to its end (\a ir_lower_stopped): a call for which it
+        is true does not lower the variant, in constant time, and a later call lowers it (qore#9787)
+    */
+    DLLLOCAL bool irLoweringDeferred() const;
     //! Returns the specialization of the code for the receiver and type arguments, lowered on first use
     /** @param stopped set to true if the lowering was stopped by a request pending for the thread, which is no
         failure of the lowering (qore#8321); may be null
@@ -3070,13 +3080,13 @@ public:
             return;
         }
         size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+        if ((retry_budget && irLoweringStackBlocked(retry_budget)) || irLoweringDeferred()) {
             return;
         }
         ir_lower_once.call([this, name, raise_on_failure, promote_to_ir]() -> bool {
             // another thread's lowering can have stopped for lack of stack while this thread waited for it
             size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-            if (budget && irLoweringStackBlocked(budget)) {
+            if ((budget && irLoweringStackBlocked(budget)) || irLoweringDeferred()) {
                 return false;
             }
             return attemptIRLowering(name, raise_on_failure, promote_to_ir);

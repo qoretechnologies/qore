@@ -10872,7 +10872,12 @@ bool UserVariantBase::irLoweringStopped(unsigned found_count, bool raise_on_fail
     if (stopped) {
         *stopped = true;
     }
+    ir_lower_stopped.store(true, std::memory_order_relaxed);
     return true;
+}
+
+bool UserVariantBase::irLoweringDeferred() const {
+    return ir_lower_stopped.load(std::memory_order_relaxed) && qore_check_cancel(nullptr, "IR lowering");
 }
 
 // The wrapper binds the published IR's runtime locals. Without the dismissal edge, a native graph
@@ -10897,6 +10902,8 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     // a failure after one of the lowering's cancellation checks found a request is not a failure of the lowering
     // (qore#8321)
     const unsigned found_count = qore_get_cancel_found_count();
+    // the lowering and the passes of a small function run to their end, so that the function has its IR (qore#9787)
+    QorePendingRequestHold hold(true);
 
     // the display name is the name of the call stack frames of the code, as an AST call names them
     // (CodeEvaluationHelper::setCallName()): a method is qualified with its class
@@ -11114,6 +11121,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         return nullptr;
     }
 
+    hold.startPasses(qore_ir_get_pass_work(*func, QorePendingRequestHold::MaxWork));
     // Classify locals as IR-only vs AST-visible for optimization; the variant's flags describing the body are set
     // only if and when it is published (see publishIRContextFlags())
     func->computeIROnlyLocals();
@@ -11320,6 +11328,16 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
             return nullptr;
         }
         qore_jit_bind_native_locals(*func->native_throw_body, *func);
+    }
+    // a pass that was not made to its end (the optimizer's passes end early as the lowering does, see
+    // irLoweringStopped()) leaves valid IR that is not the function's final IR: it is not published, and a later call
+    // lowers the function again (qore#9787).  The lowering itself was made to its end, so nothing is raised here, also
+    // with raise_on_failure: the code is accepted, as in the AST mode
+    if (qore_get_cancel_found_count() != found_count) {
+        // held while the result is recorded, which can allocate
+        std::unique_ptr<QoreIRFunction> holder(func);
+        irLoweringStopped(found_count, false, stopped);
+        return nullptr;
     }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
@@ -12173,6 +12191,12 @@ void UserVariantBase::attemptJITCompilation() const {
         return;
     }
 
+    // the copies that the split and the batch lower are not lowered again by each promotion while a lowering
+    // of the variant is deferred in the thread (see irLoweringDeferred(), qore#9787)
+    if (irLoweringDeferred()) {
+        return;
+    }
+
     // Atomically claim JIT compilation (CAS 0→1).
     // This is the single point of guard — callers should NOT do their own CAS.
     int expected = 0;
@@ -12313,7 +12337,15 @@ void UserVariantBase::attemptJITCompilation() const {
     // Collect direct callees that have cached IR for batch compilation; their Programs are held until the batch is
     // queued (see QoreProgramCodeHolds)
     QoreProgramCodeHolds callee_pgms(&ir->name);
+    const unsigned found_count = qore_get_cancel_found_count();
     auto callees = collectBatchCallees(*ir, pgm, callee_pgms);
+    if (qore_get_cancel_found_count() != found_count) {
+        // not all of the callees were found: native code made without them would be final, so nothing is queued, the
+        // claim is released, and a later promotion tries again (see irLoweringDeferred(), qore#9787)
+        ir_lower_stopped.store(true, std::memory_order_relaxed);
+        releaseJITClaim();
+        return;
+    }
     std::function<void()> callees_queued = [&callee_pgms]() { callee_pgms.release(); };
 
     // A small root can still produce an oversized LLVM module when many direct callees are folded
@@ -12340,14 +12372,15 @@ void UserVariantBase::attemptJITCompilation() const {
             bool compile_stopped = false;
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false, true, true, &compile_stopped));
+                nullptr, nullptr, false, false, true, true, &compile_stopped, &compile_stopped));
             if (compile_ir) {
                 qore_jit_bind_native_locals(*compile_ir, *published);
             }
             if (compile_stopped) {
-                // a request pending for the thread stopped the lowering of the body that the batch is compiled from:
-                // nothing is queued, the claim is released, and a later promotion tries again (qore#8321)
-                jit_compile_state.store(0, std::memory_order_release);
+                // the body that the batch is compiled from was not lowered to its end, or one of its passes did not run
+                // to its end: nothing is queued, the claim is released, and a later promotion tries again (qore#8321,
+                // qore#9787)
+                releaseJITClaim();
                 return;
             }
         }
@@ -12550,13 +12583,22 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
             return it->second;
         }
     }
+    // a specialization is not lowered by each call while a lowering of the variant is deferred in the thread (see
+    // irLoweringDeferred(), qore#9787)
+    if (irLoweringDeferred()) {
+        if (stopped) {
+            *stopped = true;
+        }
+        return QoreSpecializedIRRef();
+    }
 
     static std::atomic<uint64_t> specialization_counter{0};
     std::string unique_name = std::string(name ? name : "<fn>") + "@spec"
         + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(specialization_counter.fetch_add(1));
+    // a lowering that was not made to its end, also for lack of stack, is no fallback of the call (qore#9787)
     std::unique_ptr<QoreIRFunction> ir(lowerIRFunction(name, unique_name, receiver_type_info,
-        type_param_instantiation, false, raise_on_failure, false, true, stopped));
+        type_param_instantiation, false, raise_on_failure, false, true, stopped, stopped));
     if (!ir) {
         return QoreSpecializedIRRef();
     }
@@ -13030,7 +13072,7 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
             return;
         }
         size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+        if ((retry_budget && irLoweringStackBlocked(retry_budget)) || irLoweringDeferred()) {
             return;
         }
         ir_lower_once.call([this, name, pair_hook]() -> bool {
@@ -13039,7 +13081,7 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
             }
             // another thread's lowering can have stopped for lack of stack while this thread waited for it
             size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
-            if (budget && irLoweringStackBlocked(budget)) {
+            if ((budget && irLoweringStackBlocked(budget)) || irLoweringDeferred()) {
                 return false;
             }
             bool final = attemptIRLowering(name);

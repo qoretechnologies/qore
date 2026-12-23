@@ -3229,6 +3229,8 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         error = "no statement block";
         return -1;
     }
+    // a pass that does not run to its end leaves IR that is not the function's final IR (qore#9787)
+    const unsigned found_count = qore_get_cancel_found_count();
 
     ir_func = new QoreIRFunction(name);
     // The IR is also serialized as the function's source-stripped debug IR, which runs in the IR interpreter once a
@@ -3450,6 +3452,14 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
             optimization_stats.redundant_phis_eliminated,
             optimization_stats.return_checks_elided,
             optimization_stats.constant_containers_loaded);
+    }
+    // the function is reported as one whose lowering failed: IR whose passes did not run to their end does not reach
+    // the image (qore#9787)
+    if (qore_get_cancel_found_count() != found_count) {
+        error = "the optimization of the function's IR did not run to its end";
+        delete ir_func;
+        ir_func = nullptr;
+        return -1;
     }
 
     return 0;

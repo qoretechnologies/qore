@@ -4552,14 +4552,8 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
                 ast_referenced_locals.insert(local);
             }
         };
-        size_t argument_count = 0;
+        // every argument is checked: the classification is kept with the function (qore#9787)
         for (LocalVar* local : sig->lv) {
-            if (++argument_count % 100 == 0
-                    && qore_check_cancel(nullptr, "IR constructor argument ownership analysis")) {
-                // Take the existing conservative AST-visible path below if compilation is cancelled.
-                unknown_node_found = true;
-                break;
-            }
             keep_written_argument(local);
         }
         keep_written_argument(sig->argvid);
@@ -4828,15 +4822,10 @@ QoreIRFunction::ContextUsage QoreIRFunction::getContextUsage(
         usage.self = true;
     }
 
-    size_t check_count = 0;
+    // the whole function is read: the usage is kept with the function (qore#9787); the time is proportional to the
+    // number of instructions
     for (const auto& block : blocks) {
         for (const auto& inst_ptr : block->instructions) {
-            if (++check_count % 100 == 0
-                    && qore_check_cancel(nullptr, "IR call context analysis")) {
-                usage.argv = argvid != nullptr;
-                usage.self = selfid != nullptr;
-                return usage;
-            }
             const QoreIRInstruction* inst = inst_ptr.get();
             if (!inst) {
                 continue;
