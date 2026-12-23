@@ -153,6 +153,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - the listener of a stream is removed when the stream ends
     - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
       waits for the client's close frame up to the close timeout, as at any other time
+    - the settings of a connection (the maximum message size, the minimum send rate, the heartbeat, and the idle, send
+      and close timeouts) are read with the methods of the handler, such as
+      @ref WebSocketHandler::WebSocketHandler::getMaxMessageSize() "WebSocketHandler::getMaxMessageSize()", so that an
+      override in a subclass applies over HTTP/1.1, HTTP/2 and HTTP/3
 
     @section websockethandler_v2_12 Version 2.12
     - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
@@ -3847,8 +3851,9 @@ handler.setCloseTimeout(2s);
 
             # The per-stream decoder is registered before routing. Configure it before the server accepts CONNECT.
             *code<nothing(int)> set_limit = cx."header-info".set_websocket_message_limit;
-            if (max_message_size > 0 && set_limit) {
-                set_limit(max_message_size);
+            int message_limit = getMaxMessageSize();
+            if (message_limit > 0 && set_limit) {
+                set_limit(message_limit);
             }
             # Negotiate extensions if supported
             *hash<auto> ext_result = negotiateExtensions(http_get_list_field(hdr, "sec-websocket-extensions"));
@@ -4280,14 +4285,18 @@ handler.setCloseTimeout(2s);
                     usleep(delay_ms.toInt() * 1000);
                 }
             }
-            ws_poll_op.setHeartbeat(heartbeat * 1000);
-            ws_poll_op.setIdleTimeout(idle_timeout * 1000);
-            ws_poll_op.setSendTimeout(get_duration_microseconds(send_timeout) / 1000);
-            ws_poll_op.setSendTimeoutScaled(!send_timeout_set);
-            ws_poll_op.setSendMinRate(send_min_rate, get_duration_milliseconds(send_min_rate_window));
-            ws_poll_op.setCloseTimeout(close_timeout);
-            if (max_message_size > 0) {
-                ws_poll_op.setMaxFrameSize(max_message_size);
+            # the settings are read with the handler's methods, which a subclass can override
+            ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
+            ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
+            date connection_send_timeout = getSendTimeout();
+            ws_poll_op.setSendTimeout(get_duration_microseconds(connection_send_timeout) / 1000);
+            # only the default is scaled: a time that was set, or that an override returns, is applied exactly
+            ws_poll_op.setSendTimeoutScaled(!send_timeout_set && connection_send_timeout == send_timeout);
+            ws_poll_op.setSendMinRate(getSendMinRate(), get_duration_milliseconds(getSendMinRateWindow()));
+            ws_poll_op.setCloseTimeout(getCloseTimeout());
+            int message_limit = getMaxMessageSize();
+            if (message_limit > 0) {
+                ws_poll_op.setMaxFrameSize(message_limit);
             }
             # the RSV bits of the negotiated extensions; another RSV bit fails the connection in C++, also in echo
             # mode (qore#6604)
@@ -4417,7 +4426,7 @@ handler.setCloseTimeout(2s);
         WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx,
             deregister_listener);
         # set before the listener is registered: a message can stop the connection from then on
-        stream_proc.setCloseTimeout(get_duration_milliseconds(close_timeout));
+        stream_proc.setCloseTimeout(get_duration_milliseconds(getCloseTimeout()));
         wsc.setStreamProcessor(stream_proc);
         on_exit if (!deferred) {
             wsc.setStreamProcessor();
@@ -4453,7 +4462,7 @@ handler.setCloseTimeout(2s);
         # Heartbeat is handled by AsyncSocketIoController timers in the stream
         # processor. PINGs are sent only when no inbound WebSocket frame has
         # arrived within the configured heartbeat interval.
-        stream_proc.startHeartbeat(heartbeat, heartbeat_msg, idle_timeout);
+        stream_proc.startHeartbeat(getHeartbeat(), getHeartbeatMessage(), getIdleTimeout());
 
         if (server_end && submit_end && accept_end) {
             # the stream processor ends the stream when it closes, on a thread of the server's handler pool
@@ -5032,20 +5041,21 @@ handler.setCloseTimeout(2s);
         @since WebSocketHandler 2.8
     */
     *date startClosingConnections(*softstring lid) {
-        if (close_timeout <= 0s) {
+        date timeout = getCloseTimeout();
+        if (timeout <= 0s) {
             return;
         }
         list<WebSocketConnection> conns = getConnectionsOf(lid);
         if (!conns) {
             return;
         }
-        date deadline = now_us() + close_timeout;
+        date deadline = now_us() + timeout;
         # the wait is measured on the monotonic clock: a step of the system clock does not change it (see
         # waitForConnectionsClosed())
         {
             AutoLock al(close_deadline_lock);
             close_deadline = deadline;
-            close_deadline_us = clock_get_monotonic_us() + close_timeout.durationMicroseconds();
+            close_deadline_us = clock_get_monotonic_us() + timeout.durationMicroseconds();
         }
         foreach WebSocketConnection wsc in (conns) {
             try {
