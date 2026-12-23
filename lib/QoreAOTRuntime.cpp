@@ -11435,6 +11435,28 @@ static QoreCondition& get_aot_shadow_init_cond() {
 */
 static constexpr int64 AOT_SHADOW_INIT_WAIT_TIMEOUT_MS = 120000;
 
+#ifdef DEBUG
+//! Test-only override for the bounded AOT module/shadow init wait timeout in milliseconds
+static int64 aotShadowInitWaitTimeoutMs() {
+    static constinit QoreLazyValue<QoreEnvironmentValue> env_setting([]() -> QoreEnvironmentValue {
+        return QoreEnvironmentValue("QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS");
+    });
+    const char* s = env_setting.get().c_str();
+    if (s && *s) {
+        char* end = nullptr;
+        long long v = strtoll(s, &end, 10);
+        if (end != s && *end == '\0' && v > 0 && v <= AOT_SHADOW_INIT_WAIT_TIMEOUT_MS) {
+            return static_cast<int64>(v);
+        }
+    }
+    return AOT_SHADOW_INIT_WAIT_TIMEOUT_MS;
+}
+#else
+static constexpr int64 aotShadowInitWaitTimeoutMs() {
+    return AOT_SHADOW_INIT_WAIT_TIMEOUT_MS;
+}
+#endif
+
 //! The thread running each module initialization claimed in a Program (qore_program_private::initializing_aot_modules)
 /** Guarded by get_aot_module_state_lock(); an entry exists exactly while the claim does.  A caller that needs the
     initialization to be complete when it returns - the import of the module into the Program, or the load of the
@@ -11988,11 +12010,12 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
             if (!publish_merged || !owner || owner == q_gettid()) {
                 return result;
             }
-            int64 remaining_ms = AOT_MODULE_INIT_OWNER_WAIT_TIMEOUT_MS;
+            const int64 wait_timeout_ms = aotShadowInitWaitTimeoutMs();
+            int64 remaining_ms = wait_timeout_ms;
             if (!owner_waited) {
                 owner_waited = true;
                 owner_wait_deadline = std::chrono::steady_clock::now()
-                    + std::chrono::milliseconds(AOT_MODULE_INIT_OWNER_WAIT_TIMEOUT_MS);
+                    + std::chrono::milliseconds(wait_timeout_ms);
             } else {
                 remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     owner_wait_deadline - std::chrono::steady_clock::now()).count();
@@ -12077,7 +12100,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
                     return result;
                 }
                 int wait_rc = get_aot_shadow_init_cond().waitWithInterrupt(
-                    get_aot_module_state_lock(), AOT_SHADOW_INIT_WAIT_TIMEOUT_MS, &xsink);
+                    get_aot_module_state_lock(), aotShadowInitWaitTimeoutMs(), &xsink);
                 if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
                     aotReleaseModuleInitIntern(target_pp, mod_name);
                     result.attempted = true;
@@ -13205,6 +13228,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
                 return err;
             }
             xsink.clear();
+            // A genuinely-missing dependency is a hard error (this init path runs with the
             // module-loading mutex unlocked, so use the locking lookup); only a circular/in-progress
             // dependency, still registered in the module map, is tolerated.
             if (failure == AOTDepLoadFailure::UNAVAILABLE) {
@@ -13544,7 +13568,13 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
                 }
                 return;
             }
-            if (shadow_result.hard_error) {
+            if (shadow_result.hard_error || shadow_result.waitTimedOut()) {
+                if (shadow_result.waitTimedOut()) {
+                    // user code is running in the other thread; mark the load so a requiring compiled module does
+                    // not fall back to source (waiting a second time) or record this retryable timeout in the
+                    // negative cache (qore#9747)
+                    qore_module_load_mark_user_code_ran();
+                }
                 raise_ns_init_error(std::string("AOT ns_init '")
                     + mod_name + "': " + shadow_result.error);
                 return;
@@ -14503,6 +14533,8 @@ struct AOTPendingConstantInit {
     QoreAOTContext* ctx = nullptr;      //!< owned by this record, unless a script load handed it to the Program
     AotFunctionPtr fn_ptr = nullptr;
     bool owns_ctx = true;               //!< false while eager module init borrows the execution context
+    //! true once an earlier attempt left load_err or a retained context to clean up after a later success (qore#9747)
+    std::atomic<bool> needs_recovery_cleanup{false};
     //! the module Program the record names, or nullptr for a script load
     /** A module Program lives for the process, so a record can name it and adopt its value.  A script Program
         cannot be named: `qore_aot_script_register()` is a host API that may be given a Program the host later
@@ -15902,35 +15934,39 @@ static int executeInitFunctions(
             continue;
         }
         if (desc_done[di]) {
-            ConstantEntry* target_ce = nullptr;
-            ConstantEntry* shadow_ce = nullptr;
-            aotFindInitConstantEntries(desc, pgm, shadow_pgm, target_ce, shadow_ce);
-            QoreAOTContext* stale_ctx = nullptr;
-            {
-                // Release any execution context retained from an earlier failed attempt now that the constant
-                // has a value, taking the same lock order as ~AotScriptPendingConstantState (qore#9747).
-                AotLazyConstantInitLockHelper lazy_al;
-                AutoLocker al(aotPendingConstantInitLock());
-                rec->load_err.clear();
-                rec->load_desc.clear();
-                if (target_ce && target_ce->hasValue() && !target_ce->aot_shell_pending) {
-                    target_ce->aot_pending_init = nullptr;
-                }
-                if (shadow_ce && shadow_ce->hasValue() && !shadow_ce->aot_shell_pending) {
-                    shadow_ce->aot_pending_init = nullptr;
-                    if (rec->owns_ctx && rec->ctx && !rec->running
-                            && (it == exec_map.end() || rec->ctx != it->second->ctx)) {
-                        stale_ctx = rec->ctx;
-                        rec->ctx = nullptr;
-                        rec->fn_ptr = nullptr;
+            if (rec->needs_recovery_cleanup.load(std::memory_order_acquire)) {
+                ConstantEntry* target_ce = nullptr;
+                ConstantEntry* shadow_ce = nullptr;
+                aotFindInitConstantEntries(desc, pgm, shadow_pgm, target_ce, shadow_ce);
+                QoreAOTContext* stale_ctx = nullptr;
+                {
+                    // Release any execution context retained from an earlier failed attempt now that the constant
+                    // has a value, taking the same lock order as ~AotScriptPendingConstantState (qore#9747).
+                    AotLazyConstantInitLockHelper lazy_al;
+                    AutoLocker al(aotPendingConstantInitLock());
+                    rec->load_err.clear();
+                    rec->load_desc.clear();
+                    if (target_ce && target_ce->hasValue() && !target_ce->aot_shell_pending) {
+                        target_ce->aot_pending_init = nullptr;
                     }
+                    if (shadow_ce && shadow_ce->hasValue() && !shadow_ce->aot_shell_pending) {
+                        shadow_ce->aot_pending_init = nullptr;
+                        if (rec->owns_ctx && rec->ctx && !rec->running
+                                && (it == exec_map.end() || rec->ctx != it->second->ctx)) {
+                            stale_ctx = rec->ctx;
+                            rec->ctx = nullptr;
+                            rec->fn_ptr = nullptr;
+                        }
+                    }
+                    rec->needs_recovery_cleanup.store(false, std::memory_order_release);
                 }
+                delete stale_ctx;
             }
-            delete stale_ctx;
         } else {
             AutoLocker al(aotPendingConstantInitLock());
             rec->load_err = last_error[di];
             rec->load_desc = last_desc[di];
+            rec->needs_recovery_cleanup.store(true, std::memory_order_release);
         }
         // Only an initializer that did not run is kept executable; keeping every context alive would retain
         // the compiled context of every constant of every loaded module for nothing.

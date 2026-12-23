@@ -4824,6 +4824,21 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             dbg_load_waiter_cond.broadcast();
 #endif
             int wait_rc = module_load_cond.waitWithInterrupt(mutex, &xsink);
+#ifdef DEBUG
+            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
+                const char* hold_mod = getenv("QORE_TEST_WAIT_FOR_TERMINAL_ON_CANCEL_MODULE");
+                if (hold_mod && !strcmp(hold_mod, name)) {
+                    while (true) {
+                        module_load_map_t::iterator hi = module_load_map.find(name);
+                        if (hi == module_load_map.end() || hi->second.owner_tid != owner_tid
+                                || hi->second.state == MLS_FAILED || hi->second.state == MLS_LOADED) {
+                            break;
+                        }
+                        module_load_cond.wait(mutex);
+                    }
+                }
+            }
+#endif
             --module_load_waiting;
             // NOTE: the entry may have been erased while we were unlocked; re-find below.  Decrement
             // the waiter count on the (possibly still-present) entry and drop our wait-for edge.

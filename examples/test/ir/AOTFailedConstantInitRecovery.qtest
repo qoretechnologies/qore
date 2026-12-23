@@ -344,6 +344,12 @@ public namespace RpConcurrentTop {
         addTestCase("concurrent two-thread loads with first-load failure and retry", \concurrentLoadTest());
         addTestCase("cancelled waiter on failed load cleans up module_load_map entry (O1)",
             \cancelledWaiterOnFailedLoadTest());
+        addTestCase("pre-merge shadow init wait timeout fails in one wait without partial merge (B1)",
+            \shadowWaitSingleTimeoutTest());
+        addTestCase("nested pre-merge shadow wait timeout does not fall back to source",
+            \shadowWaitNestedNoSourceFallbackTest());
+        addTestCase("dependency init failure plus policy refusal never falls back to source",
+            \depInitFailPlusPolicyRefusalNoFallbackTest());
         addTestCase("class constant initialized before namespace constant in pass 2 (Od18)",
             \classAndNamespaceConstantOrderingTest());
         addTestCase("deferred constant lazy recovery (QORE_AOT_TEST_DEFER_CONSTANT_INIT)", \deferredLazyTest());
@@ -809,7 +815,8 @@ printf(\"after: OK:%s\\n\", r.callFunction(\"v\"));
 ");
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=%s %s",
-                baseEnv(d, "RP_THROW=1"), qore_bin, mode, script));
+                baseEnv(d, "RP_THROW=1 QORE_TEST_WAIT_FOR_TERMINAL_ON_CANCEL_MODULE=RpO1Src"),
+                qore_bin, mode, script));
             assertEq(0, r.rc, sprintf("O1 [%s]: %s", mode, r.out));
             assertRegex("owner:RP-FIRST", r.out, sprintf("O1 [%s] owner failed", mode));
             assertRegex("waiter:(THREAD-CANCELLED|RP-FIRST)", r.out, sprintf("O1 [%s] waiter ended", mode));
@@ -906,5 +913,248 @@ printf(\"second_read: OK:%s\\n\", RpAlwaysTop::AT1);
         assertRegex("first_read: ERR:RP-ALWAYS", r.out);
         assertRegex("second_read: OK:always-ok", r.out);
         assertNRegex("AOT-PENDING-CONSTANT", r.out);
+    }
+
+    private shadowWaitSingleTimeoutTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS");
+        }
+        TmpDir td("qore-9747-b1-");
+        string d = td.path;
+        write(d + "/RpReg.qm", RpRegSource);
+        write(d + "/RpConcurrent.qm", RpConcurrentSource);
+        compileModules(d, d + "/aot", ("RpReg", "RpConcurrent"), "-O0");
+
+        # Thread 1 holds RpConcurrent's shadow constant initializer open while Thread 2 loads RpConcurrent
+        # into a fresh Program p2 with QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS=400.
+        # B1: Thread 2 must fail in ONE wait (~400ms, NOT two waits >= 800ms) and leave p2 clean (no feature
+        # registered, no uninitialized constants merged). After Thread 1 finishes, loading RpConcurrent into
+        # p2 succeeds cleanly.
+        string script = d + "/b1.qr";
+        write(script, "%modern
+%requires RpReg
+Counter entered(1);
+Counter release(1);
+Counter t1_done(1);
+Reg::entered = entered;
+Reg::release = release;
+string t1_err = \"NONE\";
+background sub () {
+    on_exit t1_done.dec();
+    try {
+        Program p1(PO_NEW_STYLE);
+        p1.loadModule(\"RpConcurrent\");
+    } catch (hash<ExceptionInfo> ex) {
+        t1_err = ex.err + \":\" + ex.desc;
+    }
+}();
+entered.waitForZero();
+Program p2(PO_NEW_STYLE);
+date t0 = now_us();
+string t2_err = \"NONE\";
+string t2_desc = \"\";
+try {
+    p2.loadModule(\"RpConcurrent\");
+} catch (hash<ExceptionInfo> ex) {
+    t2_err = ex.err;
+    *hash<ExceptionInfo> e = ex;
+    while (e) {
+        t2_desc += e.err + \": \" + e.desc + \" | \";
+        e = e.next;
+    }
+}
+int elapsed_ms = (now_us() - t0).durationMilliseconds();
+bool has_feat_after_timeout = inlist(\"RpConcurrent\", p2.getFeatureList());
+release.dec();
+t1_done.waitForZero();
+p2.loadModule(\"RpConcurrent\");
+p2.parse(\"%requires RpConcurrent\\nauto sub v() { return RpConcurrent::B1; }\", \"p2\");
+printf(\"t1=%s t2=%s elapsed_ms=%d feat=%y retry=%s\\n\",
+    t1_err, t2_err, elapsed_ms, has_feat_after_timeout, p2.callFunction(\"v\"));
+");
+        hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=ir %s",
+            baseEnv(d + "/aot:" + d, "QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS=3000"), qore_bin, script));
+        assertEq(0, r.rc, "B1 shadow wait timeout: " + r.out);
+        assertRegex("t1=NONE", r.out, "thread 1 succeeded after release");
+        assertRegex("t2=MODULE-LOAD-ERROR", r.out, "thread 2 raised MODULE-LOAD-ERROR on shadow wait timeout");
+        assertRegex("feat=False", r.out, "p2 does not keep RpConcurrent feature after pre-merge timeout");
+        assertRegex("retry=concurrent-ok", r.out, "p2 loads RpConcurrent cleanly after thread 1 finishes");
+        *list<*string> m = (r.out =~ x/elapsed_ms=(\d+)/);
+        assertEq(1, m.size(), "parsed elapsed_ms from output: " + r.out);
+        int elapsed = m[0].toInt();
+        assertGe(2800, elapsed, sprintf("waited at least one timeout interval (%dms)", elapsed));
+        assertLt(5500, elapsed, sprintf("waited only once, not twice (%dms)", elapsed));
+    }
+
+    private shadowWaitNestedNoSourceFallbackTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS");
+        }
+        TmpDir td("qore-9747-b1-nested-");
+        string d = td.path;
+        write(d + "/RpReg.qm", RpRegSource);
+        write(d + "/RpConcurrent.qm", RpConcurrentSource);
+        write(d + "/RpConcurrentTop.qm", RpConcurrentTopSource);
+        compileModules(d, d + "/aot", ("RpReg", "RpConcurrent", "RpConcurrentTop"), "-O0");
+
+        # Put a sentinel source module for RpConcurrentTop on the module path so any fallback to source
+        # after RpConcurrent's shadow-wait timeout is caught immediately.
+        mkdir(d + "/fb");
+        write(d + "/fb/RpConcurrentTop.qm", "%modern
+%requires RpReg
+%requires RpConcurrent
+module RpConcurrentTop {
+    version = \"1.0\";
+    desc = \"qore#9747 nested timeout sentinel\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace RpConcurrentTop {
+    public const BT1 = sub () {
+        printf(\"SOURCE_FALLBACK_RAN\\n\");
+        return RpConcurrent::B1;
+    }();
+}
+");
+
+        string script = d + "/b1_nested.qr";
+        write(script, "%modern
+%requires RpReg
+Counter entered(1);
+Counter release(1);
+Counter t1_done(1);
+Reg::entered = entered;
+Reg::release = release;
+string t1_err = \"NONE\";
+background sub () {
+    on_exit t1_done.dec();
+    try {
+        Program p1(PO_NEW_STYLE);
+        p1.loadModule(\"RpConcurrent\");
+    } catch (hash<ExceptionInfo> ex) {
+        t1_err = ex.err + \":\" + ex.desc;
+    }
+}();
+entered.waitForZero();
+Program p2(PO_NEW_STYLE);
+date t0 = now_us();
+string t2_err = \"NONE\";
+string t2_desc = \"\";
+try {
+    p2.loadModule(\"RpConcurrentTop\");
+} catch (hash<ExceptionInfo> ex) {
+    t2_err = ex.err;
+    *hash<ExceptionInfo> e = ex;
+    while (e) {
+        t2_desc += e.err + \": \" + e.desc + \" | \";
+        e = e.next;
+    }
+}
+int elapsed_ms = (now_us() - t0).durationMilliseconds();
+list<string> feats_after = (select p2.getFeatureList(), $1 =~ /^Rp/);
+release.dec();
+t1_done.waitForZero();
+p2.loadModule(\"RpConcurrentTop\");
+p2.parse(\"auto sub v() { return RpConcurrentTop::BT1; }\", \"p2\");
+printf(\"t1=%s t2=%s elapsed_ms=%d feats=%d retry=%s desc=%s\\n\",
+    t1_err, t2_err, elapsed_ms, feats_after.size(), p2.callFunction(\"v\"), t2_desc);
+");
+        hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=ir %s",
+            baseEnv(d + "/aot:" + d + "/fb:" + d, "QORE_AOT_TEST_INIT_WAIT_TIMEOUT_MS=3000"), qore_bin, script));
+        assertEq(0, r.rc, "B1 nested shadow wait timeout: " + r.out);
+        assertRegex("t1=NONE", r.out, "thread 1 succeeded after release");
+        assertRegex("t2=MODULE-LOAD-ERROR", r.out, "thread 2 raised MODULE-LOAD-ERROR on nested shadow wait timeout");
+        assertEq(-1, r.out.find("SOURCE_FALLBACK_RAN"),
+            "source sentinel must never run on nested shadow wait timeout: " + r.out);
+        assertEq(-1, r.out.find("tried instead"),
+            "loader must not fall back to source module on nested shadow wait timeout: " + r.out);
+        assertRegex("feats=0", r.out, "p2 keeps no Rp* features after nested timeout");
+        assertRegex("retry=concurrent-ok", r.out,
+            "p2 loads compiled RpConcurrentTop cleanly on retry (not negatively cached)");
+        *list<*string> m = (r.out =~ x/elapsed_ms=(\d+)/);
+        assertEq(1, m.size(), "parsed elapsed_ms from output: " + r.out);
+        int elapsed = m[0].toInt();
+        assertGe(2800, elapsed, sprintf("waited at least one timeout interval (%dms)", elapsed));
+        assertLt(5500, elapsed, sprintf("waited only once, not twice (%dms)", elapsed));
+    }
+
+    private depInitFailPlusPolicyRefusalNoFallbackTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir td("qore-9747-both-");
+        string d = td.path;
+        write(d + "/RpReg.qm", RpRegSource);
+        write(d + "/RpDep.qm", RpDepSource);
+        write(d + "/RpAccess.qm", RpAccessSource);
+        write(d + "/RpBothTop.qm", "%modern
+%requires RpReg
+%requires RpDep
+%requires RpAccess
+module RpBothTop {
+    version = \"1.0\";
+    desc = \"qore#9747 dep init failure plus policy refusal\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace RpBothTop {
+    public const B = RpDep::D1 + \":\" + RpAccess::F1;
+}
+");
+        string secret_file = d + "/secret.txt";
+        write(secret_file, "secret-ok");
+        compileModules(d, d + "/aot", ("RpReg", "RpDep", "RpAccess", "RpBothTop"), "-O0");
+
+        # Put a sentinel source RpBothTop.qm in a separate source fallback dir behind aot/:
+        # if binary load ever fell back to source, SOURCE_FALLBACK_RAN would be printed.
+        string fb = d + "/src_fb";
+        mkdir(fb, 0755);
+        write(fb + "/RpBothTop.qm", "%modern
+module RpBothTop {
+    version = \"1.0\";
+    desc = \"sentinel source fallback\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace RpBothTop {
+    public const B = sub () { printf(\"SOURCE_FALLBACK_RAN\\n\"); return \"fallback\"; }();
+}
+");
+
+        string script = d + "/both.qr";
+        write(script, "%modern
+%requires RpReg
+Reg::access_file = " + sprintf("%y", secret_file) + ";
+SandboxManager sb();
+sb.addFilesystemDeniedPath(\"/\");
+Reg::sb_access = sb;
+
+# Both causes active at once: RpDep throws RP-FIRST AND RpAccess hits policy refusal (FILESYSTEM-ACCESS-DENIED)
+# inside a sandboxed Program with a sentinel source RpBothTop.qm on the module path.
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(sb);
+try {
+    p.loadModule(\"RpBothTop\");
+    printf(\"FAIL:unexpected_success\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"both: ERR:%s\\n\", ex.err);
+}
+printf(\"feat_after=%y\\n\", inlist(\"RpBothTop\", p.getFeatureList()));
+");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=%s %s",
+                baseEnv(d + "/aot:" + fb + ":" + d, "RP_THROW=1"), qore_bin, mode, script));
+            assertEq(0, r.rc, sprintf("both [%s]: %s", mode, r.out));
+            assertRegex("both: ERR:(RP-FIRST|FILESYSTEM-ACCESS-DENIED|MODULE-LOAD-ERROR)", r.out,
+                sprintf("both [%s] failed with real error", mode));
+            assertNRegex("SOURCE_FALLBACK_RAN", r.out, sprintf("both [%s] did not fall back to source", mode));
+            assertRegex("feat_after=False", r.out, sprintf("both [%s] Program feature list stays clean", mode));
+        }
     }
 }
