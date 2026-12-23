@@ -70,11 +70,15 @@ int QoreRegexMatchOperatorNode::parseInitIntern(const char *name, QoreValue& val
         SimpleRefHolder<QoreRegexMatchOperatorNode> del(this);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
-        assert(!**xsink);
         QoreValue result = v.takeReferencedValue();
         // only use parse-time folding if we got a valid result
         // (constants may not be fully resolved at parse time, resulting in NOTHING)
-        if (!result.isNothing()) {
+        if (**xsink) {
+            // an operand with an invalid encoding, or a match that exceeds a limit: the exception is reported as a
+            // parse error
+            del.release();
+            err = -1;
+        } else if (!result.isNothing()) {
             val = result;
             parse_context.typeInfo = val.getFullTypeInfo();
             parse_context.analysis.clear();

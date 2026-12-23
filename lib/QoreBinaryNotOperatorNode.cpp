@@ -87,8 +87,7 @@ int QoreBinaryNotOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
     QoreParseContextFlagHelper fh(parse_context);
     fh.unsetFlags(PF_RETURN_VALUE_IGNORED);
 
-    assert(exp);
-
+    // the operand can be the constant NOTHING, which is an empty value
     parse_context.typeInfo = nullptr;
     QoreParseAnalysis operand_analysis;
     int err = 0;
