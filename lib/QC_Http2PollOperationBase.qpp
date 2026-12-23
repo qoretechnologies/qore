@@ -92,6 +92,9 @@ void Http2PollOperationPriv::collectResponseSendResults() {
 }
 
 QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // the references of the registrations that end in this step, released after op_lock; an exception of a destructor
+    // that this runs is reported as unhandled, as it is no error of the connection
+    ReleasedRegistrations released;
     AutoLocker al(op_lock);
     // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
     // are also written by the socket's enqueue operations, whose results are taken in the next cycle, which the
@@ -111,12 +114,12 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
             case H2ServerState::READING:
             case H2ServerState::WAIT_READ: {
 #ifdef DEBUG
-                QoreHashNode* rv = continueReadPoll(xsink);
+                QoreHashNode* rv = continueReadPoll(released, xsink);
                 dbg_pass_poll_info = nullptr;
                 dbgFinishDrainReadPass(rv, xsink);
                 return rv;
 #else
-                return continueReadPoll(xsink);
+                return continueReadPoll(released, xsink);
 #endif
             }
 
@@ -155,12 +158,12 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     // (op_lock is non-recursive — mirrors deregisterPersistentSessionQueue())
     ReferenceHolder<Queue> q(xsink);
     ReferenceHolder<QoreObject> qobj(xsink);
+    // the references of the stream registrations, released after op_lock too
+    ReleasedRegistrations released(xsink);
     // true if another abort aborts the inner operation: this one returns once it is aborted
     bool wait_inner = false;
-    StreamQueueRefs refs(xsink);
     {
         AutoLocker al(op_lock);
-        refs.hold(*this);
         setClosed("the operation was aborted");
         // the inner operation is taken once, so that no two threads abort it at the same time
         if (current_op && !current_op_taken) {
@@ -171,7 +174,7 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
         } else if (inner_abort_gate.runningLocked()) {
             wait_inner = true;
         }
-        clearStreamQueues(xsink);
+        clearStreamQueuesLocked(released, xsink);
         q = persistent_session_queue;
         qobj = persistent_session_queue_obj;
         persistent_session_queue = nullptr;
@@ -240,43 +243,53 @@ QoreValue Http2PollOperationPriv::getOutput() const {
     return QoreValue();
 }
 
-void Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
+bool Http2PollOperationPriv::injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
         ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::REQUEST_READY && h2_state != H2ServerState::SENT) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot send response in state: '%s'", getH2StateLocked());
         // Caller retains ownership of send_op/send_op_obj on error — they must deref
-        return;
+        return false;
     }
 
-    releaseCurrentOp(xsink);
-    current_op = send_op;
-    current_op_obj = send_op_obj;
+    replaceCurrentOpLocked(send_op, send_op_obj, replaced);
     h2_state = H2ServerState::SENDING;
+    return true;
 }
 
-void Http2PollOperationPriv::injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
+bool Http2PollOperationPriv::injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
         ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReplacedRefs replaced(xsink);
     AutoLocker al(op_lock);
     if (h2_state != H2ServerState::SENT && h2_state != H2ServerState::REQUEST_READY) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot read next request in state: '%s'", getH2StateLocked());
-        return;
+        return false;
     }
 
-    if (request) {
-        request->deref(xsink);
-        request = nullptr;
-    }
+    replaced.request = request;
+    request = nullptr;
 
-    releaseCurrentOp(xsink);
-    current_op = read_op;
-    current_op_obj = read_op_obj;
+    replaceCurrentOpLocked(read_op, read_op_obj, replaced);
     h2_state = H2ServerState::READING;
+    return true;
+}
+
+void Http2PollOperationPriv::replaceCurrentOpLocked(SocketPollOperationBase* op, QoreObject* op_obj,
+        ReplacedRefs& replaced) {
+    replaced.op = current_op;
+    replaced.op_obj = current_op_obj;
+    current_op = op;
+    current_op_obj = op_obj;
 }
 
 void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
+    // released after op_lock (qore#9678)
+    ReferenceHolder<QoreHashNode> old_request(xsink);
     AutoLocker al(op_lock);
     if (h2_state == H2ServerState::REQUEST_READY && request_pending) {
         // A request was found by continuePoll() but not yet consumed by
@@ -291,10 +304,8 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
             "cannot continue reading in state: '%s'", getH2StateLocked());
         return;
     }
-    if (request) {
-        request->deref(xsink);
-        request = nullptr;
-    }
+    old_request = request;
+    request = nullptr;
     request_pending = false;
     empty_read_count = 0;
     h2_state = H2ServerState::READING;
@@ -302,7 +313,11 @@ void Http2PollOperationPriv::continueReading(ExceptionSink* xsink) {
 
 void Http2PollOperationPriv::cleanup(ExceptionSink* xsink) {
     releaseCurrentOp(xsink);
-    clearStreamQueues(xsink);
+    {
+        // no other thread uses the operation any more
+        ReleasedRegistrations released(xsink);
+        clearStreamQueuesLocked(released, xsink);
+    }
     deregisterPersistentSessionQueue(xsink);
 
     if (request) {
@@ -413,7 +428,7 @@ void Http2PollOperationPriv::dbgFinishDrainReadPass(const QoreHashNode* rv, Exce
 }
 #endif
 
-QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
+QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink) {
     // Handle WAIT_READ: start fresh from the existing inner op
     if (h2_state == H2ServerState::WAIT_READ) {
         h2_state = H2ServerState::READING;
@@ -449,9 +464,9 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         // Deliver the data received before the error and end the streams whose END_STREAM was received, then end
         // all other registered stream Queues; a request body that is not complete ends with an error
         ExceptionSink clear_xsink;
-        drainStreamQueues(&clear_xsink);
+        drainStreamQueues(released, &clear_xsink);
         clear_xsink.clear();
-        clearStreamQueues(&clear_xsink);
+        clearStreamQueuesLocked(released, &clear_xsink);
         setClosed("a read failed (see the error)");
         // a poll info that the step returned with its exception is released
         poll_info = nullptr;
@@ -461,7 +476,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     // Drain registered CONNECT stream queues after every read poll cycle.
     // The inner op may have processed DATA frames for CONNECT streams that
     // need to be delivered to handler threads via their registered Queues.
-    drainStreamQueues(xsink);
+    drainStreamQueues(released, xsink);
     if (*xsink) {
         setClosed("the data of a CONNECT stream could not be delivered to its handler (see the error)");
         poll_info = nullptr;
@@ -470,7 +485,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
 
     // Release a persistent dedicated handler thread if the client abandoned a
     // stream on this still-open connection (peer RST_STREAM) — see issue #5339.
-    deliverPersistentSessionClose(xsink);
+    deliverPersistentSessionClose(released, xsink);
     if (*xsink) {
         setClosed("the end of a persistent request could not be delivered to its handler (see the error)");
         poll_info = nullptr;
@@ -514,11 +529,11 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         // a drained connection is closed instead of waiting for more data (qore#5899)
         if (isDrainComplete()) {
             poll_info = nullptr;
-            clearStreamQueues(xsink);
+            clearStreamQueuesLocked(released, xsink);
             setClosed("the connection was drained");
             return nullptr;
         }
-        if (closeIfSessionDone(xsink)) {
+        if (closeIfSessionDone(released, xsink)) {
             poll_info = nullptr;
             return nullptr;
         }
@@ -560,11 +575,11 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         }
         // a drained connection is closed instead of waiting for more data (qore#5899)
         if (isDrainComplete()) {
-            clearStreamQueues(xsink);
+            clearStreamQueuesLocked(released, xsink);
             setClosed("the connection was drained");
             return nullptr;
         }
-        if (closeIfSessionDone(xsink)) {
+        if (closeIfSessionDone(released, xsink)) {
             return nullptr;
         }
         h2_state = H2ServerState::WAIT_READ;
@@ -579,7 +594,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     // (e.g., WebSocketStreamProcessor) wake up and detect the closure.
     // Without this, handler threads block on Counter::waitForZero() forever because
     // nghttp2 doesn't know about TCP closure (it only sees HTTP/2 frames).
-    clearStreamQueues(xsink);
+    clearStreamQueuesLocked(released, xsink);
     setClosed("the read ended without a request: the client closed the connection");
     return nullptr;
 }
@@ -648,6 +663,9 @@ void Http2PollOperationPriv::pushStreamEnd(int32_t stream_id, const StreamQueueI
 
 void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue,
         QoreObject* queue_obj, QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body) {
+    // owns the references until the registration is queued
+    NewRegistration reg{{queue, queue_obj, notifier, notifier_obj, {}, request_body}};
+
     // Push to pending queue (sq_lock only — never held during I/O).
     // The pending entry is applied to stream_queues at the start of the
     // next drainStreamQueues() call on the I/O thread, which is the single
@@ -688,6 +706,7 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
     if (queue->getMax() > 0) {
         qore_socket_object_private(sock).setHttp2StreamCreditOnConsume(stream_id);
     }
+    bool closed;
     {
         AutoLocker al(sq_lock);
         // Race with shutdown: HttpServer.stop() → asyncIo.stop() iterates
@@ -704,28 +723,24 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
         // error, because none of it can be delivered any more (the subsequent
         // submitHttp2Response will fail cleanly with HTTP2-ERROR: no HTTP/2
         // session active — the connection is gone).
-        if (stream_queues_closed) {
-            ExceptionSink push_xsink;
-            pushStreamEnd(stream_id, {queue, queue_obj, notifier, notifier_obj, {}, request_body}, false,
-                "the connection was closed", &push_xsink);
-            if (notifier) {
-                notifier->notify();
-            }
-            queue->deref(nullptr);
-            queue_obj->deref(nullptr);
-            if (notifier) {
-                notifier->deref(nullptr);
-            }
-            if (notifier_obj) {
-                notifier_obj->deref(nullptr);
-            }
-            if (request_body) {
-                qore_socket_object_private(sock).releaseHttp2StreamBodyConsumer(stream_id);
-            }
-            return;
+        closed = stream_queues_closed;
+        if (!closed) {
+            pending_stream_registrations.push_back({stream_id, reg.info});
+            reg.queued = true;
         }
-        pending_stream_registrations.push_back({stream_id, {queue, queue_obj, notifier, notifier_obj, {},
-            request_body}});
+    }
+    if (closed) {
+        // the references are released without the lock when this returns, as the release of a Queue or a notifier can
+        // run any code (qore#9678)
+        ExceptionSink push_xsink;
+        pushStreamEnd(stream_id, reg.info, false, "the connection was closed", &push_xsink);
+        if (notifier) {
+            notifier->notify();
+        }
+        if (request_body) {
+            qore_socket_object_private(sock).releaseHttp2StreamBodyConsumer(stream_id);
+        }
+        return;
     }
 
     // Wake the I/O thread so it picks up the pending registration on its
@@ -738,6 +753,9 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
 
 void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* queue,
         QoreObject* queue_obj) {
+    // owns the references until the registration is queued
+    NewRegistration reg{{queue, queue_obj}};
+
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077)
     qore_socket_object_get_h2_ws_close_record(sock, stream_id, true);
@@ -767,27 +785,25 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     auto frame_state = std::make_shared<WebSocketStreamFrameState>(
         queue, std::move(send_cb), /* is_server */ true);
 
-    StreamQueueInfo info;
-    info.queue = queue;
-    info.queue_obj = queue_obj;
-    info.notifier = nullptr;
-    info.notifier_obj = nullptr;
-    info.frame_state = frame_state;
+    // the frame state owns the Queue reference from here
+    reg.info.frame_state = frame_state;
 
+    bool closed;
     {
         AutoLocker al(sq_lock);
         // See registerStreamQueue for the shutdown-race rationale.  Same race
         // here for WS-CONNECT tunnels: if asyncIo.stop() ran before this
         // handler thread reached us, push CLOSE-sentinel and skip enqueue.
-        if (stream_queues_closed) {
-            frame_state->pushCloseSentinel();
-            // The frame_state owns the one queue reference taken above, so it
-            // releases it on destruction.  queue_obj is held separately for
-            // DGC; deref it here since we never installed the StreamQueueInfo.
-            queue_obj->deref(nullptr);
-            return;
+        closed = stream_queues_closed;
+        if (!closed) {
+            pending_stream_registrations.push_back({stream_id, reg.info});
+            reg.queued = true;
         }
-        pending_stream_registrations.push_back({stream_id, info});
+    }
+    if (closed) {
+        // without the lock, and the references are released when this returns, as in registerStreamQueue()
+        frame_state->pushCloseSentinel();
+        return;
     }
 
     // Drain any bytes already buffered in the H2 session for this stream
@@ -884,7 +900,8 @@ void Http2PollOperationPriv::deregisterPersistentSessionQueue(ExceptionSink* xsi
     }
 }
 
-void Http2PollOperationPriv::deliverPersistentSessionClose(ExceptionSink* xsink) {
+void Http2PollOperationPriv::deliverPersistentSessionClose(ReleasedRegistrations& released,
+        ExceptionSink* xsink) {
     // I/O thread: if the peer reset any stream this cycle, release the
     // persistent dedicated handler thread bound to this connection by pushing a
     // {"type":"close"} hash to its Queue.  One persistent session per H2
@@ -919,7 +936,10 @@ void Http2PollOperationPriv::deliverPersistentSessionClose(ExceptionSink* xsink)
     // Take ownership of the held refs (clear the binding so a duplicate event
     // does not double-deliver and the dedicated loop's deregister is a no-op).
     Queue* q = persistent_session_queue;
-    QoreObject* qobj = persistent_session_queue_obj;
+    // released by the caller after op_lock
+    StreamQueueInfo& binding = released.add();
+    binding.queue = q;
+    binding.queue_obj = persistent_session_queue_obj;
     persistent_session_queue = nullptr;
     persistent_session_queue_obj = nullptr;
     ASYNC_IO_TRACE("Http2PollOperationPriv::deliverPersistentSessionClose "
@@ -933,10 +953,6 @@ void Http2PollOperationPriv::deliverPersistentSessionClose(ExceptionSink* xsink)
         // pushed without waiting, even if the queue is bounded and full (issue #5859)
         qore_queue_ops(q).tryPush(&push_xsink, close_entry.release(), true);
         push_xsink.clear();
-    }
-    q->deref(xsink);
-    if (qobj) {
-        qobj->deref(xsink);
     }
 }
 
@@ -967,46 +983,84 @@ int Http2PollOperationPriv::pushStreamQueueData(StreamQueueInfo& info, BinaryNod
     return 1;
 }
 
-void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
-    // Apply pending registrations from app threads
-    {
-        AutoLocker al(sq_lock);
-        for (auto& [sid, info] : pending_stream_registrations) {
-            auto it = stream_queues.find(sid);
-            if (it != stream_queues.end()) {
-                if (it->second.notifier && it->second.notifier != info.notifier) {
-                    it->second.notifier->deref(xsink);
-                }
-                if (it->second.notifier_obj && it->second.notifier_obj != info.notifier_obj) {
-                    it->second.notifier_obj->deref(xsink);
-                }
-                // the old registration's room listener is removed from its queue; the data that it had no room for was
-                // taken from the stream, so it goes to the new registration's queue first (issue #5859)
-                if (it->second.room) {
-                    qore_queue_ops(it->second.queue).removeRoomListener(it->second.room.get());
-                }
-                // a frame state gets the stream's data itself, so raw data for its queue is released
-                if (info.frame_state) {
-                    if (it->second.pending) {
-                        it->second.pending->deref(xsink);
-                    }
-                } else {
-                    info.pending = it->second.pending;
-                }
-                // in frame-state mode the Queue reference is owned by the frame state
-                if (!it->second.frame_state && it->second.queue != info.queue) {
-                    it->second.queue->deref(xsink);
-                }
-                if (it->second.queue_obj != info.queue_obj) {
-                    it->second.queue_obj->deref(xsink);
-                }
-                it->second = info;
-            } else {
-                stream_queues[sid] = info;
-            }
-        }
-        pending_stream_registrations.clear();
+void Http2PollOperationPriv::releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink) {
+    // data that the queue never took
+    if (info.pending) {
+        info.pending->deref(xsink);
     }
+    if (info.room) {
+        qore_queue_ops(info.queue).removeRoomListener(info.room.get());
+    }
+    // in frame-state mode the Queue reference is owned by the frame state, whose destructor releases it
+    if (info.queue && !info.frame_state) {
+        info.queue->deref(xsink);
+    }
+    if (info.queue_obj) {
+        info.queue_obj->deref(xsink);
+    }
+    if (info.notifier) {
+        info.notifier->deref(xsink);
+    }
+    if (info.notifier_obj) {
+        info.notifier_obj->deref(xsink);
+    }
+}
+
+Http2PollOperationPriv::ReleasedRegistrations::~ReleasedRegistrations() {
+    if (infos.empty()) {
+        return;
+    }
+    ExceptionSink local_xsink;
+    ExceptionSink* xs = xsink ? xsink : &local_xsink;
+    for (StreamQueueInfo& info : infos) {
+        releaseRegistration(info, xs);
+    }
+}
+
+Http2PollOperationPriv::NewRegistration::~NewRegistration() {
+    if (!queued) {
+        ExceptionSink xsink;
+        releaseRegistration(info, &xsink);
+    }
+}
+
+void Http2PollOperationPriv::applyPendingRegistrations(ReleasedRegistrations& released, bool close) {
+    AutoLocker al(sq_lock);
+    if (close) {
+        stream_queues_closed = true;
+    }
+    released.reserve(pending_stream_registrations.size());
+    // removes the registrations that were applied, also if memory cannot be allocated for one: the others stay pending
+    struct AppliedRemoval {
+        std::vector<std::pair<int32_t, StreamQueueInfo>>& pending;
+        size_t applied = 0;
+
+        ~AppliedRemoval() {
+            pending.erase(pending.begin(), pending.begin() + applied);
+        }
+    } removal{pending_stream_registrations};
+    for (auto& [sid, info] : pending_stream_registrations) {
+        auto [it, added] = stream_queues.try_emplace(sid, info);
+        ++removal.applied;
+        if (added) {
+            continue;
+        }
+        StreamQueueInfo& old = it->second;
+        // the data that the old registration's queue had no room for was taken from the stream, so it goes to the new
+        // registration's queue first (issue #5859); a frame state gets the stream's data itself, so raw data for its
+        // queue is released
+        if (!info.frame_state) {
+            std::swap(info.pending, old.pending);
+        }
+        // every registration has references of its own, also if both are for the same Queue
+        std::swap(released.add(), old);
+        old = info;
+    }
+}
+
+void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, ExceptionSink* xsink) {
+    // Apply pending registrations from app threads
+    applyPendingRegistrations(released, false);
 
     if (stream_queues.empty()) {
         return;
@@ -1145,32 +1199,14 @@ void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
         }
     }
 
-    // Remove completed streams and deref their objects
+    // Remove completed streams; the caller releases their objects after op_lock
+    released.reserve(completed.size());
     for (int32_t sid : completed) {
         auto it = stream_queues.find(sid);
         if (it != stream_queues.end()) {
             bool request_body = it->second.request_body;
             assert(!it->second.pending);
-            // release any pending data defensively in release builds
-            if (it->second.pending) {
-                it->second.pending->deref(xsink);
-            }
-            if (it->second.room) {
-                qore_queue_ops(it->second.queue).removeRoomListener(it->second.room.get());
-            }
-            // In frame-state mode the Queue ref is owned by the frame state
-            // (its destructor derefs it when the shared_ptr drops).  Skip the
-            // direct Queue deref to avoid a double-free.
-            if (!it->second.frame_state) {
-                it->second.queue->deref(xsink);
-            }
-            it->second.queue_obj->deref(xsink);
-            if (it->second.notifier) {
-                it->second.notifier->deref(xsink);
-            }
-            if (it->second.notifier_obj) {
-                it->second.notifier_obj->deref(xsink);
-            }
+            std::swap(released.add(), it->second);
             stream_queues.erase(it);
             // the Queue has received the end of the request body: the session can remove the stream once its
             // handler is done with it and it is closed
@@ -1252,115 +1288,35 @@ int Http2PollOperationPriv::getValuesForCheck(QoreListNode& values) const {
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
-Http2PollOperationPriv::StreamQueueRefs::~StreamQueueRefs() {
-    for (Queue* q : queues) {
-        if (q) {
-            q->deref(xsink);
-        }
-    }
-}
-
-void Http2PollOperationPriv::StreamQueueRefs::hold(Http2PollOperationPriv& op) {
-    auto add = [this](const StreamQueueInfo& info) {
-        if (info.queue) {
-            // the entry first, so that no reference is lost if there is no memory for it
-            queues.push_back(nullptr);
-            queues.back() = info.queue->queueRefSelf();
-        }
-        if (info.queue_obj) {
-            objs->push(info.queue_obj->refSelf(), nullptr);
-        }
-        if (info.notifier_obj) {
-            objs->push(info.notifier_obj->refSelf(), nullptr);
-        }
-    };
-    AutoLocker sl(op.sq_lock);
-    for (const auto& i : op.stream_queues) {
-        add(i.second);
-    }
-    for (const auto& i : op.pending_stream_registrations) {
-        add(i.second);
-    }
-}
-
-void Http2PollOperationPriv::lockAndClearStreamQueues(ExceptionSink* xsink) {
-    StreamQueueRefs refs(xsink);
-    AutoLocker al(op_lock);
-    refs.hold(*this);
-    clearStreamQueues(xsink);
-}
-
 void Http2PollOperationPriv::clearStreamQueues(ExceptionSink* xsink) {
-    // Drain pending registrations so we clean up everything.  Set
-    // @c stream_queues_closed under sq_lock so any concurrent
-    // registerStreamQueue / registerStreamFrameState call from a handler
-    // thread observes it and short-circuits to a NOTHING sentinel — see
-    // those methods for the shutdown-race rationale.
-    {
-        AutoLocker al(sq_lock);
-        stream_queues_closed = true;
-        for (auto& [sid, info] : pending_stream_registrations) {
-            auto it = stream_queues.find(sid);
-            if (it != stream_queues.end()) {
-                // a registration that replaces another: the old references that the new one does not hold are
-                // released, and the old one's pending data and room listener with them
-                StreamQueueInfo& old = it->second;
-                if (old.room) {
-                    qore_queue_ops(old.queue).removeRoomListener(old.room.get());
-                }
-                if (old.pending) {
-                    old.pending->deref(xsink);
-                }
-                if (old.notifier && old.notifier != info.notifier) {
-                    old.notifier->deref(xsink);
-                }
-                if (old.notifier_obj && old.notifier_obj != info.notifier_obj) {
-                    old.notifier_obj->deref(xsink);
-                }
-                if (!old.frame_state && old.queue != info.queue) {
-                    old.queue->deref(xsink);
-                }
-                if (old.queue_obj != info.queue_obj) {
-                    old.queue_obj->deref(xsink);
-                }
-                it->second = info;
-            } else {
-                stream_queues[sid] = info;
-            }
-        }
-        pending_stream_registrations.clear();
-    }
-    for (auto& [stream_id, info] : stream_queues) {
+    // released after op_lock
+    ReleasedRegistrations released(xsink);
+    AutoLocker al(op_lock);
+    clearStreamQueuesLocked(released, xsink);
+}
+
+void Http2PollOperationPriv::clearStreamQueuesLocked(ReleasedRegistrations& released, ExceptionSink* xsink) {
+    // Take the pending registrations so we clean up everything, and refuse later ones: any concurrent
+    // registerStreamQueue / registerStreamFrameState call from a handler thread short-circuits to a NOTHING
+    // sentinel — see those methods for the shutdown-race rationale.
+    applyPendingRegistrations(released, true);
+
+    released.reserve(stream_queues.size());
+    for (auto it = stream_queues.begin(); it != stream_queues.end(); it = stream_queues.erase(it)) {
+        const int32_t stream_id = it->first;
+        StreamQueueInfo& info = it->second;
         // Push the end of the stream so handler threads wake up and see closure; a stream still registered has not
         // been ended by END_STREAM, so a request body ends with an error
-        // data that the queue never took is released; the end follows the data that it took
-        if (info.pending) {
-            info.pending->deref(xsink);
-            info.pending = nullptr;
-        }
-        if (info.room) {
-            qore_queue_ops(info.queue).removeRoomListener(info.room.get());
-        }
+        // data that the queue never took is released with the registration; the end follows the data that it took
         pushStreamEnd(stream_id, info, false, "the connection was closed or the server stopped reading it", xsink);
         if (info.notifier) {
             info.notifier->notify();
         }
-        // Deref refs — frame_state owns the Queue ref in frame-state mode
-        if (!info.frame_state) {
-            info.queue->deref(xsink);
-        }
-        info.queue_obj->deref(xsink);
-        if (info.notifier) {
-            info.notifier->deref(xsink);
-        }
-        if (info.notifier_obj) {
-            info.notifier_obj->deref(xsink);
-        }
         if (info.request_body) {
             qore_socket_object_private(sock).releaseHttp2StreamBodyConsumer(stream_id);
         }
+        std::swap(released.add(), info);
     }
-    stream_queues.clear();
 }
 
 /** @endcond */
@@ -1666,6 +1622,9 @@ bool Http2PollOperationBase::isHeadersOnly() [flags=RET_VALUE_ONLY] {
 
     @throw HTTP2-STATE-ERROR if the current state does not allow sending
     @throw HTTP2POLLOPERATIONBASE-ERROR if send_operation is not a SocketPollOperationBase subclass
+
+    @note the operation that \a send_operation replaces is released: an exception of its destructor is raised here
+    although \a send_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED_ARGS] {
     const QoreClass* op_cls = send_operation->getClass();
@@ -1691,8 +1650,8 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
     // Ref the send_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(send_operation)->ref();
 
-    priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), xsink);
-    if (*xsink) {
+    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
+    if (!priv->injectSendOp(send_priv, const_cast<QoreObject*>(send_operation), xsink)) {
         // injectSendOp did not take ownership on error; deref what we ref'd
         send_priv->deref(xsink);
         const_cast<QoreObject*>(send_operation)->deref(xsink);
@@ -1708,6 +1667,9 @@ nothing Http2PollOperationBase::injectSendOp(object send_operation) [flags=NAMED
 
     @throw HTTP2-STATE-ERROR if the current state does not allow reading
     @throw HTTP2POLLOPERATIONBASE-ERROR if read_operation is not a SocketPollOperationBase subclass
+
+    @note the operation that \a read_operation replaces is released: an exception of its destructor is raised here
+    although \a read_operation has been accepted; it is refused only with the errors above
 */
 nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED_ARGS] {
     const QoreClass* op_cls = read_operation->getClass();
@@ -1733,8 +1695,8 @@ nothing Http2PollOperationBase::injectReadOp(object read_operation) [flags=NAMED
     // Ref the read_operation QoreObject for DGC before transferring ownership
     const_cast<QoreObject*>(read_operation)->ref();
 
-    priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), xsink);
-    if (*xsink) {
+    // an exception alone does not say so: it can come from the destructor of the replaced operation (qore#9678)
+    if (!priv->injectReadOp(read_priv, const_cast<QoreObject*>(read_operation), xsink)) {
         // injectReadOp did not take ownership on error; deref what we ref'd
         read_priv->deref(xsink);
         const_cast<QoreObject*>(read_operation)->deref(xsink);
@@ -1887,7 +1849,7 @@ nothing Http2PollOperationBase::setStreamWebSocketMessageLimit(int stream_id, in
     @since %Qore 3.0
 */
 nothing Http2PollOperationBase::clearStreamQueues() {
-    priv->lockAndClearStreamQueues(xsink);
+    priv->clearStreamQueues(xsink);
 }
 
 //! Called on a worker thread when stream data has been drained to a Queue

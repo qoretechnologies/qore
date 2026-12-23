@@ -191,6 +191,11 @@ public class RawHttp2Client {
         sock.send(frame(FrameGoaway, 0, 0, u32(0) + u32(error_code)), io_timeout);
     }
 
+    #! Sends an RST_STREAM frame that ends the stream with the given error code (the default is CANCEL)
+    sendReset(int stream_id, int error_code = 8) {
+        sock.send(frame(FrameRstStream, 0, stream_id, u32(error_code)), io_timeout);
+    }
+
     #! Sends a DATA frame on the stream
     sendData(int stream_id, binary data, bool end_stream = False) {
         sock.send(frame(FrameData, end_stream ? FlagEndStream : 0, stream_id, data), io_timeout);

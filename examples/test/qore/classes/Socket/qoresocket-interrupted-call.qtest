@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class QoreSocketInterruptedCallTest
+
+#! The operation of an interrupted QoreSocket call does not use the socket after the call (qore#9678)
+/** Only C++ code uses these calls of the QoreSocket class, so a debug builtin makes them.  Each call is interrupted once
+    its operation has been given to the async I/O controller; the caller then destroys the socket, and the controller's
+    references to the operation are released after that.
+*/
+class QoreSocketInterruptedCallTest inherits QUnit::Test {
+    constructor() : QUnit::Test("QoreSocketInterruptedCall", "1.0", \ARGV) {
+        foreach string call in ("connect", "send", "recv", "read-header", "read-chunked", "read-sse", "ssl-upgrade",
+                "send-stream", "recv-stream") {
+            addTestCase("the operation is released after the socket: " + call, \lateReleaseTest(), (call,));
+        }
+        addTestCase("the caller of an interrupted call takes the controller's references", \handOverTest());
+        set_return_value(main());
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug builtins are only registered in a library-debug build");
+        }
+    }
+
+    #! makes the call in another thread and interrupts it when its operation has been submitted; returns its error
+    private *string interrupt(string call) {
+        Socket l();
+        l.bindINET("127.0.0.1", "0", True);
+        l.listen();
+        on_exit l.close();
+        int port = l.getSocketInfo(False).port;
+        Counter connected(1);
+        Counter go(1);
+        Counter submitted(1);
+        Counter release(1);
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push({"err": call_function("dbg_qoresocket_call_and_destroy", call, port, connected, go)});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": sprintf("setup: %s: %s", ex.err, ex.desc)});
+            }
+        }();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            release.dec();
+            go.dec();
+            thread_join(tid);
+        }
+        assertEq(0, connected.waitForZero(60s), call + ": the socket is ready");
+        call_function("dbg_http_hold_at", "sync-exec-submitted", submitted, release);
+        go.dec();
+        assertEq(0, submitted.waitForZero(60s), call + ": the operation was submitted");
+        cancel_thread(tid);
+        release.dec();
+        *string err = result.get(60s).err;
+        # the guards of on_exit find the counters at zero
+        release.inc();
+        go.inc();
+        return err;
+    }
+
+    lateReleaseTest(string call) {
+        checkDebug();
+        call_function("dbg_async_io_hold_releases", True);
+        on_exit call_function("dbg_async_io_hold_releases", False);
+        assertEq("THREAD-CANCELLED", interrupt(call), call + ": the call is interrupted");
+        # the socket has been destroyed: a callback worker releases the operation now
+        assertGe(1, call_function("dbg_async_io_dispatch_held_releases", 1, 60s),
+            call + ": the references are released after the socket");
+    }
+
+    #! the cancellation completes after the abort of the operation and the release of its references
+    handOverTest() {
+        checkDebug();
+        call_function("dbg_async_io_wait_sync_releases");
+        for (int i = 0; i < 20; ++i) {
+            int refused = call_function("dbg_async_io_sync_release_counts").refused;
+            assertEq("THREAD-CANCELLED", interrupt("recv"), "the call is interrupted");
+            assertEq(refused, call_function("dbg_async_io_sync_release_counts").refused,
+                "no reference was left to a callback worker");
+        }
+    }
+}
