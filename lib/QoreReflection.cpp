@@ -536,9 +536,10 @@ int QoreExternalStaticMember::setValue(const QoreValue val, const QoreProgram* w
     if (reinterpret_cast<const QoreVarInfo*>(this)->checkTrustedModuleWriter(writer, xsink)) {
         return -1;
     }
-    // code that a sandbox governs can make the call through a registered handle, which is then the writer (qore#9790)
-    if (writer && qore_program_check_governed_store_value(const_cast<QoreProgram*>(writer), val,
-            "set a static class member through", xsink)) {
+    // the value is stored in the Program that defines the class, which was entered: a registered handle refuses the
+    // code of a sandbox, which makes the call itself or through the handle, which is then the writer (qore#9790)
+    QoreProgram* owner = getProgram();
+    if (owner && qore_program_check_governed_store_value(owner, writer, val, "set a static class member of", xsink)) {
         return -1;
     }
     return setValue(val, xsink);
@@ -981,9 +982,9 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, const QoreProgram* writ
     if (reinterpret_cast<const Var*>(this)->checkModuleStateWriter(writer, owner, xsink)) {
         return -1;
     }
-    // code that a sandbox governs can make the call through a registered handle, which is then the writer (qore#9790)
-    if (writer && qore_program_check_governed_store_value(const_cast<QoreProgram*>(writer), val,
-            "set a global variable through", xsink)) {
+    // as for a static class member (qore#9790)
+    if (owner && qore_program_check_governed_store_value(const_cast<QoreProgram*>(owner), writer, val,
+            "set a global variable of", xsink)) {
         return -1;
     }
     return setValue(val, xsink);

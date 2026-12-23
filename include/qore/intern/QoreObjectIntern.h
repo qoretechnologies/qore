@@ -702,9 +702,18 @@ DLLLOCAL bool qore_program_change_allowed(const QoreObject* self, const QoreProg
 DLLLOCAL int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
         const char* what, ExceptionSink* xsink);
 
-//! As qore_program_check_governed_store(), for one value (qore#9790)
-DLLLOCAL int qore_program_check_governed_store_value(QoreProgram* p, const QoreValue& val, const char* what,
-        ExceptionSink* xsink);
+//! As qore_program_check_governed_store(), for one value, of a builtin that has entered the Program (qore#9790)
+/** @param p the Program that holds the value, not that of the calling code
+    @param writer the Program of the code that asks for the store: judged itself if it is another Program than \a p, as
+    the calling code of \a p if it is \a p or nullptr
+    @param val the value to store
+    @param what the change, phrased for an object
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the store is refused
+
+    @return 0 if the store is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_store_value(QoreProgram* p, const QoreProgram* writer, const QoreValue& val,
+        const char* what, ExceptionSink* xsink);
 
 //! As qore_program_check_governed_store(), for a change that attaches code to the Program or opens it to other code,
 //! whatever its arguments: a module load by a function, or a global variable shared with another Program (qore#9790)

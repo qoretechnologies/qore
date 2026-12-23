@@ -356,7 +356,7 @@ var.setValue(val);
     @ref Qore::Program "Program" is sandboxed or has @ref Qore::PO_NO_PROCESS_CONTROL set (see
     @ref module_public_variables)
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program whose values the calling code may not read or write (see @ref reflection_caller_privilege)
-    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs made the call through a
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs made the call, the variable belongs to a
     @ref Qore::Program "Program" that a process-wide registration accepted as a handle, and the value holds code
     or an object (since %Qore 3.0; see @ref sandbox_registered_objects)
 */

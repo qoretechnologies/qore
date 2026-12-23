@@ -280,14 +280,19 @@ string sub share_global(string how, bool readonly) {
     });
 }
 # stores with the reflection module, called through the Program
-string sub reflect(string target, string kind) {
+# \a direct: the tenant's code calls the method itself, not through the Program
+string sub reflect(string target, string kind, bool direct = False) {
     return run(sub () {
         Program p = host_program();
         object o = target == 'variable'
             ? p.callFunction('call_static_method', 'GlobalVar', 'forName', 'g')
             : p.callFunction('call_object_method', p.callFunction('call_static_method', 'Class', 'forName',
                 'HandleClass'), 'getStaticMember', 's');
-        p.callFunction('call_object_method', o, 'setValue', value(kind));
+        if (direct) {
+            o.setValue(value(kind));
+        } else {
+            p.callFunction('call_object_method', o, 'setValue', value(kind));
+        }
         return 'done';
     });
 }
@@ -618,16 +623,17 @@ string sub debug(string change, *int tid) {
     }
 
     #! a sandboxed tenant (trusted: it may use the objects that its host lends it)
-    /** \a debugger: it may use the debugging API too; \a domain: its isolation domain, if any
+    /** \a debugger: it may use the debugging API too; \a domain: its isolation domain, if any; \a shared: its sandbox
+        manager, if it shares one
     */
-    private Program tenant(bool debugger = False, *string domain) {
+    private Program tenant(bool debugger = False, *string domain, *SandboxManager shared) {
         Program p(PO_NEW_STYLE | (debugger ? PO_ALLOW_DEBUGGER : 0));
         p.importFunction("host_program");
         map p.importFunction($1), ("host_stores", "host_compile", "host_parse", "host_call");
         if (debugger) {
             p.importFunction("host_registered_mutex");
         }
-        SandboxManager sm();
+        SandboxManager sm = shared ?? new SandboxManager();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
@@ -1029,9 +1035,10 @@ string sub debug(string change, *int tid) {
 
     #! a sandboxed Program of the host, lent to the tenant, with a global and a thread-local variable and its own
     #! functions that store a value in the Program itself
-    /** \a debugger: its variables can be changed with set_thread_var_value(); \a reflection: with the reflection module
+    /** \a debugger: its variables can be changed with set_thread_var_value(); \a reflection: with the reflection module;
+        \a shared: its sandbox manager, if it shares one
     */
-    private Program handleProgram(bool debugger = False, bool reflection = False) {
+    private Program handleProgram(bool debugger = False, bool reflection = False, *SandboxManager shared) {
         Program hp(PO_NEW_STYLE | (debugger ? PO_ALLOW_DEBUGGER : 0));
         if (reflection) {
             hp.loadModule("reflection");
@@ -1092,7 +1099,7 @@ sub own_thread_init() {
     set_thread_init(sub () { set_global_var_value('g', string sub () { return 'THREAD-INIT'; }); });
 }
 ", "handle-program");
-        SandboxManager sm();
+        SandboxManager sm = shared ?? new SandboxManager();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
@@ -1496,9 +1503,13 @@ set_thread_init(sub () {});
         } catch (hash<ExceptionInfo> ex) {
             testSkip("no reflection module: " + ex.err);
         }
-        Program t = tenant(True);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program t = tenant(True, NOTHING, sm);
         foreach string target in (("variable", "static member")) {
-            string what = target == "variable" ? "set a global variable through" : "set a static class member through";
+            string what = target == "variable" ? "set a global variable of" : "set a static class member of";
             foreach string kind in (AnyValue) {
                 string label = target + ": " + kind;
                 Program hp = handleProgram(False, True);
@@ -1523,8 +1534,31 @@ set_thread_init(sub () {});
             hp.callFunction("call_object_method", o, "setValue", string sub () { return "HOST"; });
             string getter = target == "variable" ? "get_global" : "get_static";
             assertEq("HOST", hp.callFunction(getter)(), target);
+            o.setValue(string sub () { return "HOST-DIRECT"; });
+            assertEq("HOST-DIRECT", hp.callFunction(getter)(), target);
             assertEq("True", t.callFunction("run_own", "own_reflect"), target);
             assertEq("REFLECTED", hp.callFunction(getter)(), target);
+        }
+
+        # the tenant calls the methods itself: the reflection module lets it write in a Program of its own sandbox
+        foreach string target in (("variable", "static member")) {
+            string what = target == "variable" ? "set a global variable of" : "set a static class member of";
+            string getter = target == "variable" ? "get_global" : "get_static";
+            foreach string kind in (AnyValue) {
+                string label = "direct: " + target + ": " + kind;
+                Program hp = handleProgram(False, True, sm);
+                register("handle-reflect-direct", hp);
+                assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + what
+                    + " an object of class 'Program' with ", t.callFunction("reflect", target, kind, True), label);
+                assertEq(NOTHING, hp.callFunction(getter), label);
+                hp = handleProgram(False, True, sm);
+                assertEq("\"done\"", t.callFunction("reflect", target, kind, True), label);
+                assertGovernedAttach(registerEx("before-reflect-direct", hp), what, t, label);
+            }
+            Program hp = handleProgram(False, True, sm);
+            assertEq("\"done\"", t.callFunction("reflect", target, "plain", True), target + ": plain data");
+            register("handle-reflect-direct-plain", hp);
+            assertEq("\"done\"", t.callFunction("reflect", target, "plain", True), target + ": plain data");
         }
     }
 

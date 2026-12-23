@@ -3289,11 +3289,9 @@ bool qore_program_change_allowed(const QoreObject* self, const QoreProgram* p) {
     return !decision || decision == 2 || qore_program_own_or_host_call(p);
 }
 
-int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
-        const char* what, ExceptionSink* xsink) {
-    if (qore_program_change_allowed(self, p)) [[likely]] {
-        return 0;
-    }
+//! the check of a store that code of \a caller makes, which may not change \a p freely
+static int check_governed_store_intern(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
+        const char* what, const QoreProgram* caller, ExceptionSink* xsink) {
     std::string desc;
     try {
         int rc = qore_plain_args_check(args, &desc, xsink);
@@ -3305,7 +3303,7 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
         xsink->outOfMemory();
         return -1;
     }
-    if (qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
+    if (qore_program_private::get(*p)->noteGovernedStore(what, caller)) {
         return 0;
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' with %s: a process-wide "
@@ -3316,14 +3314,29 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
     return -1;
 }
 
-int qore_program_check_governed_store_value(QoreProgram* p, const QoreValue& val, const char* what,
-        ExceptionSink* xsink) {
-    if (!val.hasNode() || qore_program_change_allowed(nullptr, p)) {
+int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
+        const char* what, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(self, p)) [[likely]] {
+        return 0;
+    }
+    return check_governed_store_intern(self, p, args, what, qore_program_change_caller(p), xsink);
+}
+
+int qore_program_check_governed_store_value(QoreProgram* p, const QoreProgram* writer, const QoreValue& val,
+        const char* what, ExceptionSink* xsink) {
+    if (!val.hasNode()) {
+        return 0;
+    }
+    // a writer other than the Program is judged itself: the builtin has entered the Program already, whose sandbox
+    // would then govern the store of any code, also that of the host
+    const bool own = !writer || writer == p;
+    if (own ? qore_program_change_allowed(nullptr, p) : !qore_program_is_sandboxed(writer)) {
         return 0;
     }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(val.refSelf(), xsink);
-    return *xsink ? -1 : qore_program_check_governed_store(nullptr, p, *args, what, xsink);
+    return *xsink ? -1
+        : check_governed_store_intern(nullptr, p, *args, what, own ? qore_program_change_caller(p) : writer, xsink);
 }
 
 int qore_program_check_governed_text(QoreProgram* p, const char* what, ExceptionSink* xsink) {
