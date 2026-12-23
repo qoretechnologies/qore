@@ -164,6 +164,12 @@ public class PineconeRestClientTest inherits QUnit::Test {
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "");
         assertThrows("VECTOR-STORE-ERROR", "names no host",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https:///a.pinecone.io");
+        # a value that is not valid in its encoding is refused with the error of the check
+        foreach string bad in ("idx" + <c328>.toString("UTF-8") + ".svc.pinecone.io",
+                "https://idx.svc.pinecone.io/" + <ff>.toString("UTF-8"), <61ff62>.toString("UTF-8")) {
+            assertThrows("VECTOR-STORE-ERROR", "not valid text", \QoreRagUtils::PineconeVectorStore::checkIndexHost(),
+                bad);
+        }
 
         # qore#9643: URL delimiters (?, #, \) must not bypass host validation against parse_url()
         assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",

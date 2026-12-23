@@ -117,6 +117,8 @@ module Util {
 
 
     @section util_3_10 Util 3.10
+    - added @ref Util::is_plain_url_host() "is_plain_url_host()", which tells whether a host is a plain host name or an
+      IP address
     - new function: @ref Util::get_http_url_reading() "get_http_url_reading()", which gives the origin, the request
       target and the user information of an HTTP URL from one reading of it
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
@@ -649,6 +651,93 @@ public string sub ip_address_type_ex(string address) {
         throw "INVALID-IP-ADDRESS", sprintf("Invalid IP address: %y", address);
     }
     return rv;
+}
+
+#! Returns @ref True if a host is a plain host name or an IP address
+/** A plain host is one that a URL gives as it is, with no character that a URL or a resolver reads in another way:
+
+    - an IPv4 address in dotted decimal notation (four numbers from 0 to 255 without leading zeros; see
+      @ref ip_address_type())
+    - an IPv6 address (see @ref ip_address_type()), in brackets or not, without a zone: a host with a \c "%" (also
+      \c "%25") is not a plain host
+    - a host name of at most 253 characters (not counting one trailing \c "."), made of labels separated by \c "."
+      of 1 to 63 characters each: ASCII letters in any case, digits, \c "-" and \c "_"; a label does not start or
+      end with \c "-", and the last label is not a number (all digits, or \c "0x" followed by hexadecimal digits),
+      which resolvers can read as a part of an IPv4 address; a name is looked up as it is given, so an
+      internationalized name must be given in its ASCII form (\c "xn--..."), and a name with a non-ASCII character
+      is not a plain host
+
+    Anything else is not a plain host: an empty string, a string that is not valid in its encoding, white space
+    anywhere (also a final newline), control characters, a name that ends in more than one \c ".", and every other
+    ASCII character, such as \c "/", \c "\\", \c "@", \c "?", \c "#", \c ":" (outside an IPv6 address), \c "%",
+    \c "=" or a bracket outside an IPv6 address.
+
+    @param host the host, as @ref Qore::parse_url() "parse_url()" returns it or as it is written in a URL
+
+    @return @ref True if the host is a plain host name or an IP address
+
+    @par Example:
+    @code{.py}
+bool b = is_plain_url_host("api.example.com");    # True
+b = is_plain_url_host("[2001:db8::1]");           # True
+b = is_plain_url_host("xn--bcher-kva.de");        # True
+b = is_plain_url_host("bücher.de");               # False
+b = is_plain_url_host("api.example.com/x");       # False
+    @endcode
+
+    @see
+    - @ref format_url_host()
+    - @ref ip_address_type()
+
+    @since Util 3.10
+*/
+public bool sub is_plain_url_host(string host) {
+    try {
+        return Util::is_plain_url_host_intern(host.encoding() == "UTF-8" ? host : convert_encoding(host, "UTF-8"));
+    } catch (hash<ExceptionInfo> ex) {
+        # a string that is not valid in its encoding
+        return False;
+    }
+}
+
+#! Returns @ref True if a host in UTF-8 is a plain host name or an IP address; see @ref is_plain_url_host()
+bool sub is_plain_url_host_intern(string addr) {
+    # only printable ASCII characters: ip_address_type() allows a final newline
+    if (!addr.val() || addr =~ /[^\x21-\x7e]/) {
+        return False;
+    }
+    bool brackets = addr =~ /^\[.*\]\z/s;
+    if (brackets) {
+        addr = addr.substr(1, -1);
+    }
+    if (addr.find(":") >= 0) {
+        # an IPv6 address, without a zone
+        return addr.find("%") < 0 && ip_address_type(addr) == "IPv6";
+    }
+    if (brackets) {
+        return False;
+    }
+    if (ip_address_type(addr) == "IPv4") {
+        return True;
+    }
+    if (addr[-1] == ".") {
+        addr = addr.substr(0, -1);
+    }
+    # split() drops an empty last label
+    if (addr.length() > 253 || addr[-1] == ".") {
+        return False;
+    }
+    list<string> labels = addr.split(".");
+    if (!labels || labels.last() =~ /^([0-9]+|0x[0-9a-f]*)\z/i) {
+        return False;
+    }
+    foreach string label in (labels) {
+        # ASCII letters, digits, "_", and "-" inside
+        if (label.length() > 63 || label !~ /^[_A-Za-z0-9](?:[-_A-Za-z0-9]*[_A-Za-z0-9])?\z/) {
+            return False;
+        }
+    }
+    return True;
 }
 
 #! Returns a string of the bits set in an integer
