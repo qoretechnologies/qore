@@ -453,12 +453,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
           of an insert-select; see @ref SqlUtil::AbstractTable::getSubtableFromObject()
           "AbstractTable::getSubtableFromObject()"); an object that the lookup creates when it is called for such code
           is not one that the code was given
-        - a table object that the lookup returns for such code and that the code does not own gives it no connection
-          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()"), nor any SQL or
-          statement of its own on the connection (the \c tryExec*() and \c getStatement*() methods of
-          @ref SqlUtil::AbstractTable "AbstractTable"); only a table object that the code owns
-          (@ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()") gives
-          it the connection
+        - the table object also gives the code its connection
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()"), and takes SQL
+          and gives statements on it (the \c tryExec*() and \c getStatement*() methods of
+          @ref SqlUtil::AbstractTable "AbstractTable"), as any lent object does (see @ref sandbox_lent_ownership);
+          code restricted from database access gets neither from an object that it did not create, and code whose
+          sandbox refuses SQL text gives none
 
         A lookup that serves such code therefore returns only the tables that the code may use; it can tell such code
         from the host's own (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" and
