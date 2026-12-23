@@ -7149,6 +7149,13 @@ private:
             // is a Program that sandboxed code created
             if (!governedCaller() && qore_private_data_is_sandboxed_program(i.first, i.second)
                     && !tenantMade(obj, true)) {
+                // code that a sandbox governs stored code or an object in it: no registration accepts it, as after an
+                // attach by name (above), and neither does a check that registers nothing (qore#9790)
+                std::string store_desc;
+                if (!qore_program_private::get(*static_cast<QoreProgram*>(i.second))->acceptAsHandle(false,
+                        &store_desc)) {
+                    return failGovernedAttach(obj, &store_desc);
+                }
                 continue;
             }
             int rule = private_data_rule(i.first, visitor);
@@ -8576,9 +8583,14 @@ private:
                 return -1;
             }
             // with no lock held, the walk waits for the lock of another thread, however often it is taken (qore#6948)
-            int handle = opriv->isSandboxedProgramHandle(!no_wait);
+            int handle = opriv->isSandboxedProgramHandle(!no_wait, &attach_desc);
             if (handle < 0) {
                 setFailure(QRMR_BUSY, obj);
+                return -1;
+            }
+            // one that code that a sandbox governs stored code or an object in (qore#9790)
+            if (handle == 2) [[unlikely]] {
+                setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
                 return -1;
             }
             if (handle) {

@@ -27,6 +27,14 @@ Program sub host_program() {
     return lent_program;
 }
 
+#! an object that the host registered
+our Mutex registered_mutex;
+
+#! the host lends its caller its registered object
+Mutex sub host_registered_mutex() {
+    return registered_mutex;
+}
+
 #! an object of the host with a member that host code stores values in
 class Holder9569 {
     public {
@@ -137,6 +145,9 @@ string sub store_output(string kind) {
 
         #! stores through the debugging API, which needs PO_ALLOW_DEBUGGER
         const DebuggerTenantSource = "
+string sub store_registered_object() {
+    return run(sub () { host_program().setGlobalVarValue('g', (host_registered_mutex(),)); return 'done'; });
+}
 string sub store_control(string kind) {
     return run(sub () {
         ProgramControl::resolveProgramId(host_program().getProgramId()).setGlobalVarValue('g', value(kind));
@@ -190,6 +201,10 @@ string sub store_thread_var(string kind) {
         addTestCase("a handle refuses code and objects that a tenant stores in it", \handleValueTest());
         addTestCase("a handle accepts the plain data of a tenant and the values of the host and of its own code",
             \handleValueControlTest());
+        addTestCase("a sandboxed Program that a tenant stored code or an object in is never accepted as a handle",
+            \handleValueBeforeTest());
+        addTestCase("a store that a tenant makes between the check and the marks of a registration",
+            \handleValueRaceTest());
         set_return_value(main());
     }
 
@@ -200,15 +215,21 @@ string sub store_thread_var(string kind) {
     }
 
     #! a sandboxed tenant (trusted: it may use the objects that its host lends it)
-    /** \a debugger: it may use the debugging API too
+    /** \a debugger: it may use the debugging API too; \a domain: its isolation domain, if any
     */
-    private Program tenant(bool debugger = False) {
+    private Program tenant(bool debugger = False, *string domain) {
         Program p(PO_NEW_STYLE | (debugger ? PO_ALLOW_DEBUGGER : 0));
         p.importFunction("host_program");
+        if (debugger) {
+            p.importFunction("host_registered_mutex");
+        }
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
         p.setSandboxManager(sm);
         p.parse(TenantSource + (debugger ? DebuggerTenantSource : ""), "tenant");
         # initializes the tenant's global variables
@@ -645,6 +666,12 @@ bool sub own_stores() {
                     "accepted the object as the handle", t.callFunction(s.func, kind), s.func + ": " + kind);
             }
         }
+        # an object that such code could store in a registered object: it is refused here too
+        registered_mutex = new Mutex();
+        register("handle-values-mutex", registered_mutex);
+        assertTrue(SandboxManager::isRegisteredObject(registered_mutex));
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a global variable of an object of class 'Program' "
+            "with an object of class '[A-Za-z:]*Mutex'", t.callFunction("store_registered_object"));
         assertEq(NOTHING, hp.getGlobalVariable("g"), "no value stored");
         assertEq(0, hp.objectCacheSize(), "no object saved");
         assertFalse(hp.isDefined("TENANT_DEFINE"), "no define");
@@ -706,6 +733,91 @@ bool sub own_stores() {
             }
         }
         assertEq(1, lent.objectCacheSize());
+    }
+
+    #! a tenant stores a value in a sandboxed Program before the host registers it: code or an object makes every later
+    #! registration fail, as code attached by name does, naming the change; nothing else does (qore#9790)
+    handleValueBeforeTest() {
+        Program t = tenant(True);
+        foreach hash<auto> s in (Stores) {
+            # only the creator can set the output queue
+            if (s.func == "store_output") {
+                continue;
+            }
+            foreach string kind in (s.kinds) {
+                Program hp = handleProgram();
+                string label = s.func + ": " + kind;
+                assertEq("\"done\"", t.callFunction(s.func, kind), label);
+                assertGovernedAttach(registerEx("before", hp), s.what, t, label);
+            }
+        }
+
+        # in a list and a hash, and in a member of an object, which only the marking walk reads; the first change is
+        # named, every time
+        Program hp = handleProgram();
+        assertEq("\"done\"", t.callFunction("store_thread_init", "closure"));
+        assertEq("\"done\"", t.callFunction("store_global", "object"));
+        assertGovernedAttach(registerEx("before-list", (1, {"p": hp})), "set the thread initialization code of", t);
+        Holder9569 h();
+        h.p = hp;
+        assertGovernedAttach(registerEx("before-member", h), "set the thread initialization code of", t);
+        # removing it does not help, as for code attached by name
+        assertEq("\"done\"", t.callFunction("store_thread_init", "nothing"));
+        assertGovernedAttach(registerEx("before-again", hp), "set the thread initialization code of", t);
+
+        # plain data, and clearing a handler
+        hp = handleProgram();
+        map assertEq("\"done\"", t.callFunction($1, "plain"), $1),
+            ("store_global", "store_control", "store_thread_var", "store_define");
+        map assertEq("\"done\"", t.callFunction($1, "nothing"), $1), ("store_thread_init", "store_on_enter");
+        register("before-plain", hp);
+
+        # the stores of the host
+        hp = handleProgram();
+        hp.setGlobalVarValue("g", string sub () { return "HOST"; });
+        hp.setThreadInit(sub () {});
+        hp.setThreadEntryHandler(sub () {}, sub () {});
+        hp.define("HOST_DEFINE", sub () {});
+        hp.saveObject(new Mutex());
+        hp.setOutput(new Queue());
+        register("before-host", hp);
+
+        # those of the Program's own code
+        hp = handleProgram();
+        assertTrue(hp.callFunction("own_stores"));
+        register("before-own", hp);
+
+        # a store that is refused before it stores anything is none: the tenant's isolation domain
+        hp = handleProgram();
+        Program it = tenant(True, "tenant-isolation-9790");
+        assertRegex("^error: ", it.callFunction("store_global", "closure"));
+        register("before-refused", hp);
+    }
+
+    #! the store is made after the registration has checked the Program and before it accepts it as a handle: the
+    #! marking walk refuses it
+    handleValueRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant(True);
+        Program hp = handleProgram();
+        string result = "";
+        # whatever the order of the check, it reads the Program between the two objects
+        int count = 0;
+        call_function("dbg_registration_check_hook", sub (object obj) {
+            if (obj instanceof Holder9569 && ++count == 2) {
+                result = t.callFunction("store_global", "closure");
+            }
+        });
+        *hash<ExceptionInfo> ex;
+        {
+            on_exit call_function("dbg_registration_check_hook", NOTHING);
+            ex = registerEx("race", (new Holder9569(), hp, new Holder9569()));
+        }
+        assertEq("\"done\"", result, "the premise: the store was made in the registration");
+        assertGovernedAttach(ex, "set a global variable of", t);
+%else
+        testSkip("requires a debug build (dbg_registration_check_hook())");
+%endif
     }
 
     #! stores \a v in the member of \a h and returns the exception of the store, if any

@@ -2474,8 +2474,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       %Qore 3.0); a %Program that host code attached code to, or that such code only removed something from (a
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
-      @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle
+      @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, or stored code or an
+      object in it (the stores named below; not one that the %Program's own code made), while the parse is refused in a
+      %Program registered before it.  A registration does not mark a %Program that it accepts as a handle
       as registered, as its contents belong to the %Program and are not part of the registration, but such code cannot
       import into it, load a module into it or store code or an object in it (a thread initialization or entry
       handler, a global or thread-local variable, a parse define, a saved object, a queue) from then on

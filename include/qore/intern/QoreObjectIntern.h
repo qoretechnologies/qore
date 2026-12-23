@@ -676,6 +676,9 @@ DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t c
     code that no sandbox governs, and one of the Program's own code, which can store the value without this Program
     object (with set_global_var_value(), for example).
 
+    A store that such code makes before a registration accepts the Program is made, but no registration accepts the
+    Program as a handle after it, as after an attach by name (qore_program_private::noteGovernedStore()).
+
     Called right before the store, after the other checks of the method.
 
     @param self the Program object that the method was called on, or nullptr if it is not known (a ProgramControl)
@@ -1522,8 +1525,12 @@ public:
         an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
         of the registry.  The Program records that it was accepted as a handle if it is one (\c registered_handle of
         qore_program_private; qore#9790)
+
+        @return 1 if it is one, 0 if not, 2 if it is one that code that a sandbox governs stored code or an object in,
+        which no registration accepts (\a store_desc gets the description of the store), negative if the object is
+        busy
     */
-    DLLLOCAL int isSandboxedProgramHandle(bool wait = false);
+    DLLLOCAL int isSandboxedProgramHandle(bool wait = false, std::string* store_desc = nullptr);
 
     //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {

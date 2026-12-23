@@ -2721,7 +2721,7 @@ bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPr
     return cid == CID_PROGRAM && pd && qore_program_is_sandboxed(static_cast<const QoreProgram*>(pd));
 }
 
-int qore_object_private::isSandboxedProgramHandle(bool wait) {
+int qore_object_private::isSandboxedProgramHandle(bool wait, std::string* store_desc) {
     // only an object of a class that inherits Program can be one; its class does not change, so this needs no lock, and
     // the lock of another object that a thread holds does not make the walk busy (qore#6948)
     if (!theclass->getClass(CID_PROGRAM)) {
@@ -2751,8 +2751,7 @@ int qore_object_private::isSandboxedProgramHandle(bool wait) {
         return 0;
     }
     // the object is not deleted while its lock is held, so the Program is held too
-    qore_program_private::get(*static_cast<QoreProgram*>(pd))->setRegisteredHandle();
-    return 1;
+    return qore_program_private::get(*static_cast<QoreProgram*>(pd))->acceptAsHandle(true, store_desc) ? 1 : 2;
 }
 
 bool qore_object_private::registeredSlotHolds(const char* key, const QoreValue* slot, const QoreValue& value) const {
@@ -3193,6 +3192,20 @@ int qore_registered_store_mark(const QoreObject* obj, bool refuse_governed_attac
     return rc;
 }
 
+//! the description of the change \a what that code that a sandbox governs made, the code of the Program \a pgm_id if
+//! \a has_pgm; may throw std::bad_alloc
+static std::string qore_governed_change_desc(const char* what, bool has_pgm, qore_program_id_t pgm_id) {
+    std::string desc = "code that a sandbox governs made the change \"";
+    desc += what;
+    desc += "\"";
+    if (has_pgm) {
+        desc += " (the code of Program ";
+        desc += std::to_string(pgm_id);
+        desc += ")";
+    }
+    return desc;
+}
+
 //! true if the governed change \a what attaches code by name (an import or a module load), which makes no Program a
 //! sandboxed one; a parse or a commit makes it one (see AG_GOVERNED_ATTACH_BY_NAME); the texts are those of the
 //! QoreRegisteredAttach objects of the parse and commit methods of Program
@@ -3209,6 +3222,48 @@ int QoreRegisteredStore::checkHandle(const char* what, ExceptionSink* xsink) con
         "what it attaches would run for whoever reaches the Program through the registry; let code that no sandbox "
         "governs make the change", what ? what : "change", self->getClassName());
     return -1;
+}
+
+bool qore_program_private_base::acceptAsHandle(bool mark, std::string* desc) {
+    const char* what;
+    qore_program_id_t pgm_id;
+    bool has_pgm;
+    {
+        std::lock_guard<std::mutex> lk(handle_lock);
+        if (!governed_store_what) {
+            if (mark) {
+                registered_handle = true;
+            }
+            return true;
+        }
+        what = governed_store_what;
+        pgm_id = governed_store_pgm_id;
+        has_pgm = governed_store_has_pgm;
+    }
+    if (desc) {
+        try {
+            *desc = qore_governed_change_desc(what, has_pgm, pgm_id);
+        } catch (const std::bad_alloc&) {
+            // refused without the cause
+            desc->clear();
+        }
+    }
+    return false;
+}
+
+bool qore_program_private_base::noteGovernedStore(const char* what) {
+    const QoreProgram* caller = getProgram();
+    std::lock_guard<std::mutex> lk(handle_lock);
+    if (registered_handle) {
+        return false;
+    }
+    // the first store is kept: it is the cause
+    if (!governed_store_what) {
+        governed_store_what = what;
+        governed_store_has_pgm = caller != nullptr;
+        governed_store_pgm_id = caller ? caller->getProgramId() : 0;
+    }
+    return true;
 }
 
 int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
@@ -3240,7 +3295,7 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
         xsink->outOfMemory();
         return -1;
     }
-    if (!qore_program_private::get(*p)->isRegisteredHandle()) {
+    if (qore_program_private::get(*p)->noteGovernedStore(what)) {
         return 0;
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' with %s: a process-wide "
@@ -3419,15 +3474,7 @@ std::string qore_object_governed_attach_desc(const QoreObject* obj) {
         }
         r = i->second;
     }
-    std::string desc = "code that a sandbox governs made the change \"";
-    desc += r.what;
-    desc += "\"";
-    if (r.has_pgm) {
-        desc += " (the code of Program ";
-        desc += std::to_string(r.pgm_id);
-        desc += ")";
-    }
-    return desc;
+    return qore_governed_change_desc(r.what, r.has_pgm, r.pgm_id);
 }
 
 bool qore_object_has_governed_attach(const QoreObject* obj) {

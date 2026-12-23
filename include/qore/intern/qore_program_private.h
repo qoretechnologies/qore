@@ -914,7 +914,7 @@ public:
     // Published once by the creator. Readers hold the Program for the duration of a write.
     std::atomic<Queue*> output_queue{nullptr};
     std::mutex output_lock;
-    //! protects registered_handle; no other lock is taken and no Qore code runs while it is held
+    //! protects registered_handle and governed_store_*; no other lock is taken and no Qore code runs while it is held
     std::mutex handle_lock;
     //! true if a process-wide registration of code that no sandbox governs accepted this sandboxed Program as a handle
     //! (qore#9790); set once, never cleared
@@ -922,19 +922,27 @@ public:
         can change the Program through another object (a ProgramControl)
     */
     bool registered_handle = false;
+    //! the first store of code or of an object that code that a sandbox governs, other than the Program's own, made in
+    //! the Program before a registration accepted it as a handle (a string literal, ex: "set a global variable of"),
+    //! or nullptr if there was none: no registration accepts the Program as a handle then (qore#9790)
+    const char* governed_store_what = nullptr;
+    //! the ID of the Program of the code that made that store, if it is known
+    qore_program_id_t governed_store_pgm_id = 0;
+    bool governed_store_has_pgm = false;
     // Set only in the single surviving thread of a child, before starting any new threads.
     bool inherited_output = false;
-    //! Records that a registration accepted the Program as a handle (see registered_handle)
-    DLLLOCAL void setRegisteredHandle() {
-        std::lock_guard<std::mutex> lk(handle_lock);
-        registered_handle = true;
-    }
+    //! Records that a registration accepts the Program as a handle, unless code that a sandbox governs stored code or
+    //! an object in it (see governed_store_what); returns false in that case
+    /** \a mark: false for a check that registers nothing; \a desc: gets the description of the store if false is
+        returned, if not nullptr
+    */
+    DLLLOCAL bool acceptAsHandle(bool mark, std::string* desc);
 
-    //! Returns true if a registration accepted the Program as a handle (see registered_handle)
-    DLLLOCAL bool isRegisteredHandle() {
-        std::lock_guard<std::mutex> lk(handle_lock);
-        return registered_handle;
-    }
+    //! Records a store of code or of an object by code that a sandbox governs, unless a registration accepted the
+    //! Program as a handle before; returns false in that case: the store is not made
+    /** Either the store is recorded before the registration, which then fails, or the store is refused
+    */
+    DLLLOCAL bool noteGovernedStore(const char* what);
 
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
