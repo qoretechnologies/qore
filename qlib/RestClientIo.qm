@@ -26,11 +26,11 @@
 
 %allow-weak-references
 
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.21
+%requires(reexport) RestClient >= 2.22
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.13
+%requires(reexport) HttpClientIo >= 1.14
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.12";
+    version = "1.13";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,18 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_13 Version 1.13
+    - @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" accepts the logger that trusted code
+      gives a client that it created for sandboxed code with
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()", passes it on to the connection manager
+      of such a client, and reads the manager once, so that the manager whose owner it checks is the one that gets the
+      logger (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - the code that @ref ConnectionProvider::AbstractConnection::getAsync() "AbstractConnection::getAsync()" of a lent
+      connection created a client for can change its logger (see
+      @ref Logger::LoggerOwnerDelegation::delegateLoggerToCaller() "LoggerOwnerDelegation::delegateLoggerToCaller()");
+      a change runs with no other change of the logger at the same time; requires RestClient 2.22 and HttpClientIo 1.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection restclientio_v1_12 Version 1.12
     - the token signer of a client applies to the server of the token URL that it was set with: a token request to
@@ -2911,15 +2923,27 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             connection manager it does not own; the client's logger is not changed
         */
         setLogger(*LoggerInterface logger) {
-            # checked before the logger is passed on to the connection manager (issue 6842)
-            SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
+            # checked before the logger is passed on to the connection manager (issue 6842); also the setLoggerOf()
+            # call of trusted code that gives a client that it created for sandboxed code the host's logger, and the
+            # code that the client was delegated to (qore#9623); the change runs with no other change of the client's
+            # logger at the same time, so that a change of the delegated code cannot land after its delegation was
+            # revoked (see Logger::LoggerOwnerDelegation::enterLoggerChange())
+            Logger::LoggerOwnerDelegation::enterLoggerChange(self, logger);
+            on_exit Logger::LoggerOwnerDelegation::exitLoggerChange(self);
             # a connection manager that another owner shares with the client keeps its logger; the manager refuses
             # restricted code that does not own it (qore#7830): it is set first, so that a refusal leaves the client
-            # as it was
-            if (SandboxManager::isObjectOwnedByCaller(mgr)) {
+            # as it was; the manager is read once, so that the manager that is checked is the one that gets the logger
+            # (qore#9623)
+            HttpClientConnectionManager m = mgr;
+            if (Logger::LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
                 # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask())
-                Logger::LoggerWrapper::setLoggerOf(mgr, logger);
+                Logger::LoggerWrapper::setLoggerOf(m, logger, self);
             }
+            setLoggerIntern(logger);
+        }
+
+        #! Stores the logger of this client and replaces its masking logger, if any
+        private:internal setLoggerIntern(*LoggerInterface logger) {
             AutoWriteLock al(config_lock);
             # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that
             # this does not depend on the owner of the old one
@@ -2927,6 +2951,57 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
             }
             self.logger = logger;
+        }
+
+        #! Returns the logger of this client, which it gets back when a delegation of it is revoked (see
+        #! Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
+        private *LoggerInterface getLoggerForDelegation() {
+            return logger;
+        }
+
+        #! Removes the logger of this client and of its masking logger without any check (see
+        #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
+        private dropLoggerForDelegation() {
+            # removed also if the lock cannot be acquired (such as in a thread that is being cancelled), as the client
+            # must not keep it; without the lock, this can race a writer that holds it, which can then rebuild the
+            # masking logger with the logger that it read before (a residual, see
+            # Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
+            bool locked;
+            if (!config_lock.writeLockOwner()) {
+                try {
+                    config_lock.writeLock();
+                    locked = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    # removed without the lock
+                }
+            }
+            on_exit if (locked) {
+                config_lock.writeUnlock();
+            }
+            remove logger;
+            if (log_masker) {
+                log_masker = new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+            }
+        }
+
+        #! Gives this client back a logger that it had (see
+        #! Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
+        private setLoggerForDelegation(*LoggerInterface logger) {
+            # called with the change of the logger serialized (see Logger::LoggerOwnerDelegation::enterLoggerChange());
+            # the connection manager gets it back if it accepts it: a manager whose owner check refuses the code that
+            # the restoring runs for (the caller that revoked the delegation) keeps its logger, as the code that the
+            # client was delegated to could not change it
+            HttpClientConnectionManager m = mgr;
+            if (Logger::LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
+                try {
+                    Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "PERMISSION-DENIED") {
+                        rethrow;
+                    }
+                }
+            }
+            setLoggerIntern(logger);
         }
 
         #! Sets the per-request timeout override
@@ -7270,11 +7345,15 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 oauth2_refreshing = True;
             }
-            on_exit {
+            # cleanup, which completes on a cancelled thread too (a cancellation is raised again at each cancellation
+            # point until it is cleared, also by the lock; see "Cleanup Critical Sections" in
+            # design/cooperative-cancellation.md): the flag is always cleared, so that a later refresh does not wait for
+            # this one forever
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(oauth2_mutex);
                 oauth2_refreshing = False;
                 oauth2_cond.broadcast();
-            }
+            });
             # Double-check after acquiring the refresh flag
             if (!requiresRefresh()) {
                 return;

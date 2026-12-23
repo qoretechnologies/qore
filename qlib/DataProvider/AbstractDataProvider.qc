@@ -4198,9 +4198,10 @@ if (provider.supportsRequestObservation()) {
             rethrow "CREATE-CHILD-PROVIDER-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         AbstractDataProvider child = createChildProviderImpl(name, fields, child_create_options);
-        # the logger is passed on only to a child that the caller may change (issue 6842)
-        if (logger && !child.logger && SandboxManager::isObjectOwnedByCaller(child)) {
-            Logger::LoggerWrapper::setLoggerOf(child, logger);
+        # the logger, read once, is passed on only to a child that the caller may change (issue 6842, qore#9623)
+        *LoggerInterface l = logger;
+        if (l && !child.logger && Logger::LoggerWrapper::mayGiveLoggerTo(child, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(child, l, self);
         }
         return child;
     }
@@ -5231,9 +5232,10 @@ if (provider.supportsRequestObservation()) {
         *AbstractDataProvider child = resolveChildProvider(name);
         if (child) {
             propagateGenericApiCallSuppression(child);
-            # the logger is passed on only to a child that the caller may change (issue 6842)
-            if (logger && !child.logger && SandboxManager::isObjectOwnedByCaller(child)) {
-                Logger::LoggerWrapper::setLoggerOf(child, logger);
+            # the logger, read once, is passed on only to a child that the caller may change (issue 6842, qore#9623)
+            *LoggerInterface l = logger;
+            if (l && !child.logger && Logger::LoggerWrapper::mayGiveLoggerTo(child, l, self)) {
+                Logger::LoggerWrapper::setLoggerOf(child, l, self);
             }
         }
         return child;
@@ -5260,9 +5262,10 @@ if (provider.supportsRequestObservation()) {
                 getName(), getChildProviderNames());
         }
         propagateGenericApiCallSuppression(provider);
-        # the logger is passed on only to a child that the caller may change (issue 6842)
-        if (logger && !provider.logger && SandboxManager::isObjectOwnedByCaller(provider)) {
-            Logger::LoggerWrapper::setLoggerOf(provider, logger);
+        # the logger, read once, is passed on only to a child that the caller may change (issue 6842, qore#9623)
+        *LoggerInterface l = logger;
+        if (l && !provider.logger && Logger::LoggerWrapper::mayGiveLoggerTo(provider, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(provider, l, self);
         }
         return provider;
     }
@@ -5469,9 +5472,10 @@ if (provider.supportsRequestObservation()) {
             path =~ s/^\/+//;
         }
         map provider = provider.getChildProviderEx($1), path.split("/");
-        # the logger is passed on only to a child that the caller may change (issue 6842)
-        if (logger && !provider.logger && SandboxManager::isObjectOwnedByCaller(provider)) {
-            Logger::LoggerWrapper::setLoggerOf(provider, logger);
+        # the logger, read once, is passed on only to a child that the caller may change (issue 6842, qore#9623)
+        *LoggerInterface l = logger;
+        if (l && !provider.logger && Logger::LoggerWrapper::mayGiveLoggerTo(provider, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(provider, l, self);
         }
         return provider;
     }

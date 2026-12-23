@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation of socket reads and lock waits, and cleanup with cancellation deferred
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cleanup of the REST clients completes on a thread that is cancelled while it runs (a cancellation is raised
+# again at each cancellation point until it is cleared, also by the locks of the cleanup; see "Cleanup Critical
+# Sections" in design/cooperative-cancellation.md; qore#9623):
+# - an OAuth2 token request of a RestClient that is cancelled gives the client back its schema validator, connection
+#   path, URL and redirect limit, and leaves the lock of the token requests
+# - a logger change of a RestClient that is cancelled leaves the Gate that serializes the logger changes of the client
+# - a token refresh of a RestClientIo client that is cancelled clears the flag that makes the other refreshes wait
+# - the end of a token request that is cancelled waits for no lock that code which a subclass overrides runs under:
+#   setDerivedURL() and setServerGivenURL() release the lock of the TLS settings that follow the origin before they
+#   call setURL()
+# - a validator that is set while a token request runs keeps its place after the request
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires reflection
+
+%exec-class RestClientCleanupCancelTest
+
+#! a logger of a sandboxed Program whose destructor stops until its thread is cancelled: a logger change of the
+#! client that drops it runs the destructor while it holds the Gate of the client's logger changes (the destructor of
+#! a class of trusted code runs with thread cancellation deferred, that of a sandboxed class does not; see
+#! "Destructors" in design/cooperative-cancellation.md)
+const BlockingLoggerCode = "%modern
+%requires Logger
+
+class BlockingLogger inherits Logger::Logger {
+    public {
+        #! decremented when the destructor stops
+        Counter entered;
+        #! never decremented: the wait ends only when the thread is cancelled
+        Counter never;
+    }
+
+    constructor(Counter entered, Counter never) : Logger('blocking') {
+        self.entered = entered;
+        self.never = never;
+    }
+
+    destructor() {
+        entered.dec();
+        # a cancellation point
+        never.waitForZero();
+    }
+}
+
+object sub blocking_logger(Counter entered, Counter never) {
+    return new BlockingLogger(entered, never);
+}
+";
+
+#! a client whose setURL() stops in the thread given until the test releases it, with the private methods that point
+#! the client at a derived URL and at a URL that a server gave it
+class LockClient inherits RestClient {
+    public {
+        #! the thread whose setURL() stops
+        int block_tid = -1;
+        #! decremented when setURL() stops
+        Counter entered(1);
+        #! setURL() goes on when it is zero
+        Counter release(1);
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    nothing setURL(string url) {
+        if (block_tid == gettid()) {
+            block_tid = -1;
+            entered.dec();
+            release.waitForZero();
+        }
+        RestClient::setURL(url);
+    }
+
+    derived(string url) {
+        setDerivedURL(url);
+    }
+
+    given(string url) {
+        setServerGivenURL(url);
+    }
+}
+
+public class RestClientCleanupCancelTest inherits QUnit::Test {
+    private {
+        const Spec = '{"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}}';
+
+        #! the bound of a wait that ends unless the code is broken, after which the test fails
+        const Bound = 60s;
+
+        #! the bound of the wait for a cancelled thread to end, after which the test fails and releases the code that
+        #! it waits for
+        const StopBound = 15s;
+
+    }
+
+    constructor() : Test("RestClientCleanupCancelTest", "1.0") {
+        addTestCase("a cancelled token request restores the state of the client", \tokenRequestTest());
+        addTestCase("a cancelled logger change of a client leaves the Gate of its logger changes", \loggerChangeTest());
+        addTestCase("a cancelled token refresh of an async client clears the refresh flag", \asyncRefreshTest());
+        foreach string how in (("derived URL", "URL derived from a server-given URL", "server-given URL")) {
+            addTestCase(sprintf("a cancelled token request ends while a %s is set", how), \originLockTest(), how);
+        }
+        addTestCase("a validator set while a token request runs keeps its place", \validatorChangeTest());
+        set_return_value(main());
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! runs the code in a thread that stores the error that ends it, with its cancellation cleared; returns its TID
+    private static int run(code c, Counter done, reference<*hash<ExceptionInfo>> err) {
+        return background sub () {
+            on_exit done.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+                clear_thread_cancel();
+            }
+        }();
+    }
+
+    #! returns the errors of an exception and of the exceptions chained to it, with their locations
+    private static list<string> errs(*hash<ExceptionInfo> ex) {
+        list<string> rv = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            rv += sprintf("%s: %s (%s:%d)", e.err, e.desc, basename(e.file ?? ""), e.line);
+        }
+        return rv;
+    }
+
+    #! a listener on the loopback address that accepts connections only when the test reads them
+    private static Socket listener() {
+        Socket srv();
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        return srv;
+    }
+
+    #! an OAuth2 token request of the client, cancelled while it waits for the response of the token endpoint, gives
+    #! the client back the state that it changed for the request, and the next cancellation point raises the
+    #! cancellation
+    tokenRequestTest() {
+        Socket srv = listener();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        AbstractRestSchemaValidator v = OpenApi3Loader::fromString(Spec, True);
+        RestClient rc({
+            "url": url + "/api",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            # on the client's origin with a URL of its own: the client's URL changes during the token request
+            "oauth2_token_url": url + "/token",
+            "validator": v,
+            # the base path that the client gives its validator, which the token request takes out with it
+            "swagger_base_path": "/base",
+        }, True);
+        rc.setMaxRedirects(3);
+        string orig_url = rc.getURL();
+        *string path = rc.getConnectionPath();
+        *string base_path = held(rc, "RestClient::RestClient", "validator_base_path");
+        assertEq("/base", base_path, "the base path of the validator");
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = run(sub () { rc.get("/x"); }, done, \err);
+        # the thread ends also when an assertion fails (which raises an exception)
+        on_exit if (done.getCount()) {
+            cancel_thread(tid);
+            done.waitForZero(Bound);
+        }
+        # the token request was sent: the thread is then waiting for the response or about to; the cancellation is
+        # raised at its next cancellation point in either case
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request connects");
+        on_exit s.close();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
+        assertEq("/token", hdr.path, "the token request");
+        cancel_thread(tid);
+        assertEq(0, done.waitForZero(Bound), "the request ends");
+        assertEq("THREAD-CANCELLED", err.err, "the request is cancelled: " + errs(err).join("; "));
+        assertNRegex("SANDBOX|mutex|Gate", errs(err).join("; "), "no error of the restore");
+        assertTrue(rc.getValidator() === v, "the validator gets back its place");
+        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator"), "the swap is cleared");
+        assertEq(base_path, held(rc, "RestClient::RestClient", "validator_base_path"),
+            "the base path of the validator is restored");
+        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator_base_path"),
+            "the base path of the swapped-out validator is cleared");
+        assertEq(orig_url, rc.getURL(), "the URL is restored");
+        assertEq(path, rc.getConnectionPath(), "the connection path is restored");
+        assertEq(3, rc.getMaxRedirects(), "the redirect limit is restored");
+        Gate g = held(rc, "RestClient::RestClient", "token_request_gate");
+        assertEq(0, g.numInside(), "the lock of the token requests is left");
+    }
+
+    #! a logger change of the client, cancelled while the logger that it replaces is destroyed, leaves the Gate that
+    #! serializes the logger changes of the client, so that the next change does not wait for it
+    loggerChangeTest() {
+        RestClient rc({"url": "http://127.0.0.1:1"}, True);
+        Counter entered(1);
+        Counter never(1);
+        # the logger of the sandbox is released if the change does not end (an assertion failed)
+        on_exit if (never.getCount()) {
+            never.dec();
+        }
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(BlockingLoggerCode, "blocking-logger");
+        # the client holds the only reference to the blocking logger
+        rc.setLogger(p.callFunction("blocking_logger", entered, never));
+        Logger l1("l1");
+        Logger l2("l2");
+        *hash<ExceptionInfo> err;
+        # the thread stays alive after the change, as a pool thread would, until the test lets it end
+        Counter end(1);
+        on_exit end.dec();
+        Counter changed(1);
+        int tid = background sub () {
+            on_exit end.waitForZero();
+            {
+                on_exit changed.dec();
+                try {
+                    rc.setLogger(l1);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                    clear_thread_cancel();
+                }
+            }
+        }();
+        assertEq(0, entered.waitForZero(Bound), "the change destroys the logger that it replaces");
+        cancel_thread(tid);
+        assertEq(0, changed.waitForZero(Bound), "the change ends");
+        assertEq("THREAD-CANCELLED", err.err, "the change is cancelled: " + errs(err).join("; "));
+        assertNRegex("mutex|Gate", errs(err).join("; "), "no error of the end of the change");
+        *Gate g = held(rc, "Logger::LoggerOwnerDelegation", "logger_change_gate");
+        assertEq(0, g ? g.numInside() : 0, "the Gate of the logger changes is left");
+        # checked first, as the change would wait for the Gate forever
+        if (!g || !g.numInside()) {
+            rc.setLogger(l2);
+            assertTrue(held(rc, "Logger::LoggerWrapper", "logger") === l2, "the next change");
+        }
+    }
+
+    #! a token refresh of an async client, cancelled while it waits for the response of the token endpoint, clears
+    #! the flag that makes the other refreshes of the client wait for it
+    asyncRefreshTest() {
+        Socket srv = listener();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        # a client with a token, which needs no login
+        RestClientIo rc({
+            "url": url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "data": "json",
+            "token": "a",
+        });
+        # the token has expired: the next request renews it
+        rc.setToken("Bearer", "a", NOTHING, now_us() - 1s);
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = run(sub () { rc.restGet("/x"); }, done, \err);
+        # the thread ends also when an assertion fails (which raises an exception)
+        on_exit if (done.getCount()) {
+            cancel_thread(tid);
+            done.waitForZero(Bound);
+        }
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request connects");
+        on_exit s.close();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
+        assertEq("/token", hdr.path, "the token request");
+        assertTrue(held(rc, "RestClientIo::RestClientIo", "oauth2_refreshing"), "the refresh runs");
+        cancel_thread(tid);
+        assertEq(0, done.waitForZero(Bound), "the refresh ends");
+        assertEq("THREAD-CANCELLED", err.err, "the refresh is cancelled: " + errs(err).join("; "));
+        assertFalse(held(rc, "RestClientIo::RestClientIo", "oauth2_refreshing"), "the refresh flag is cleared");
+    }
+
+    #! the end of a token request of the host, cancelled while another thread points the client at a derived URL or
+    #! at a URL that a server gave it and stops in the setURL() of a subclass: the end of the request, which restores
+    #! the URL with thread cancellation deferred, waits for no lock that that thread holds, and the thread of the
+    #! request ends (qore#9623)
+    originLockTest(string how) {
+        Socket srv = listener();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        bool given_start = how == "URL derived from a server-given URL";
+        LockClient rc({
+            # a client whose URL a server gave it starts on another origin
+            "url": (given_start ? "http://127.0.0.1:1" : url) + "/api",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            # on the origin of the client's URL: the client's URL changes during the token request
+            "oauth2_token_url": url + "/token",
+        });
+        if (given_start) {
+            rc.given(url + "/i");
+        }
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        Counter pdone(1);
+        *hash<ExceptionInfo> perr;
+        # the thread that stops is released and the threads end also when an assertion fails (which raises an
+        # exception)
+        on_exit {
+            if (rc.release.getCount()) {
+                rc.release.dec();
+            }
+            pdone.waitForZero(Bound);
+            done.waitForZero(Bound);
+        }
+        int tid = run(sub () { rc.getNewToken(); }, done, \err);
+        # the request has set the URL of the token endpoint
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, how + ": the token request");
+        on_exit s.close();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
+        assertEq("/token", hdr.path, how + ": the token request");
+        run(sub () {
+            rc.block_tid = gettid();
+            if (how == "server-given URL") {
+                rc.given(url + "/j");
+            } else {
+                rc.derived(url + "/bulk");
+            }
+        }, pdone, \perr);
+        assertEq(0, rc.entered.waitForZero(Bound), how + ": the setURL() of the subclass runs");
+        # the token request fails, and its end restores the URL while the other thread is in setURL()
+        s.close();
+        cancel_thread(tid);
+        bool ended = !done.waitForZero(StopBound);
+        if (!ended) {
+            rc.release.dec();
+            done.waitForZero(Bound);
+        }
+        assertTrue(ended, how + ": the thread of the token request ends");
+        if (rc.release.getCount()) {
+            rc.release.dec();
+        }
+        pdone.waitForZero(Bound);
+        assertEq(NOTHING, perr, how + ": the URL is set: " + errs(perr).join("; "));
+    }
+
+    #! a validator that the host sets while a token request runs keeps its place after the request: the request gives
+    #! the validator that it swapped out back its place only if the placeholder still holds it
+    validatorChangeTest() {
+        Socket srv = listener();
+        string url = "http://127.0.0.1:" + srv.getSocketInfo().port;
+        RestClient rc({
+            "url": url + "/api",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+        }, True);
+        AbstractRestSchemaValidator v = OpenApi3Loader::fromString(Spec, True);
+        rc.setValidator(v);
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        on_exit done.waitForZero(Bound);
+        run(sub () { rc.getNewToken(); }, done, \err);
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request");
+        on_exit s.close();
+        s.readHTTPHeader(Bound);
+        assertTrue(rc.getValidator() !== v, "the token request swaps the validator out");
+        AbstractRestSchemaValidator v2 = OpenApi3Loader::fromString(Spec, True);
+        rc.setValidator(v2);
+        # the token request fails
+        s.close();
+        assertEq(0, done.waitForZero(Bound), "the token request ends");
+        assertTrue(exists err, "the token request fails");
+        assertTrue(rc.getValidator() === v2, "the validator set during the request keeps its place");
+        assertEq(NOTHING, held(rc, "RestClient::RestClient", "token_validator"), "the swap is cleared");
+    }
+
+}

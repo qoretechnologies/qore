@@ -113,7 +113,7 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
         }
         Pop3Client pop3(options.url, options - "url");
         if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(pop3, logger);
+            Logger::LoggerWrapper::setLoggerOf(pop3, logger, self);
         }
         return pop3;
     }

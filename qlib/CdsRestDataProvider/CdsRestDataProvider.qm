@@ -31,13 +31,13 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.31
-%requires Logger >= 1.5
+%requires Logger >= 1.7
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6.0";
+    version = "2.7.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -398,6 +398,13 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_7 CdsRestDataProvider v2.7
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection cdsrestdataprovider_v2_6 CdsRestDataProvider v2.6
     - the actions of the module are registered in one list with

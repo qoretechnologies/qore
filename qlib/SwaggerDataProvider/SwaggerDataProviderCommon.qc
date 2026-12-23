@@ -47,7 +47,7 @@ public class SwaggerDataProviderCommon inherits DataProvider::AbstractDataProvid
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
         }
     }
 

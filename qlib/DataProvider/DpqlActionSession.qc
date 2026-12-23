@@ -238,12 +238,15 @@ public class DpqlActionSession {
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
     */
     setLogger(*LoggerInterface l) {
-        # the state can be shared with other owners (issue 7035)
-        SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
+        # the state can be shared with other owners (issue 7035); also the setLoggerOf() call of trusted code that
+        # gives a session that it created for sandboxed code the host's logger (qore#9623)
+        Logger::LoggerWrapper::checkLoggerChange(self, l);
         logger = l;
-        # the logger is passed on only to an object that the caller may change (issue 7035)
-        if (provider && SandboxManager::isObjectOwnedByCaller(provider)) {
-            Logger::LoggerWrapper::setLoggerOf(provider, l);
+        # the logger is passed on only to an object that the caller may change (issue 7035); the provider is read once,
+        # so that the provider that is checked is the one that gets the logger (qore#9623)
+        *AbstractDataProvider p = provider;
+        if (p && Logger::LoggerWrapper::mayGiveLoggerTo(p, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(p, l, self);
         }
     }
 
@@ -376,9 +379,10 @@ public class DpqlActionSession {
         }
 
         AbstractDataProvider next_provider = getProviderFromSpec(args.provider, args.subtype);
-        # the logger is passed on only to an object that the caller may change (issue 6842)
-        if (logger && SandboxManager::isObjectOwnedByCaller(next_provider)) {
-            Logger::LoggerWrapper::setLoggerOf(next_provider, logger);
+        # the logger, read once, is passed on only to an object that the caller may change (issue 6842, qore#9623)
+        *LoggerInterface l = logger;
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(next_provider, l, self)) {
+            Logger::LoggerWrapper::setLoggerOf(next_provider, l, self);
         }
 
         *hash<string, AbstractDataField> next_fields = getRecordType(next_provider, rtype, args.options,

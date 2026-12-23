@@ -1,0 +1,378 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Sandboxed code or a tenant that was lent a connection of the host can change the logger of the client that
+# AbstractConnection::get() creates for it (qore#9623): trusted code creates the client while it serves the borrower,
+# so the owner rule of LoggerWrapper::setLogger() refused the borrower a logger of its own for a client that it holds
+# (SANDBOX-OBJECT-ACCESS-ERROR).  The borrower still cannot change the logger of the connection itself or of another
+# object of the host, gets the host's logger only in a RestrictedLogger, and the code of another sandbox that gets
+# the client cannot change its logger.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+%requires reflection
+
+%exec-class LoggerBorrowerClientTest
+
+#! the code of every kind of code
+const Code = "%modern
+%requires Logger
+%requires ConnectionProvider
+%requires RestClient
+
+#! the client that the connection creates for the code, whose logger it sets to a logger of its own
+hash<auto> sub client_logger(object conn) {
+    hash<auto> rv;
+    RestClient c = conn.get(False);
+    rv.client = c;
+    rv.before = c.getLogger();
+    rv.mine = new Logger(\"mine\");
+    try {
+        c.setLogger(rv.mine);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.err = ex.err;
+    }
+    return rv;
+}
+
+#! sets a logger of the code's own; returns the error, if any
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! calls LoggerWrapper::delegateLoggerToCaller() itself (resolved at run time, as a Logger module without the method
+#! fails this test only in the test cases that use it)
+bool sub delegate(object o) {
+    return call_static_method(\"Logger::LoggerWrapper\", \"delegateLoggerToCaller\", o);
+}
+
+#! calls a closure of the host
+auto sub via(code c) {
+    return c();
+}
+
+#! a connection of the code whose getImpl() returns an existing object
+class ExistingObjectConnection inherits RestConnection {
+    private {
+        object target;
+    }
+
+    constructor(object target)
+        : RestConnection({\"name\": \"existing\", \"desc\": \"d\", \"url\": \"http://127.0.0.1:1\"}) {
+        self.target = target;
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return target;
+    }
+}
+
+#! gets the given object from a connection of the code's own, then sets a logger of its own; returns the error, if any
+*string sub existing_object_logger(object target) {
+    ExistingObjectConnection conn(target);
+    conn.get(False);
+    return set_logger(target);
+}
+
+#! the client that the connection gives the code; the error of setLogger(), if any
+hash<auto> sub get_set(object conn) {
+    RestClient c = conn.get(False);
+    return {\"client\": c, \"err\": set_logger(c)};
+}
+";
+
+#! an object of the host that holds a logger and can be copied
+class CopyableWrapper inherits LoggerWrapper {
+}
+
+#! a connection of the host that creates its client once, when it is first asked for it, and then returns it to every
+#! caller
+class CachedConnection inherits RestConnection {
+    private {
+        *RestClient client;
+    }
+
+    constructor() : RestConnection({"name": "cached", "desc": "d", "url": "http://127.0.0.1:1"}) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        if (!client) {
+            client = RestConnection::getImpl(connect, rtopts);
+        }
+        return client;
+    }
+}
+
+#! the kinds of code that a sandbox governs at the enforcement level of tenant isolation
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerBorrowerClientTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        #! the borrowers
+        hash<string, Program> pgms;
+        #! other code of each kind
+        hash<string, Program> others;
+    }
+
+    constructor() : QUnit::Test("LoggerBorrowerClient", "1.0", \ARGV) {
+        pgms = programs("borrower");
+        others = programs("other");
+        addTestCase("a borrower changes the logger of the client that a lent connection creates for it",
+            \borrowerTest());
+        addTestCase("a borrower cannot change the logger of the connection or of another object of the host",
+            \refusedTest());
+        addTestCase("the code of another sandbox cannot change the logger of the client", \otherTest());
+        addTestCase("a connection of sandboxed code delegates only the objects that its get() creates",
+            \existingObjectTest());
+        addTestCase("an object that a connection gives two sandboxes is delegated to none", \cachedTest());
+        addTestCase("an object that a connection gives a sandbox and the host is delegated to none", \hostGetTest());
+        addTestCase("a copy of a delegated object is not delegated", \copyTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code that a sandbox governs
+    private hash<string, Program> programs(string name) {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain(sprintf("logger-borrower-group-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            sm.setIsolationDomain(sprintf("logger-borrower-tenant-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(Code, sprintf("code-%s-%s", name, i.key));
+        }
+        return rv;
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member = "logger") {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger of an object that inherits LoggerWrapper
+    private static auto loggerOf(object o) {
+        return held(o, "Logger::LoggerWrapper");
+    }
+
+    #! a connection of the host with the host's logger
+    private RestConnection connection() {
+        RestConnection conn({"name": "c", "desc": "d", "url": "http://127.0.0.1:1"});
+        conn.setLogger(logger);
+        return conn;
+    }
+
+    #! the client that a lent connection creates for the borrower gets a logger of the borrower's own
+    borrowerTest() {
+        foreach string kind in (Governed) {
+            RestConnection conn = connection();
+            hash<auto> rv = pgms{kind}.callFunction("client_logger", conn);
+            assertEq(NOTHING, rv.err, kind + ": setLogger() on the client");
+            assertTrue(loggerOf(rv.client) === rv.mine, kind + ": the client has the borrower's logger");
+            # before, the borrower got the host's logger of the client only in a RestrictedLogger
+            assertFalse(rv.before === logger, kind + ": the client's logger is not given to the borrower itself");
+            assertTrue(loggerOf(conn) === logger, kind + ": the connection keeps the host's logger");
+            # the borrower may change it again, and clear it
+            assertEq(NOTHING, pgms{kind}.callFunction("set_logger", rv.client), kind + ": setLogger() again");
+            assertEq("own", loggerOf(rv.client).getName(), kind + ": the client has the borrower's new logger");
+        }
+    }
+
+    #! the borrower cannot change the logger of the lent connection, nor of a client of the host or that a closure of
+    #! the host created for it, and cannot let itself change it with delegateLoggerToCaller()
+    refusedTest() {
+        foreach string kind in (Governed) {
+            RestConnection conn = connection();
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", conn),
+                kind + ": setLogger() on the connection");
+            assertTrue(loggerOf(conn) === logger, kind + ": the connection keeps the host's logger");
+
+            RestClient host_client({"url": "http://127.0.0.1:1"}, True);
+            host_client.setLogger(logger);
+            assertFalse(pgms{kind}.callFunction("delegate", host_client),
+                kind + ": delegateLoggerToCaller() by the code itself");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", host_client),
+                kind + ": setLogger() on a client of the host");
+            # trusted code that serves the code cannot delegate an object of the host
+            assertFalse(pgms{kind}.callFunction("via", bool sub () {
+                return call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", host_client);
+            }), kind + ": delegateLoggerToCaller() of an object of the host by trusted code");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", host_client),
+                kind + ": setLogger() on a client of the host after delegateLoggerToCaller()");
+            assertTrue(loggerOf(host_client) === logger, kind + ": the client of the host keeps its logger");
+
+            object created = pgms{kind}.callFunction("via", object sub () {
+                RestClient c({"url": "http://127.0.0.1:1"}, True);
+                LoggerWrapper::setLoggerOf(c, logger);
+                return c;
+            });
+            auto created_logger = loggerOf(created);
+            assertTrue(created_logger instanceof RestrictedLogger,
+                kind + ": the client created for it has a RestrictedLogger");
+            assertFalse(pgms{kind}.callFunction("delegate", created),
+                kind + ": delegateLoggerToCaller() by the code on a client created for it");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", created),
+                kind + ": setLogger() on a client that a closure of the host created for it");
+            assertTrue(loggerOf(created) === created_logger, kind + ": that client keeps its logger");
+        }
+    }
+
+    #! the client that trusted code created for other code stays refused to the code whose connection returns it
+    existingObjectTest() {
+        foreach string kind in (Governed) {
+            foreach string other in (Governed) {
+                object created = others{other}.callFunction("via", object sub () {
+                    RestClient c({"url": "http://127.0.0.1:1"}, True);
+                    LoggerWrapper::setLoggerOf(c, logger);
+                    return c;
+                });
+                auto l = loggerOf(created);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("existing_object_logger", created),
+                    sprintf("%s: a client created for %s: setLogger()", kind, other));
+                assertTrue(loggerOf(created) === l, sprintf("%s: a client created for %s keeps its logger", kind,
+                    other));
+            }
+        }
+    }
+
+    #! the logger that a client logs with: the logger of a RestrictedLogger
+    private static auto logsWith(object o) {
+        auto l = loggerOf(o);
+        return l instanceof RestrictedLogger ? held(l, "Logger::RestrictedLogger") : l;
+    }
+
+    #! a client that a connection gives several sandboxes is delegated to none of them, and gets back the logger that
+    #! it had before; the host keeps its rights
+    cachedTest() {
+        foreach string kind in (Governed) {
+            foreach string other in (Governed) {
+                CachedConnection conn();
+                conn.setLogger(logger);
+                hash<auto> first = pgms{kind}.callFunction("get_set", conn);
+                assertEq(NOTHING, first.err, sprintf("%s then %s: the first caller", kind, other));
+                assertEq("own", logsWith(first.client).getName(), sprintf("%s then %s: the first caller's logger",
+                    kind, other));
+                hash<auto> second = others{other}.callFunction("get_set", conn);
+                assertTrue(first.client == second.client, sprintf("%s then %s: the same client", kind, other));
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", second.err, sprintf("%s then %s: the second caller", kind,
+                    other));
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", first.client),
+                    sprintf("%s then %s: the first caller after the second", kind, other));
+                # the second caller's and the host's requests do not log into the first caller's logger
+                assertTrue(logsWith(first.client) === logger, sprintf("%s then %s: the client gets back the "
+                    "logger that it had", kind, other));
+                # a later get() by the first caller does not delegate it again
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("get_set", conn).err,
+                    sprintf("%s then %s: the first caller after a new get()", kind, other));
+                Logger hl("host-later");
+                first.client.setLogger(hl);
+                assertTrue(loggerOf(first.client) === hl, sprintf("%s then %s: the host sets the logger",
+                    kind, other));
+            }
+        }
+    }
+
+    #! a client that a connection gives a sandbox and then the host is delegated to neither, and gets back the logger
+    #! that it had before
+    hostGetTest() {
+        foreach string kind in (Governed) {
+            CachedConnection conn();
+            conn.setLogger(logger);
+            hash<auto> first = pgms{kind}.callFunction("get_set", conn);
+            assertEq(NOTHING, first.err, kind + ": the sandbox");
+            RestClient c = conn.get(False);
+            assertTrue(c == first.client, kind + ": the same client");
+            assertTrue(logsWith(c) === logger, kind + ": the client gets back the logger that it had");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", c),
+                kind + ": the sandbox after the host's get()");
+            assertTrue(logsWith(c) === logger, kind + ": the client keeps the host's logger");
+        }
+    }
+
+    #! a copy that the host makes of an object delegated to the code is not delegated (a RestClient cannot be copied)
+    copyTest() {
+        foreach string kind in (Governed) {
+            CopyableWrapper w = pgms{kind}.callFunction("via", CopyableWrapper sub () {
+                CopyableWrapper nw();
+                assertTrue(call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", nw),
+                    kind + ": delegateLoggerToCaller()");
+                return nw;
+            });
+            assertEq(NOTHING, pgms{kind}.callFunction("set_logger", w), kind + ": setLogger() on the object");
+            CopyableWrapper cp = w.copy();
+            cp.setLogger(logger);
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", cp),
+                kind + ": setLogger() on a copy");
+            assertTrue(loggerOf(cp) === logger, kind + ": the copy keeps the host's logger");
+            assertEq(NOTHING, pgms{kind}.callFunction("set_logger", w), kind + ": the original");
+
+            # a copy of an object whose delegation was revoked starts with no delegation state
+            code delegate = bool sub () {
+                return call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", w);
+            };
+            assertFalse(others{kind}.callFunction("via", delegate), kind + ": a second sandbox revokes it");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", w),
+                kind + ": the original after the revocation");
+            CopyableWrapper rcp = pgms{kind}.callFunction("via", CopyableWrapper sub () {
+                CopyableWrapper c = w.copy();
+                assertTrue(call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", c),
+                    kind + ": delegateLoggerToCaller() of a copy of a revoked object");
+                return c;
+            });
+            assertEq(NOTHING, pgms{kind}.callFunction("set_logger", rcp), kind + ": setLogger() on that copy");
+        }
+    }
+
+    #! the code of another sandbox, also of the same kind, that gets the client cannot change its logger
+    otherTest() {
+        foreach string kind in (Governed) {
+            RestConnection conn = connection();
+            hash<auto> rv = pgms{kind}.callFunction("client_logger", conn);
+            foreach string other in (Governed) {
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{other}.callFunction("set_logger", rv.client),
+                    sprintf("%s: by %s: setLogger() on the client", kind, other));
+                assertTrue(loggerOf(rv.client) === rv.mine,
+                    sprintf("%s: by %s: the client keeps the borrower's logger", kind, other));
+            }
+        }
+    }
+}

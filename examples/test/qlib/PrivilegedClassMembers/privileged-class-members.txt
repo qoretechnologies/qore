@@ -161,6 +161,7 @@ RestClient::RestClient method customGetTokenIntern(*reference<hash<auto>> info, 
 RestClient::RestClient method decodeError(hash<auto> h, *reference<hash<auto>> info)
 RestClient::RestClient method doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info, *string real_url)
 RestClient::RestClient method doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr, *code signer, *bool no_auth_retry, *int max_response_bytes)
+RestClient::RestClient method dropLoggerForDelegation()
 RestClient::RestClient method enterNonBlockingTokenRequest()
 RestClient::RestClient method enterTokenRequest()
 RestClient::RestClient method exitTokenRequest(int max_redirects)

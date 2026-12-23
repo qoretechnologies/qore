@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.31
-%requires Logger >= 1.6
+%requires Logger >= 1.7
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires(reexport) RestClientIo >= 1.9
 %requires(reexport) Swagger >= 2.14
@@ -42,7 +42,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.7";
+    version = "2.8";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,13 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_8 RestSchemaDataProvider v2.8
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection restschemamdataprovider_v2_7 RestSchemaDataProvider v2.7
     - Swagger form requests now send arrays using the same collection formats as query parameters (qore#9681).

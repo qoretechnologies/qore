@@ -212,7 +212,7 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
 
     #! Sets a logger for the transport
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerOf(wsc, logger);
+        Logger::LoggerWrapper::setLoggerOf(wsc, logger, self);
     }
 
     #! Returns the underlying WebSocket client

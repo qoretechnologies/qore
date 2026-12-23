@@ -37,7 +37,7 @@
 %requires(reexport) Util >= 3.9
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
-%requires(reexport) Logger >= 1.5
+%requires(reexport) Logger >= 1.7
 %requires(reexport) ProviderIndexUtil
 %requires i18n
 
@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.33";
+    version = "3.34";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2323,6 +2323,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_34 DataProvider v3.34
+    - @ref DataProvider::DpqlActionSession::setLogger() "DpqlActionSession::setLogger()" accepts the logger that trusted
+      code gives a session that it created for sandboxed code with
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()"; the sessions and data providers that
+      pass their logger on to a provider decide with
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()" and read the provider and the
+      logger once, so that the provider that is checked is the one that gets the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section dataprovider_v3_33 DataProvider v3.33
     - a DPQL list or hash literal and the option string of a DPQL action (<tt>\@app/action{...}</tt>) are read with

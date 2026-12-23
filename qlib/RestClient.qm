@@ -45,7 +45,7 @@
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
-%requires(reexport) Logger >= 1.5
+%requires(reexport) Logger >= 1.7
 
 %requires yaml
 
@@ -68,8 +68,10 @@ module RestClient {
         ConnectionSchemeCache::registerScheme("rests", RestConnection::ConnectionScheme);
     };
 %endif
-    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    domains = "PROCESS_CONTROL";
+    # the module registers process-wide functionality in its initialization (connection schemes, LLM provider
+    # factories), and its own code defers thread cancellation while it restores the state of a client after a token
+    # request (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 #! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
@@ -358,6 +360,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" objects belongs to the module; applications
       and connection schemes with REST client classes can be registered before and after it is made
       (<a href="https://github.com/qoretechnologies/qore/issues/9865">issue 9865</a>)
+    - an OAuth2 token request whose thread is cancelled, or whose %Program is interrupted, gives the client back its
+      schema validator, URL and connection path, which a cancellation point of the restore left changed; the restore
+      runs no method that a subclass overrides (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue
+      9623</a>)
+    - @ref RestClient::AbstractRestClient "AbstractRestClient" inherits
+      @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation", so that the code that a connection's async client
+      (such as a \c RestClientIo client) was created for can change its logger as with a client of \c get()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @section restclientv2_21 RestClient v2.21
     - the token signer of a client or a connection applies to the settings that it was set with: after a change of the
@@ -3992,7 +4002,8 @@ class RestClientSignerAccess {
 
     @since RestClient 2.4
 */
-public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoolableResource {
+public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoolableResource,
+        Logger::LoggerOwnerDelegation {
     #! Sends an HTTP \c GET request and returns the response
     abstract hash<RestResponseInfo> restGet(string path, *hash<auto> hdr);
 
@@ -5635,11 +5646,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! The base path of the client for its validator (the \c swagger_base_path option), which the client gives in
         #! its view of the validator instead of setting it in the validator, which can be a published schema
         #! (qore#6947); it belongs to the validator that it was given for, and is changed together with it under
-        #! log_mask_lock
+        #! validator_state_lock
         *string validator_base_path;
 
         #! The validator that a token request in progress took out of the client, with its base path, which other
-        #! threads still get from the client; changed under log_mask_lock (qore#6947)
+        #! threads still get from the client; changed under validator_state_lock (qore#6947)
         transient *AbstractRestSchemaValidator token_validator;
         #! The base path of token_validator
         transient *string token_validator_base_path;
@@ -5656,6 +5667,16 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
+
+        #! Guards validator, validator_base_path, token_validator, token_validator_base_path and
+        #! validator_logger_restricted, which are read and changed together
+        /** Held only while these members are read or written, never while other code runs (an object that a change
+            replaces is released after the lock), so that the end of a token request can give the validator back its
+            place with thread cancellation deferred without waiting for code that a sandbox supplies, such as the
+            destructor of a logger that a logger change releases with \c log_mask_lock held (qore#9623); never held
+            with \c log_mask_lock
+        */
+        transient Mutex validator_state_lock();
 
         #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
         transient int instance_seq = copy_seq.next();
@@ -6271,13 +6292,15 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     */
     auto runInValidatorView(code code) {
         # the validator is read once, so that the logger of the view is decided for the validator that runs it, and
-        # with its base path, which another validator does not get
+        # with its base path, which another validator does not get, and with its logger restriction
         *AbstractRestSchemaValidator v;
         *string base_path;
+        bool restricted;
         {
-            AutoLock al(log_mask_lock);
+            AutoLock al(validator_state_lock);
             v = validator;
             base_path = validator_base_path;
+            restricted = validator_logger_restricted;
         }
         if (!v) {
             return code();
@@ -6289,17 +6312,31 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         # a validator logs into the client's logger only if the client has one (a validator keeps its own logger
         # otherwise); a validator that code which may not receive the logger itself set, or that sandboxed code or a
         # tenant created or declared, gets it only in a RestrictedLogger (validatorLogger(),
-        # LoggerWrapper::getLoggerForObject(); qore#9606)
-        if (logger) {
+        # LoggerWrapper::getLoggerForObject(); qore#9606); the logger is read once, and the logger that is given is the
+        # one that was read, restricted as the validator that was read
+        *LoggerInterface l = logger;
+        if (l) {
             view.set_logger = True;
-            view.logger = LoggerWrapper::getLoggerForObject(validatorLogger(), v);
+            view.logger = LoggerWrapper::getLoggerForObject(validatorLogger(log_masker ?? l, restricted), v);
         }
         return v.runInView(view, code);
     }
 
     #! Accepts a LoggerInterface object for logging (or clears it)
+    /** Lock order: the Gate of the client's logger changes (see
+        Logger::LoggerOwnerDelegation::enterLoggerChange()), then \c log_mask_lock; no path waits for the Gate with
+        \c log_mask_lock held, and a revocation of a delegation of the client only tries the Gate (it leaves the
+        restore to the change that holds it)
+    */
     setLogger(*LoggerInterface logger) {
-        AutoLock al(log_mask_lock);
+        # the change runs with no other change of the client's logger at the same time, entered before the lock is
+        # acquired, so that the logger that a revocation of a delegation of the client leaves to this change is given
+        # back after the lock is released (see Logger::LoggerOwnerDelegation::enterLoggerChange(), qore#9623)
+        Logger::LoggerOwnerDelegation::enterLoggerChange(self, logger);
+        on_exit Logger::LoggerOwnerDelegation::exitLoggerChange(self);
+        # the lock is released before the change ends: on_exit statements run in reverse order
+        log_mask_lock.lock();
+        on_exit log_mask_lock.unlock();
         LoggerWrapper::setLogger(logger);
         # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that this
         # does not depend on the owner of the old one (its owner is the owner of the client, whose logger only its
@@ -6308,6 +6345,33 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
         }
         # the validator logs into the client's logger in the client's view of it (runInValidatorView(); qore#6947)
+    }
+
+    #! Removes the logger of this client and of its masking logger without any check (see
+    #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
+    /** The logger is removed also if the lock cannot be acquired (such as in a thread that is being cancelled), as the
+        client must not keep it; the masking logger, which logs into it, is then replaced as well.  Without the lock,
+        this can race a writer that holds it (setUrlPathMask(), which reads the logger and then rebuilds the masking
+        logger with it): the masking logger can then log into the logger that was removed (a residual, see
+        Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
+    */
+    private dropLoggerForDelegation() {
+        bool locked;
+        if (!log_mask_lock.lockOwner()) {
+            try {
+                log_mask_lock.lock();
+                locked = True;
+            } catch (hash<ExceptionInfo> ex) {
+                # removed without the lock
+            }
+        }
+        on_exit if (locked) {
+            log_mask_lock.unlock();
+        }
+        LoggerWrapper::dropLoggerForDelegation();
+        if (log_masker) {
+            log_masker = new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+        }
     }
 
     #! Returns True if the object needs to have deserialized bodies check for authentication errors
@@ -6377,6 +6441,12 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             distinguish a cleared root from an absent override, including after reconnection.
     */
     setConnectionPath(*string path) {
+        restoreConnectionPath(path);
+    }
+
+    #! Sets the connection path as setConnectionPath() does, with no method that a subclass can override (the end
+    #! of a token request restores the path with it, with thread cancellation deferred; qore#9623)
+    private:internal restoreConnectionPath(*string path) {
         AutoLock al(target_path_lock);
         HTTPClient::setConnectionPath(path);
         target_root_overridden = True;
@@ -6695,10 +6765,28 @@ rest.addSensitiveHeaders("Qorus-Token");
         return exists url_path_mask;
     }
 
-    #! Returns the logger that the validator logs into: the client's, in a RestrictedLogger if code that may not receive the logger itself set the validator
-    private:internal *LoggerInterface validatorLogger() {
-        *LoggerInterface l = log_masker ?? logger;
-        return l && validator_logger_restricted && !(l instanceof RestrictedLogger) ? new RestrictedLogger(l) : l;
+    #! Returns the logger that the validator logs into: the given logger of the client, in a RestrictedLogger if code
+    #! that may not receive the logger itself set the validator
+    /** @param l the logger of the client (its masking logger, if any)
+        @param restricted the logger restriction of the validator, read with the validator
+    */
+    private:internal static *LoggerInterface validatorLogger(*LoggerInterface l, bool restricted) {
+        return l && restricted && !(l instanceof RestrictedLogger) ? new RestrictedLogger(l) : l;
+    }
+
+    #! Gives the validator that a token request swapped out back its place, if the placeholder still holds it (see
+    #! oauth2AuthIntern())
+    /** Runs with thread cancellation deferred: it only changes members under \c validator_state_lock and calls no other
+        code; the placeholder that it replaces is held by the caller, which releases it after the deferral
+    */
+    private:internal restoreSwappedValidator(AbstractRestSchemaValidator v, AbstractRestSchemaValidator placeholder) {
+        AutoLock al(validator_state_lock);
+        # a validator that was set meanwhile keeps its place (see setValidator())
+        if (self.validator === placeholder) {
+            self.validator = v;
+            validator_base_path = remove token_validator_base_path;
+            remove token_validator;
+        }
     }
 
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
@@ -7309,9 +7397,17 @@ hash<auto> ans = rest.del("/orders/1");
     */
     string getRequestTargetPath(hash<RestRequestTarget> target) {
         *string root;
+        bool overridden;
         {
             AutoLock al(target_path_lock);
-            root = target_root_overridden ? target_root : getConnectionPath();
+            # (no value until the connection path is set)
+            overridden = boolean(target_root_overridden);
+            root = target_root;
+        }
+        # getConnectionPath() can be overridden by a subclass: not called with target_path_lock held, which the end of
+        # a token request waits for with thread cancellation deferred (qore#9623)
+        if (!overridden) {
+            root = getConnectionPath();
         }
         return rest_request_path(target, validator.managesUriPath()
             ? runInValidatorView(string sub () { return validator.getBasePath(); })
@@ -7389,6 +7485,22 @@ hash<auto> ans = rest.del("/orders/1");
         another origin
     */
     nothing setURL(string url) {
+        setURLIntern(url);
+    }
+
+    #! Gives the client back its URL after a token request if the URL is still the one that the request set
+    /** Runs with thread cancellation deferred (see oauth2AuthIntern()): it calls no method that a subclass can
+        override, and \c origin_tls_lock, which it waits for, is never held while such code runs: it is held only
+        around code of this module (setServerGivenURL() and setDerivedURL() release it before they call setURL())
+    */
+    private:internal restoreTokenRequestURL(*string token_url_set, string orig_url) {
+        if (HTTPClient::getURL() == token_url_set) {
+            setURLIntern(orig_url);
+        }
+    }
+
+    #! Sets the URL as setURL() does, with no method that a subclass can override
+    private:internal nothing setURLIntern(string url) {
         # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
         bool lck = !origin_tls_lock.lockOwner();
         if (lck) {
@@ -7598,7 +7710,7 @@ hash<auto> ans = rest.del("/orders/1");
             bool restricted;
             *string base_path;
             {
-                AutoLock al(log_mask_lock);
+                AutoLock al(validator_state_lock);
                 # also while a token request has it
                 v = token_validator ?? validator;
                 restricted = validator_logger_restricted;
@@ -7792,7 +7904,10 @@ hash<auto> ans = rest.del("/orders/1");
         # RestrictedLogger, also when the host sets the logger or the URL path mask of the client later (decided
         # before anything changes)
         bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
-        AutoLock al(log_mask_lock);
+        # the validators replaced are released after the lock (see validator_state_lock)
+        *RestSchemaValidator::AbstractRestSchemaValidator old;
+        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
+        AutoLock al(validator_state_lock);
         validator_logger_restricted = restricted;
         # the same validator keeps the base path of the options; one that a token request took out is restored with it
         # when the request ends, whose response it must not parse (qore#6947)
@@ -7802,8 +7917,9 @@ hash<auto> ans = rest.del("/orders/1");
         # the base path was given for the validator replaced; a new one uses its own, and a token request does not
         # restore the validator that it took out
         remove validator_base_path;
-        remove token_validator;
+        old_token = remove token_validator;
         remove token_validator_base_path;
+        old = self.validator;
         self.validator = validator;
     }
 
@@ -7813,7 +7929,7 @@ hash<auto> ans = rest.del("/orders/1");
     string getValidatorBasePath(RestSchemaValidator::AbstractRestSchemaValidator validator) {
         *string base_path;
         {
-            AutoLock al(log_mask_lock);
+            AutoLock al(validator_state_lock);
             if (validator === self.validator) {
                 base_path = validator_base_path;
             } else if (validator === token_validator) {
@@ -7843,22 +7959,26 @@ hash<auto> ans = rest.del("/orders/1");
         bool restricted;
         *string base_path;
         {
-            AutoLock al(client.log_mask_lock);
+            AutoLock al(client.validator_state_lock);
             # also while a token request has it
             v = client.token_validator ?? client.validator;
             restricted = client.validator_logger_restricted;
             base_path = client.token_validator ? client.token_validator_base_path : client.validator_base_path;
         }
         restricted = restricted || !LoggerWrapper::callerMayReceiveHostLoggers();
-        AutoLock al(log_mask_lock);
+        # the validators replaced are released after the lock (see validator_state_lock)
+        *RestSchemaValidator::AbstractRestSchemaValidator old;
+        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
+        AutoLock al(validator_state_lock);
         if (v === token_validator) {
             # the same validator: a token request in progress goes on without it and gives it back; see setValidator()
             validator_logger_restricted = restricted;
             token_validator_base_path = base_path;
             return;
         }
-        remove token_validator;
+        old_token = remove token_validator;
         remove token_validator_base_path;
+        old = validator;
         validator = v;
         validator_logger_restricted = restricted;
         validator_base_path = base_path;
@@ -7871,9 +7991,12 @@ hash<auto> ans = rest.del("/orders/1");
     */
     private:internal inheritValidator(RestSchemaValidator::AbstractRestSchemaValidator v, bool restricted,
             *string base_path) {
-        AutoLock al(log_mask_lock);
+        # the validator replaced is released after the lock (see validator_state_lock)
+        *RestSchemaValidator::AbstractRestSchemaValidator old;
+        AutoLock al(validator_state_lock);
         # a copy that has a validator of its own keeps it
         if (self.validator !== v && self.validator instanceof NullRestSchemaValidator) {
+            old = self.validator;
             self.validator = v;
             validator_logger_restricted = restricted;
             validator_base_path = base_path;
@@ -9648,26 +9771,31 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "REST-URL-ERROR", sprintf("%s: the server-supplied URL must not contain user information",
                 self.className());
         }
-        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
-        bool lck = !origin_tls_lock.lockOwner();
-        if (lck) {
-            origin_tls_lock.lock();
-        }
-        on_exit if (lck) {
-            origin_tls_lock.unlock();
-        }
-        # every URL of another origin than the configured origin is recorded, whatever the TLS settings of the client
-        # now: settings made with the TLS methods later apply to the configured origin only (qore#9124)
-        if (!isConfiguredOrigin(url)) {
-            # also checked for an origin already recorded: a client certificate set with a method after it was
-            # recorded is not presented to it either
-            if (hasOriginBoundClientCertificate()) {
-                throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the server gave the client the URL %y of another origin "
-                    "than its URL, to which its client certificate, which applies only to the origin of its URL, is "
-                    "not presented; give the URL of the other origin as the URL of the client", self.className(),
-                    get_masked_url(url));
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124); released before
+        # setURL(), which a subclass can override, so that this method does not hold origin_tls_lock while such code
+        # runs (the end of a token request waits for it with thread cancellation deferred; qore#9623): setURL() takes
+        # it again
+        {
+            bool lck = !origin_tls_lock.lockOwner();
+            if (lck) {
+                origin_tls_lock.lock();
             }
-            server_given_origins{getOriginKey(url)} = True;
+            on_exit if (lck) {
+                origin_tls_lock.unlock();
+            }
+            # every URL of another origin than the configured origin is recorded, whatever the TLS settings of the
+            # client now: settings made with the TLS methods later apply to the configured origin only (qore#9124)
+            if (!isConfiguredOrigin(url)) {
+                # also checked for an origin already recorded: a client certificate set with a method after it was
+                # recorded is not presented to it either
+                if (hasOriginBoundClientCertificate()) {
+                    throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the server gave the client the URL %y of another "
+                        "origin than its URL, to which its client certificate, which applies only to the origin of its "
+                        "URL, is not presented; give the URL of the other origin as the URL of the client",
+                        self.className(), get_masked_url(url));
+                }
+                server_given_origins{getOriginKey(url)} = True;
+            }
         }
         setURL(url);
     }
@@ -10145,16 +10273,26 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private setDerivedURL(string url) {
-        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
-        bool lck = !origin_tls_lock.lockOwner();
-        if (lck) {
-            origin_tls_lock.lock();
+        # decided under the lock that serializes the changes of the TLS settings that follow the origin (qore#9124),
+        # which is released before the setter: setURL(), which a subclass can override, and setServerGivenURL(), which
+        # calls it, run without it, so that origin_tls_lock is never held while such code runs (the end of a token
+        # request waits for it with thread cancellation deferred; qore#9623); a decision that is no longer current
+        # when the setter runs does not weaken the TLS settings: setURL() decides them for the URL under the lock, by
+        # the origins recorded then, and a URL that is given as a server-given URL is only recorded as one (its
+        # origin then gets the stricter settings)
+        bool given;
+        {
+            bool lck = !origin_tls_lock.lockOwner();
+            if (lck) {
+                origin_tls_lock.lock();
+            }
+            on_exit if (lck) {
+                origin_tls_lock.unlock();
+            }
+            *string cur = HTTPClient::getURL();
+            given = cur.val() && isServerGivenOrigin(cur);
         }
-        on_exit if (lck) {
-            origin_tls_lock.unlock();
-        }
-        *string cur = HTTPClient::getURL();
-        if (cur.val() && isServerGivenOrigin(cur)) {
+        if (given) {
             setServerGivenURL(url);
         } else {
             setURL(url);
@@ -10261,9 +10399,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
 
+        # the state of the client is restored with thread cancellation deferred, so that it is restored also when the
+        # thread is cancelled or its Program is interrupted during the request (a cancellation is raised again at each
+        # cancellation point until it is cleared, also by the locks of the restore; see "Cleanup Critical Sections" in
+        # design/cooperative-cancellation.md); the cancellation is raised after the restore
+        # (each deferral runs a closure of this module, which calls only private:internal methods: not a reference to
+        # a method, whose code defer_thread_cancel() judges by the Program of the object's class, which refuses it for
+        # a subclass of a Program that may not control threads; qore#9623)
+
         # clear connection path for login call
         *string path = getConnectionPath();
-        on_exit setConnectionPath(path);
+        on_exit defer_thread_cancel(sub () { restoreConnectionPath(path); });
         setConnectionPath();
 
         # remove tokens and Authorization header; make sure and restore on error so that refreshes can be retried
@@ -10273,34 +10419,31 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error if (old_auth.val()) headers.Authorization = old_auth;
 
         # temporarily remove any schema for the OAuth2 call
-        # (the swap and the restore are made under the lock, as setValidator() changes the validator and its logger
-        # restriction under it: a validator that the host sets meanwhile is kept and the one that was swapped out is
-        # dropped, so a validator is never restored with the logger restriction of another one; the base path that the
-        # client gives its validator is taken out and restored with it, as the token request is not one of the schema;
-        # other threads get both from token_validator meanwhile)
+        # (the swap and the restore are made under validator_state_lock, as setValidator() changes the validator and
+        # its logger restriction under it: a validator that the host sets meanwhile is kept and the one that was
+        # swapped out is dropped, so a validator is never restored with the logger restriction of another one; the
+        # base path that the client gives its validator is taken out and restored with it, as the token request is not
+        # one of the schema; other threads get both from token_validator meanwhile)
         AbstractRestSchemaValidator v;
         *AbstractRestSchemaValidator placeholder;
-        {
-            AutoLock al(log_mask_lock);
+        if (!(validator instanceof NullRestSchemaValidator)) {
+            # the placeholder is made before the validator is taken out, so that a failure to make it leaves the
+            # client with its validator, and before the lock, which is held only while members change
+            placeholder = new NullRestSchemaValidator(log_masker ?? logger);
+            AutoLock al(validator_state_lock);
             if (!(validator instanceof NullRestSchemaValidator)) {
-                # the placeholder is made before the validator is taken out, so that a failure to make it leaves the
-                # client with its validator
-                placeholder = new NullRestSchemaValidator(log_masker ?? logger);
                 v = self.validator;
                 token_validator = v;
                 token_validator_base_path = remove validator_base_path;
                 self.validator = placeholder;
             }
         }
+        # the validator gets back its place with thread cancellation deferred, so that the client never loses it, also
+        # when the thread is cancelled or its Program is interrupted; the deferral waits only for validator_state_lock,
+        # which is never held while other code runs (qore#9623); the client's logger and a URL path mask set meanwhile
+        # apply to the restored validator in the client's view of it (runInValidatorView(); qore#6947)
         on_exit if (v) {
-            AutoLock al(log_mask_lock);
-            # the client's logger and a URL path mask set meanwhile apply to the restored validator in the client's
-            # view of it (runInValidatorView(); qore#6947)
-            if (self.validator === placeholder) {
-                self.validator = v;
-                validator_base_path = remove token_validator_base_path;
-                remove token_validator;
-            }
+            defer_thread_cancel(sub () { restoreSwappedValidator(v, placeholder); });
         }
 
         # save URL in case the token URL is on a completely different server
@@ -10327,13 +10470,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *string token_url_set;
         if (set_url) {
             setURL(oauth2_token_url);
-            token_url_set = getURL();
+            token_url_set = HTTPClient::getURL();
         }
         # restore the URL on exit if necessary: not when the login response has pointed the client at another URL
         # (ex: the URL of the account or instance that it gives), also when its processing fails after that, nor when
         # another thread has changed the URL meanwhile (qore#9124)
-        on_exit if (set_url && getURL() == token_url_set) {
-            setURL(orig_url);
+        # (with thread cancellation deferred, with no method that a subclass can override; qore#9623)
+        on_exit if (set_url) {
+            defer_thread_cancel(sub () { restoreTokenRequestURL(token_url_set, orig_url); });
         }
 
         # restore the old serialization option on exit
@@ -12291,7 +12435,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
         real_url = client.getURL();
         if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(client, logger);
+            Logger::LoggerWrapper::setLoggerOf(client, logger, self);
         }
         return new RestPingPollOperation(self, client, ping_opts, logger);
     }
@@ -14275,7 +14419,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             setClientUrl(conn.real_url);
             prc = other_origin_rc = cast<RestClient>(rc.copyForOtherOrigin(other_ping_origin));
             if (ping_logger) {
-                Logger::LoggerWrapper::setLoggerOf(prc, ping_logger);
+                Logger::LoggerWrapper::setLoggerOf(prc, ping_logger, self);
             }
         } else {
             checkUrl();

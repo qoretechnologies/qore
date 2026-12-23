@@ -33,14 +33,14 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.31
-%requires Logger >= 1.6
+%requires Logger >= 1.7
 %requires(reexport) Swagger
 %requires(reexport) RestClientIo >= 1.9
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,13 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_8 SwaggerDataProvider v1.8
+    - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
+      @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
+      the object that gives the logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection swaggerdataprovider_v1_7 SwaggerDataProvider v1.7
     - Form array items with the \c byte format are now Base64-encoded once (qore#9681).

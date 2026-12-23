@@ -26,7 +26,7 @@
 
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
-%requires Logger >= 1.3
+%requires Logger >= 1.7
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.1
@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.13";
+    version = "1.14";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,21 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_14 Version 1.14
+    - trusted code may change the state of a
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" that sandboxed code created, such as
+      by setting the logger of a REST client of such code or releasing it, which was refused with \c PERMISSION-DENIED,
+      as the code of such a manager runs governed by the sandbox;
+      @ref HttpClientIo::HttpClientConnectionManager::setLogger() "HttpClientConnectionManager::setLogger()" accepts the
+      logger that trusted code gives a manager that it created for sandboxed code with
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()"; requires Logger 1.7
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" inherits
+      @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation", so that a manager gets back the logger that it had
+      after a failed logger change of a client of its owner; after a failed change through a client of another owner,
+      a shared connection manager can keep the logger of that change until its logger is set again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection httpclientio_v1_13 Version 1.13
     - added
