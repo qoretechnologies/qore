@@ -34,7 +34,7 @@
 %requires QoreRagTypes
 
 module MistralRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Mistral AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -93,8 +93,9 @@ printf("%Y\n", ans.body);
     reports which models cannot turn hidden reasoning off (\c reasoning_always_on): Large 4 and dated Magistral models. A
     reasoning token budget of zero or @ref QoreLlmUtils::LlmRequestOptions::disable_reasoning "disable_reasoning"
     selects the model's lowest effort: \c none where the model accepts it, and \c low on Large 4, which always
-    reasons (\c low still returns a thinking chunk and spends reasoning tokens). Requests for models whose
-    reasoning controls have not been verified are sent as given.
+    reasons (\c low still returns a thinking chunk and spends reasoning tokens). For Large 4, a configured
+    \c reasoning_effort of \c none also selects \c low unless the request supplies its own effort.
+    Requests for models whose reasoning controls have not been verified are sent as given.
 
     Mistral connections belong to the Mistral AI app and offer the supported API versions; the connection ping
     verifies the API key with the model listing.
@@ -115,6 +116,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section MistralRestClientRelnotes Release Notes
+
+    @subsection MistralRestClientv1_5 MistralRestClient v1.5
+    - @ref MistralRestClient::MistralLlmProvider "MistralLlmProvider" maps a configured default effort of
+      \c none to \c low when the request uses Mistral Large 4 (<a
+      href="https://github.com/qoretechnologies/qore/issues/9713">issue 9713</a>)
 
     @subsection MistralRestClientv1_4 MistralRestClient v1.4
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -482,6 +488,11 @@ public class MistralLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     private hash<auto> finalizeOpenAiRequestBody(hash<auto> body,
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
         body = OpenAiRestClient::OpenAiLlmProvider::finalizeOpenAiRequestBody(body, opts);
+        # The base provider has merged body_options, so use the final model and preserve either request override.
+        if (body.reasoning_effort == "none" && !exists opts.reasoning_effort
+                && !exists opts.body_options.reasoning_effort && body.model.val()) {
+            body = applyReasoningOff(body);
+        }
         if (body.temperature == 0 && !exists body.top_p) {
             body.top_p = 1.0;
         }
