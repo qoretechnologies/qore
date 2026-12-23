@@ -2279,14 +2279,17 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
       @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration never waits for a builtin method that stores a
-      value in an object that it reaches, or attaches code to it: it marks the object at once and reads the value that
-      the method is storing with the contents of the object, or fails if code that a sandbox governs is attaching code
-      to the object or removing code from it (the method is not refused: it was made to an object that was not
-      registered; a registration that fails while such code removes something can be made again once the removal has
-      ended); a method that sees the mark checks its value before it stores it, so a refusal stores nothing.  A
-      registration made from the code that such a method runs (between its check and its store) fails as busy
-      (\c SANDBOX-REGISTRATION-ERROR) and can be retried.  A change of a member whose current value has more than 256
+      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle,
+      as its contents belong to the %Program and are not part of the registration: an import or a module load that
+      such code makes into it after the registration follows the rules of the %Program itself.  A
+      registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
+      to it: it marks the object at once and reads the value that the method is storing with the contents of the
+      object, or fails if code that a sandbox governs is attaching code to the object or removing code from it (the
+      method is not refused: it was made to an object that was not registered; a registration that fails while such
+      code removes something can be made again once the removal has ended); a method that sees the mark checks its
+      value before it stores it, so a refusal stores nothing. A registration made from the code that such a method runs
+      (between its check and its store) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried.
+      A change of a member whose current value has more than 256
       levels of nesting below it, or holds more
       than 1000000 values in all (the value itself included), is refused, as the value cannot be compared with its new
       value; the refusal names the current value as the cause, and code that no sandbox governs can change the member.
