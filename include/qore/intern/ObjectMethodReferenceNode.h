@@ -86,6 +86,14 @@ private:
     //! the method of the declared class (qc), resolved when parsing; nullptr if qc is not set; used for an object of
     //! that class, and for a static method
     const QoreMethod* m;
+    //! the node gives what a call exp{"method"}(...) calls (qore#9710; see qore_make_brace_call_target())
+    bool brace_call = false;
+    //! the node is a reference \\exp{"method"}(): for a hash it gives the code that the call exp{"method"}() calls
+    //! (qore#9710; see qore_make_hash_code_reference())
+    bool brace_ref = false;
+    //! with brace_ref: the expression has a declared hash type, so that no value is a hash without the key, as for the
+    //! call exp{"method"}()
+    bool brace_ref_hash = false;
 
     //! the single-class cache of the method resolved at run time for the class of the object
     /** Unless the method of the declared class (m) applies, the method is resolved for the class of each object, as
@@ -106,8 +114,9 @@ private:
 
     DLLLOCAL virtual ~ParseObjectMethodReferenceNode();
 
+    //! the target of a call can be any value; a reference \\exp{"method"}() can be to a closure in a hash (qore#9710)
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
-        return callReferenceTypeInfo;
+        return brace_call ? nullptr : brace_ref ? codeTypeInfo : callReferenceTypeInfo;
     }
 
     //! binds the method of a reference deferred by parseInitImpl() once the abstract methods are resolved (qore#7411)
@@ -133,7 +142,9 @@ public:
     /** See copy_value_and_resolve_lvar_refs(); the new thread evaluates the copy
     */
     DLLLOCAL ParseObjectMethodReferenceNode(const ParseObjectMethodReferenceNode& old, QoreValue n_exp)
-            : AbstractParseObjectMethodReferenceNode(old), exp(n_exp), method(old.method), qc(old.qc), m(old.m) {
+            : AbstractParseObjectMethodReferenceNode(old), exp(n_exp), method(old.method), qc(old.qc), m(old.m),
+            brace_call(old.brace_call), brace_ref(old.brace_ref),
+            brace_ref_hash(old.brace_ref_hash) {
         // the run-time cache of the copy starts empty (see rt_class_id)
     }
 
@@ -147,6 +158,34 @@ public:
         exp.discard(xsink);
         exp = QoreValue();
         return AbstractParseObjectMethodReferenceNode::derefImpl(xsink);
+    }
+
+    //! makes the node give what a call exp{"method"}(...) calls, where \a method is a built-in hash method (qore#9710)
+    DLLLOCAL void setBraceCall() {
+        brace_call = true;
+    }
+
+    //! makes the node a reference \\exp{"method"}(), where \a method is a built-in hash method (qore#9710)
+    /** @param declared_hash true if the expression has a declared hash type (see parseInitImpl())
+    */
+    DLLLOCAL void setBraceReference(bool declared_hash = false) {
+        brace_ref = true;
+        brace_ref_hash = declared_hash;
+    }
+
+    //! Returns true if the node is a reference \\exp{"method"}() with an expression that can be a hash
+    DLLLOCAL bool isBraceReference() const {
+        return brace_ref;
+    }
+
+    //! Returns true if the node is a reference \\exp{"method"}() with an expression of a declared hash type
+    DLLLOCAL bool isDeclaredHashBraceReference() const {
+        return brace_ref && brace_ref_hash;
+    }
+
+    //! Returns true if the node gives what a call exp{"method"}(...) calls
+    DLLLOCAL bool isBraceCall() const {
+        return brace_call;
     }
 
     //! Returns the object expression (for IR local variable analysis)

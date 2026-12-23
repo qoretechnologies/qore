@@ -56,6 +56,7 @@
 static QoreClass* po_list[NODE_ARRAY_LEN + 2];
 static QoreClass* pseudo_buffer;
 static QoreClass* pseudo_char;
+uint64_t qore_pseudo_hash_first_char_mask[4] = {0, 0, 0, 0};
 
 // int <x>.typeCode()
 static QoreValue PSEUDONULL_typeCode(QoreObject *ignored, AbstractQoreNode *node, const QoreListNode *args, ExceptionSink *xsink) {
@@ -122,6 +123,21 @@ void pseudo_classes_init() {
     }
     qore_pseudo_init_no_args_calls(*pseudo_buffer);
     qore_pseudo_init_no_args_calls(*pseudo_char);
+
+    // Populate the first-byte bitmask of all <hash> and inherited <value> pseudo-method names (qore#9710)
+    memset(qore_pseudo_hash_first_char_mask, 0, sizeof(qore_pseudo_hash_first_char_mask));
+    auto add_hash_method_mask = [](const QoreClass* cls) {
+        QoreMethodIterator mi(*cls);
+        while (mi.next()) {
+            const char* name = mi.getMethod()->getName();
+            if (name && name[0]) {
+                unsigned char c = static_cast<unsigned char>(name[0]);
+                qore_pseudo_hash_first_char_mask[c >> 6] |= (1ULL << (c & 63));
+            }
+        }
+    };
+    add_hash_method_mask(QC_PSEUDOVALUE);
+    add_hash_method_mask(po_list[NT_HASH]);
 
 #ifdef DEBUG
     // called after the static system namespace is set up (qore_init()): every builtin class of it has all its base
@@ -353,6 +369,24 @@ bool pseudo_classes_object_has_method(const char* mname) {
     ClassAccess access = Public;
     return qore_class_private::get(*pseudo_get_class(NT_OBJECT))->runtimeFindCommittedMethod(mname, access, nullptr)
         != nullptr;
+}
+
+const QoreMethod* pseudo_classes_find_hash_method_slow(const char* mname) {
+    ClassAccess access = Public;
+    return qore_class_private::get(*po_list[NT_HASH])->runtimeFindCommittedMethod(mname, access, nullptr);
+}
+
+QoreValue pseudo_hash_method_eval(const QoreMethod& m, const QoreValue h, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    assert(h.getType() == NT_HASH);
+    return qore_class_private::evalPseudoMethod(po_list[NT_HASH], &m, nullptr, h, args, rc_get_current_ref(), xsink);
+}
+
+QoreValue pseudo_hash_method_eval(LexicalSemanticPolicy policy, const QoreMethod& m, const QoreValue h,
+        const QoreListNode* args, ExceptionSink* xsink) {
+    assert(h.getType() == NT_HASH);
+    return qore_class_private::get(*po_list[NT_HASH])->evalPseudoMethodWithPolicy<true>(policy, &m, nullptr, h, args,
+        rc_get_current_ref(), xsink);
 }
 
 const QoreMethod* pseudo_classes_find_method(const QoreTypeInfo* typeInfo, const char* mname, QoreClass*& qc, bool& possible_match) {

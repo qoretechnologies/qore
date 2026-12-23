@@ -1022,6 +1022,13 @@ public:
         return c_str ? c_str : "copy";
     }
 
+    //! gives the arguments of a call that is not initialized to the node that replaces the call
+    DLLLOCAL QoreParseListNode* takeParseArgs() {
+        QoreParseListNode* rv = parse_args;
+        parse_args = nullptr;
+        return rv;
+    }
+
     DLLLOCAL const char* getRawName() const {
         return c_str;
     }

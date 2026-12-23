@@ -21,6 +21,39 @@ class PseudoMethodValueTypeObject {
     }
 }
 
+#! a receiver whose methods are declared with the types of the receivers of the calls below
+class PseudoMethodValueTypeSource {
+    *string firstKey() {
+        return NOTHING;
+    }
+    list<string> keys() {
+        return ();
+    }
+    int size() {
+        return 0;
+    }
+}
+
+#! gives a value of any type where a call through the parent class declares another one: a method that overrides
+#! another can be declared with another return type
+class PseudoMethodValueTypeAny inherits PseudoMethodValueTypeSource {
+    private {
+        auto v;
+    }
+    constructor(auto v) {
+        self.v = v;
+    }
+    auto firstKey() {
+        return v;
+    }
+    auto keys() {
+        return v;
+    }
+    auto size() {
+        return v;
+    }
+}
+
 string sub pmvt_result(code c) {
     try {
         # without the addresses of closures and objects
@@ -31,32 +64,32 @@ string sub pmvt_result(code c) {
 }
 
 # calls of methods of <string> (firstKey() is declared to return *string)
-auto sub pmvt_fk_size(hash h) { return h.firstKey().size(); }
-auto sub pmvt_fk_strlen(hash h) { return h.firstKey().strlen(); }
-auto sub pmvt_fk_length(hash h) { return h.firstKey().length(); }
-auto sub pmvt_fk_substr(hash h) { return h.firstKey().substr(0, 16); }
-auto sub pmvt_fk_upr(hash h) { return h.firstKey().upr(); }
-auto sub pmvt_fk_lwr(hash h) { return h.firstKey().lwr(); }
-auto sub pmvt_fk_find(hash h) { return h.firstKey().find("b"); }
-auto sub pmvt_fk_split(hash h) { return h.firstKey().split(","); }
-auto sub pmvt_fk_equal_partial(hash h) { return h.firstKey().equalPartial("a"); }
-auto sub pmvt_fk_to_string(hash h) { return h.firstKey().toString(); }
-auto sub pmvt_fk_encoding(hash h) { return h.firstKey().encoding(); }
-auto sub pmvt_fk_empty(hash h) { return h.firstKey().empty(); }
-auto sub pmvt_fk_val(hash h) { return h.firstKey().val(); }
-auto sub pmvt_fk_type(hash h) { return h.firstKey().type(); }
+auto sub pmvt_fk_size(PseudoMethodValueTypeSource h) { return h.firstKey().size(); }
+auto sub pmvt_fk_strlen(PseudoMethodValueTypeSource h) { return h.firstKey().strlen(); }
+auto sub pmvt_fk_length(PseudoMethodValueTypeSource h) { return h.firstKey().length(); }
+auto sub pmvt_fk_substr(PseudoMethodValueTypeSource h) { return h.firstKey().substr(0, 16); }
+auto sub pmvt_fk_upr(PseudoMethodValueTypeSource h) { return h.firstKey().upr(); }
+auto sub pmvt_fk_lwr(PseudoMethodValueTypeSource h) { return h.firstKey().lwr(); }
+auto sub pmvt_fk_find(PseudoMethodValueTypeSource h) { return h.firstKey().find("b"); }
+auto sub pmvt_fk_split(PseudoMethodValueTypeSource h) { return h.firstKey().split(","); }
+auto sub pmvt_fk_equal_partial(PseudoMethodValueTypeSource h) { return h.firstKey().equalPartial("a"); }
+auto sub pmvt_fk_to_string(PseudoMethodValueTypeSource h) { return h.firstKey().toString(); }
+auto sub pmvt_fk_encoding(PseudoMethodValueTypeSource h) { return h.firstKey().encoding(); }
+auto sub pmvt_fk_empty(PseudoMethodValueTypeSource h) { return h.firstKey().empty(); }
+auto sub pmvt_fk_val(PseudoMethodValueTypeSource h) { return h.firstKey().val(); }
+auto sub pmvt_fk_type(PseudoMethodValueTypeSource h) { return h.firstKey().type(); }
 # calls of methods of <list> (keys() is declared to return list<string>)
-auto sub pmvt_k_size(hash h) { return h.keys().size(); }
-auto sub pmvt_k_first(hash h) { return h.keys().first(); }
-auto sub pmvt_k_last(hash h) { return h.keys().last(); }
-auto sub pmvt_k_join(hash h) { return h.keys().join(","); }
-auto sub pmvt_k_contains(hash h) { return h.keys().contains("a"); }
-auto sub pmvt_k_lsize(hash h) { return h.keys().lsize(); }
-auto sub pmvt_k_empty(hash h) { return h.keys().empty(); }
+auto sub pmvt_k_size(PseudoMethodValueTypeSource h) { return h.keys().size(); }
+auto sub pmvt_k_first(PseudoMethodValueTypeSource h) { return h.keys().first(); }
+auto sub pmvt_k_last(PseudoMethodValueTypeSource h) { return h.keys().last(); }
+auto sub pmvt_k_join(PseudoMethodValueTypeSource h) { return h.keys().join(","); }
+auto sub pmvt_k_contains(PseudoMethodValueTypeSource h) { return h.keys().contains("a"); }
+auto sub pmvt_k_lsize(PseudoMethodValueTypeSource h) { return h.keys().lsize(); }
+auto sub pmvt_k_empty(PseudoMethodValueTypeSource h) { return h.keys().empty(); }
 # calls of methods of <int> (size() is declared to return int)
-auto sub pmvt_s_abs(hash h) { return h.size().abs(); }
-auto sub pmvt_s_to_base(hash h) { return h.size().toBase(16); }
-auto sub pmvt_s_to_string(hash h) { return h.size().toString(); }
+auto sub pmvt_s_abs(PseudoMethodValueTypeSource h) { return h.size().abs(); }
+auto sub pmvt_s_to_base(PseudoMethodValueTypeSource h) { return h.size().toBase(16); }
+auto sub pmvt_s_to_string(PseudoMethodValueTypeSource h) { return h.size().toString(); }
 
 #! the cases that every execution mode makes through the dispatch of the call
 const PmvtCases = (
@@ -93,11 +126,7 @@ list<string> sub run_cases(bool fast) {
     for (int round = 0; round < 3; ++round) {
         foreach hash<auto> i in (values.pairIterator()) {
             auto v = i.value;
-            hash h = {
-                "firstKey": auto sub () { return v; },
-                "keys": auto sub () { return v; },
-                "size": auto sub () { return v; },
-            };
+            PseudoMethodValueTypeAny h(v);
             foreach string c in (fast ? PmvtFastCases : PmvtCases) {
                 rv += sprintf("%d %s %s: %s", round, i.key, c,
                     pmvt_result(auto sub () { return call_function("pmvt_" + c, h); }));

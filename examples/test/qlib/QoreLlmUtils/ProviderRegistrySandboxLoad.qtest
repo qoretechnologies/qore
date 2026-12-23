@@ -154,7 +154,7 @@ foreach hash<auto> c in ((
             return LlmProviderRegistry::getFactory(\"anthropic\"); }},
     )) {
     bool before = get_module_hash().hasKey(c.mod);
-    auto v = c.get();
+    auto v = c{\"get\"}();
     controls{c.name} = {
         \"before\": before,
         \"found\": exists v,

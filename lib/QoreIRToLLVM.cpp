@@ -259,10 +259,11 @@ static bool qore_ir_is_non_overridable_method_target(const QoreClass* qc,
 }
 
 // Pseudo dot-eval helpers such as size()/className() cannot be blindly inlined:
-// AST semantics first check object methods and hash member callrefs, then fall
-// back to pseudo-method dispatch.  The qore_rt_pseudo_* helpers intentionally
-// skip that name-dispatch step, so callers must prove object/hash dispatch is
-// impossible before selecting them.
+// AST semantics first check object methods, then fall back to pseudo-method
+// dispatch (the built-in methods of hashes come before code stored in the hash,
+// qore#9710).  The qore_rt_pseudo_* helpers intentionally skip that name-dispatch
+// step, so callers must prove object dispatch is impossible before selecting
+// them.
 
 static bool qore_ir_is_list_bool_pseudo_fast_path(const QoreMethod* method, const QoreClass* qc,
         bool& invert_empty) {

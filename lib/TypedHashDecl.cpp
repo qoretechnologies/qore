@@ -41,6 +41,7 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QorePseudoMethods.h"
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
 
@@ -157,6 +158,31 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
     else assert(!parseTypeInfo);
 #endif
     refreshInitializationFilter();
+
+    // Warn under QP_WARN_LANGUAGE_TRAPS when a hashdecl declares a code member with the same name as a built-in hash
+    // pseudo-method, since h.<name>() calls the built-in method rather than the member (qore#9710)
+    if (typeInfo && QoreTypeInfo::hasType(typeInfo) && pseudo_classes_hash_has_method(name)) {
+        const QoreTypeInfo* val_type = qore_get_value_type(typeInfo);
+        bool is_code_member = (val_type == codeTypeInfo || QoreTypeInfo::getComplexCodeType(val_type) != nullptr);
+        if (is_code_member) {
+            QoreProgram* pgm = getProgram();
+            if (pgm && pgm->checkWarning(QP_WARN_LANGUAGE_TRAPS)) {
+                QoreStringMaker suggestion("h{\"%s\"}()", name);
+                QoreDiagnosticMetadata metadata("HASHDECL-CODE-MEMBER-SHADOWS-HASH-METHOD",
+                    "a hashdecl code member with the name of a built-in hash method is shadowed by the built-in "
+                    "method in h.<name>() calls; use h{\"<name>\"}() to invoke the member");
+                metadata.addFact("member", name);
+                metadata.addFact("type", QoreTypeInfo::getName(typeInfo));
+                metadata.addSuggestion(suggestion.c_str());
+                metadata.addFix("rename the member or invoke it via h{\"<name>\"}()", "review-required");
+                QoreStringNode* desc = new QoreStringNodeMaker("hashdecl member '%s' has code type '%s' and the same "
+                    "name as a built-in hash method; calling h.%s() calls the built-in hash method, not this member "
+                    "(use h{\"%s\"}() to call the member)", name, QoreTypeInfo::getName(typeInfo), name, name);
+                qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_LANGUAGE_TRAPS, "LANGUAGE-TRAP", desc,
+                    metadata);
+            }
+        }
+    }
 
     if (!exp) {
         return err;

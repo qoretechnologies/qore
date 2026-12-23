@@ -2,8 +2,8 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# The code members of an LlmAsyncSubmission are called as methods of the hash: get() calls the member's code, which
-# the pseudo-method <hash>::get() does not accept without arguments (qore#2703).
+# The code members of an LlmAsyncSubmission can be called as methods of the hash: none has the name of a built-in hash
+# method, which would be called instead (qore#9710).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -22,9 +22,9 @@ public class LlmAsyncSubmissionGetTest inherits QUnit::Test {
         hash<QoreLlmUtils::LlmAsyncSubmission> submission = <QoreLlmUtils::LlmAsyncSubmission>{
             "cancel": sub () { cancelled = True; },
             "is_done": bool sub () { return True; },
-            "get": auto sub () { return {"response": "ok"}; },
+            "get_response": auto sub () { return {"response": "ok"}; },
         };
-        assertEq({"response": "ok"}, submission.get());
+        assertEq({"response": "ok"}, submission.get_response());
         assertTrue(submission.is_done());
         submission.cancel();
         assertTrue(cancelled);

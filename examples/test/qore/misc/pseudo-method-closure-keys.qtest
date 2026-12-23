@@ -1,407 +1,471 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
+# Built-in hash pseudo-methods take precedence over closures and call references stored under their name (qore#9710).
+
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
-%exec-class PseudoMethodClosureKeys
+%exec-class PseudoMethodClosureKeysTest
 
-#! a hashdecl whose members of the names of pseudo-methods hold code ("keys" is a keyword, which cannot name a member)
-hashdecl ClosureKeysDecl {
-    code get;
+hashdecl ClosureKeyDecl {
     code at;
+    code callp;
+    code compareKeys;
+    code complexType;
+    code contextIterator;
+    code empty;
+    code firstKey;
+    code firstValue;
+    code fullType;
+    code get;
+    code hasKey;
+    code hasKeyValue;
+    code intp;
+    code isEnum;
+    code isSame;
+    code iterator;
+    code keyIterator;
+    code lastKey;
+    code lastValue;
+    code lsize;
+    code pairIterator;
     code size;
+    code sizep;
+    code strp;
+    code toBool;
+    code toFloat;
+    code toInt;
+    code toNumber;
+    code toString;
+    code type;
+    code typeCode;
+    code val;
+    code values;
+    code other;
 }
 
-#! a hashdecl whose member "get" has a code type with a return type
-hashdecl ClosureKeysTypedGet {
+hashdecl SimpleGetDecl {
     code<int()> get;
+    code<int()> other;
 }
 
-#! a hashdecl whose member "get" cannot hold code
-hashdecl ClosureKeysIntGet {
-    int get = 1;
+hashdecl NonCodeDecl {
+    string type = "t";
+    int size = 1;
 }
 
-#! a hashdecl without a member "get"
-hashdecl ClosureKeysNoGet {
-    int x = 1;
-}
+public class PseudoMethodClosureKeysTest inherits QUnit::Test {
+    private {
+        const AllHashMethods = (
+            "at", "callp", "compareKeys", "complexType", "contextIterator", "empty",
+            "firstKey", "firstValue", "fullType", "get", "hasKey", "hasKeyValue",
+            "intp", "isEnum", "isSame", "iterator", "keyIterator", "keys",
+            "lastKey", "lastValue", "lsize", "pairIterator", "size", "sizep",
+            "strp", "toBool", "toFloat", "toInt", "toNumber", "toString",
+            "type", "typeCode", "val", "values",
+        );
+    }
 
-#! a call of a closure under a key of the name of a pseudo-method of a hash with arguments that the pseudo-method does
-#! not accept is resolved at run time when the hash can hold code under the key (qore#2703)
-class PseudoMethodClosureKeys inherits QUnit::Test {
-    constructor() : QUnit::Test("PseudoMethodClosureKeys", "1.0") {
-        addTestCase("hash", \plainHash());
-        addTestCase("hash<auto>", \autoHash());
-        addTestCase("*hash<auto>", \autoHashOrNothing());
-        addTestCase("*hash", \plainHashOrNothing());
-        addTestCase("hash<string, code>", \codeHash());
-        addTestCase("auto", \autoReceiver());
-        addTestCase("hashdecl", \hashDecl());
-        addTestCase("hashdecl code type", \hashDeclTypedMember());
-        addTestCase("call reference", \callReference());
-        addTestCase("matched calls are bound", \matchedCallsBound());
-        addTestCase("receivers that cannot hold code", \noCodeReceivers());
-        addTestCase("narrowed variables", \narrowedVariables());
-        addTestCase("hashdecl inheritance", \hashDeclInheritance());
-        addTestCase("generic hashdecl", \genericHashDecl());
-        addTestCase("optional code member", \optionalCodeMember());
-        addTestCase("no code under the key", \noCodeUnderKey());
-        addTestCase("named arguments", \namedArgs());
+    constructor() : Test("PseudoMethodClosureKeysTest", "1.0") {
+        addTestCase("all built-in hash methods win across receiver types", \allBuiltinsAllReceiversTest());
+        addTestCase("wrong arguments raise errors instead of calling stored code", \wrongArgsTest());
+        addTestCase("call without a value (*hash)", \noValueTest());
+        addTestCase("non-built-in names still call stored code", \otherNamesTest());
+        addTestCase("indexing calls stored code under built-in names", \indexingCallsStoredCodeTest());
+        addTestCase("weak hash references", \weakHashRefTest());
+        addTestCase("call references to hash methods", \callReferenceTest());
+        addTestCase("parse-time return types preserved", \parseTimeReturnTypesTest());
+        addTestCase("builtin call_pseudo and call_pseudo_args", \builtinCallPseudoTest());
+        addTestCase("hashdecl language-traps parse warning", \hashdeclWarningTest());
         set_return_value(main());
     }
 
-    #! the closures, which return their name and the arguments that they were called with
-    static hash<auto> makeKeys() {
-        return {
-            "get": hash<auto> sub (...) { return {"name": "get", "args": argv ?? ()}; },
-            "at": hash<auto> sub (...) { return {"name": "at", "args": argv ?? ()}; },
-            "size": hash<auto> sub (...) { return {"name": "size", "args": argv ?? ()}; },
-            "keys": hash<auto> sub (...) { return {"name": "keys", "args": argv ?? ()}; },
-            "x": 1,
-        };
-    }
-
-    #! the closures in a hash whose values are code
-    static hash<string, code> makeCodeKeys() {
-        hash<string, code> rv;
-        foreach hash<auto> i in (makeKeys().pairIterator()) {
-            if (i.value.typeCode() == NT_CLOSURE) {
-                rv{i.key} = i.value;
-            }
+    private hash<string, code> makePoisonMap() {
+        hash<string, code> h = {};
+        foreach string m in (AllHashMethods) {
+            string name = m;
+            h{name} = auto sub (...) {
+                throw "POISON-CLOSURE-CALLED", sprintf("stored closure '%s' must not be called", name);
+            };
         }
-        return rv;
+        h.other = string sub (int x) { return sprintf("other:%d", x); };
+        return h;
     }
 
-    #! a hash without code, whose type the caller does not know
-    static hash<auto> plain() {
-        return {"a": 1};
+    private checkAllMethodsOnHash(hash h, string label) {
+        assertEq(35, h.size(), label + ": size()");
+        assertEq(1, h.lsize(), label + ": lsize()");
+        assertFalse(h.empty(), label + ": empty()");
+        assertTrue(h.val(), label + ": val()");
+        assertTrue(h.sizep(), label + ": sizep()");
+        assertFalse(h.intp(), label + ": intp()");
+        assertFalse(h.strp(), label + ": strp()");
+        assertFalse(h.callp(), label + ": callp()");
+        assertFalse(h.isEnum(), label + ": isEnum()");
+        assertEq(NT_HASH, h.typeCode(), label + ": typeCode()");
+        assertEq("hash", h.type(), label + ": type()");
+        assertFalse(h.complexType(), label + ": complexType()");
+        assertEq("hash", h.fullType(), label + ": fullType()");
+        assertEq(0, h.toInt(), label + ": toInt()");
+        assertEq(0.0, h.toFloat(), label + ": toFloat()");
+        assertEq(0n, h.toNumber(), label + ": toNumber()");
+        assertTrue(h.toBool(), label + ": toBool()");
+        assertEq("", h.toString(), label + ": toString()");
+        assertEq(35, h.keys().size(), label + ": keys()");
+        assertEq(35, h.values().size(), label + ": values()");
+        assertEq("at", h.firstKey(), label + ": firstKey()");
+        assertEq("other", h.lastKey(), label + ": lastKey()");
+        assertTrue(h.firstValue().callp(), label + ": firstValue()");
+        assertTrue(h.lastValue().callp(), label + ": lastValue()");
+        assertTrue(h.hasKey("keys"), label + ": hasKey()");
+        assertFalse(h.hasKey("missing"), label + ": hasKey(missing)");
+        assertTrue(h.hasKeyValue("keys"), label + ": hasKeyValue()");
+        assertTrue(h.at("keys").callp(), label + ": at()");
+        assertEq("fallback", h.get("missing", "fallback"), label + ": get()");
+        assertTrue(h.get("keys", "fallback").callp(), label + ": get(existing)");
+        assertTrue(h.compareKeys(h), label + ": compareKeys()");
+        assertTrue(h.isSame(h), label + ": isSame()");
+        assertTrue(h.iterator() instanceof AbstractIterator, label + ": iterator()");
+        assertTrue(h.keyIterator() instanceof AbstractIterator, label + ": keyIterator()");
+        assertTrue(h.pairIterator() instanceof AbstractIterator, label + ": pairIterator()");
+        assertTrue(h.contextIterator() instanceof AbstractIterator, label + ": contextIterator()");
+        assertEq("other:7", h.other(7), label + ": other()");
     }
 
-    #! the expected result of a call of a closure
-    static hash<auto> r(string name, list<auto> args = ()) {
-        return {"name": name, "args": args};
+    private checkAllMethodsOnHashAuto(hash<auto> h, string label) {
+        assertEq(35, h.size(), label + ": size()");
+        assertEq(1, h.lsize(), label + ": lsize()");
+        assertFalse(h.empty(), label + ": empty()");
+        assertTrue(h.val(), label + ": val()");
+        assertTrue(h.sizep(), label + ": sizep()");
+        assertFalse(h.intp(), label + ": intp()");
+        assertFalse(h.strp(), label + ": strp()");
+        assertFalse(h.callp(), label + ": callp()");
+        assertFalse(h.isEnum(), label + ": isEnum()");
+        assertEq(NT_HASH, h.typeCode(), label + ": typeCode()");
+        assertEq("hash", h.type(), label + ": type()");
+        assertTrue(h.complexType(), label + ": complexType()");
+        assertEq("hash<string, code>", h.fullType(), label + ": fullType()");
+        assertEq(0, h.toInt(), label + ": toInt()");
+        assertEq(0.0, h.toFloat(), label + ": toFloat()");
+        assertEq(0n, h.toNumber(), label + ": toNumber()");
+        assertTrue(h.toBool(), label + ": toBool()");
+        assertEq("", h.toString(), label + ": toString()");
+        assertEq(35, h.keys().size(), label + ": keys()");
+        assertEq(35, h.values().size(), label + ": values()");
+        assertEq("at", h.firstKey(), label + ": firstKey()");
+        assertEq("other", h.lastKey(), label + ": lastKey()");
+        assertTrue(h.firstValue().callp(), label + ": firstValue()");
+        assertTrue(h.lastValue().callp(), label + ": lastValue()");
+        assertTrue(h.hasKey("keys"), label + ": hasKey()");
+        assertTrue(h.hasKeyValue("keys"), label + ": hasKeyValue()");
+        assertTrue(h.at("keys").callp(), label + ": at()");
+        assertEq("fallback", h.get("missing", "fallback"), label + ": get()");
+        assertTrue(h.compareKeys(h), label + ": compareKeys()");
+        assertTrue(h.isSame(h), label + ": isSame()");
+        assertTrue(h.iterator() instanceof AbstractIterator, label + ": iterator()");
+        assertTrue(h.keyIterator() instanceof AbstractIterator, label + ": keyIterator()");
+        assertTrue(h.pairIterator() instanceof AbstractIterator, label + ": pairIterator()");
+        assertTrue(h.contextIterator() instanceof AbstractIterator, label + ": contextIterator()");
+        assertEq("other:8", h.other(8), label + ": other()");
     }
 
-    #! returns the exception that the call raises; fails the test if it raises none
-    private hash<ExceptionInfo> getException(code c) {
-        try {
-            c();
-        } catch (hash<ExceptionInfo> ex) {
-            return ex;
+    private checkAllMethodsOnHashStringCode(hash<string, code> h, string label) {
+        assertEq(35, h.size(), label + ": size()");
+        assertEq(1, h.lsize(), label + ": lsize()");
+        assertFalse(h.empty(), label + ": empty()");
+        assertTrue(h.val(), label + ": val()");
+        assertTrue(h.sizep(), label + ": sizep()");
+        assertFalse(h.intp(), label + ": intp()");
+        assertFalse(h.strp(), label + ": strp()");
+        assertFalse(h.callp(), label + ": callp()");
+        assertFalse(h.isEnum(), label + ": isEnum()");
+        assertEq(NT_HASH, h.typeCode(), label + ": typeCode()");
+        assertEq("hash", h.type(), label + ": type()");
+        assertTrue(h.complexType(), label + ": complexType()");
+        assertEq("hash<string, code>", h.fullType(), label + ": fullType()");
+        assertEq(0, h.toInt(), label + ": toInt()");
+        assertEq(0.0, h.toFloat(), label + ": toFloat()");
+        assertEq(0n, h.toNumber(), label + ": toNumber()");
+        assertTrue(h.toBool(), label + ": toBool()");
+        assertEq("", h.toString(), label + ": toString()");
+        assertEq(35, h.keys().size(), label + ": keys()");
+        assertEq(35, h.values().size(), label + ": values()");
+        assertEq("at", h.firstKey(), label + ": firstKey()");
+        assertEq("other", h.lastKey(), label + ": lastKey()");
+        assertTrue(h.firstValue().callp(), label + ": firstValue()");
+        assertTrue(h.lastValue().callp(), label + ": lastValue()");
+        assertTrue(h.hasKey("keys"), label + ": hasKey()");
+        assertTrue(h.hasKeyValue("keys"), label + ": hasKeyValue()");
+        assertTrue(h.at("keys").callp(), label + ": at()");
+        assertEq("fallback", h.get("missing", "fallback"), label + ": get()");
+        assertTrue(h.compareKeys(h), label + ": compareKeys()");
+        assertTrue(h.isSame(h), label + ": isSame()");
+        assertTrue(h.iterator() instanceof AbstractIterator, label + ": iterator()");
+        assertTrue(h.keyIterator() instanceof AbstractIterator, label + ": keyIterator()");
+        assertTrue(h.pairIterator() instanceof AbstractIterator, label + ": pairIterator()");
+        assertTrue(h.contextIterator() instanceof AbstractIterator, label + ": contextIterator()");
+        assertEq("other:9", h.other(9), label + ": other()");
+    }
+
+    private checkAllMethodsOnHashdecl(hash<ClosureKeyDecl> h, string label) {
+        assertEq(34, h.size(), label + ": size()");
+        assertEq(1, h.lsize(), label + ": lsize()");
+        assertFalse(h.empty(), label + ": empty()");
+        assertTrue(h.val(), label + ": val()");
+        assertTrue(h.sizep(), label + ": sizep()");
+        assertFalse(h.intp(), label + ": intp()");
+        assertFalse(h.strp(), label + ": strp()");
+        assertFalse(h.callp(), label + ": callp()");
+        assertFalse(h.isEnum(), label + ": isEnum()");
+        assertEq(NT_HASH, h.typeCode(), label + ": typeCode()");
+        assertEq("hash", h.type(), label + ": type()");
+        assertTrue(h.complexType(), label + ": complexType()");
+        assertEq("hash<ClosureKeyDecl>", h.fullType(), label + ": fullType()");
+        assertEq(0, h.toInt(), label + ": toInt()");
+        assertEq(0.0, h.toFloat(), label + ": toFloat()");
+        assertEq(0n, h.toNumber(), label + ": toNumber()");
+        assertTrue(h.toBool(), label + ": toBool()");
+        assertEq("", h.toString(), label + ": toString()");
+        assertEq(34, h.keys().size(), label + ": keys()");
+        assertEq(34, h.values().size(), label + ": values()");
+        assertEq("at", h.firstKey(), label + ": firstKey()");
+        assertEq("other", h.lastKey(), label + ": lastKey()");
+        assertTrue(h.firstValue().callp(), label + ": firstValue()");
+        assertTrue(h.lastValue().callp(), label + ": lastValue()");
+        assertTrue(h.hasKey("size"), label + ": hasKey()");
+        assertTrue(h.hasKeyValue("size"), label + ": hasKeyValue()");
+        assertTrue(h.at("size").callp(), label + ": at()");
+        assertEq("fallback", h.get("missing", "fallback"), label + ": get()");
+        assertTrue(h.compareKeys(h), label + ": compareKeys()");
+        assertTrue(h.isSame(h), label + ": isSame()");
+        assertTrue(h.iterator() instanceof AbstractIterator, label + ": iterator()");
+        assertTrue(h.keyIterator() instanceof AbstractIterator, label + ": keyIterator()");
+        assertTrue(h.pairIterator() instanceof AbstractIterator, label + ": pairIterator()");
+        assertTrue(h.contextIterator() instanceof AbstractIterator, label + ": contextIterator()");
+        assertEq("other:10", h.other(10), label + ": other()");
+    }
+
+    private checkAllMethodsOnAuto(auto h, string label) {
+        assertEq(35, h.size(), label + ": size()");
+        assertEq(1, h.lsize(), label + ": lsize()");
+        assertFalse(h.empty(), label + ": empty()");
+        assertTrue(h.val(), label + ": val()");
+        assertTrue(h.sizep(), label + ": sizep()");
+        assertFalse(h.intp(), label + ": intp()");
+        assertFalse(h.strp(), label + ": strp()");
+        assertFalse(h.callp(), label + ": callp()");
+        assertFalse(h.isEnum(), label + ": isEnum()");
+        assertEq(NT_HASH, h.typeCode(), label + ": typeCode()");
+        assertEq("hash", h.type(), label + ": type()");
+        assertTrue(h.complexType(), label + ": complexType()");
+        assertEq("hash<string, code>", h.fullType(), label + ": fullType()");
+        assertEq(0, h.toInt(), label + ": toInt()");
+        assertEq(0.0, h.toFloat(), label + ": toFloat()");
+        assertEq(0n, h.toNumber(), label + ": toNumber()");
+        assertTrue(h.toBool(), label + ": toBool()");
+        assertEq("", h.toString(), label + ": toString()");
+        assertEq(35, h.keys().size(), label + ": keys()");
+        assertEq(35, h.values().size(), label + ": values()");
+        assertEq("at", h.firstKey(), label + ": firstKey()");
+        assertEq("other", h.lastKey(), label + ": lastKey()");
+        assertTrue(h.firstValue().callp(), label + ": firstValue()");
+        assertTrue(h.lastValue().callp(), label + ": lastValue()");
+        assertTrue(h.hasKey("keys"), label + ": hasKey()");
+        assertTrue(h.hasKeyValue("keys"), label + ": hasKeyValue()");
+        assertTrue(h.at("keys").callp(), label + ": at()");
+        assertEq("fallback", h.get("missing", "fallback"), label + ": get()");
+        assertTrue(h.compareKeys(h), label + ": compareKeys()");
+        assertTrue(h.isSame(h), label + ": isSame()");
+        assertTrue(h.iterator() instanceof AbstractIterator, label + ": iterator()");
+        assertTrue(h.keyIterator() instanceof AbstractIterator, label + ": keyIterator()");
+        assertTrue(h.pairIterator() instanceof AbstractIterator, label + ": pairIterator()");
+        assertTrue(h.contextIterator() instanceof AbstractIterator, label + ": contextIterator()");
+        assertEq("other:11", h.other(11), label + ": other()");
+    }
+
+    allBuiltinsAllReceiversTest() {
+        hash<string, code> poison = makePoisonMap();
+        hash<string, code> poison_hd = poison - "keys";
+        hash<ClosureKeyDecl> hd = cast<hash<ClosureKeyDecl>>(poison_hd);
+        checkAllMethodsOnHash(poison, "hash");
+        checkAllMethodsOnHashAuto(poison, "hash<auto>");
+        checkAllMethodsOnHashStringCode(poison, "hash<string, code>");
+        checkAllMethodsOnHashdecl(hd, "hashdecl");
+        checkAllMethodsOnAuto(poison, "auto(hash)");
+    }
+
+    private checkUntypedWrongArgs(auto h) {
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { h.get(); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { h.at(); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { h.at((1, 2)); });
+    }
+
+    wrongArgsTest() {
+        # Typed hash receivers reject wrong arguments at parse time even when code is stored under the name
+        list<string> bad_typed = (
+            "sub f() { hash<auto> h = {'get': int sub () { return 1; }}; h.get(); }",
+            "sub f() { hash h = {'at': int sub () { return 1; }}; h.at(); }",
+            "sub f() { hash<string, code> h = {'get': int sub () { return 1; }}; h.get(); }",
+            "hashdecl D { code<int()> get; } sub f() { hash<D> h = <D>{'get': int sub () { return 1; }}; h.get(); }",
+            "sub f() { hash<auto> h = {'at': int sub (list<auto> x) { return x.size(); }}; h.at((1, 2)); }",
+        );
+        foreach string src in (bad_typed) {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (src, "wrong-args"));
         }
-        fail("no exception raised");
-        # not reached
-        return <ExceptionInfo>{};
+
+        # Untyped receiver (not narrowed) rejects wrong arguments at runtime instead of calling the stored closure
+        checkUntypedWrongArgs({"get": int sub () { return 42; }, "at": int sub () { return 99; }});
     }
 
-    #! returns the first exception that parsing the code in a Program of its own raises; fails if it raises none
-    /** @param decls declarations
-        @param body the body of a function of the Program (the Program of the test has no top-level statements, which
-        a Program that it creates inherits)
-    */
-    private hash<ExceptionInfo> getParseException(string decls, string body) {
-        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
-        string src = sprintf("%s auto sub f() { %s }", decls, body);
-        try {
-            p.parse(src, "closure-keys");
-        } catch (hash<ExceptionInfo> ex) {
-            return ex;
-        }
-        fail(sprintf("no exception raised parsing: %s", src));
-        # not reached
-        return <ExceptionInfo>{};
+    noValueTest() {
+        *hash<auto> nh;
+        assertEq(0, nh.size());
+        assertTrue(nh.empty());
+        assertFalse(nh.val());
+        assertEq(NT_NOTHING, nh.typeCode());
+        assertEq("nothing", nh.type());
+        assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", sub () { nh.other(); });
     }
 
-    #! parses the code in a Program of its own and returns the value of its function f() with the body given
-    private auto parseAndCall(string decls, string body) {
-        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
-        p.parse(sprintf("%s auto sub f() { %s }", decls, body), "closure-keys");
-        return p.callFunction("f");
-    }
-
-    plainHash() {
-        hash h = makeKeys();
-        # calls that the pseudo-methods do not accept: no argument, an extra argument, an argument that is not a
-        # string
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys", ("a", 2)), h.keys("a", 2));
-        # calls that the pseudo-methods accept call the closures too
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        assertEq(r("keys"), h.keys());
-    }
-
-    autoHash() {
-        hash<auto> h = makeKeys();
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys", ("a", 2)), h.keys("a", 2));
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        assertEq(r("keys"), h.keys());
-
-        # the implicit argument of map typed from a list of hashes
-        list<hash<auto>> l = (makeKeys(), makeKeys());
-        assertEq((r("get"), r("get")), (map $1.get(), l));
-        assertEq((r("at", (1,2)), r("at", (1,2))), (map $1.at(1, 2), l));
-    }
-
-    autoHashOrNothing() {
-        *hash<auto> h = makeKeys();
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys", ("a", 2)), h.keys("a", 2));
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        assertEq(r("keys"), h.keys());
-    }
-
-    plainHashOrNothing() {
-        *hash h = makeKeys();
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys", ("a", 2)), h.keys("a", 2));
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        assertEq(r("keys"), h.keys());
-    }
-
-    codeHash() {
-        hash<string, code> h = makeCodeKeys();
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys", ("a", 2)), h.keys("a", 2));
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        assertEq(r("keys"), h.keys());
-    }
-
-    autoReceiver() {
-        # resolved at run time, as before
-        auto h = makeKeys();
-        assertEq(r("get"), h.get());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("keys"), h.keys());
-    }
-
-    hashDecl() {
-        hash<ClosureKeysDecl> h = cast<hash<ClosureKeysDecl>>(makeKeys() - ("x", "keys"));
-        assertEq(r("get"), h.get());
-        assertEq(r("get", ("a", 1, 2)), h.get("a", 1, 2));
-        assertEq(r("get", ({"a": 1}, 1)), h.get({"a": 1}, 1));
-        assertEq(r("at"), h.at());
-        assertEq(r("at", ("a", "b")), h.at("a", "b"));
-        assertEq(r("at", (("a",),)), h.at(("a",)));
-        assertEq(r("size", (1,)), h.size(1));
-        assertEq(r("get", ("x", 2)), h.get("x", 2));
-        assertEq(r("at", ("x",)), h.at("x"));
-        assertEq(r("size"), h.size());
-        # no member "keys": the pseudo-method
-        assertEq(("get", "at", "size"), h.keys());
-
-        # a hashdecl receiver that can have no value
-        *hash<ClosureKeysDecl> oh = h;
-        assertEq(r("get"), oh.get());
-        assertEq(r("at", ("a", "b")), oh.at("a", "b"));
-    }
-
-    hashDeclTypedMember() {
+    otherNamesTest() {
         int n = 0;
-        hash<ClosureKeysTypedGet> h = <ClosureKeysTypedGet>{"get": int sub () { return ++n; }};
-        # the call has the return type of the member's code type
-        int v = h.get();
-        assertEq(1, v);
-        assertEq(2, h.get());
+        hash<auto> h = {"inc": int sub () { return ++n; }, "add": int sub (int x) { n += x; return n; }};
+        assertEq(1, h.inc());
+        assertEq(6, h.add(5));
 
-        # checked at parse time with the member's return type
-        string decls = "hashdecl ClosureKeysTypedGet { code<int()> get; }";
-        string init = "hash<ClosureKeysTypedGet> h = <ClosureKeysTypedGet>{\"get\": int sub () { return 1; }}; ";
-        hash<ExceptionInfo> ex = getParseException(decls, init + "string s = h.get(); return s;");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("'string'.*'int'", ex.desc);
-        assertEq(3, parseAndCall(decls, init + "int i = h.get() + 2; return i;"));
+        auto a = h;
+        assertEq(7, a.inc());
+        assertEq(10, a.add(3));
+
+        hash<SimpleGetDecl> sd = <SimpleGetDecl>{
+            "get": int sub () { return 100; },
+            "other": int sub () { return 200; },
+        };
+        assertEq(200, sd.other());
+        assertEq(100, sd{"get"}());
     }
 
-    callReference() {
-        # a call reference under the key
-        hash<auto> h = {"get": \strlen(), "at": \strlen()};
-        assertEq(3, h.at("abc"));
-        assertEq(2, h.get("ab"));
+    indexingCallsStoredCodeTest() {
+        int n = 0;
+        hash<auto> h = {
+            "keys": string sub () { return "stored-keys"; },
+            "get": int sub () { return ++n; },
+            "at": string sub (string s) { return "stored-at:" + s; },
+            "size": int sub () { return 999; },
+        };
+        assertEq(("keys", "get", "at", "size"), h.keys());
+        assertEq(4, h.size());
+        assertEq("stored-keys", h{"keys"}());
+        assertEq(1, h{"get"}());
+        assertEq(2, h{"get"}());
+        assertEq("stored-at:hi", h{"at"}("hi"));
+        assertEq(999, h{"size"}());
     }
 
-    matchedCallsBound() {
-        # a hash that cannot hold code: the calls are bound to the pseudo-methods and have their return types
-        hash<string, int> hi = {"a": 1, "b": 2};
-        assertEq(1, hi.at("a"));
-        assertEq(3, hi.get("c", 3));
-        assertEq(2, hi.size());
-        hash<ExceptionInfo> ex = getParseException("", "hash<string, int> h = {\"a\": 1}; string s = h.size(); "
-            "return s;");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("'string'.*'int'", ex.desc);
-        assertEq(2, parseAndCall("", "hash<string, int> h = {\"a\": 1, \"b\": 2}; int i = h.size(); return i;"));
-        # a hash that can hold code without a closure under the key: the pseudo-methods are called
-        hash<auto> h = {"a": 1, "b": NOTHING};
-        assertEq(1, h.at("a"));
-        assertNothing(h.at("b"));
-        assertEq(3, h.get("c", 3));
-        assertEq(2, h.size());
-        assertEq(("a", "b"), h.keys());
-        # the pseudo-method converts its argument as before
-        hash<auto> n = {"1": "one"};
-        assertEq("one", n.at(1));
-        assertEq("one", n.get(1, "x"));
+    weakHashRefTest() {
+        hash<auto> h = {
+            "keys": string sub () { return "bad"; },
+            "size": int sub () { return 999; },
+            "other": string sub () { return "weak-other"; },
+        };
+        hash<auto> w := h;
+        assertEq(("keys", "size", "other"), w.keys());
+        assertEq(3, w.size());
+        assertEq("weak-other", w.other());
+
+        auto aw = w;
+        assertEq(("keys", "size", "other"), aw.keys());
+        assertEq(3, aw.size());
+        assertEq("weak-other", aw.other());
+
+        remove aw;
+        delete h;
+        assertEq(0, w.size());
+        assertTrue(w.empty());
+        assertFalse(w.val());
     }
 
-    noCodeReceivers() {
-        # a hash whose values cannot be code: a call that the pseudo-method does not accept is a parse error
-        hash<ExceptionInfo> ex = getParseException("", "hash<string, int> h = {\"a\": 1}; return h.get();");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::get", ex.desc);
-        ex = getParseException("", "hash<string, int> h = {\"a\": 1}; return h.at(\"a\", \"b\");");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::at", ex.desc);
-        ex = getParseException("", "*hash<string, int> h = {\"a\": 1}; return h.size(1);");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::size", ex.desc);
-        # a hashdecl whose member of the name cannot hold code
-        ex = getParseException("hashdecl ClosureKeysIntGet { int get = 1; }",
-            "hash<ClosureKeysIntGet> h(); return h.get();");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::get", ex.desc);
-        # a hashdecl without a member of the name
-        ex = getParseException("hashdecl ClosureKeysNoGet { int x = 1; }",
-            "hash<ClosureKeysNoGet> h(); return h.get();");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::get", ex.desc);
-        # the same call parses through a hash that can hold code
-        assertEq(r("get"), parseAndCall("", "hash<auto> h = {\"get\": hash<auto> sub (...) { return {\"name\": "
-            "\"get\", \"args\": argv ?? ()}; }}; return h.get();"));
+    callReferenceTest() {
+        hash<auto> h = {
+            "keys": string sub () { return "bad"; },
+            "size": int sub () { return 999; },
+            "other": int sub (int x) { return x * 3; },
+        };
+        code rk = \h.keys();
+        code rs = \h.size();
+        code ro = \h.other();
+        assertEq(("keys", "size", "other"), rk());
+        assertEq(3, rs());
+        assertEq(15, ro(5));
+
+        auto ah = h;
+        code ark = \ah.keys();
+        code aro = \ah.other();
+        assertEq(("keys", "size", "other"), ark());
+        assertEq(21, aro(7));
     }
 
-    narrowedVariables() {
-        # a variable of an auto type assigned a hash whose values are not code holds a hash of that type, which
-        # cannot be given code under a key: the call is a parse error
-        hash<ExceptionInfo> ex = getParseException("", "hash<auto> h = {\"a\": 1}; return h.get();");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::get", ex.desc);
-        # a variable of type auto is resolved at run time
-        assertThrows("RUNTIME-OVERLOAD-ERROR", "<hash>::at\\(\\)", \parseAndCall(), ("", "auto h = {\"a\": 1}; "
-            "return h.at();"));
-        # an assignment of a hash with code narrows it again
-        hash<auto> p = {"a": 1};
-        assertEq(1, p.at("a"));
-        p = {"get": int sub () { return 3; }};
-        assertEq(3, p.get());
-        # a variable without narrowing, whose members can be given code
-        hash<auto!> h = {"a": 1};
-        h.get = int sub () { return 1; };
-        assertEq(1, h.get());
-        h{"at"} = int sub () { return 2; };
-        assertEq(2, h.at());
-        # without code under the key, the pseudo-method is called at run time
-        hash<auto!> n = {"a": 1};
-        ex = getException(sub () { n.get(); });
-        assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+    parseTimeReturnTypesTest() {
+        # Built-in return types are preserved for hash<auto> and hash<string, code>
+        hash<auto> ha = {"size": string sub () { return "bad"; }, "keys": int sub () { return 1; }};
+        int sz = ha.size();
+        list<string> ks = ha.keys();
+        bool hk = ha.hasKey("size");
+        assertEq(2, sz);
+        assertEq(("size", "keys"), ks);
+        assertTrue(hk);
+
+        hash<string, code> hc = {"size": string sub () { return "bad"; }};
+        int sz2 = hc.size();
+        assertEq(1, sz2);
     }
 
-    hashDeclInheritance() {
-        # a member that a parent hashdecl declares
-        string decls = "hashdecl ClosureKeysParent { code<int()> get; } "
-            "hashdecl ClosureKeysChild inherits ClosureKeysParent { int x = 1; }";
-        assertEq(6, parseAndCall(decls, "hash<ClosureKeysChild> h = <ClosureKeysChild>{\"get\": int sub () "
-            "{ return 5; }}; int i = h.get() + 1; return i;"));
-        hash<ExceptionInfo> ex = getParseException(decls, "hash<ClosureKeysChild> h = <ClosureKeysChild>{\"get\": "
-            "int sub () { return 5; }}; string s = h.get(); return s;");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("'string'.*'int'", ex.desc);
+    builtinCallPseudoTest() {
+        hash<auto> h = {
+            "keys": string sub () { return "bad"; },
+            "get": string sub (string k, auto d) { return "bad-get"; },
+            "x": 42,
+        };
+        assertEq(("keys", "get", "x"), call_pseudo(h, "keys"));
+        assertEq(42, call_pseudo(h, "get", "x", 0));
+        assertEq(99, call_pseudo_args(h, "get", ("missing", 99)));
     }
 
-    genericHashDecl() {
-        # a member of a generic hashdecl whose type is a type parameter
-        string decls = "hashdecl ClosureKeysBox<T> { T get; int x = 1; }";
-        assertEq(7, parseAndCall(decls, "hash<ClosureKeysBox<code<int()> > > h({\"get\": int sub () { return 7; }}); "
-            "int i = h.get(); return i;"));
-        # a type argument that cannot hold code
-        hash<ExceptionInfo> ex = getParseException(decls, "hash<ClosureKeysBox<int> > h({\"get\": 1}); "
-            "return h.get();");
-        assertEq("PARSE-TYPE-ERROR", ex.err);
-        assertRegex("<hash>::get", ex.desc);
-    }
-
-    optionalCodeMember() {
-        # a member that can hold code but has no value: the pseudo-method is called at run time
-        string decls = "hashdecl ClosureKeysOptGet { *code<int()> get; int x = 1; }";
-        assertEq(8, parseAndCall(decls, "hash<ClosureKeysOptGet> h = <ClosureKeysOptGet>{\"get\": int sub () "
-            "{ return 8; }}; return h.get();"));
-        assertThrows("RUNTIME-OVERLOAD-ERROR", "<hash>::get\\(\\)", \parseAndCall(), (decls,
-            "hash<ClosureKeysOptGet> h(); return h.get();"));
-    }
-
-    noCodeUnderKey() {
-        # a call that the pseudo-method does not accept through a hash that can hold code but holds none under the key
-        # calls the pseudo-method at run time, which raises the error of the call
-        hash<auto> h = plain();
-        hash<ExceptionInfo> ex = getException(sub () { h.get(); });
-        assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
-        assertRegex("'<hash>::get\\(\\)'", ex.desc);
-        ex = getException(sub () { h.at("a", "b"); });
-        assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
-        assertRegex("'<hash>::at\\(string, string\\)'", ex.desc);
-        ex = getException(sub () { h.size(1); });
-        assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
-        assertRegex("'<hash>::size\\(integer\\)'", ex.desc);
-        # a member of a hashdecl that holds no code
-        hash<ClosureKeysDecl> d();
-        ex = getException(sub () { d.get(); });
-        assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
-        assertRegex("'<hash>::get\\(\\)'", ex.desc);
-    }
-
-    namedArgs() {
-        # a named call cannot call a closure under the key: it is bound to the pseudo-method as before
-        hash<auto> h = {"a": 1};
-        assertEq(1, h.at(key: "a"));
-        assertEq(2, h.get(key: "b", default_value: 2));
-        hash<ExceptionInfo> ex = getParseException("", "hash<auto> h = {\"a\": 1}; return h.at(name: \"a\");");
-        assertEq("NAMED-ARG-UNKNOWN", ex.err);
-        assertRegex("name", ex.desc);
+    hashdeclWarningTest() {
+        # With WARN_LANGUAGE_TRAPS enabled: code member named after a built-in hash method emits a warning
+        {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("hashdecl WarnDecl { code<int()> get; *code size; code other; }",
+                "warn-test", WARN_LANGUAGE_TRAPS);
+            assertTrue(exists w, "warning raised for hashdecl code members shadowing built-in hash methods");
+            assertEq("LANGUAGE-TRAP", w.err);
+            assertTrue(w.desc =~ /built-in hash method/, sprintf("desc=%y", w.desc));
+            # Second warning chained in next
+            assertTrue(exists w.next, "second warning raised for *code size");
+            assertEq("LANGUAGE-TRAP", w.next.err);
+            assertNothing(w.next.next, "no warning for non-built-in code member 'other'");
+        }
+        # Non-code members named after built-in hash methods do NOT warn
+        {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("hashdecl CleanDecl { string type; int size; auto get; }",
+                "clean-test", WARN_LANGUAGE_TRAPS);
+            assertNothing(w, "no warning for non-code hashdecl members");
+        }
+        # Default / WARN_ALL (without WARN_LANGUAGE_TRAPS) does NOT warn
+        {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("hashdecl DefaultDecl { code<int()> get; }",
+                "default-test", WARN_ALL);
+            assertNothing(w, "no warning under WARN_ALL without WARN_LANGUAGE_TRAPS");
+        }
     }
 }

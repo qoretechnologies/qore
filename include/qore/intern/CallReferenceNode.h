@@ -1296,6 +1296,39 @@ public:
 DLLLOCAL QoreValue qore_make_pseudo_method_reference(const QoreProgramLocation* loc, QoreValue val,
         const char* method, ExceptionSink* xsink);
 
+//! returns the code that a hash holds under \a method, the name of a built-in hash method (qore#9710)
+/** What a reference \\h{"method"}() refers to.
+
+    @param val a hash, a weak reference to one, or no value, which is a hash without the key
+    @param method the name
+    @param xsink the exception of a call h{"method"}() is raised here if the hash holds no code under the name
+
+    @return the code referenced, or no value if an exception was raised
+*/
+DLLLOCAL QoreValue qore_make_hash_code_reference(QoreValue val, const char* method, ExceptionSink* xsink);
+
+//! returns true if all values of a declared type are hashes, also if a variable of the type can hold no value yet
+DLLLOCAL bool qore_type_is_hash(const QoreTypeInfo* type_info);
+
+//! returns true if a reference \\x{"method"}() refers to code that a hash holds; see qore_make_hash_code_reference()
+/** @param val the value of the expression
+    @param declared_hash true if the expression has a declared hash type: no value is then a hash without the key
+*/
+static inline bool qore_brace_reference_is_to_hash_code(const QoreValue& val, bool declared_hash) {
+    const qore_type_t t = val.getType();
+    return t == NT_HASH || t == NT_WEAKREF_HASH || (declared_hash && t == NT_NOTHING);
+}
+
+//! returns what a call x{"method"}(...) calls, where \a method is the name of a built-in hash method (qore#9710)
+/** For a hash \a val, the value that it holds under the name, which the call then checks: also no value, or a value
+    that is not code.  For any other value, a reference that is called as x.method(...) is: to the method of an object,
+    looked up by name when it is called, or to the pseudo-method of the value.
+
+    @return the value referenced, or no value if an exception was raised
+*/
+DLLLOCAL QoreValue qore_make_brace_call_target(const QoreProgramLocation* loc, QoreValue val, const char* method,
+        ExceptionSink* xsink);
+
 //! returns true if an object of the class has a method of the name for a call reference that a class method does not
 //! provide: a pseudo-method of objects, or a member, which a direct call calls if it holds code (issue #995)
 DLLLOCAL bool qore_object_has_pseudo_or_member_method(const qore_class_private* cls, const char* method,
