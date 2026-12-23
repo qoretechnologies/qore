@@ -51,6 +51,16 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     rollback, with the server's autocommit, so a rollback undid nothing and a savepoint was refused
     (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
 
+    Without autocommit, every executed statement leaves its Datasource, or the connection of its DatasourcePool, in
+    a transaction, a statement that only reads data too.  The server sees this transaction as open (\c pgsql: the
+    session is <tt>idle in transaction</tt>) and keeps its locks until SQLStatement::commit() or
+    SQLStatement::rollback() (or the method of the parent object) is called or the thread ends, which rolls it back
+    with an exception; see @ref thread_resources.  Whether later statements in it see the changes that others commit
+    meanwhile, and how long the server keeps old row versions for it, depends on the isolation level and the
+    statements.  SQLStatement::close(), the end of the result set and the deletion of the statement do not end the
+    transaction.  Therefore end it in the block that executes the statement, for example with \c on_exit, as the
+    following example does.
+
     Here is an example executing a select statement:
     @code{.py}
 {
