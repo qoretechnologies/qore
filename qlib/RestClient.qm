@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.12
+%requires(reexport) ConnectionProvider >= 3.19
 %requires HttpClientIo >= 1.6
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.10
