@@ -43,6 +43,19 @@ public namespace RpReg {
             static *int tid_to_cancel;
             static *Counter cancel_ready;
             static *Counter cancel_done;
+            static hash<string, int> store = {};
+        }
+
+        static int add(string k, int v) {
+            store{k} = v;
+            return v;
+        }
+
+        static int get(string k) {
+            if (!exists store{k}) {
+                throw \"RP-NOT-READY\", k;
+            }
+            return store{k};
         }
 
         static auto go(string what) {
@@ -329,6 +342,10 @@ public namespace RpConcurrentTop {
         addTestCase("module with both failing constant and init closure", \constantAndInitClosureTest());
         addTestCase("stack limit, interrupt, cancellation, and refused access in initializer", \errorKindsTest());
         addTestCase("concurrent two-thread loads with first-load failure and retry", \concurrentLoadTest());
+        addTestCase("cancelled waiter on failed load cleans up module_load_map entry (O1)",
+            \cancelledWaiterOnFailedLoadTest());
+        addTestCase("class constant initialized before namespace constant in pass 2 (Od18)",
+            \classAndNamespaceConstantOrderingTest());
         addTestCase("deferred constant lazy recovery (QORE_AOT_TEST_DEFER_CONSTANT_INIT)", \deferredLazyTest());
         set_return_value(main());
     }
@@ -707,6 +724,146 @@ printf(\"after: OK:%s\\n\", r.callFunction(\"v\"));
         assertRegex("res: ERR:RP-FIRST", r.out);
         assertRegex("after: OK:concurrent-ok", r.out);
         assertNRegex("AOT-PENDING-CONSTANT", r.out);
+    }
+
+    private cancelledWaiterOnFailedLoadTest() {
+        TmpDir td("qore-9747-o1-");
+        string d = td.path;
+        write(d + "/RpReg.qm", RpRegSource);
+        write(d + "/RpO1Src.qm", "%modern
+%requires RpReg
+module RpO1Src {
+    version = \"1.0\";
+    desc = \"qore#9747 O1 source module with barrier in constant init\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace RpO1Src {
+    public const O1Val = Reg::goBarrier(\"o1-ok\");
+}
+");
+
+        string script = d + "/o1.qr";
+        write(script, "%modern
+%requires RpReg
+Counter entered(1);
+Counter release(1);
+Counter waiter_started(1);
+Counter done(2);
+Reg::entered = entered;
+Reg::release = release;
+*int waiter_tid;
+*string owner_err;
+*string waiter_err;
+
+background sub () {
+    on_exit done.dec();
+    Program p(PO_NEW_STYLE);
+    p.parse(\"auto sub go() { load_module('RpO1Src'); return 'ok'; }\", \"owner\");
+    try {
+        p.callFunction(\"go\");
+        owner_err = \"NONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        owner_err = ex.err;
+    }
+}();
+entered.waitForZero();
+bool released = False;
+on_exit if (!released) {
+    released = True;
+    release.dec();
+}
+
+background sub () {
+    on_exit done.dec();
+    waiter_tid = gettid();
+    waiter_started.dec();
+    Program p(PO_NEW_STYLE);
+    p.parse(\"auto sub go() { load_module('RpO1Src'); return 'ok'; }\", \"waiter\");
+    try {
+        p.callFunction(\"go\");
+        waiter_err = \"NONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        waiter_err = ex.err;
+    }
+}();
+waiter_started.waitForZero();
+%ifdef QoreDebug
+if (!dbg_module_load_waiters(\"RpO1Src\", 1, 5000)) {
+    throw \"WAIT-TIMEOUT\", \"waiter did not enter module_load_map\";
+}
+%else
+usleep(20000);
+%endif
+cancel_thread(waiter_tid);
+released = True;
+release.dec();
+done.waitForZero();
+printf(\"owner:%s waiter:%s\\n\", owner_err, waiter_err);
+
+# Subsequent load must succeed and not observe a stale MLS_FAILED entry
+load_module(\"RpO1Src\");
+Program r(PO_NEW_STYLE);
+r.parse(\"%requires RpO1Src\\nauto sub v() { return RpO1Src::O1Val; }\", \"r\");
+printf(\"after: OK:%s\\n\", r.callFunction(\"v\"));
+");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=%s %s",
+                baseEnv(d, "RP_THROW=1"), qore_bin, mode, script));
+            assertEq(0, r.rc, sprintf("O1 [%s]: %s", mode, r.out));
+            assertRegex("owner:RP-FIRST", r.out, sprintf("O1 [%s] owner failed", mode));
+            assertRegex("waiter:(THREAD-CANCELLED|RP-FIRST)", r.out, sprintf("O1 [%s] waiter ended", mode));
+            assertRegex("after: OK:o1-ok", r.out, sprintf("O1 [%s] subsequent load succeeded", mode));
+        }
+    }
+
+    private classAndNamespaceConstantOrderingTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir td("qore-9747-od18-");
+        string d = td.path;
+        write(d + "/RpReg.qm", RpRegSource);
+        write(d + "/RpOd18.qm", "%modern
+%requires RpReg
+module RpOd18 {
+    version = \"1.0\";
+    desc = \"qore#9747 Od18 class+namespace constant ordering\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace RpOd18 {
+    public const ZzNeed = Reg::get(\"one\");
+    public class CAaAdd {
+        public {
+            const AaAdd = Reg::add(\"one\", 5);
+        }
+    }
+}
+");
+        string script = d + "/od18.qr";
+        write(script, "%modern
+%requires RpOd18
+printf(\"need=%d add=%d\\n\", RpOd18::ZzNeed, RpOd18::CAaAdd::AaAdd);
+");
+        # Source parity
+        hash<auto> sr = run(sprintf("%s %s --enable-debug --exec-mode=ir %s",
+            baseEnv(d), qore_bin, script));
+        assertEq(0, sr.rc, "Od18 source: " + sr.out);
+        assertRegex("need=5 add=5", sr.out, "Od18 source values");
+
+        # AOT at -O0 and -O3 across all 4 exec modes
+        foreach string opt in ("-O0", "-O3") {
+            string aot_dir = d + "/aot" + opt;
+            compileModules(d, aot_dir, ("RpReg", "RpOd18"), opt);
+            foreach string mode in ("ast", "ir", "jit", "tiered") {
+                hash<auto> r = run(sprintf("%s %s --enable-debug --exec-mode=%s %s",
+                    baseEnv(aot_dir + ":" + d), qore_bin, mode, script));
+                string lbl = sprintf("Od18 AOT %s [%s]", opt, mode);
+                assertEq(0, r.rc, lbl + ": " + r.out);
+                assertRegex("need=5 add=5", r.out, lbl + " values");
+            }
+        }
     }
 
     private deferredLazyTest() {
