@@ -5006,6 +5006,9 @@
       one copy under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
       @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" cannot combine one URL's target with another's credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
+    - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
+      as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
+      <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
     - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
       when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
       <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
