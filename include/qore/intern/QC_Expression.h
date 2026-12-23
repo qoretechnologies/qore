@@ -34,6 +34,8 @@
 
 #include "qore/intern/qore_program_private.h"
 
+#include <optional>
+
 class QoreExpression : public AbstractPrivateData {
 public:
     DLLLOCAL QoreExpression(QoreProgram& qore_pgm, const QoreStringNode& source, const QoreStringNode& label, ExceptionSink* xsink)
@@ -72,7 +74,13 @@ public:
                 return QoreValue();
             }
             // the code that evaluates the expression answers for the changes of the Program that it makes (qore#9790)
-            QoreProgramEntryRecordHelper entry(getProgram());
+            std::optional<QoreProgramEntryRecordHelper> entry;
+            {
+                // an object that Program::getExpression() returned has the Program of the expression as its own, which
+                // the call of the method set as the call Program context: the calling code is judged with its own
+                QoreFunctionCallProgramContextHelper caller_context(getProgram(), nullptr);
+                entry.emplace(getProgram());
+            }
             rv = pgm->evalExpression(exp, xsink);
         }
         // code that the expression gives (a closure that it creates, a call reference, an object), called later

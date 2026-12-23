@@ -228,6 +228,13 @@ string sub expr_thread_init() {
         return 'done';
     });
 }
+# the same without a closure in the text
+string sub expr_global_var() {
+    return run(sub () { get_expression().eval(); return 'done'; });
+}
+Expression sub get_expression() {
+    return host_program().getExpression(\"set_global_var_value('g', new Mutex())\", 'tenant-expr');
+}
 # a Program of the tenant's own, whose code stores code in it
 Program sub create_program() {
     Program p(PO_NEW_STYLE);
@@ -896,7 +903,7 @@ bool sub own_call_back(code cb) {
     return True;
 }
 auto sub own_expression() {
-    return host_program().getExpression('sub () { set_thread_init(sub () {}); return 5; }', 'own-text').eval()();
+    return host_program().getExpression('int sub () { return 5; }', 'own-text').eval()();
 }
 sub own_thread_init() {
     set_thread_init(sub () { set_global_var_value('g', string sub () { return 'THREAD-INIT'; }); });
@@ -991,8 +998,14 @@ set_thread_init(sub () {});
                 }
             }
         }
-        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set the thread initialization code of",
+        # its text has a closure: refused when the expression is created
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot create an expression with a closure in",
             t.callFunction("expr_thread_init"), "expression");
+        # text without one is refused when it stores an object, also if the host evaluates the tenant's expression
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a global variable of",
+            t.callFunction("expr_global_var"), "expression without a closure");
+        Expression e = t.callFunction("get_expression");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \e.eval());
         assertEq(NOTHING, hp.getGlobalVariable("g"), "no value stored");
         assertNothing(hp.callFunction("get_thread_data", "tenant"), "no thread data saved");
         assertFalse(hp.setThreadInit(), "no thread initialization code");
@@ -1089,7 +1102,10 @@ set_thread_init(sub () {});
         }
         Program hp = handleProgram(True);
         assertEq("\"done\"", t.callFunction("expr_thread_init"));
-        assertGovernedAttach(registerEx("before-builtin", hp), "set the thread initialization code of", t, "expr");
+        assertGovernedAttach(registerEx("before-builtin", hp), "create an expression with a closure in", t, "expr");
+        hp = handleProgram(True);
+        assertEq("\"done\"", t.callFunction("expr_global_var"));
+        assertGovernedAttach(registerEx("before-builtin", hp), "set a global variable of", t, "expr without a closure");
     }
 
     #! text that a tenant adds to a Program would be the Program's own code: it cannot be added to a handle
@@ -1180,26 +1196,47 @@ set_thread_init(sub () {});
                 }
                 string label = cls + " " + place;
                 assertEq(42, host_compile()(), label + ": the host's thread");
-                foreach string how in (("direct", "reference", "closure", "background")) {
+                foreach string how in (("direct", "closure", "background")) {
                     assertEq("42", t.callFunction("chain_compile", how), label + ": " + how);
                 }
                 # the tenant's own call is refused there, also through host code that calls its reference
                 if (cls == "HostProgram9790") {
-                    # its class's method is code of the host, which decides itself what it compiles
-                    assertEq("\"done\"", t.callFunction("text", "closure"), label + ": the host class's method");
+                    # its class's method is code of the host, which decides itself what it compiles; the tenant then
+                    # calls the closure, whose code stores a closure, which counts as the tenant's store
+                    string res = t.callFunction("text", "closure");
+                    if (place == "not registered") {
+                        assertEq("\"done\"", res, label + ": the host class's method");
+                    } else {
+                        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set the thread initialization code of",
+                            res, label + ": the host class's method");
+                        assertFalse(hp.setThreadInit(), label + ": nothing stored");
+                    }
                 } else if (place != "not registered") {
-                    string refused = "^error: SANDBOX-REGISTRATION-ERROR: cannot create an expression with a closure in";
+                    string refused = "^error: SANDBOX-REGISTRATION-ERROR: "
+                        "cannot create an expression with a closure in";
                     assertRegex(refused, t.callFunction("text", "closure"), label);
                     assertRegex(refused, t.callFunction("lent_reference"), label);
+                    # a call through a reference that the tenant made counts as the tenant's, also one to host code
+                    assertRegex(refused, t.callFunction("chain_compile", "reference"), label);
                     assertFalse(hp.setThreadInit(), label + ": nothing stored");
                 }
-                assertNothing(registerEx("compiled", hp), label + ": the registration after it");
+                # the tenant's own call of the closure that the host class's method returned stored code in the handle
+                if (cls == "HostProgram9790" && place == "not registered") {
+                    assertRegex("set the thread initialization code of", registerEx("compiled", hp).desc,
+                        label + ": the registration after it");
+                } else {
+                    assertNothing(registerEx("compiled", hp), label + ": the registration after it");
+                }
             }
         }
         # before the registration the tenant's reference counts as its own call
         Program hp = handleProgram();
         t.callFunction("lent_reference");
         assertGovernedAttach(registerEx("before-lent", hp), "create an expression with a closure in", t);
+        hp = handleProgram();
+        assertEq("41", t.callFunction("chain_compile", "reference"));
+        assertRegex("made the change \"create an expression with a closure in\"",
+            registerEx("before-reference", hp).desc);
         hp.setThreadInit();
         # a parse and a commit of host code that the tenant called
         foreach bool commit in ((False, True)) {

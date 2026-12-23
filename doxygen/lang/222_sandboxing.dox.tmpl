@@ -2491,7 +2491,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       decides: a builtin function that such code calls through the %Program, with @ref Qore::Program::callFunction()
       "Program::callFunction()", a call reference that the %Program gave or an expression of the %Program
       (@ref Qore::set_global_var_value() "set_global_var_value()" or @ref Qore::set_thread_init() "set_thread_init()",
-      for example), is a call of that code, while a function of the %Program and its top-level code are the %Program's
+      for example), is a call of that code, and so is a call through a reference or a closure that such code made, also
+      a reference to a function of the host, while a function of the %Program and its top-level code are the %Program's
       own code, whoever calls or runs them.  A public method of a host's own subclass of
       @ref Qore::Program "Program" that parses code or creates an expression is code of the host too, also when such
       code calls it on the handle: the method has to check its caller.  Host code should not register a %Program that
