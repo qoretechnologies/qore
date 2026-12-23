@@ -144,8 +144,8 @@ public class SensitiveHeaderNameDeclarationsTest inherits QUnit::Test {
         assertEq(("X-Ok",), c.getRealOptions().sensitive_headers);
     }
 
-    #! The connections that take HttpConnection's options without deriving from it (WebSocket, SSE, FTP and SMTP)
-    #! reject an invalid name when they are created
+    #! The non-HttpBasedConnection HTTP connections (WebSocket, SSE) reject an invalid name when they are created;
+    #! FTP and SMTP no longer take HTTP header options and ignore deprecated sensitive_headers with a warning (qore#9749)
     otherConnectionsTest() {
         hash<string, code> ctors = {
             "WebSocketConnectionObject": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
@@ -154,12 +154,6 @@ public class SensitiveHeaderNameDeclarationsTest inherits QUnit::Test {
             "ServerSentEventConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
                 return new ServerSentEventClient::ServerSentEventConnection("t", "test", "sse://127.0.0.1:9", {},
                     opts);
-            },
-            "FtpConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
-                return new FtpConnection("t", "test", "ftp://127.0.0.1:9", {}, opts);
-            },
-            "SmtpConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
-                return new SmtpClient::SmtpConnection("t", "test", "smtp://127.0.0.1:9", {}, opts);
             },
         };
         foreach hash<auto> i in (ctors.pairIterator()) {
@@ -171,6 +165,11 @@ public class SensitiveHeaderNameDeclarationsTest inherits QUnit::Test {
             ConnectionProvider::AbstractConnection c = ctor({"sensitive_headers": "X-Ok"});
             assertEq(("X-Ok",), c.getRealOptions().sensitive_headers, i.key + " valid");
         }
+        # FTP and SMTP strip deprecated HTTP-only sensitive_headers so stored connections still open (qore#9749)
+        FtpConnection fc("t", "test", "ftp://127.0.0.1:9", {}, {"sensitive_headers": "X-Ok"});
+        assertFalse(fc.getRealOptions().hasKey("sensitive_headers"), "FtpConnection drops deprecated sensitive_headers");
+        SmtpClient::SmtpConnection sc("t", "test", "smtp://127.0.0.1:9", {}, {"sensitive_headers": "X-Ok"});
+        assertFalse(sc.getRealOptions().hasKey("sensitive_headers"), "SmtpConnection drops deprecated sensitive_headers");
     }
 
     #! The connection manager of HttpConnection options given without a connection checks the names too

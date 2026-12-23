@@ -51,7 +51,7 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
             "desc": "A connection to a YAML-RPC server using async I/O via HttpClientIo with automatic "
                 "protocol negotiation (HTTP/3, HTTP/2, HTTP/1.1)",
             "cls": Class::forName("YamlRpcClientIo::YamlRpcIoConnection"),
-            "options": HttpConnection::ConnectionScheme.options,
+            "options": HttpConnection::ConnectionScheme.options - HttpConnection::HttpClientIoUnsupportedOptionNames,
             "schemes": {
                 "yamlrpcios": True,
                 "yamlrpcio": True,

@@ -1258,16 +1258,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
                 "conn": new DataStreamConnectionIo("dsio-hdr-test", "test",
                     sprintf("dsio://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
             },
-            {
-                "label": "SmtpConnection",
-                "conn": new SmtpConnection("smtp-hdr-test", "test",
-                    sprintf("smtp://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
-            },
-            {
-                "label": "FtpConnection",
-                "conn": new FtpConnection("ftp-hdr-test", "test",
-                    sprintf("ftp://u:%s@127.0.0.1:%d", url_pw, port), {}, shared_opts),
-            },
+            # SmtpConnection and FtpConnection no longer accept HTTP headers/ping_headers options (qore#9749)
         );
 
         foreach hash<auto> c in (cases) {

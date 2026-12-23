@@ -79,9 +79,11 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            # FtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
-            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
-                - HttpConnection::TrustOptionNames) + {
+            # FtpClient takes disable_automatic_pings, ssl_verify_cert, timeout, username, and password (qore#9124, qore#9749)
+            "options": {
+                "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
+                "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
+                "timeout": HttpConnection::ConnectionScheme.options.timeout,
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",
@@ -99,6 +101,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 },
             },
         });
+
+        #! Previously accepted HTTP-only options that FtpConnection no longer declares (qore#9749)
+        /** Stored FTP connections created before ConnectionProvider 3.16 may carry these options; they are ignored
+            with a warning rather than raising \c CONNECTION-OPTION-ERROR so existing stored connections still open.
+        */
+        const hash<string, bool> LegacyIgnoredHttpOptions = map {$1: True},
+            keys ((HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
+                - HttpConnection::TrustOptionNames) - ("disable_automatic_pings", "ssl_verify_cert", "timeout",
+                    "username", "password"));
 
         #! Data provider subtypes supported
         const hash<auto> DataProviderSubtypeMap = {
@@ -142,6 +153,27 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
             *LoggerInterface logger)
             : AbstractConnectionWithInfo(name, description, url, attributes, options, logger) {
+    }
+
+    #! Strips previously accepted HTTP-only options with a warning so stored FTP connections still open (qore#9749)
+    /** When the connection has no logger and terminal I/O is allowed, the warning is written to \c stderr on each
+        construction of the connection.
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        list<string> ignored = select keys options, LegacyIgnoredHttpOptions.$1;
+        if (ignored) {
+            options -= ignored;
+            string msg = sprintf("Connection %s (type %y): ignoring deprecated HTTP option%s %s that FTP "
+                "connections do not use", DataProvider::AbstractDataProvider::getErrorName(name),
+                ConnectionScheme.display_name, ignored.size() == 1 ? "" : "s",
+                DataProvider::AbstractDataProvider::getErrorNames(ignored));
+            if (logger) {
+                logger.warn("%s", msg);
+            } else if (SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("WARNING: %s\n", msg);
+            }
+        }
+        return AbstractConnectionWithInfo::validateOptions(options, check_required);
     }
 
     #! creates the FtpConnection object
@@ -426,6 +458,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
         if (exists opts.ssl_verify_cert) {
             fc.setSslVerifyCert(opts.ssl_verify_cert);
+        }
+        if (exists opts.timeout) {
+            fc.setTimeout(opts.timeout);
         }
         if (connect) {
             fc.connect();
