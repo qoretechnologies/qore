@@ -673,6 +673,107 @@ public class HttpConnectPollOperation inherits HttpClientIoPollOperation {
     }
 }
 
+#! Poll operation for non-blocking pings of plain HTTP connections through an HTTP proxy (qore#9757)
+/** For a plain \c http:// target through an HTTP proxy, opening a TCP connection to the proxy alone never asks the
+    proxy to authenticate or forward to the target.  When no \c ping_method is configured, this operation sends one
+    \c HEAD request through the proxy without following redirects:
+    - HTTP \c 407 (Proxy Authentication Required) fails and names the masked proxy URL
+    - HTTP \c 502, \c 503, and \c 504 fail, noting that these status codes can also come from the target server
+    - all other HTTP status codes succeed
+
+    @since ConnectionProvider 3.19
+*/
+public class HttpProxyPingPollOperation inherits HttpClientIoPollOperation {
+    private {
+        #! The proxy URL (masked before appearing in any error message)
+        string proxy_url;
+        #! The error code raised for proxy ping failures
+        string err_code;
+    }
+
+    #! Returns @ref True when a connect-only ping should probe the proxy with a single \c HEAD request
+    static bool applies(string target_url, *string proxy) {
+        return proxy.val() && (target_url =~ /^http:\/\//i);
+    }
+
+    #! Creates the poll operation using a new connection manager
+    constructor(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
+            string err_code = "HTTP-PING-ERROR")
+            : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
+                HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/").url,
+                "HEAD", NOTHING, NOTHING,
+                HttpProxyPingPollOperation::getProxyPingOptions(base_url, http_opts), logger) {
+        self.proxy_url = http_opts.proxy ?? "";
+        self.err_code = err_code;
+    }
+
+    #! Creates the poll operation using the given connection manager
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string base_url, *hash<auto> http_opts,
+            *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR")
+            : HttpClientIoPollOperation(mgr,
+                HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/").url,
+                "HEAD", NOTHING, NOTHING,
+                HttpProxyPingPollOperation::getProxyPingOptions(base_url, http_opts), logger) {
+        self.proxy_url = http_opts.proxy ?? "";
+        self.err_code = err_code;
+    }
+
+    #! Runs the plain-HTTP proxy ping synchronously, closing its temporary connection manager on exit
+    static pingSync(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
+            string err_code = "HTTP-PING-ERROR") {
+        HttpClientIo::HttpClientConnectionManager mgr = HttpConnection::getAsyncConnectionManager(http_opts, logger,
+            base_url);
+        on_exit mgr.closeAll();
+        HttpProxyPingPollOperation op(mgr, base_url, http_opts, logger, err_code);
+        on_exit {
+            if (!op.goalReached()) {
+                op.abort();
+            }
+        }
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 1s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == err_code) {
+                rethrow;
+            }
+            HttpClientIoPollOperation::rethrowError(ex);
+        }
+    }
+
+    private static hash<HttpClientIoPollOptions> getProxyPingOptions(string base_url, *hash<auto> http_opts) {
+        hash<auto> req = HttpClientIoPollOperation::getRequestParts(base_url, parse_url(base_url).path ?? "/");
+        hash<HttpClientIoPollOptions> rv = HttpClientIoPollOperation::getOptions("http-ping", http_opts, 0);
+        rv.redirect_passthru = True;
+        rv.max_redirects = 0;
+        if (!rv.timeout_ms && http_opts.connect_timeout) {
+            timeout ct = http_opts.connect_timeout;
+            rv.timeout_ms = ct;
+        }
+        if (exists req.path) {
+            rv.path = req.path;
+        }
+        return rv;
+    }
+
+    #! Fails on HTTP 407 and 502-504; all other HTTP status codes succeed
+    private validateResponse(hash<auto> output) {
+        int code = output.code;
+        if (code == 407) {
+            string masked_proxy = http_mask_url(get_masked_url(proxy_url));
+            string msg = output.status_message.val() ? " " + http_mask_data(output.status_message) : "";
+            throw err_code, sprintf("proxy %y returned HTTP 407%s", masked_proxy, msg), getMaskedErrorArg(output);
+        }
+        if (code >= 502 && code <= 504) {
+            string masked_proxy = http_mask_url(get_masked_url(proxy_url));
+            string msg = output.status_message.val() ? " " + http_mask_data(output.status_message) : "";
+            throw err_code, sprintf("proxy %y returned HTTP %d%s (note: HTTP %d can also come from the target server)",
+                masked_proxy, code, msg, code), getMaskedErrorArg(output);
+        }
+    }
+}
+
 #! Poll operation for async HTTP ping requests
 /** Uses only non-blocking I/O for HTTP ping requests; the request is made with an
     @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", so HTTP/1.1, HTTP/2, and HTTP/3 are
@@ -879,6 +980,9 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             return new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path, getPingHttpOpts(),
                 getPingHeaders(), getPingBody(opts.ping_method), logger);
         }
+        if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
+            return new HttpProxyPingPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+        }
         object client = getPollImpl();
         if (client.hasCallableMethod("startPollConnect")) {
             # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect
@@ -901,6 +1005,28 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         }
         # the connection's client object does not support the polling API
         return new HttpConnectPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+    }
+
+    #! Returns @ref True if this connection's synchronous @ref ping() performs only a connect-only check (qore#9757)
+    /** Subclasses whose @ref getImpl() only opens a connection (or creates a lazy client without doing real
+        initialization such as loading a WSDL) return @ref True so that a plain \c http:// connection through an HTTP
+        proxy probes the proxy with a single \c HEAD request on synchronous @ref ping() as well.
+    */
+    private bool usesConnectOnlyPing() {
+        return False;
+    }
+
+    #! Performs the internal ping
+    /** For a connect-only plain \c http:// target through an HTTP proxy without \c ping_method, sends one \c HEAD
+        request through the proxy (see @ref HttpProxyPingPollOperation); otherwise calls @ref get().
+    */
+    private pingImpl() {
+        if (usesConnectOnlyPing() && !opts.ping_method
+                && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
+            HttpProxyPingPollOperation::pingSync(getPingBaseUrl(), getPingHttpOpts(), logger);
+            return;
+        }
+        AbstractConnectionWithInfo::pingImpl();
     }
 
     #! Returns @ref True since HTTP-based connections support the async request API

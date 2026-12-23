@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.18";
+    version = "3.19";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -415,6 +415,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_19 ConnectionProvider 3.19
+    - synchronous and polling pings of plain \c http:// connections configured with an HTTP \c proxy and no
+      \c ping_method now send a single \c HEAD request through the proxy via
+      @ref ConnectionProvider::HttpProxyPingPollOperation "HttpProxyPingPollOperation" (failing on HTTP \c 407,
+      \c 502-\c 504 with masked proxy URLs and no credentials, or a proxy timeout when the proxy accepts and never
+      answers; all other HTTP statuses succeed) instead of only opening a TCP connection to the proxy
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @section connectionprovider_3_18 ConnectionProvider 3.18
     - stopping a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" or removing or

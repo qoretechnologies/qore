@@ -144,6 +144,10 @@ public class JsonRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
         return getImpl(connect, rtopts);
     }
 
+    private bool usesConnectOnlyPing() {
+        return True;
+    }
+
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;

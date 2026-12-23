@@ -125,6 +125,10 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
         return new YamlRpcClientIo(http_url, client_opts);
     }
 
+    private bool usesConnectOnlyPing() {
+        return True;
+    }
+
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
