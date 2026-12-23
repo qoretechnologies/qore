@@ -917,7 +917,22 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
       determined and applied.  The database outcome, the transaction state, and the value returned
       to the caller are unaffected.  In particular an observer that throws while handling
       @ref Qore::SQL::SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS "SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS"
-      does not turn that outcome into a rollback.
+      does not turn that outcome into a rollback;
+    - \c beginTransaction() raises an exception that the observer throws while handling
+      @ref Qore::SQL::SQL_MUTATION_EVENT_TX_BEGIN "SQL_MUTATION_EVENT_TX_BEGIN" with the transaction open: the calling
+      thread keeps the transaction lock, or the connection of a pool, until it calls \c rollback() or \c commit().
+
+    An \c on_error statement after \c beginTransaction() is not reached in the last case.  Code whose observer can throw
+    at the start of a transaction therefore sets the rollback up before the call; \c rollback() without a transaction
+    does nothing:
+    @code{.py}
+{
+    on_error ds.rollback();
+    ds.beginTransaction();
+    ds.exec("insert into t (id) values (%v)", id);
+    ds.commit();
+}
+    @endcode
 
     Operations issued from inside an observer callback do not generate events, so an observer may
     query the same object without recursing.

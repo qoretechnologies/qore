@@ -544,8 +544,9 @@ bypassing the public `Datasource` methods.
 Deterministic coverage of failover, commit ambiguity, driver exceptions, and stream boundaries
 requires a driver that can be made to fail on command.  `modules/dbi_test` provides one: a mock DBI
 driver registered as `dbitest`, with driver options selecting fault injection
-(such as `exec`, `commit`, `abort-on-exec`, `abort-on-next`, `abort-on-commit` and `idle-drop`) and a simulated bounded COPY stream.  It is a test artifact and is not installed
-by default; `run_tests.sh` discovers `build/modules/*` automatically.
+(such as `exec`, `commit`, `abort-on-exec`, `abort-on-next`, `abort-on-commit` and `idle-drop`) and a simulated
+bounded COPY stream.  It is a test artifact and is not installed by default; `run_tests.sh` discovers
+`build/modules/*` automatically.
 
 Test matrix:
 
