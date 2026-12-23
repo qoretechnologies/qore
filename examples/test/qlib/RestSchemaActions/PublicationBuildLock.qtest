@@ -889,11 +889,13 @@ hash<auto> sub rd(string app, *string action) {
         DataProviderActionCatalog::registerLazyAppActions(app, sub () {
             DataProviderActionCatalog::registerActions(set.getActionInfoList(app));
         });
+%ifdef QoreDebug
         list<hash<auto>> walks = ();
         PublicationBuildLockTest::setOwnerHook(sub (string a, object owner) {
             push walks, {"app": a, "owner": owner};
         });
         on_exit PublicationBuildLockTest::setOwnerHook();
+%endif
         Queue out();
         background PublicationBuildLockTest::readInBuild(out, schema, hash<auto> sub () {
             return PublicationBuildLockTest::gov.callFunction("rd", app);
@@ -906,8 +908,10 @@ hash<auto> sub rd(string app, *string action) {
         # the same read outside the build is served by the worker, which registers with the schema's lock
         assertEq({"value": "ok"}, PublicationBuildLockTest::gov.callFunction("rd", app));
         assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+%ifdef QoreDebug
         assertEq(1, walks.size(), "the worker registered the set's actions with the schema's lock");
         assertTrue(walks[0].owner == schema, "the owner is the schema");
+%endif
     }
 
     #! A reader in a type build of the schema is refused instead of waiting for another thread that initializes the
@@ -927,11 +931,13 @@ hash<auto> sub rd(string app, *string action) {
             go.waitForZero();
             DataProviderActionCatalog::registerActions(set.getActionInfoList(app));
         });
+%ifdef QoreDebug
         list<hash<auto>> walks = ();
         PublicationBuildLockTest::setOwnerHook(sub (string a, object owner) {
             push walks, {"app": a, "owner": owner};
         });
         on_exit PublicationBuildLockTest::setOwnerHook();
+%endif
         # another thread initializes the app, and waits in its registration
         Queue init_done();
         background sub () {
@@ -959,8 +965,10 @@ hash<auto> sub rd(string app, *string action) {
         assertEq("built", r.result.build, "the type build ended");
         assertEq("ok", init_done.get(Deadline), "the initialization ended");
         assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+%ifdef QoreDebug
         assertEq(1, walks.size(), "the initialization registered the set's actions with the schema's lock");
         assertTrue(walks[0].owner == schema, "the owner is the schema");
+%endif
     }
 
     #! Runs a read in a type build of the schema; pushes the thread's ID, then the read's result and the build's end
@@ -1777,6 +1785,13 @@ hash<auto> sub rd(string app, *string action) {
         return app;
     }
 
+    #! Releases a thread that waits for the counter, also if the test fails before it releases it
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
 %ifdef QoreDebug
     #! Sets the owner hook of the batch publication; returns @ref False if the catalog has none
     private static bool setOwnerHook(*code hook) {
@@ -1813,13 +1828,6 @@ hash<auto> sub rd(string app, *string action) {
                 held.dec();
             }
             done.push(ex.err);
-        }
-    }
-
-    #! Releases a thread that waits for the counter, also if the test fails before it releases it
-    private static release(Counter c) {
-        if (c.getCount()) {
-            c.dec();
         }
     }
 
