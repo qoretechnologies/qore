@@ -24,7 +24,8 @@ class ConnectionConfigConstructorTest inherits QUnit::Test {
         # including modules whose optional dependencies are unavailable here.
         hash<string, hash<ConnectionSchemeInfo>> all = ConnectionSchemeCache::getLoadAll();
         list<string> known = ("connect", "connects", "ws", "wss", "rest", "rests", "imap", "imaps",
-            "jsonrpc", "jsonrpcs", "jsonrpcio", "jsonrpcios", "grests", "woocommerces");
+            "jsonrpc", "jsonrpcs", "jsonrpcio", "jsonrpcios", "grests", "woocommerces",
+            "s3compatible", "s3compatibles", "agui", "aguis", "sap4hanarests");
         assertEq(known, (select known, exists all{$1}), "known schemes");
 
         checkConstructors(all, {"opts": {}});
