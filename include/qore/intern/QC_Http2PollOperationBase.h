@@ -128,21 +128,27 @@ public:
     DLLLOCAL QoreValue getOutput() const override;
 
     //! Injects a send inner op (from Qore wrapper's startSendResponse)
-    /** Called from the handler thread under op_lock.
-        @param send_op the SocketPollOperationBase priv (ref'd, ownership transferred)
-        @param send_op_obj the QoreObject wrapping send_op (ref'd for DGC)
-        @param xsink exception sink
+    /** Called from the handler thread; takes op_lock.
+        @param send_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
+        @param send_op_obj the QoreObject wrapping send_op (ref'd for DGC, ownership transferred on success)
+        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
+        is released after op_lock (qore#9678)
+
+        @return true if the operation has taken the references, false if not (an exception was raised)
     */
-    DLLLOCAL void injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
+    DLLLOCAL bool injectSendOp(SocketPollOperationBase* send_op, QoreObject* send_op_obj,
         ExceptionSink* xsink);
 
     //! Injects a read inner op (from Qore wrapper's startReadNextRequest)
-    /** Called from the handler thread under op_lock.
-        @param read_op the SocketPollOperationBase priv (ref'd, ownership transferred)
-        @param read_op_obj the QoreObject wrapping read_op (ref'd for DGC)
-        @param xsink exception sink
+    /** Called from the handler thread; takes op_lock.
+        @param read_op the SocketPollOperationBase priv (ref'd, ownership transferred on success)
+        @param read_op_obj the QoreObject wrapping read_op (ref'd for DGC, ownership transferred on success)
+        @param xsink exception sink; also receives the exceptions of the destructor of the replaced operation, which
+        is released after op_lock (qore#9678)
+
+        @return true if the operation has taken the references, false if not (an exception was raised)
     */
-    DLLLOCAL void injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
+    DLLLOCAL bool injectReadOp(SocketPollOperationBase* read_op, QoreObject* read_op_obj,
         ExceptionSink* xsink);
 
     //! Continues reading without creating a new read operation
@@ -268,10 +274,10 @@ public:
     DLLLOCAL int pushStreamQueueData(StreamQueueInfo& info, BinaryNode* data);
 
     struct DLLLOCAL StreamQueueInfo {
-        Queue* queue;                       //!< ref'd Queue for data delivery
-        QoreObject* queue_obj;              //!< ref'd QoreObject wrapping queue (for DGC)
-        QoreEventNotifier* notifier;        //!< ref'd EventNotifier for wake-up, or nullptr
-        QoreObject* notifier_obj;           //!< ref'd QoreObject wrapping notifier, or nullptr
+        Queue* queue = nullptr;             //!< ref'd Queue for data delivery
+        QoreObject* queue_obj = nullptr;    //!< ref'd QoreObject wrapping queue (for DGC)
+        QoreEventNotifier* notifier = nullptr;  //!< ref'd EventNotifier for wake-up, or nullptr
+        QoreObject* notifier_obj = nullptr; //!< ref'd QoreObject wrapping notifier, or nullptr
         //! Optional C++ frame state for RFC 8441 WebSocket CONNECT tunnels
         /** When set, drainStreamQueues() feeds raw stream bytes into the frame
             state instead of pushing them to @c queue; the frame state decodes
@@ -293,6 +299,52 @@ public:
         BinaryNode* pending = nullptr;
         //! Told when the queue has room again; added to the queue when it is first found full (issue #5859)
         std::shared_ptr<QoreQueueRoomListener> room;
+    };
+
+    //! The references of registrations that left the operation (qore#9678)
+    /** Declared before op_lock is taken, so that they are released after it: the release of a Queue or a notifier can
+        run the destructor of an object, which can run any code, also a method of this operation.
+    */
+    class ReleasedRegistrations {
+    public:
+        //! @param xsink receives the exceptions of destructors; if nullptr, they are reported as unhandled
+        DLLLOCAL explicit ReleasedRegistrations(ExceptionSink* xsink = nullptr) : xsink(xsink) {
+        }
+
+        DLLLOCAL ~ReleasedRegistrations();
+
+        ReleasedRegistrations(const ReleasedRegistrations&) = delete;
+        ReleasedRegistrations& operator=(const ReleasedRegistrations&) = delete;
+
+        //! Makes room for \a n more registrations, so that the next \a n calls of add() cannot fail
+        DLLLOCAL void reserve(size_t n) {
+            infos.reserve(infos.size() + n);
+        }
+
+        //! Returns a new empty registration, which receives the references to release; valid until the next call
+        DLLLOCAL StreamQueueInfo& add() {
+            infos.emplace_back();
+            return infos.back();
+        }
+
+    private:
+        std::vector<StreamQueueInfo> infos;
+        ExceptionSink* xsink;
+    };
+
+    //! Releases the references of a registration; must be called without the locks of the operation
+    DLLLOCAL static void releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink);
+
+    //! Owns the references of a new registration until it is queued, also if a C++ exception is thrown (qore#9678)
+    /** Declared before a lock is taken, so that the references are released after it.  The exceptions of destructors
+        are reported as unhandled, but for those that a frame state discards when it releases its Queue.
+    */
+    struct NewRegistration {
+        StreamQueueInfo info;
+        //! Set when the registration has been queued: the operation owns the references then
+        bool queued = false;
+
+        DLLLOCAL ~NewRegistration();
     };
 
     //! Returns the error hash that ends a request body that was not received completely
@@ -404,9 +456,12 @@ public:
 
         Pure C++ — no Qore interpreter calls.
 
+        @param released receives the references of the registrations that end, which the caller releases after op_lock
         @param xsink exception sink
+
+        @note op_lock must be held
     */
-    DLLLOCAL void drainStreamQueues(ExceptionSink* xsink);
+    DLLLOCAL void drainStreamQueues(ReleasedRegistrations& released, ExceptionSink* xsink);
 
     //! Clears all stream queue registrations (called in abort/cleanup)
     /** Pushes NOTHING sentinels to all queues, notifies all EventNotifiers,
@@ -415,38 +470,16 @@ public:
         StreamQueueInfo::request_body).
 
         @param xsink exception sink
+
+        @note takes op_lock
     */
     DLLLOCAL void clearStreamQueues(ExceptionSink* xsink);
 
-    //! Second references to the stream queues and notifiers, for a thread that clears them with @ref op_lock held
-    /** Declared before the lock is taken, so that it is destroyed after the lock is released: the release of the last
-        reference runs the destructors of the values in a queue, which can use this operation (qore#9732)
+    //! Clears all stream queue registrations; op_lock must be held, unless the operation is being destroyed
+    /** @param released receives the references of the registrations, which the caller releases after op_lock
+        @param xsink exception sink
     */
-    class StreamQueueRefs {
-    public:
-        DLLLOCAL explicit StreamQueueRefs(ExceptionSink* xsink)
-                : xsink(xsink), objs(new QoreListNode(autoTypeInfo), xsink) {
-        }
-
-        DLLLOCAL ~StreamQueueRefs();
-
-        DLLLOCAL StreamQueueRefs(const StreamQueueRefs&) = delete;
-        DLLLOCAL StreamQueueRefs& operator=(const StreamQueueRefs&) = delete;
-
-        //! Adds the queues and notifiers of \a op; called with its @ref op_lock held
-        DLLLOCAL void hold(Http2PollOperationPriv& op);
-
-    private:
-        ExceptionSink* xsink;
-        ReferenceHolder<QoreListNode> objs;
-        std::vector<Queue*> queues;
-    };
-
-    //! clearStreamQueues() for a caller that does not hold @ref op_lock
-    /** The I/O thread and a registration check read the stream queues with the lock held (qore#9732).  The queues and
-        their contents are released after the lock
-    */
-    DLLLOCAL void lockAndClearStreamQueues(ExceptionSink* xsink);
+    DLLLOCAL void clearStreamQueuesLocked(ReleasedRegistrations& released, ExceptionSink* xsink);
 
     //! Returns the headers_only flag
     DLLLOCAL bool isHeadersOnly() const {
@@ -520,11 +553,11 @@ private:
 
         @return true if the connection was closed
     */
-    DLLLOCAL bool closeIfSessionDone(ExceptionSink* xsink) {
+    DLLLOCAL bool closeIfSessionDone(ReleasedRegistrations& released, ExceptionSink* xsink) {
         if (!sock || !qore_socket_object_private(sock).isHttp2SessionDone()) {
             return false;
         }
-        clearStreamQueues(xsink);
+        clearStreamQueuesLocked(released, xsink);
         setClosed(qore_socket_object_private(sock).getHttp2GoawayErrorSent() >= 0
             ? "the server ended the connection for a connection error with a GOAWAY frame (see the log)"
             : "the session ended: a GOAWAY frame was sent or received and no stream is active");
@@ -552,9 +585,10 @@ private:
     //! arrives after server.stop() began).
     bool stream_queues_closed = false;
 
-    // --- I/O-thread-only data (no lock needed) ---
+    // --- data of the I/O thread and of abort(), clearStreamQueues() and setStreamWebSocketMessageLimit() on other
+    // threads, under op_lock ---
 
-    //! Registered stream queues; changed only with @ref op_lock held, as getValuesForCheck() reads them
+    //! Registered stream queues, under op_lock; getValuesForCheck() reads them
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamQueueInfo> stream_queues;
 
@@ -591,18 +625,56 @@ private:
     QoreObject* persistent_session_queue_obj = nullptr;
 
     //! Deliver a persistent-session close if the peer reset a stream this cycle
-    DLLLOCAL void deliverPersistentSessionClose(ExceptionSink* xsink);
+    /** @param released receives the references of the binding, which the caller releases after op_lock
+        @param xsink exception sink
+    */
+    DLLLOCAL void deliverPersistentSessionClose(ReleasedRegistrations& released, ExceptionSink* xsink);
+
+    //! Moves the pending registrations to the active map; op_lock must be held
+    /** A registration that replaces another one takes the data that the other's Queue had no room for.
+
+        @param released receives the references of the registrations that are replaced
+        @param close if true, later registrations are refused
+    */
+    DLLLOCAL void applyPendingRegistrations(ReleasedRegistrations& released, bool close);
+
+    //! The references that a method replaces under op_lock (qore#9678)
+    /** Declared before op_lock is taken, so that they are released after it: the release can run the destructor of an
+        object, which can run any code, also a method of this operation
+    */
+    struct ReplacedRefs {
+        ReferenceHolder<QoreHashNode> request;
+        ReferenceHolder<QoreObject> op_obj;
+        // released first
+        ReferenceHolder<SocketPollOperationBase> op;
+
+        DLLLOCAL explicit ReplacedRefs(ExceptionSink* xsink) : request(xsink), op_obj(xsink), op(xsink) {
+        }
+    };
+
+    //! Replaces the inner operation; op_lock must be held
+    /** @param op the new inner operation (takes the reference)
+        @param op_obj its object (takes the reference)
+        @param replaced receives the references of the old one, which the caller releases after op_lock
+    */
+    DLLLOCAL void replaceCurrentOpLocked(SocketPollOperationBase* op, QoreObject* op_obj, ReplacedRefs& replaced);
 
     //! Maximum consecutive empty reads before closing the connection
     static constexpr int MAX_EMPTY_READS = 100;
 
-    //! Releases the current inner operation and its wrapper object
+    //! Releases the current inner operation and its wrapper object, when no other thread uses this operation
+    /** Must be called without op_lock: the destructor of the object of an operation that a subclass implements can call
+        the methods of this one (see replaceCurrentOpLocked())
+    */
     DLLLOCAL void releaseCurrentOp(ExceptionSink* xsink);
 
     //! Drives the read state (INIT, READING, WAIT_READ)
-    /** @return poll info hash if more polling needed, nullptr if done
+    /** @param released receives the references of the registrations that end, which the caller releases after op_lock
+        @param xsink exception sink
+
+        @return poll info hash if more polling needed, nullptr if done
     */
-    DLLLOCAL QoreHashNode* continueReadPoll(ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink);
 
     //! Drives the send state (SENDING)
     /** @return poll info hash if more polling needed, nullptr if done

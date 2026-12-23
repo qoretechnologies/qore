@@ -2087,6 +2087,42 @@ private:
     }
 };
 
+//! The socket of an operation that can be destroyed after the call that made it has returned (qore#9678)
+/** An operation that is canceled, or whose caller's wait is interrupted, can be released by a callback worker when the
+    caller has already destroyed the QoreSocket.  The abort and the destructor of the operation therefore use only the
+    private data (getPriv()), which this holds a reference to; the QoreSocket is used only by the steps of the operation,
+    which run while the caller waits.
+
+    Declared before the poll state of the operation, which uses the private data as well and so is destroyed first
+*/
+class QoreSocketOperationRef {
+public:
+    DLLLOCAL QoreSocketOperationRef(QoreSocket* sock) : sock(sock), priv(qore_socket_private::get(*sock)) {
+        priv->ref();
+    }
+
+    DLLLOCAL ~QoreSocketOperationRef() {
+        priv->deref();
+    }
+
+    QoreSocketOperationRef(const QoreSocketOperationRef&) = delete;
+    QoreSocketOperationRef& operator=(const QoreSocketOperationRef&) = delete;
+
+    //! Returns the socket; only for the steps of the operation
+    DLLLOCAL QoreSocket* operator->() const {
+        return sock;
+    }
+
+    //! Returns the private data, which exists as long as the operation
+    DLLLOCAL qore_socket_private* getPriv() const {
+        return priv;
+    }
+
+private:
+    QoreSocket* sock;
+    qore_socket_private* priv;
+};
+
 class QoreSocketControllerDeferredPollOperation : public SocketPollOperationBase {
 public:
     DLLLOCAL QoreSocketControllerDeferredPollOperation(QoreSocket* sock, const QoreEncoding* enc,
@@ -2097,7 +2133,7 @@ public:
     }
 
     DLLLOCAL virtual ~QoreSocketControllerDeferredPollOperation() {
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (capture_output) {
             priv->cancelRecvScope(this);
         } else {
@@ -2110,7 +2146,7 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (capture_output) {
             priv->cancelRecvScope(this);
         } else {
@@ -2119,7 +2155,7 @@ public:
         bool close_socket = poll_state && abortNeedsClose(*poll_state);
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         done = true;
     }
@@ -2129,7 +2165,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (!poll_state) {
             poll_state.reset(createPollState(xsink));
             if (*xsink || !poll_state) {
@@ -2200,7 +2236,7 @@ protected:
         return 0;
     }
 
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
 
 private:
     std::unique_ptr<AbstractPollState> poll_state;
@@ -2226,7 +2262,7 @@ public:
 protected:
     DLLLOCAL virtual AbstractPollState* createPollState(ExceptionSink* xsink) override {
         if (!http1_method.empty()) {
-            qore_socket_private* priv = qore_socket_private::get(*sock);
+            qore_socket_private* priv = this->sock.getPriv();
             if (priv->h2_session) {
                 xsink->raiseException("HTTP2-ERROR",
                     "HTTP/1 message attempted on HTTP/2 connection (Socket::%s)", http1_method.c_str());
@@ -2341,7 +2377,7 @@ public:
             int64 max_event_size, ExceptionSink* xsink) : sock(sock), event_data(QCS_UTF8), out(xsink),
             max_event_size(max_event_size) {
         // the decoder is kept on the socket, as decompressed data can remain after the event is read
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = this->sock.getPriv();
         if (priv->setupSseDecoder(alg, xsink)) {
             return;
         }
@@ -2349,7 +2385,7 @@ public:
     }
 
     DLLLOCAL virtual ~QoreSocketControllerReadServerSentEventPollOperation() {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -2357,7 +2393,7 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
         bool close_socket = bytes_consumed;
         if (!close_socket && poll_state) {
             if (decoder) {
@@ -2370,7 +2406,7 @@ public:
         }
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         done = true;
     }
@@ -2399,7 +2435,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         priv->beginRecvScope(this);
         while (true) {
             if (decoder) {
@@ -2470,7 +2506,7 @@ public:
     }
 
 private:
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     QoreString event_data;
     mutable ReferenceHolder<QoreHashNode> out;
@@ -2510,7 +2546,7 @@ public:
     }
 
     DLLLOCAL virtual ~QoreSocketControllerConnectPollOperation() {
-        qore_socket_private::get(*sock)->cancelConnectScope(this);
+        sock.getPriv()->cancelConnectScope(this);
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -2518,11 +2554,11 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        qore_socket_private::get(*sock)->cancelConnectScope(this);
+        sock.getPriv()->cancelConnectScope(this);
         bool close_socket = static_cast<bool>(poll_state);
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         done = true;
     }
@@ -2532,7 +2568,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         priv->beginConnectScope(this);
 
         while (true) {
@@ -2626,25 +2662,25 @@ private:
                     QoreString service(p + 1);
                     if (host.strlen() > 2 && host[0] == '[' && host[host.strlen() - 1] == ']') {
                         host.terminate(host.strlen() - 1);
-                        return new SocketConnectInetHappyEyeballsPollState(xsink, qore_socket_private::get(*sock),
+                        return new SocketConnectInetHappyEyeballsPollState(xsink, sock.getPriv(),
                             host.c_str() + 1, service.c_str(), AF_INET6, SOCK_STREAM, 0, *sandbox_manager);
                     }
-                    return new SocketConnectInetHappyEyeballsPollState(xsink, qore_socket_private::get(*sock),
+                    return new SocketConnectInetHappyEyeballsPollState(xsink, sock.getPriv(),
                         host.c_str(), service.c_str(), AF_UNSPEC, SOCK_STREAM, 0, *sandbox_manager);
                 }
 #ifndef _Q_WINDOWS
-                return new SocketConnectUnixPollState(xsink, qore_socket_private::get(*sock), target.c_str(),
+                return new SocketConnectUnixPollState(xsink, sock.getPriv(), target.c_str(),
                     SOCK_STREAM, 0, *sandbox_manager);
 #else
                 missing_function_error("Socket::startConnect(<UNIX socket file>)", "UNIX_FILEMGT", xsink);
                 return nullptr;
 #endif
             case ConnectTarget::Inet:
-                return new SocketConnectInetHappyEyeballsPollState(xsink, qore_socket_private::get(*sock),
+                return new SocketConnectInetHappyEyeballsPollState(xsink, sock.getPriv(),
                     target.c_str(), service.c_str(), family, socktype, protocol, *sandbox_manager);
             case ConnectTarget::Unix:
 #ifndef _Q_WINDOWS
-                return new SocketConnectUnixPollState(xsink, qore_socket_private::get(*sock), target.c_str(),
+                return new SocketConnectUnixPollState(xsink, sock.getPriv(), target.c_str(),
                     socktype, protocol, *sandbox_manager);
 #else
                 missing_function_error("Socket::startConnect(<UNIX socket file>)", "UNIX_FILEMGT", xsink);
@@ -2660,7 +2696,7 @@ private:
         return sock->startSslConnect(xsink, *cert, *pkey);
     }
 
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     std::string target;
     std::string service;
@@ -2686,7 +2722,7 @@ public:
 
     DLLLOCAL virtual ~QoreSocketControllerSslUpgradePollOperation() {
         if (!server) {
-            qore_socket_private::get(*sock)->cancelConnectScope(this);
+            sock.getPriv()->cancelConnectScope(this);
         }
     }
 
@@ -2696,12 +2732,12 @@ public:
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
         if (!server) {
-            qore_socket_private::get(*sock)->cancelConnectScope(this);
+            sock.getPriv()->cancelConnectScope(this);
         }
         bool close_socket = static_cast<bool>(poll_state);
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         done = true;
     }
@@ -2711,7 +2747,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (!poll_state) {
             if (priv->sock == QORE_INVALID_SOCKET) {
                 se_not_open("Socket", server ? "upgradeServerToSSL" : "upgradeClientToSSL", xsink);
@@ -2755,7 +2791,7 @@ public:
     }
 
 private:
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     bool server;
     SimpleRefHolder<QoreSSLCertificate> cert;
     SimpleRefHolder<QoreSSLPrivateKey> pkey;
@@ -2834,7 +2870,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            qore_socket_private::get(*sock)->cancelSendScope(this);
+            sock.getPriv()->cancelSendScope(this);
             poll_state.reset();
             if (input_stream) {
                 stream_claim.release(*input_stream, xsink);
@@ -2849,7 +2885,7 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        qore_socket_private::get(*sock)->cancelSendScope(this);
+        sock.getPriv()->cancelSendScope(this);
         if (input_stream) {
             stream_claim.release(*input_stream, xsink);
         }
@@ -2857,13 +2893,13 @@ public:
         current_chunk = nullptr;
         poll_state.reset();
         if (socket_data_sent || bytes_sent > 0) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         phase = Phase::Error;
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (phase != Phase::Done && phase != Phase::Error) {
             priv->beginSendScope(this);
         }
@@ -2896,7 +2932,7 @@ private:
             }
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (!priv->isOpen()) {
             se_not_open("Socket", "send", xsink);
             phase = Phase::Error;
@@ -3005,7 +3041,7 @@ private:
 
                     poll_state.reset();
                     bytes_sent += current_chunk->size();
-                    qore_socket_private::get(*sock)->do_data_event(
+                    sock.getPriv()->do_data_event(
                         QORE_EVENT_SOCKET_DATA_SENT, QORE_SOURCE_SOCKET, **current_chunk);
                     current_chunk = nullptr;
                     // the next chunk is processed when the operation continues, as the current one is done
@@ -3105,7 +3141,7 @@ private:
         wait_deadline_ms = 0;
     }
 
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     SimpleRefHolder<InputStream> input_stream;
     int64 size = -1;
@@ -3139,7 +3175,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            qore_socket_private::get(*sock)->cancelRecvScope(this);
+            sock.getPriv()->cancelRecvScope(this);
             poll_state.reset();
             if (output_stream) {
                 stream_claim.release(*output_stream, xsink);
@@ -3154,7 +3190,7 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
         if (output_stream) {
             stream_claim.release(*output_stream, xsink);
         }
@@ -3163,13 +3199,13 @@ public:
         current_chunk = nullptr;
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         phase = Phase::Error;
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (phase != Phase::Done && phase != Phase::Error) {
             priv->beginRecvScope(this);
         }
@@ -3202,7 +3238,7 @@ private:
             }
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (phase == Phase::RecvChunk && size < 0 && bytes_received > 0 && !priv->isOpen()) {
             complete(xsink);
             return nullptr;
@@ -3262,7 +3298,7 @@ private:
                     }
 
                     bytes_received += chunk->size();
-                    qore_socket_private::get(*sock)->do_data_event(
+                    sock.getPriv()->do_data_event(
                         QORE_EVENT_SOCKET_DATA_READ, QORE_SOURCE_SOCKET, **chunk);
                     current_chunk = chunk.release();
                     write_offset = 0;
@@ -3403,7 +3439,7 @@ private:
         wait_deadline_ms = 0;
     }
 
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     SimpleRefHolder<OutputStream> output_stream;
     int64 size = -1;
@@ -5219,7 +5255,7 @@ public:
     }
 
     DLLLOCAL virtual ~QoreSocketControllerReadHttpHeaderPollOperation() {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -5227,7 +5263,7 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
         bool close_socket = bytes_consumed;
         if (!close_socket && poll_state) {
             assert(dynamic_cast<SocketRecvUntilBytesPollState*>(poll_state.get()));
@@ -5235,7 +5271,7 @@ public:
         }
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         out = nullptr;
         done = true;
@@ -5246,7 +5282,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         if (!poll_state) {
             // the rest of a chunked body that was not read to its end would be taken for the header (issue 7417)
             if (priv->checkHttpChunkedBodyFinished(xsink)) {
@@ -5308,7 +5344,7 @@ public:
 
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), xsink);
         ReferenceHolder<QoreHashNode> hdr(
-            qore_socket_private::get(*sock)->processHttpHeaderString(xsink, hdrstr, *info, source), xsink);
+            sock.getPriv()->processHttpHeaderString(xsink, hdrstr, *info, source), xsink);
         if (*xsink) {
             done = true;
             return nullptr;
@@ -5329,7 +5365,7 @@ public:
     }
 
 private:
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     mutable ReferenceHolder<QoreHashNode> out;
     int source;
@@ -5468,7 +5504,7 @@ public:
     }
 
     DLLLOCAL virtual ~QoreSocketControllerReadHttpChunkedBodyPollOperation() {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -5476,11 +5512,11 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        qore_socket_private::get(*sock)->cancelRecvScope(this);
+        sock.getPriv()->cancelRecvScope(this);
         bool close_socket = abortNeedsClose();
         poll_state.reset();
         if (close_socket) {
-            qore_socket_close_from_controller(sock);
+            qore_socket_close_private_from_controller(sock.getPriv());
         }
         out = nullptr;
         data.discard();
@@ -5493,7 +5529,7 @@ public:
             return nullptr;
         }
 
-        qore_socket_private* priv = qore_socket_private::get(*sock);
+        qore_socket_private* priv = sock.getPriv();
         priv->beginRecvScope(this);
         if (!http_expect_cleared) {
             // the body is unfinished until the read reaches its end (issue 7417)
@@ -5811,7 +5847,7 @@ private:
         return reinterpret_cast<SocketRecvPollState*>(poll_state.get())->mustCloseOnAbort();
     }
 
-    QoreSocket* sock;
+    QoreSocketOperationRef sock;
     std::unique_ptr<AbstractPollState> poll_state;
     mutable ReferenceHolder<QoreHashNode> out;
     SimpleRefHolder<BinaryNode> body_bin;

@@ -45,12 +45,59 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // Forward declarations
 class Queue;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
+
+//! A counted reference to the private data of a Queue registered with an HTTP/3 server poll operation (qore#9678)
+/** The reference to the Queue object that the QPP layer holds does not keep the private data: the destructor of a Queue
+    that is deleted releases it while the object is still referenced.  A deleted Queue whose private data is held refuses
+    the values pushed to it.
+
+    The reference must be released without the lock of the operation; see Http3QueueRefList
+*/
+class Http3QueueRef {
+public:
+    DLLLOCAL Http3QueueRef() = default;
+
+    //! Takes over a reference to the private data
+    DLLLOCAL explicit Http3QueueRef(Queue* queue) : queue(queue) {
+    }
+
+    DLLLOCAL Http3QueueRef(Http3QueueRef&& old) noexcept : queue(old.queue) {
+        old.queue = nullptr;
+    }
+
+    DLLLOCAL Http3QueueRef& operator=(Http3QueueRef&& old) noexcept {
+        std::swap(queue, old.queue);
+        return *this;
+    }
+
+    DLLLOCAL ~Http3QueueRef();
+
+    //! Returns the private data, which this reference keeps, or nullptr if there is none
+    DLLLOCAL const Queue* get() const {
+        return queue;
+    }
+
+    //! Returns true if the Queue holds values; a deleted Queue holds none
+    DLLLOCAL bool hasData() const;
+
+    //! Pushes a value without waiting, also if the Queue is bounded and full (issue #5859)
+    /** The value is discarded if the Queue has been deleted or has an error set, as in Http2PollOperationPriv
+    */
+    DLLLOCAL void push(QoreValue v) const;
+
+private:
+    Queue* queue = nullptr;
+};
+
+//! Queue references that left the maps of an operation; declared before its lock is taken, so released after it
+typedef std::vector<Http3QueueRef> Http3QueueRefList;
 
 //! C++ implementation of Http3ServerPollOperation for I/O thread execution
 /** Manages an HTTP/3 server connection lifecycle entirely in C++ so that
@@ -140,8 +187,8 @@ public:
     /** Creates a SocketQuicSendStreamingResponsePollOperation and transitions to SENDING.
         @param status_code HTTP status code
         @param headers response headers (may be nullptr)
-        @param body_stream InputStream providing body data (ownership transferred)
-        @param body_obj QoreObject wrapping the InputStream (ref'd, ownership transferred)
+        @param body_stream InputStream providing body data (ownership transferred, also on error)
+        @param body_obj QoreObject wrapping the InputStream (ref'd, ownership transferred, also on error)
         @param chunk_size chunk size for reading from the InputStream
         @param xsink exception sink
     */
@@ -171,7 +218,8 @@ public:
 
         @param session_id the QUIC session of the stream
         @param stream_key composite key "session_id:stream_id"
-        @param queue the C++ QoreQueue pointer (not ref'd — QoreObject ref held in QPP layer)
+        @param queue the counted reference to the Queue's private data; released after the lock if it is not stored, as
+        that of a Queue that it replaces is (qore#9678)
         @param tunnel true if the stream is a CONNECT tunnel that carries raw data
 
         @return true if the Queue is registered; false if the operation's Queues are closed or the stream's session
@@ -179,7 +227,7 @@ public:
         of a session is delivered once (closeSessionStreams()), so an entry registered after it would never be
         erased (qore#7836)
     */
-    DLLLOCAL bool registerStreamQueue(int64_t session_id, const std::string& stream_key, Queue* queue,
+    DLLLOCAL bool registerStreamQueue(int64_t session_id, const std::string& stream_key, Http3QueueRef&& queue,
             bool tunnel = false) {
         AutoLocker al(op_lock);
         // lock order: op_lock, then the socket's locks, as in deliverSessionLifecycleEvents(); a session that closes
@@ -188,15 +236,14 @@ public:
                 || (sock_obj && qore_socket_object_private(sock_obj).isQuicSessionClosedOrGone(session_id))) {
             // Push the NOTHING sentinel so the handler thread's read loop exits cleanly.  Pushed without waiting,
             // even if the Queue is bounded and full (issue #5859).
-            ExceptionSink push_xsink;
-            qore_queue_ops(queue).tryPush(&push_xsink, QoreValue(), true);
-            push_xsink.clear();
+            queue.push(QoreValue());
             return false;
         }
         if (tunnel) {
             tunnel_stream_keys.insert(stream_key);
         }
-        stream_queues[stream_key] = queue;
+        // the reference that it replaces is given to the caller, which releases it after the lock
+        std::swap(stream_queues[stream_key], queue);
         return true;
     }
 
@@ -297,7 +344,7 @@ public:
         AutoLocker al(op_lock);
         bool pending = pending_stream_data.erase(stream_key) > 0;
         auto i = stream_queues.find(stream_key);
-        bool queue_ready = i != stream_queues.end() && i->second && !i->second->empty();
+        bool queue_ready = i != stream_queues.end() && i->second.hasData();
         return pending || queue_ready;
     }
 
@@ -415,12 +462,13 @@ public:
         the session closes, continuePoll() pushes a \c {"type":"close"} hash to
         this Queue — the same I/O-thread Queue-push path used for stream data —
         so a persistent dedicated handler thread parked on the Queue is released
-        and runs its teardown on the binding thread.  The QoreObject ref that
-        keeps the Queue alive is held in the QPP layer's
-        \c persistent_session_queue_objs member hash.
+        and runs its teardown on the binding thread.  The operation holds a
+        counted reference to the Queue's private data (qore#9678); the QPP
+        layer's \c persistent_session_queue_objs member hash holds the object.
 
         @param session_id the QUIC session ID
-        @param queue the C++ QoreQueue pointer (not ref'd here)
+        @param queue the counted reference to the Queue's private data; released
+        after the lock if it is not stored, as that of a Queue that it replaces is
     */
     /** @return false if the op is already CLOSED (aborted) and the binding was
         refused — the caller must then drop the owning ref it holds for the
@@ -430,24 +478,30 @@ public:
         ref's release to QoreObject destruction, the deferred-deref path that
         Http3ServerPollOperationPriv::abort() exists to avoid.
     */
-    DLLLOCAL bool registerPersistentSessionQueue(int64_t session_id, Queue* queue) {
+    DLLLOCAL bool registerPersistentSessionQueue(int64_t session_id, Http3QueueRef&& queue) {
         AutoLocker al(op_lock);
         if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
             return false;
         }
-        persistent_session_queues_[session_id] = queue;
+        std::swap(persistent_session_queues_[session_id], queue);
         return true;
     }
 
     //! Deregisters the persistent-session close Queue for a session
     /** Erases the C++ map entry under op_lock; the QPP layer drops the
         QoreObject ref only after this returns, so a concurrent continuePoll()
-        delivery on the I/O thread either sees the entry (Queue still alive via
-        the held ref) or sees nothing.
+        delivery on the I/O thread either sees the entry (with its reference to
+        the Queue's private data) or sees nothing.
     */
     DLLLOCAL void deregisterPersistentSessionQueue(int64_t session_id) {
+        // released after the lock
+        Http3QueueRef released;
         AutoLocker al(op_lock);
-        persistent_session_queues_.erase(session_id);
+        auto i = persistent_session_queues_.find(session_id);
+        if (i != persistent_session_queues_.end()) {
+            std::swap(released, i->second);
+            persistent_session_queues_.erase(i);
+        }
     }
 
     // --- Accessors ---
@@ -521,16 +575,33 @@ public:
         registering.
 
         @param session_id the QUIC session whose streams are being torn down
+        @param released receives the references of the entries removed, which the caller releases after @c op_lock
 
         @note op_lock must be held; called on the I/O thread from
         @ref deliverSessionLifecycleEvents().
     */
-    DLLLOCAL void closeSessionStreams(int64_t session_id);
+    DLLLOCAL void closeSessionStreams(int64_t session_id, Http3QueueRefList& released);
+
+    //! The references that a method replaces, or gives up on an error, under op_lock (qore#9678)
+    /** Declared before op_lock is taken, so that they are released after it: a send operation can hold the last
+        reference to the InputStream of its body, whose destructor can run any code, also a method of this operation
+    */
+    struct ReplacedRefs {
+        ReferenceHolder<QoreHashNode> request;
+        ReferenceHolder<SocketQuicServerPollOperation> read_op;
+        ReferenceHolder<SocketPollOperationBase> send_op;
+
+        DLLLOCAL explicit ReplacedRefs(ExceptionSink* xsink) : request(xsink), read_op(xsink), send_op(xsink) {
+        }
+    };
 
     //! Starts the read request operation (creates a new SocketQuicServerPollOperation)
-    /** Called from the QPP constructor and from startReadNextRequest().
+    /** Called from the QPP constructor and from startReadNextRequest(); op_lock must be held, but in the constructor.
+
+        @param replaced receives the references of the old operations, which the caller releases after op_lock
+        @param xsink exception sink
     */
-    DLLLOCAL void startReadRequest(ExceptionSink* xsink);
+    DLLLOCAL void startReadRequest(ReplacedRefs& replaced, ExceptionSink* xsink);
 
     //! Takes the inner operations to abort once the caller has released op_lock; must be called with op_lock held
     /** The inner operations are taken once: a caller that finds them taken already gets none, so that no two threads
@@ -661,12 +732,12 @@ private:
     //! Set to true by continuePoll() when a request is stored; cleared by getOutput()
     mutable bool request_pending = false;
 
-    //! Registered stream data Queues (composite key -> C++ Queue*)
-    /** The Queue objects are ref'd at the QoreObject level in the QPP layer.
-        These raw pointers are used for empty() checks on the I/O thread
-        without Qore interpreter overhead.
+    //! Registered stream data Queues (composite key -> counted reference to the private data)
+    /** The references are used for checks and pushes on the I/O thread without Qore interpreter overhead; they keep the
+        private data when the Queue is deleted, which the references of the QPP layer to the objects do not (qore#9678).
+        Protected by @c op_lock.
     */
-    qore_keyed_string_map<Queue*> stream_queues;
+    qore_keyed_string_map<Http3QueueRef> stream_queues;
     //! The keys of the stream_queues entries that are CONNECT tunnels (no WebSocket frame state); a draining server
     //! ends them (see checkStreamQueues()), protected by op_lock
     qore_keyed_string_set tunnel_stream_keys;
@@ -722,14 +793,14 @@ private:
     */
     qore_keyed_string_set peer_closed_streams;
 
-    //! Persistent-session close-delivery Queues (session_id -> C++ Queue*)
+    //! Persistent-session close-delivery Queues (session_id -> counted reference to the private data)
     /** Bound via registerPersistentSessionQueue(); continuePoll() pushes a
-        {"type":"close"} hash on peer stream reset / session close.  The Queue
-        objects are ref'd at the QoreObject level in the QPP layer
-        (persistent_session_queue_objs) so the raw pointers stay valid across the
-        I/O-thread push.  Protected by op_lock.
+        {"type":"close"} hash on peer stream reset / session close.  Each entry
+        holds a counted reference to the Queue's private data, as in stream_queues;
+        the QPP layer holds the objects (persistent_session_queue_objs).  Protected
+        by op_lock.
     */
-    std::unordered_map<int64_t, Queue*> persistent_session_queues_;
+    std::unordered_map<int64_t, Http3QueueRef> persistent_session_queues_;
 
     //! Lock for the pending-cert staging slot (separate from op_lock and the
     //! socket's priv->m so that setPendingCertificate() never contends with I/O)
@@ -754,13 +825,17 @@ private:
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink);
 
     //! Check stream queues and populate data_ready_streams
-    DLLLOCAL void checkStreamQueues();
+    /** @param released receives the references of the entries removed, which the caller releases after @c op_lock */
+    DLLLOCAL void checkStreamQueues(Http3QueueRefList& released);
 
     //! Deliver read_op's per-session lifecycle events to bound persistent-session
     //! Queues.  Drains peer-reset + session-close events from read_op and pushes
     //! {"type":"close"} to any persistent_session_queues_ entry for the affected
     //! session.  Called from continuePoll() under op_lock (I/O thread).
-    DLLLOCAL void deliverSessionLifecycleEvents();
+    /** @param released_queues receives the references of the entries removed, which the caller releases after
+        @c op_lock
+    */
+    DLLLOCAL void deliverSessionLifecycleEvents(Http3QueueRefList& released_queues);
 
     //! Apply any staged cert/key swap; runs on the I/O thread before op_lock
     DLLLOCAL void applyPendingCertificate();

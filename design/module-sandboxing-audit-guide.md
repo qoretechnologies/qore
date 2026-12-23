@@ -686,8 +686,8 @@ judges the C++ operation, not the class, as a `SocketPollOperation` object holds
   `poll_operation_holds_socket_only()`, after its members were read
 - any other type is refused, also a type that a binary module derives from a listed one
 - the contents of a queue are read with its object by the rule of `Queue`.  `Http3ServerPollOperation` keeps the
-  objects in members and registers only pointers: a registration whose object is not in the member is reported as
-  busy.  A check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating
+  objects in members and registers the queues without them: a registration whose object is not in the member is
+  reported as busy, and a queue that has been deleted gives no values.  A check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating
   such a check does not help while the connection has one
 
 Three gaps remain:

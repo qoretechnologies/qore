@@ -945,6 +945,49 @@ bool QoreEventLoop::cancelTimer(int64_t id) {
     return true;
 }
 
+void QoreEventLoop::getWaitDescriptors(std::vector<struct pollfd>& pfds) const {
+#if defined(DARWIN) || defined(__linux__)
+    // the kqueue or epoll descriptor is readable when it has events
+    pfds.push_back({event_fd, POLLIN, 0});
+#endif
+#if defined(DARWIN) || !defined(__linux__)
+    for (const auto& [fd, info] : fd_map) {
+#ifdef DARWIN
+        // a named pipe is not registered with kqueue (see fifo_count)
+        if (!info.fifo) {
+            continue;
+        }
+#endif
+        short ev = 0;
+        if (info.events & QORE_EV_READ) {
+            ev |= POLLIN;
+        }
+        if (info.events & QORE_EV_WRITE) {
+            ev |= POLLOUT;
+        }
+        if (ev) {
+            pfds.push_back({fd, ev, 0});
+        }
+    }
+#endif
+}
+
+int QoreEventLoop::waitForDescriptors(std::vector<struct pollfd>& pfds, int64_t wait_us) {
+#ifdef DARWIN
+    // poll(2) misses the hangup of a named pipe there (see waitWithFifos())
+    int rc = qore_select_poll_us(pfds.data(), pfds.size(), wait_us);
+#elif defined(HAVE_PPOLL)
+    struct timespec ts;
+    if (wait_us >= 0) {
+        q_wait_us_to_timespec(wait_us, ts);
+    }
+    int rc = ::ppoll(pfds.data(), pfds.size(), wait_us < 0 ? nullptr : &ts, nullptr);
+#else
+    int rc = ::poll(pfds.data(), pfds.size(), wait_us < 0 ? -1 : q_wait_us_to_ms(wait_us));
+#endif
+    return rc < 0 && errno == EINTR ? 0 : rc;
+}
+
 int64_t QoreEventLoop::nextTimerWaitUs() const {
     int64_t wait_us = -1;
     if (!timer_set.empty()) {

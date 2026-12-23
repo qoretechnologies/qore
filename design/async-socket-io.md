@@ -792,6 +792,40 @@ affected.  `AsyncIoClosedPollableTest` in the C++ unit tests closes a module-sty
 registration, before a registration made again, and before a registration that another operation shares, and runs
 operations on the I/O thread and on a worker that see the close or wait for the closed object again.
 
+The controller uses its `QoreEventLoop` on one thread, without a lock.  The Qore class `EventLoop` can be used by several
+threads: `EventLoopPriv` holds its lock for each call and polls the native loop only without a wait.  A thread that has to
+wait does so without the lock, for the descriptors of `QoreEventLoop::getWaitDescriptors()` and a notifier of its own,
+which other threads notify when they add something or delete the loop, and then looks again.  The events are therefore
+always those of the current registrations, also when a descriptor was closed and its number reused during the wait.  The
+poll takes references to the objects before it releases the lock, and no reference is released with the lock held, as the
+destructor of an object runs any code (qore#9678).  A poll that waits therefore makes at least three system calls (a
+native poll without a wait, the wait, and a native poll for the events) instead of one; a poll that times out makes the
+first two, and a poll that finds events, or that does not wait, still makes one.
+
+The HTTP/2 and HTTP/3 server operations release no reference to a Queue or a notifier registered with them while they
+hold a lock (qore#9678): the references that leave the operation's maps are collected
+(`Http2PollOperationPriv::ReleasedRegistrations`, `Http3QueueRefList`) and released after its locks, as a destructor
+can call the operation.  The same applies to what the methods for handler threads replace: the inner operation, which
+can be of a Qore subclass or hold the InputStream of a response body, and the request (`ReplacedRefs`).  Each registration
+has references of its own, also if a Queue is registered twice.  A Queue
+that is deleted while it is registered stays registered until its registration ends as that of any other Queue does:
+what would be pushed to it, the data and the end of the stream, is discarded, and neither the stream nor the
+connection is reset.  What the listener of such a stream is told differs: the HTTP/2 operation, which moves the data
+from the stream to the Queue itself, notifies it of discarded data and of the end of the stream; the HTTP/3 operation
+asks the Queue, and a deleted Queue has no values, so its data and the reset of its stream by the client cause no
+notification; the listener is notified when the stream's registration is released (the session closes or gives up the
+stream's records, or a drain ends the tunnel) and when the whole operation closes.  A listener must therefore not take
+a notification for data in its Queue.
+
+The rule that I/O threads run no Qore code is not kept in one respect: if such an operation has the last reference to
+a registered object when it releases it on the I/O thread, the destructor runs there, without the operation's locks.
+The HTTP/2 operation releases a Queue or a notifier there when its registration ends (the stream or the connection
+ends, the request body exceeds its limit, or a drain ends the tunnel) or is replaced, a stream of a persistent session
+is reset, or the controller aborts the operation; the HTTP/3 operation releases the Queues of persistent sessions
+there when the controller aborts it.  Such a destructor must not wait for a lock that a caller of
+`AsyncIoController::exec()` can hold, as an interrupted call waits for the I/O thread, and, if that thread is stopping,
+for all the operations that it cancels then; the code that registers the objects should keep a reference.
+
 Socket objects, the controller's socket wrappers and `QoreSocket::holdDescriptor()` implement the hold with
 `qore_socket_private::DescriptorHold`, a reference to the socket's `SharedDescriptor` like the one an I/O call takes
 (`IoUseHelper`): `close_and_reset_locked()` then sets `close_on_release`, and the last reference closes the
