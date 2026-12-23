@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - its Programs run in the test's own process
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%exec-class RegexInvalidPatternTest
+
+#! A regular expression in a source text that cannot be compiled is an error of the source text, also in expressions
+#! that are evaluated while the text is parsed
+class RegexInvalidPatternTest inherits QUnit::Test {
+    private {
+        const Err = "REGEX-COMPILATION-ERROR";
+
+        #! expressions with one invalid regular expression each
+        const Expressions = (
+            # a constant operand: the expression is evaluated by the parser
+            "\"a\" =~ /(/",
+            "\"a\" !~ /(/",
+            "\"a\" =~ m/(/",
+            "\"a\" =~ m{(}",
+            "\"a\" =~ x/(/",
+            "\"a\" =~ x{(}",
+            "\"a\" =~ x/(/g",
+            "\"a\" =~ /(/ixs",
+            "\"\" =~ /(/",
+            "1 =~ /(/",
+            "1.5 !~ /[/",
+            "2n =~ x/(/",
+            "2026-01-01 =~ x/[/",
+            "True =~ /(/",
+            "Qore::AF_INET =~ /(/",
+            "(\"a\" + \"b\") =~ /(/",
+            # other invalid patterns
+            "\"a\" =~ /a{99999}/",
+            "\"a\" =~ /[[:foo:]]/",
+            "\"a\" =~ /\\C/",
+            "\"a\" =~ /*/",
+            "\"a\" =~ x/(?<n>a)(?<n>b)/",
+            "\"a\" =~ /(?<n/",
+            # the result is an operand of another expression
+            "(\"a\" =~ /(/) ? 1 : 2",
+            "exists (\"a\" =~ /(/)",
+            "!(\"a\" =~ /(/)",
+            "(\"a\" =~ /(/) && True",
+            "True || (\"a\" !~ /(/)",
+            "(\"a\" =~ /(/) + 1",
+            "-(\"a\" =~ /(/)",
+            "(\"a\" =~ x/(/)[0]",
+            "1 > (\"a\" =~ /(/)",
+            "(\"a\" =~ /(/) > 1",
+            "(\"a\" =~ /(/) == True",
+            "(\"a\" =~ /(/) instanceof bool",
+            "(\"a\" =~ /(/) =~ /a/",
+            "(1, (\"a\" =~ /(/))",
+            "{\"a\": (\"a\" =~ x/(/)}",
+            "foldl $1 + $2, (\"a\" =~ x/(/)",
+            "sprintf(\"%y\", \"a\" =~ /(/)",
+            # the expression is not evaluated by the parser
+            "(map $1 =~ /(/, (\"a\", \"b\"))",
+            "(select (\"a\", \"b\"), $1 !~ /(/)",
+            "gettid() =~ /(/",
+            "gettid() =~ x/(/",
+        );
+
+        #! code for the body of a function with one invalid regular expression each; "s" is a string variable
+        const Statements = (
+            "return s =~ /(/;",
+            "bool b = s =~ /(/;",
+            "bool b = s !~ /(/;",
+            "auto l = s =~ x/(/;",
+            "s =~ s/(/b/;",
+            "s =~ s{(}{b};",
+            "s =~ s/(/b/gi;",
+            "bool b = C =~ /(/;",
+            "bool b = C !~ /(/;",
+            "auto l = C =~ x/(/;",
+            "const X = \"a\" =~ /(/;",
+            "if (\"a\" =~ /(/) { return 1; }",
+            "while (\"a\" !~ /(/) { break; }",
+            "switch (s) { case /(/: return 1; }",
+            "switch (s) { case =~ /(/: return 1; }",
+            "switch (s) { case !~ /(/: return 1; default: return 2; }",
+            "switch (\"a\") { case /(/: return 1; }",
+            "return \"a\" =~ /(/;",
+        );
+
+        #! source texts with one invalid regular expression each
+        const Sources = (
+            "const X = \"a\" =~ /(/;",
+            "const X = \"a\" !~ /(/;",
+            "const X = \"a\" =~ x/(/;",
+            "const X = {\"a\": (\"a\" =~ /(/)};",
+            "class A { public { const X = \"a\" !~ /(/; } }",
+            "class A { public { bool x = \"a\" =~ /(/; } }",
+            "class A { public { static bool x = \"a\" !~ /(/; } }",
+            "class A { constructor(bool x = \"a\" =~ /(/) {} }",
+            "hashdecl H { bool x = \"a\" =~ /(/; }",
+            "sub f(bool x = \"a\" =~ /(/) {}",
+            "sub f(*list<auto> x = \"a\" =~ x/(/) {}",
+            "enum E { A = (\"a\" =~ /(/) }",
+            "our bool x = \"a\" !~ /(/;",
+        );
+    }
+
+    constructor() : QUnit::Test("invalid regular expressions in source texts", "1.0", \ARGV) {
+        addTestCase("expressions", \testExpressions());
+        addTestCase("statements", \testStatements());
+        addTestCase("declarations", \testDeclarations());
+        addTestCase("code that runs during the parse", \testParseTimeCode());
+        addTestCase("an invalid encoding", \testEncoding());
+        addTestCase("the Program after the error", \testProgramAfterError());
+        addTestCase("source files", \testFile());
+        addTestCase("compiled code", \testCompiled());
+        addTestCase("patterns at run time", \testRuntime());
+        addTestCase("valid patterns are evaluated by the parser", \testValid());
+        set_return_value(main());
+    }
+
+    #! returns the errors that code raises, with the regular expression
+    private static list<string> getErrors(code c) {
+        list<string> rv = ();
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<auto> h = ex;
+            while (h) {
+                rv += h.err;
+                h = h.next;
+            }
+        }
+        return rv;
+    }
+
+    #! checks that a source text has one error with every way of parsing
+    private checkSource(string src, string err = Err) {
+        assertEq((err,), getErrors(sub () {
+            Program p(PO_NEW_STYLE | PO_ALLOW_BARE_REFS);
+            p.parse(src, "source");
+        }), "parse(): " + src);
+        assertEq((err,), getErrors(sub () {
+            Program p(PO_NEW_STYLE);
+            on_error p.parseRollback();
+            p.parsePending(src, "source");
+            p.parseCommit();
+        }), "parsePending(): " + src);
+        # with code that is parsed before it
+        assertEq((err,), getErrors(sub () {
+            Program p(PO_NEW_STYLE);
+            on_error p.parseRollback();
+            p.parsePending("sub other() {}", "other");
+            p.parsePending(src, "source");
+            p.parseCommit();
+        }), "second parsePending(): " + src);
+    }
+
+    testExpressions() {
+        foreach string e in (Expressions) {
+            assertEq((Err,), getErrors(sub () {
+                Program p(PO_NEW_STYLE);
+                p.getExpression(e, "expression").eval();
+            }), "getExpression(): " + e);
+            checkSource("auto sub f() { return " + e + "; }");
+        }
+    }
+
+    testStatements() {
+        foreach string stmt in (Statements) {
+            checkSource("const C = \"abc\"; auto sub f(string s) { " + stmt + " }");
+        }
+    }
+
+    testDeclarations() {
+        map checkSource($1), Sources;
+    }
+
+    testParseTimeCode() {
+        # functions that the initializer of a constant or a static variable calls while the text is parsed
+        list<string> bodies = (
+            "return s =~ /(/;",
+            "return s !~ /(/;",
+            "return s =~ x/(/;",
+            "s =~ s/(/b/; return s;",
+            "switch (s) { case /(/: return 1; } return 2;",
+            "switch (s) { case !~ /(/: return 1; } return 2;",
+        );
+        foreach string body in (bodies) {
+            foreach string use in (("const X = f(\"a\");", "class A { public { static auto x = f(\"a\"); } }",
+                "class A { public { const X = f(\"a\"); } }")) {
+                foreach string src in (("auto sub f(string s) { " + body + " } " + use,
+                    use + " auto sub f(string s) { " + body + " }")) {
+                    list<string> errors = getErrors(sub () {
+                        Program p(PO_NEW_STYLE);
+                        p.parse(src, "source");
+                    });
+                    # the function cannot give a result: if it runs, it raises the error, too
+                    assertEq((Err,), keys (map {$1: True}, errors), src);
+                }
+            }
+        }
+    }
+
+    testEncoding() {
+        # a pattern that is not valid UTF-8 is an error of the source text before the pattern is compiled
+        string bad = binary_to_string(<ff28>, "UTF-8");
+        foreach string op in (("=~ /", "!~ /", "=~ x/")) {
+            foreach string operand in (("\"a\"", "s")) {
+                checkSource("auto sub f(string s) { return " + operand + " " + op + bad + "/; }", "PARSE-EXCEPTION");
+            }
+        }
+        checkSource("sub f(string s) { s =~ s/" + bad + "/b/; }", "PARSE-EXCEPTION");
+    }
+
+    testProgramAfterError() {
+        Program p(PO_NEW_STYLE);
+        assertThrows(Err, sub () { p.getExpression("\"a\" !~ /(/", "bad"); });
+        assertTrue(p.getExpression("\"a\" !~ /b/", "good").eval());
+        p.parsePending("string sub ok() { return \"ok\"; }", "ok");
+        p.parseCommit();
+        assertThrows(Err, sub () { p.getExpression("\"a\" =~ x/(/", "bad"); });
+        assertFalse(p.getExpression("\"a\" =~ /b/", "good").eval());
+        assertEq("ok", p.callFunction("ok"));
+
+        # code that is rolled back
+        p = new Program(PO_NEW_STYLE);
+        assertThrows(Err, sub () { p.parsePending("bool sub f() { return \"a\" !~ /(/; }", "bad"); p.parseCommit(); });
+        p.parseRollback();
+        p.parse("bool sub f() { return \"a\" !~ /b/; }", "good");
+        assertTrue(p.callFunction("f"));
+
+        # several errors are reported together
+        assertEq((Err, Err), getErrors(sub () {
+            Program p0(PO_NEW_STYLE);
+            p0.parse("bool sub f() { return \"a\" !~ /(/; } bool sub g() { return \"a\" =~ /[/; }", "bad");
+        }));
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
+    private string getLibEnv(string qore_bin) {
+        string dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", dir, dir);
+    }
+
+    testFile() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("qore-regex-invalid-pattern-");
+        string path = tmp.path + DirSep + "test.q";
+        foreach string e in (("\"a\" =~ /(/", "\"a\" !~ /(/", "\"a\" =~ x/(/")) {
+            writeFile(path, "%modern\nauto v = " + e + ";\nprintf(\"%y\\n\", v);\n");
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+                    getLibEnv(qore_bin), qore_bin, mode, path));
+                assertEq("", r.stdout, e);
+                assertEq(1, (r.stderr =~ x/(REGEX-COMPILATION-ERROR)/g).size(), mode + ": " + e);
+                assertEq(2, r.rc, mode + ": " + e);
+            }
+        }
+    }
+
+    testCompiled() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-regex-invalid-pattern-");
+        string path = tmp.path + DirSep + "test.q";
+        string exe = tmp.path + DirSep + "test";
+        foreach string e in (("\"a\" =~ /(/", "\"a\" !~ /(/", "\"a\" =~ x/(/", "ENV.NOSUCH =~ /(/")) {
+            writeFile(path, "%modern\nauto v = " + e + ";\nprintf(\"%y\\n\", v);\n");
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_LIBDIR=%s %s -o %s %s",
+                getLibEnv(qore_bin), ENV.QORE_LIBDIR ?? dirname(qore_bin), qcc_bin, exe, path));
+            assertRegex(Err, r.out, e);
+            assertEq(1, r.rc, e);
+            assertFalse(is_file(exe));
+        }
+    }
+
+    testRuntime() {
+        foreach string pattern in (("(", "[", "\\C", "*", "a{99999}")) {
+            assertThrows(Err, auto sub () { return regex("a", pattern); });
+            assertThrows(Err, auto sub () { return regex_subst("a", pattern, "b"); });
+            assertThrows(Err, auto sub () { return regex_extract("a", pattern); });
+            assertThrows(Err, sub () { new Regex(pattern); });
+            assertThrows(Err, sub () { new RegexSubst(pattern, "b"); });
+            assertThrows(Err, sub () { new RegexExtract(pattern); });
+            assertThrows(Err, sub () { new StringRegexSplitIterator("a", pattern); });
+        }
+        assertThrows("REGEX-OPTION-ERROR", sub () { new Regex("a", 1 << 30); });
+        assertThrows("REGEX-OPTION-ERROR", auto sub () { return regex("a", "a", 1 << 30); });
+    }
+
+    testValid() {
+        hash<string, auto> h = {
+            "\"abc\" =~ /b/": True,
+            "\"abc\" !~ /b/": False,
+            "\"abc\" =~ /B/": False,
+            "\"abc\" =~ /B/i": True,
+            "\"abc\" =~ x/(b)(c)/": ("b", "c"),
+            "\"abc\" =~ x/(x)/": NOTHING,
+            "\"\" =~ //": True,
+            "12 =~ /2/": True,
+        };
+        foreach hash<auto> i in (h.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            assertEq(i.value, p.getExpression(i.key, "expression").eval(), i.key);
+            p.parse("const X = " + i.key + "; auto sub f() { return X; } auto sub g() { return " + i.key + "; }",
+                "source");
+            assertEq(i.value, p.callFunction("f"), i.key);
+            assertEq(i.value, p.callFunction("g"), i.key);
+        }
+    }
+}

@@ -251,6 +251,14 @@ bool QoreRegexBase::compileJitNow() {
     return pcre2_jit_compile(p, PCRE2_JIT_COMPLETE) == 0;
 }
 
+int QoreRegexBase::notCompiled(ExceptionSink* xsink) const {
+    if (xsink) {
+        xsink->raiseException("REGEX-COMPILATION-ERROR", "the regular expression '%s' cannot be used, as it could not "
+            "be compiled", pattern_cache.c_str());
+    }
+    return -1;
+}
+
 void QoreRegexBase::jitCompile(const char* pattern, size_t len) {
     assert(p);
     if (!canJitCompile(pattern, len)) {

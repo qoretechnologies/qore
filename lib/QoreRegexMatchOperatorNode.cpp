@@ -65,6 +65,11 @@ int QoreRegexMatchOperatorNode::parseInitIntern(const char *name, QoreValue& val
         parse_context.typeInfo->doNonStringWarning(loc, desc.c_str());
     }
 
+    // a pattern that could not be compiled: the scanner has recorded the error, and the expression is not evaluated
+    if (!regex->isCompiled()) {
+        err = -1;
+    }
+
     // see if the left-hand arguments is a constant, then eval immediately and substitute this node with the result
     if (!err && exp.isValue()) {
         SimpleRefHolder<QoreRegexMatchOperatorNode> del(this);

@@ -163,6 +163,10 @@ bool QoreRegex::exec(const char* str, size_t len) const {
 }
 
 bool QoreRegex::exec(const char* str, size_t len, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return false;
+    }
+
     // the PCRE docs say that if we don't send an ovector here the library may have to malloc
     // memory, so, even though we don't need the results, we include the vector to avoid
     // extraneous malloc()s
@@ -184,6 +188,10 @@ bool QoreRegex::exec(const char* str, size_t len, ExceptionSink* xsink) const {
 
 // return type: *list<*string>
 QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return nullptr;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         return nullptr;
@@ -252,6 +260,10 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
 // return type: list<string>
 QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool include_pattern,
         ExceptionSink* xsink, int limit) {
+    if (checkCompiled(xsink)) {
+        return nullptr;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         assert(*xsink);
@@ -289,6 +301,10 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
 }
 
 int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return 0;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         return 0;
@@ -323,6 +339,10 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
 
 // returns *hash<string, *string> for non-global, *list<hash<string, *string>> for global
 QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return QoreValue();
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         return QoreValue();
@@ -403,6 +423,10 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
 
 // return type: *list<hash<RegexMatchInfo>>
 QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink* xsink) const {
+    if (checkCompiled(xsink)) {
+        return nullptr;
+    }
+
     TempEncodingHelper t(target, QCS_UTF8, xsink);
     if (!t) {
         return nullptr;
