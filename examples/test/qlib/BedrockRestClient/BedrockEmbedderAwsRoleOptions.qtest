@@ -1,0 +1,231 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires json
+%requires BedrockRestClient
+%requires QoreLlmUtils
+%requires QoreRagUtils
+
+%exec-class BedrockEmbedderAwsRoleOptionsTest
+
+#! Local loopback HTTP handler mocking both AWS STS AssumeRole and Bedrock Runtime
+class LocalStsAndBedrockHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> sts_requests = ();
+        list<hash<auto>> runtime_requests = ();
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "/";
+        if (path == "/" || path == "") {
+            # AWS STS Query API: form-encoded POST body
+            string bstr = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+            hash<auto> params = {};
+            foreach string pair in (bstr.split("&")) {
+                if (!pair.val()) {
+                    continue;
+                }
+                int eq = pair.find("=");
+                if (eq >= 0) {
+                    string k = decode_url(replace(pair.substr(0, eq), "+", " "));
+                    string v = decode_url(replace(pair.substr(eq + 1), "+", " "));
+                    params{k} = v;
+                }
+            }
+            {
+                AutoLock al(m);
+                push sts_requests, {
+                    "path": path,
+                    "params": params,
+                    "headers": hdr,
+                };
+            }
+            string xml = "<AssumeRoleResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\">"
+                "<AssumeRoleResult>"
+                "<Credentials>"
+                "<AccessKeyId>AKIAEXAMPLETEMP12345</AccessKeyId>"
+                "<SecretAccessKey>invented-temp-secret-key-for-test</SecretAccessKey>"
+                "<SessionToken>invented-temp-session-token-9924</SessionToken>"
+                "<Expiration>2099-01-01T00:00:00Z</Expiration>"
+                "</Credentials>"
+                "</AssumeRoleResult>"
+                "</AssumeRoleResponse>";
+            return <HttpServer::HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/xml"},
+                "body": xml,
+            };
+        }
+
+        {
+            AutoLock al(m);
+            push runtime_requests, {
+                "path": path,
+                "security_token": hdr."x-amz-security-token",
+            };
+        }
+
+        if (path =~ /\/invoke$/) {
+            return <HttpServer::HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"embedding": (0.25, 0.5, 0.75)}),
+            };
+        }
+
+        if (path =~ /\/converse$/) {
+            return <HttpServer::HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({
+                    "output": {
+                        "message": {
+                            "role": "assistant",
+                            "content": ({"text": "ok"},),
+                        },
+                    },
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+                }),
+            };
+        }
+
+        return <HttpServer::HttpResponseInfo>{
+            "code": 404,
+            "hdr": {"Content-Type": "text/plain"},
+            "body": "not found: " + path,
+        };
+    }
+
+    reset() {
+        AutoLock al(m);
+        sts_requests = ();
+        runtime_requests = ();
+    }
+}
+
+class BedrockEmbedderAwsRoleOptionsTest inherits QUnit::Test {
+    private {
+        const RoleArn = "arn:aws:iam::123456789012:role/invented-test-role";
+        const SessionName = "qore-test-session-9924";
+        const ExternalId = "qore-test-external-id-9924";
+        const InventedKey = "AKIAEXAMPLEBASE12345";
+        const InventedSecret = "invented-base-secret-key-for-test";
+    }
+
+    constructor() : QUnit::Test("BedrockEmbedderAwsRoleOptionsTest", "1.0", \ARGV) {
+        addTestCase("BedrockEmbedder and BedrockLlmProvider forward the same AWS role options to local STS",
+            \testAwsRoleOptionsForwarded());
+        set_return_value(main());
+    }
+
+    testAwsRoleOptionsForwarded() {
+        LocalStsAndBedrockHandler handler();
+        Logger logger("bedrock-sts-test", LoggerLevel::getLevelOff());
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        srv.setHandler("sts-and-bedrock", "/", NOTHING, handler);
+        srv.setDefaultHandler("sts-and-bedrock", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port;
+        on_exit srv.stop();
+
+        string base_url = sprintf("http://127.0.0.1:%d", port);
+
+        # Restrict network access to loopback only so no request can ever leave the host,
+        # even if an STS endpoint option were ignored
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.0/8");
+        sm.setFilesystemDefaultPolicy(True);
+
+        Program p(PO_NEW_STYLE);
+        p.loadModule("BedrockRestClient");
+        p.loadModule("QoreLlmUtils");
+        p.loadModule("QoreRagUtils");
+        p.setSandboxManager(sm);
+        p.parse("%modern
+list<float> sub run_embedder(string base_url, string role_arn, string session_name, string ext_id,
+        string key_id, string secret) {
+    BedrockRestClient::BedrockEmbedder emb(<QoreRagUtils::EmbedderConfig>{
+        \"model\": \"amazon.titan-embed-text-v2:0\",
+        \"url\": base_url,
+        \"options\": {
+            \"aws_region\": \"us-east-1\",
+            \"aws_keyid\": key_id,
+            \"aws_secret\": secret,
+            \"aws_role_arn\": role_arn,
+            \"aws_role_session_name\": session_name,
+            \"aws_external_id\": ext_id,
+            \"aws_sts_endpoint\": base_url,
+            \"aws_imds_disabled\": True,
+        },
+    });
+    return emb.encode(\"hello\");
+}
+
+string sub run_llm(string base_url, string role_arn, string session_name, string ext_id,
+        string key_id, string secret) {
+    BedrockRestClient::BedrockLlmProvider llm(<QoreLlmUtils::LlmBackendConfig>{
+        \"model\": \"anthropic.claude-3-5-sonnet-20240620-v1:0\",
+        \"url\": base_url,
+        \"provider_options\": {
+            \"aws_region\": \"us-east-1\",
+            \"aws_keyid\": key_id,
+            \"aws_secret\": secret,
+            \"aws_role_arn\": role_arn,
+            \"aws_role_session_name\": session_name,
+            \"aws_external_id\": ext_id,
+            \"aws_sts_endpoint\": base_url,
+            \"aws_imds_disabled\": True,
+        },
+    });
+    hash<QoreLlmUtils::ChatResponse> resp = llm.chat((
+        <QoreLlmUtils::ChatMessage>{\"role\": \"user\", \"content\": \"hi\"},
+    ));
+    return resp.content;
+}
+", "bedrock-sts-sandbox");
+
+        # 1. BedrockLlmProvider: control — local STS receives RoleArn, RoleSessionName, ExternalId
+        handler.reset();
+        string chat_reply = p.callFunction("run_llm", base_url, RoleArn, SessionName, ExternalId,
+            InventedKey, InventedSecret);
+        assertEq("ok", chat_reply, "BedrockLlmProvider completed chat against local runtime");
+        assertEq(1, handler.sts_requests.size(), "BedrockLlmProvider sent 1 STS AssumeRole request");
+        assertEq("AssumeRole", handler.sts_requests[0].params.Action);
+        assertEq(RoleArn, handler.sts_requests[0].params.RoleArn);
+        assertEq(SessionName, handler.sts_requests[0].params.RoleSessionName);
+        assertEq(ExternalId, handler.sts_requests[0].params.ExternalId);
+        assertEq(1, handler.runtime_requests.size(), "BedrockLlmProvider sent 1 runtime request");
+        assertEq("invented-temp-session-token-9924", handler.runtime_requests[0].security_token,
+            "BedrockLlmProvider signed runtime request with assumed STS session token");
+
+        # 2. BedrockEmbedder: must send the exact same STS AssumeRole request to the local STS endpoint
+        handler.reset();
+        list<float> vec = p.callFunction("run_embedder", base_url, RoleArn, SessionName, ExternalId,
+            InventedKey, InventedSecret);
+        assertEq((0.25, 0.5, 0.75), vec, "BedrockEmbedder returned embedding from local runtime");
+        assertEq(1, handler.sts_requests.size(), "BedrockEmbedder sent 1 STS AssumeRole request");
+        assertEq("AssumeRole", handler.sts_requests[0].params.Action);
+        assertEq(RoleArn, handler.sts_requests[0].params.RoleArn);
+        assertEq(SessionName, handler.sts_requests[0].params.RoleSessionName);
+        assertEq(ExternalId, handler.sts_requests[0].params.ExternalId);
+        assertEq(1, handler.runtime_requests.size(), "BedrockEmbedder sent 1 runtime request");
+        assertEq("invented-temp-session-token-9924", handler.runtime_requests[0].security_token,
+            "BedrockEmbedder signed runtime request with assumed STS session token");
+    }
+}

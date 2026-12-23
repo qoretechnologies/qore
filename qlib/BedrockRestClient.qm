@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.6.0";
+    version = "1.7.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -185,6 +185,14 @@ hash<ChatResponse> r = p.chat((
 
     @section bedrockrestclientrelnotes Release Notes
 
+    @subsection bedrockrestclient_v1_7_0 BedrockRestClient v1.7.0
+    - @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" now forwards all AWS credential and STS AssumeRole
+      options (\c aws_role_session_name, \c aws_external_id, and \c aws_sts_endpoint in addition to \c aws_keyid,
+      \c aws_secret, \c aws_token, \c aws_role_arn, \c aws_imds_disabled, and \c aws_imds_url) from a common
+      @ref BedrockRestClient::BedrockAwsCredentialOptions "BedrockAwsCredentialOptions" list shared with
+      @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9924">issue 9924</a>)
+
     @subsection bedrockrestclient_v1_6_0 BedrockRestClient v1.6.0
     - an asynchronous submission has its result in the member \c get_response; requires QoreLlmTypes 1.3
       (<a href="https://github.com/qoretechnologies/qore/issues/9710">issue 9710</a>)
@@ -278,6 +286,22 @@ public const BedrockService = "bedrock";
 
 #! Default Bedrock runtime service hostname pattern
 public const BedrockRuntimeHostPattern = "bedrock-runtime.%s.amazonaws.com";
+
+#! Common AWS credential and STS AssumeRole options forwarded to AWS REST clients by
+#! @ref BedrockLlmProvider and @ref BedrockEmbedder
+/** @since BedrockRestClient 1.7.0
+*/
+public const BedrockAwsCredentialOptions = (
+    "aws_keyid",
+    "aws_secret",
+    "aws_token",
+    "aws_role_arn",
+    "aws_role_session_name",
+    "aws_external_id",
+    "aws_imds_disabled",
+    "aws_imds_url",
+    "aws_sts_endpoint",
+);
 
 #! Bedrock runtime client with native response and bidirectional event streams
 /** Uses the same credential chain and encoded-path signing as ordinary Bedrock requests.
@@ -2453,10 +2477,7 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 opts.aws_region = region;
                 opts.aws_service = BedrockService;
                 # forward optional credential knobs from provider_options
-                foreach string key in (("aws_keyid", "aws_secret", "aws_token",
-                        "aws_role_arn", "aws_role_session_name",
-                        "aws_external_id", "aws_imds_disabled",
-                        "aws_imds_url", "aws_sts_endpoint")) {
+                foreach string key in (BedrockAwsCredentialOptions) {
                     if (exists getConfig().provider_options{key}) {
                         opts{key} = getConfig().provider_options{key};
                     }
@@ -2682,9 +2703,9 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
                     ?? "https://" + sprintf(BedrockRuntimeHostPattern, region);
                 opts.aws_region = region;
                 opts.aws_service = BedrockService;
-                # the TLS options too; the AWS client verifies its TLS peer unless they opt out
-                foreach string key in (("aws_keyid", "aws_secret", "aws_token",
-                        "aws_role_arn", "aws_imds_disabled", "aws_imds_url") + RestClient::ServiceTlsOptions) {
+                # forward AWS credential/role options and TLS options; the AWS client verifies its TLS peer unless
+                # they opt out
+                foreach string key in (BedrockAwsCredentialOptions + RestClient::ServiceTlsOptions) {
                     if (exists config.options{key}) {
                         opts{key} = config.options{key};
                     }
