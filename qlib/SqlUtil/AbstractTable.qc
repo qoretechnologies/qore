@@ -6375,6 +6375,17 @@ upsert(row_hash);
         Drivers without array bind support execute one statement per row: the statement is generated from the
         first row passed and executed for the remaining rows with a prepared statement.
 
+        A list as the value of one row, which is a list in the list of a column, is refused before any row is updated,
+        with every driver and also for an array column of PostgreSQL (see @ref where_clauses_lists); only the
+        \c vector and \c halfvec columns of PostgreSQL take a list for each row, with the native \c pgsql driver. The
+        first column of
+        \a set_data tells if lists of rows or a single row is given. If it has a single value and a list, also one with
+        a single element, is given in \a cond_data:
+        - the list is refused in the same way when one statement per row is executed, and with the native \c pgsql
+          driver
+        - when the \c UPDATE statement binds arrays (Oracle, and other drivers with array binds), the single value is
+          used for every row
+
         Drivers with a more efficient native bulk update (e.g. PostgreSQL \c UNNEST) override this method.
 
         @par Example:
@@ -6389,7 +6400,8 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         count
 
         @throw UPDATE-ERROR (thrown by the closure) the keys of the set or condition data passed to an array-bind
-        closure do not match the keys of \a example_set or \a example_cond
+        closure do not match the keys of \a example_set or \a example_cond, or a list is given as one value to set
+        @throw WHERE-ERROR (thrown by the closure) a list is given as one compared value
 
         @note a condition value of @ref NULL in a row bound to a statement generated with a bind placeholder for
         that column matches no row, as with any SQL comparison with @ref NULL
@@ -6439,6 +6451,7 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
             checkBulkUpdateKeys("set", set_data, set_keys);
             checkBulkUpdateKeys("condition", cond_data, cond_keys);
+            checkBulkUpdateLists(set_data, cond_data);
 
             # an empty set of rows updates nothing; the driver cannot bind an empty array
             auto first = set_data.firstValue();
@@ -6450,6 +6463,40 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
             list<auto> args = set_data{set_keys}.values() + cond_data{cond_keys}.values();
             return ds.vexec(sql, args);
         };
+    }
+
+    #! Raises an exception if a row of a bulk update has a list as a value to set or as a compared value
+    /** A list given for a column has the values of the rows, so a list in it is the value of one row, which a bulk
+        update does not take
+
+        @param set_data the values to set as given to the closure
+        @param cond_data the values of the condition as given to the closure
+
+        @throw UPDATE-ERROR a value to set of a row is a list
+        @throw WHERE-ERROR a compared value of a row is a list
+
+        @since %SqlUtil 3.23.0
+    */
+    private checkBulkUpdateLists(hash<auto> set_data, hash<auto> cond_data) {
+        checkBulkUpdateListsIntern("UPDATE-ERROR", ListAssignmentOp, set_data);
+        checkBulkUpdateListsIntern("WHERE-ERROR", OP_EQ, cond_data);
+    }
+
+    private:internal checkBulkUpdateListsIntern(string err, string op, hash<auto> data) {
+        foreach string k in (keys data) {
+            auto rows = data{k};
+            if (!(rows instanceof list<auto>) || ValueListTypes{rows.fullType()}) {
+                continue;
+            }
+            foreach list<auto> v in (map $1, rows, $1 instanceof list<auto>) {
+                hash<QueryInfo> info(<QueryInfo>{
+                    "list_context": <ListValueContext>{"table": self, "op": op, "column": k,
+                        "exact_name": True},
+                });
+                describeIntern();
+                throw err, getListValueErrorDesc(info, k, v.size());
+            }
+        }
     }
 
     #! Verifies that the data passed to an array-bind bulk update closure has exactly the example keys
@@ -6474,6 +6521,8 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
     #! Returns a bulk update closure executing one statement per row
     private code<int(hash<auto>, hash<auto>)> getPerRowBulkUpdateClosure() {
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
+            # all rows are checked before the first one is updated
+            self.checkBulkUpdateLists(set_data, cond_data);
             if (set_data.firstValue().typeCode() != NT_LIST) {
                 # single row
                 return self.update(set_data, cond_data);
@@ -6833,6 +6882,29 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
         return key;
     }
 
+    private:internal {
+        #! the operator that a list given for a column in the set clause of an update is described with
+        const ListAssignmentOp = "=";
+
+        #! the operators whose argument is a list of single values
+        const SeveralValueOps = {
+            OP_BETWEEN: True,
+            OP_SUBSTR: True,
+        };
+
+        #! the operators that compare a column with a value, for which op_in() can be the operator to use with a list
+        const ListComparisonOps = {
+            OP_LIKE: True,
+            OP_LT: True,
+            OP_LE: True,
+            OP_GT: True,
+            OP_GE: True,
+            OP_NE: True,
+            OP_EQ: True,
+            OP_BETWEEN: True,
+        };
+    }
+
     private {
         #! the largest number of input keys that doDeleteOthersIntern() looks up with one query
         const DeleteOthersLookupBlockSize = 100;
@@ -6906,7 +6978,7 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
                 }
                 *string ct = casts{col} ? getDeleteOthersKeyCastType(casts{col}, v) : NOTHING;
                 cond += cn + " = " + (ct ? getKeyCastExpr("%v", ct) : "%v");
-                args += v;
+                push args, v;
             }
             conds += "(" + cond.join(" and ") + ")";
         }
@@ -9460,10 +9532,15 @@ string sql = table.getSelectSql(sh, \args);
             if (!exists exp.code) {
                 AbstractTable::throwNotPushdownable(arg.exp);
             }
+            if (map True, arg.args, $1 instanceof list<auto>) {
+                return getListExpressionIntern(exp.code, \info, role, arg);
+            }
             return exp.code(\info, role, arg.args);
         }
 
-        info.args += arg;
+        push info.args, arg instanceof list<auto>
+            ? sqlutil_list_argument(info, NOTHING, arg, role == ER_Search ? "WHERE-ERROR" : "EXPRESSION-ERROR")
+            : arg;
         return "%v";
     }
 
@@ -9972,7 +10049,113 @@ string sql = table.getSelectSql(sh, \args);
             # to the table.
             AbstractTable::throwNotPushdownable(cond.exp);
         }
+        if (map True, cond.args, $1 instanceof list<auto>) {
+            return getListExpressionIntern(exp.code, \info, role, cond);
+        }
         return exp.code(\info, role, cond.args);
+    }
+
+    #! Returns the SQL of an expression with a list among its arguments, which an error describes by its name and column
+    private:internal *string getListExpressionIntern(code c, reference<hash<QueryInfo>> info, int role,
+            hash<DataProviderExpression> exp) {
+        *hash<ListValueContext> ctx = info.list_context;
+        on_exit info.list_context = ctx;
+        info.list_context = <ListValueContext>{
+            "table": self,
+            "op": exp.exp,
+            "column": (map $1.field, exp.args, $1 instanceof hash<DataProviderFieldReference>)[0],
+        };
+        return c(\info, role, exp.args);
+    }
+
+    #! Returns @ref True "True" if a list is one argument for the column that it is given for
+    /** This is only so for a list whose only element is a list, given for a column that takes a list as its value
+        (such as an array column of PostgreSQL) with a driver that binds one: the inner list is the argument
+
+        @param info the query information with the operator and the column in \c list_context
+        @param value the list
+
+        @return @ref True "True" if the inner list can be bound as one argument
+
+        @since %SqlUtil 3.23.0
+    */
+    final bool takesListArgument(hash<QueryInfo> info, list<auto> value) {
+        return value.size() == 1 && value[0].typeCode() == NT_LIST && bindsListArgumentImpl()
+            && isListColumnIntern(info);
+    }
+
+    #! Returns the description of the exception for a list given where one value is bound
+    /** The message has the column, the operator and the number of elements, and never a value of the list
+
+        @param info the query information with the operator and the column in \c list_context
+        @param column the column if \c list_context has none
+        @param size the number of elements of the list
+
+        @return the description
+
+        @since %SqlUtil 3.23.0
+    */
+    final string getListValueErrorDesc(hash<QueryInfo> info, *string column, int size) {
+        *hash<ListValueContext> ctx = info.list_context;
+        column = ctx.column ?? column;
+        string desc = getDesc() + ": ";
+        if (exists column) {
+            desc += sprintf("column %s: ", DataProvider::AbstractDataProvider::getErrorName(column));
+        }
+        string op = exists ctx ? DataProvider::AbstractDataProvider::getErrorName(ctx.op) : "\"==\"";
+        string given = sprintf("a list with %d element%s was given", size, size == 1 ? "" : "s");
+        if (ctx.op == ListAssignmentOp) {
+            return desc + sprintf("operator %s in the set clause of an update assigns one value to the column; %s", op,
+                given);
+        }
+        if (isListColumnIntern(info)) {
+            return desc + sprintf("operator %s does not take an array column; %s", op, given);
+        }
+        if (ctx.op == DP_SEARCH_OP_IN || ctx.op == DP_OP_NOT_IN) {
+            return desc + sprintf("operator %s takes a list of single values; %s as one of them", op, given);
+        }
+        desc += sprintf("operator %s takes a single value; %s", op, given);
+        if (exists ctx && !ListComparisonOps{ctx.op}) {
+            return desc;
+        }
+        # the query information of a join condition has no table, which op_in() needs
+        return desc + (info.table ? "; use op_in() to compare with each value of a list" : "; give one value");
+    }
+
+    #! Returns @ref True "True" if the column in \c info.list_context takes a list as its value
+    private:internal bool isListColumnIntern(hash<QueryInfo> info) {
+        *string column = info.list_context.column;
+        if (!exists column) {
+            return False;
+        }
+        *AbstractColumn col;
+        if (info.list_context.exact_name) {
+            Columns cols = describeIntern();
+            if (cols.hasKey(column)) {
+                col = cols.memberGate(column);
+            }
+        } else {
+            col = getWhereColumnIntern(info, column, info.list_context.column_prefix);
+        }
+        return col ? columnTakesListImpl(col) : False;
+    }
+
+    #! Returns @ref True "True" if a value of the column is a list, such as for an array column
+    /** A driver with such columns overrides this method and @ref bindsListArgumentImpl()
+
+        @since %SqlUtil 3.23.0
+    */
+    private bool columnTakesListImpl(AbstractColumn col) {
+        return False;
+    }
+
+    #! Returns @ref True "True" if the driver binds a list as one argument
+    /** The answer applies to the columns for which @ref columnTakesListImpl() returns @ref True "True"
+
+        @since %SqlUtil 3.23.0
+    */
+    private bool bindsListArgumentImpl() {
+        return False;
     }
 
     #! throws \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE for an expression that has no SQL on this database
@@ -10176,6 +10359,13 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
 
+            # the operator describes a list given as one value; op_in() binds none
+            if (we.arg instanceof list<auto> && we.op != OP_IN && (!SeveralValueOps{we.op}
+                || we.arg[0] instanceof list<auto> || we.arg[1] instanceof list<auto>
+                || we.arg[2] instanceof list<auto>)) {
+                info.list_context = <ListValueContext>{"table": self, "op": we.op, "column": column_name,
+                    "column_prefix": cprefix};
+            }
             return cmd.code(\info, cn, we.arg);
         }
         if (we === NULL || !exists we) {
@@ -10187,7 +10377,12 @@ string sql = table.getSelectSql(sh, \args);
                 return sql;
             }
         }
-        info.args += we;
+        if (wt == NT_LIST) {
+            info.list_context = <ListValueContext>{"table": self, "op": OP_EQ, "column": column_name,
+                "column_prefix": cprefix};
+            we = sqlutil_list_argument(info, cn, we);
+        }
+        push info.args, we;
         return sprintf("%s = %v", cn);
     }
 
@@ -10789,7 +10984,7 @@ int ucnt = table.updateCommit(("id": id), ("name": name));
 
         @return the count of rows updated
 
-        @throw UPDATE-ERROR the set hash is empty
+        @throw UPDATE-ERROR the set hash is empty, or a value is a list for a column that takes no array
         @throw OPTION-ERROR an unknown option, or the \c "returning" option, which only an insert supports
         @throw WHERE-ERROR unknown operator or invalid arguments given in the cond hash for the where clause
 
@@ -10844,7 +11039,7 @@ int ucnt = table.update(("id": id), ("name": name));
 
         @return the count of rows updated
 
-        @throw UPDATE-ERROR the set hash is empty
+        @throw UPDATE-ERROR the set hash is empty, or a value is a list for a column that takes no array
         @throw OPTION-ERROR an unknown option, or the \c "returning" option, which only an insert supports
         @throw WHERE-ERROR unknown operator or invalid arguments given in the cond hash for the where clause
 
@@ -10889,7 +11084,7 @@ hash<SqlResultInfo> info = table.updateWithInfo({"id": id}, {"name": name});
 
         @return an info hash where the \c result key is assigned to the count of rows updated
 
-        @throw UPDATE-ERROR the set hash is empty
+        @throw UPDATE-ERROR the set hash is empty, or a value is a list for a column that takes no array
         @throw OPTION-ERROR an unknown option, or the \c "returning" option, which only an insert supports
         @throw WHERE-ERROR unknown operator or invalid arguments given in the cond hash for the where clause
 
@@ -11178,7 +11373,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         - \c sql: the SQL for the given update parameters
         - \c args: the arguments for the SQL statement
 
-        @throw UPDATE-ERROR set hash is empty; invalid operators or update expressions
+        @throw UPDATE-ERROR set hash is empty; invalid operators or update expressions; a value is a list for a column
+        that takes no array
         @throw COLUMN-ERROR invalid column reference
 
         @since %SqlUtil 1.6
@@ -11228,7 +11424,12 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                 exp += getUpdateExpression(getColumnSqlName(key), cast<hash<UpdateOperatorInfo>>(value));
             } else {
                 exp += getColumnValuePlaceholder(key);
-                qinfo.args += value;
+                if (value instanceof list<auto>) {
+                    qinfo.list_context = <ListValueContext>{"table": self, "op": ListAssignmentOp, "column": key,
+                        "exact_name": True};
+                    value = sqlutil_list_argument(qinfo, key, value, "UPDATE-ERROR");
+                }
+                push qinfo.args, value;
             }
             sl += exp;
         }
@@ -16306,6 +16507,7 @@ string sql = table.getAlignSqlString(table2);
         @return a hash of the row value matching the primary key value passed or @ref nothing if no row matches the primary key value passed
 
         @throw PRIMARY-KEY-ERROR the table has no primary key or the the hash passed does not contain all columns of the primary key
+        @throw WHERE-ERROR a value is a list for a column that takes no array; see @ref where_clauses_lists
 
         @note a table with a primary key with a single column can also be used with this method; just pass a hash with one key
         */
@@ -16328,8 +16530,33 @@ string sql = table.getAlignSqlString(table2);
 
         # make query
         string sql = sprintf("select * from %s where ", getSqlName());
-        sql += foldl $1 + " and " + $2, (map sprintf("%s = %v", getColumnSqlName($1)), keys row);
+        # only a column that takes a list as its value can be compared with one
+        sql += foldl $1 + " and " + $2, (map row{$1} instanceof list<auto>
+            ? getFindListSql($1, row{$1})
+            : sprintf("%s = %v", getColumnSqlName($1)), keys row);
         return ds.vselectRow(sql, row.values());
+    }
+
+    #! Returns the SQL that compares a column with a list in @ref find(), if the column takes a list as its value
+    /** @param column the name of the column
+        @param value the list
+
+        @return the SQL of the comparison
+
+        @throw WHERE-ERROR the column takes no list, the driver binds none, or a value of the list is a list, which the
+        driver binds in no array
+    */
+    private:internal string getFindListSql(string column, list<auto> value) {
+        describeIntern();
+        hash<QueryInfo> info(<QueryInfo>{
+            "table": self,
+            "list_context": <ListValueContext>{"table": self, "op": OP_EQ, "column": column,
+                "exact_name": True},
+        });
+        if (!bindsListArgumentImpl() || !isListColumnIntern(info) || (map True, value, $1 instanceof list<auto>)) {
+            throw "WHERE-ERROR", getListValueErrorDesc(info, column, value.size());
+        }
+        return sprintf("%s = %v", getColumnSqlName(column));
     }
 
     #! finds a single row in the table that match the row condition passed; multiple rows may match, but only one row will be returned from the database; if no row matches the condition hash passed then @ref nothing is returned

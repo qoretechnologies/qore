@@ -1600,6 +1600,23 @@
     they ignored them (<a href="https://github.com/qoretechnologies/qore/issues/757">issue 757</a>); see
     @ref sqlutilv3_11_0.
 
+    @par SqlUtil Refuses a List as a Compared Value
+    @parblock
+    In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,
+    raises \c WHERE-ERROR, also if it has a single element or none; a list with one element was taken as its element.
+    Use <tt>{"id": op_in(ids)}</tt> in a where clause to find the rows with any value of a list, and give the element
+    itself in the condition of a join (see @ref where_clauses_lists).
+
+    A list as a value to set raises \c UPDATE-ERROR.
+
+    @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "getBulkUpdateClosure()" still takes lists of rows; a list as
+    the value of one row is refused (except for \c vector and \c halfvec columns with the \c pgsql driver), and so is a
+    list in the condition with a single value to set, except on Oracle and with JDBC array binds.
+
+    Array columns of PostgreSQL take a list as before with the native \c pgsql driver (see
+    @ref pgsql_array_column_values; <a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>).
+    @endparblock
+
     @par SqlUtil delete_others Deletes Every Row for an Empty Input and Needs Key Values
     An upsert with the \c delete_others option and an empty input deletes every row of the table, as documented,
     as does strict reference data of a schema that gives a table no rows; it deleted nothing.  An input row without a
@@ -4421,6 +4438,9 @@
       - see @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
+      - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()" and
+        @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", with which an operator adds a value to the
+        arguments of a query (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     - @ref tablemapperintro "TableMapper" module
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
@@ -7380,6 +7400,9 @@
     - fixed the upserts of @ref sqlutilintro "SqlUtil" on PostgreSQL with an array column in the upsert key, which
       failed with a missing operator for the array types
       (<a href="https://github.com/qoretechnologies/qore/issues/6695">issue 6695</a>); see @ref sqlutilv3_11_0
+    - fixed a list as a compared value in @ref sqlutilintro "SqlUtil", which was not handled as one value; it is
+      refused, and @ref SqlUtil::op_in() "op_in()" compares with each value of a list (see @ref where_clauses_lists)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
     - fixed @ref SqlUtil::op_in() "op_in()" on SQLite with dates, which failed with a syntax error, and with numbers
       and floats, which compared otherwise than the same values bound
       (<a href="https://github.com/qoretechnologies/qore/issues/6634">issue 6634</a>); see @ref sqlite3sqlutilv12

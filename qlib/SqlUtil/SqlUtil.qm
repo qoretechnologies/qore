@@ -830,6 +830,21 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       and added again, and the other ones are left as they are
       (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
 
+    @section sqlutilv3_23_0 SqlUtil v3.23.0
+    - a list as a compared value was not handled as one value and is refused with \c WHERE-ERROR for each operator that
+      takes one value, also with one element or none, and among the values of an \c "in" expression; use
+      @ref SqlUtil::op_in() "op_in()" for a list of values (see @ref where_clauses_lists, also for the array columns
+      of PostgreSQL, which take a list as before)
+    - a list as a value to set in an update is refused with \c UPDATE-ERROR, and in an expression of a select list or
+      an update with \c EXPRESSION-ERROR; the closure of
+      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" takes lists of rows
+      as before, and refuses a list as the value of one row before any row is updated
+    - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()", with which an operator adds a value to the
+      arguments of a query, and @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", which it uses for a
+      list
+    - an \c "in" or \c "not in" expression without values supports a value in its first argument, also in an expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+
     @section sqlutilv3_22_0 SqlUtil v3.22.0
     - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
       configuration functions register, are checked and marked as registered, so that sandboxed code cannot change
@@ -3007,6 +3022,32 @@ ds.vexec("delete from table where name like %v", ("%Smith%"));
 ds.vexec("select * from table where id > %v and created > %v", (100, 2013-03-01));
     @endcode \n
 
+    @subsection where_clauses_lists Lists as Compared Values
+
+    An operator that compares a column with one value takes no list: a list as a compared value raises \c WHERE-ERROR
+    with the column, the operator and the number of elements, also if the list is empty or has a single element.  This
+    applies to a value without an operator, to the operators for one value (such as @ref SqlUtil::op_gt() "op_gt()" and
+    @ref SqlUtil::op_like() "op_like()"), to each value of @ref SqlUtil::op_between() "op_between()" and
+    @ref SqlUtil::op_substr() "op_substr()", to the same operators of @ref where_clauses_advanced and of
+    @ref dpql_syntax "DPQL", and to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" with a hash.
+
+    To find the rows with any value of a list, use @ref SqlUtil::op_in() "op_in()":
+    @code{.py}
+# refused, also when "ids" has a single element
+*list<auto> rows = table.selectRows({"where": {"id": ids}});
+# finds the rows with any of the IDs
+rows = table.selectRows({"where": {"id": op_in(ids)}});
+    @endcode
+
+    In the condition of a join, give the value itself instead of a list with a single element.
+
+    A list as a value to set in an update raises \c UPDATE-ERROR in the same way, and a list for one value of an
+    expression in a select list or in an update raises \c EXPRESSION-ERROR.
+
+    An array column of PostgreSQL is an exception with the native \c pgsql driver: a list is its value in a comparison
+    for equality and in an update (see @ref pgsql_array_column_values).  A hash, such as a bind hash of a driver, is
+    one value for every operator.
+
     @section sql_upsert Upserting or Merging Data
 
     This module offers a high-level api for "upserting" or merging data from one table into another table through the
@@ -4861,6 +4902,26 @@ public namespace SqlUtil {
     */
     public const string COP_ROW_NUMBER = "row_number";
 
+    #! Describes the operator and the column that a list was given to; see @ref SqlUtil::QueryInfo "QueryInfo"
+    /** @since %SqlUtil 3.23.0
+    */
+    public hashdecl ListValueContext {
+        #! The table that generates the SQL of the operator
+        object table;
+
+        #! The operator or the name of the expression
+        string op;
+
+        #! The column as the caller gives it, or @ref nothing if the list is not given for a column
+        *string column;
+
+        #! The alias of the table when the condition is a join condition
+        *string column_prefix;
+
+        #! @ref True "True" if \c column is the exact name of a column of \c table, where a dot is part of the name
+        bool exact_name;
+    }
+
     #! Query information
     public hashdecl QueryInfo {
         #! The primary table object
@@ -4906,6 +4967,14 @@ public namespace SqlUtil {
             @since %SqlUtil 3.11.0
         */
         *string select_list;
+
+        #! The operator and the column of the condition, assignment or expression that a list was given to, if any
+        /** Set only while the SQL for a list is generated; it names the operator and the column if
+            @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()" refuses the list
+
+            @since %SqlUtil 3.23.0
+        */
+        *hash<ListValueContext> list_context;
     }
 
     #! a hash of default column operator descriptions
@@ -7165,6 +7234,88 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "or \"binary\"", enc);
     }
 
+    #! The types of lists that have no list as an element
+    const ValueListTypes = {
+        "list<int>": True,
+        "list<string>": True,
+        "list<float>": True,
+        "list<number>": True,
+        "list<date>": True,
+        "list<bool>": True,
+        "list<binary>": True,
+    };
+
+    #! Adds one value to the arguments of a query
+    /** An operator that binds a value can add it with this function, which handles a list as one value: it is refused
+        unless the column takes a list
+
+        @par Example:
+        @code{.py}
+"code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
+    sqlutil_bind_value(\info, cn, arg);
+    return sprintf("%s < %v", cn);
+},
+        @endcode
+
+        @param info the query information; the value is added to \c info.args as one argument
+        @param column the column that the value is given for, as it is named in an error message; the column in
+        \c info.list_context is used instead, if there is one
+        @param value the value to bind; a hash (such as a bind hash of a driver), @ref null and @ref nothing are one
+        argument each
+        @param err the exception code for a list
+
+        @throw WHERE-ERROR (or \a err) \a value is a list, and the column does not take a list as one argument; see
+        @ref sqlutil_list_argument()
+
+        @see
+        - @ref where_clauses_lists
+        - @ref sqlutil_list_argument(), with which an operator that is used often adds a value faster
+
+        @since %SqlUtil 3.23.0
+    */
+    public sub sqlutil_bind_value(reference<hash<QueryInfo>> info, *string column, auto value,
+            string err = "WHERE-ERROR") {
+        push info.args, value instanceof list<auto> ? sqlutil_list_argument(info, column, value, err) : value;
+    }
+
+    #! Returns the argument of a query for a list that was given as one value, or raises an exception
+    /** An operator adds each value to the arguments of the query as one argument with \c push, and gives a list to this
+        function: it is refused unless the column takes a list as its value
+
+        @par Example:
+        @code{.py}
+"code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
+    push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
+    return sprintf("%s < %v", cn);
+},
+        @endcode
+
+        @param info the query information
+        @param column the column that the list is given for, as it is named in an error message; the column in
+        \c info.list_context is used instead, if there is one
+        @param value the list
+        @param err the exception code
+
+        @return the list to add as one argument: the element of a list whose only element is a list
+
+        @throw WHERE-ERROR (or \a err) the column does not take the list as one argument (see
+        @ref SqlUtil::AbstractTable::takesListArgument() "AbstractTable::takesListArgument()"); the message gives
+        the column, the operator and the number of elements
+
+        @see @ref where_clauses_lists
+
+        @since %SqlUtil 3.23.0
+    */
+    public list<auto> sub sqlutil_list_argument(hash<QueryInfo> info, *string column, list<auto> value,
+            string err = "WHERE-ERROR") {
+        AbstractTable t = info.list_context.table ?? info.table;
+        if (!t.takesListArgument(info, value)) {
+            throw err, t.getListValueErrorDesc(info, column, value.size());
+        }
+        # the list in the list is the argument
+        return value[0];
+    }
+
     #! Expands an IN/NOT IN value list into per-value SQL placeholder expressions
     /** Each value is bound to its own placeholder (required for backends without native list-bind
         support, e.g. numeric columns on PostgreSQL or any bind on SQLite3).
@@ -7179,6 +7330,10 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         first so bind order is preserved. */
     list<string> sub sqlutil_expand_in_placeholders(reference<hash<QueryInfo>> info, int role,
             list<auto> in_vals) {
+        if (ValueListTypes{in_vals.fullType()}) {
+            info.args += in_vals;
+            return map "%v", in_vals;
+        }
         list<string> in_exprs = ();
         list<auto> binds = ();
         foreach auto v in (in_vals) {
@@ -7189,7 +7344,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 }
                 in_exprs += info.table.getExpressionArg(\info, role, v, AbstractDataProviderTypeMap."any");
             } else {
-                binds += v;
+                if (v instanceof list<auto>) {
+                    throw role == ER_Search ? "WHERE-ERROR" : "EXPRESSION-ERROR",
+                        info.table.getListValueErrorDesc(info, NOTHING, v.size());
+                }
+                push binds, v;
                 in_exprs += "%v";
             }
         }
@@ -7312,7 +7471,6 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_IN: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_IN},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # the validated generic "in" form is (field, list) (args.size() == 2); DPQL also
                 # produces a varargs form (field, v1, v2, ...).  Expand a single trailing list argument
                 # so each value is bound to its own placeholder with the correct type, rather than
@@ -7322,11 +7480,18 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (in_vals.size() == 1 && in_vals[0].typeCode() == NT_LIST) {
                     in_vals = in_vals[0];
                 }
+                if (!in_vals) {
+                    # an expression without values takes no value: the first argument is only checked
+                    hash<QueryInfo> copy = info;
+                    info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
+                    return "1 != 1";
+                }
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # bind each value to its own placeholder with a single bulk append + O(n) join();
                 # see sqlutil_expand_in_placeholders() for why per-value binding through the
                 # reference<hash<QueryInfo>> would make large IN clauses pathologically slow
                 list<string> in_exprs = sqlutil_expand_in_placeholders(\info, role, in_vals);
-                return in_exprs ? sprintf("%s in (%s)", exp0, join(",", in_exprs)) : "1 != 1";
+                return sprintf("%s in (%s)", exp0, join(",", in_exprs));
             },
         },
         OP_NOT: {
@@ -8080,7 +8245,6 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # the validated generic "not in" form is (field, list) (args.size() == 2); DPQL also
                 # produces a varargs form (field, v1, v2, ...).  Expand a single trailing list argument
                 # so each value is bound to its own placeholder with the correct type, rather than
@@ -8090,10 +8254,17 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (in_vals.size() == 1 && in_vals[0].typeCode() == NT_LIST) {
                     in_vals = in_vals[0];
                 }
+                if (!in_vals) {
+                    # an expression without values takes no value: the first argument is only checked
+                    hash<QueryInfo> copy = info;
+                    info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
+                    return "1 = 1";
+                }
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # single bulk append + O(n) join(); see sqlutil_expand_in_placeholders() and the
                 # DP_SEARCH_OP_IN "in" op above for details
                 list<string> in_exprs = sqlutil_expand_in_placeholders(\info, role, in_vals);
-                return in_exprs ? sprintf("%s not in (%s)", exp0, join(",", in_exprs)) : "1 = 1";
+                return sprintf("%s not in (%s)", exp0, join(",", in_exprs));
             },
         },
         # --- Math functions ---
@@ -9026,7 +9197,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     public const hash<auto> DefaultOpMap = {
         OP_LIKE: {
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s like %v", cn);
             },
             "name": "like",
@@ -9036,25 +9207,25 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         },
         OP_LT: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LT} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s < %v", cn);
             },
         ),
         OP_LE: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LE} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s <= %v", cn);
             },
         ),
         OP_GT: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GT} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s > %v", cn);
             },
         ),
         OP_GE: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GE} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s >= %v", cn);
             },
         ),
@@ -9062,7 +9233,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is not null", cn);
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("(%s != %v or %s is null)", cn, cn);
             },
         ),
@@ -9070,14 +9241,16 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is null", cn);
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s = %v", cn);
             },
         ),
         OP_BETWEEN: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_BETWEEN} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg[0];
-                info.args += arg[1];
+                info.args += (
+                    arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0],
+                    arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1],
+                );
                 return sprintf("%s between %v and %v", cn);
             },
         ),
@@ -9189,13 +9362,18 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         ),
         OP_SUBSTR: (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg[0]; # start
                 if (!exists arg[1]) {
-                    info.args += arg[2]; # text
+                    info.args += (
+                        arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                        arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                    );
                     return sprintf("substring(%s from %v) = %v", cn);
                 }
-                info.args += arg[1]; # count
-                info.args += arg[2]; # text
+                info.args += (
+                    arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                    arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                    arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                );
                 return sprintf("substring(%s from %v for %v) = %v", cn);
             },
         ),

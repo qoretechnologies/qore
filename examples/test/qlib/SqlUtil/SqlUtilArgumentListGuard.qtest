@@ -1,0 +1,266 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A value is added to the arguments of a query with push or in a list of values, and a list only as
+# sqlutil_list_argument() returns it (qore#9758).  This test finds each statement that adds to arguments or replaces
+# them in the modules that generate SQL.  A statement passes if it looks for a list in one of the forms of Checked, or
+# if it is in Known, which has it with its file, its method or operator, its number and the reason.
+#
+# The test reads text: it cannot find an argument that a helper function adds to a reference, nor one in a variable
+# whose name does not end with "args", "binds" or "bind_values", nor a list that a
+# variable is declared with, as in "list<auto> args = (arg, arg);".  SqlUtilListAsComparedValue.qtest checks the
+# behavior of the operators.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%exec-class SqlUtilArgumentListGuardTest
+
+class SqlUtilArgumentListGuardTest inherits QUnit::Test {
+    private {
+        #! a variable or member whose name says that it holds arguments
+        const Name = "(?<![\\w\"$.])(?:\\w+\\.)*\\w*(?:(?:args|binds|bind_values)\\b|\\{\"args\"\\})";
+
+        #! the arguments in the information of a query
+        const InfoArgs = "(?<![\\w\"$.])\\w*info(?:\\.args|\\{\"args\"\\})";
+
+        #! the start of a statement that adds to arguments or replaces them
+        const Start = "((?:\\b(?:push|unshift|splice)\\s+" + Name + "\\s*,"
+            + "|" + Name + "(?:\\[[^\\]]*\\]|\\{[^}]*\\})?\\s*\\+="
+            + "|" + Name + "\\[[^\\]]*\\]\\s*=(?![=~])"
+            + "|" + InfoArgs + "\\s*=(?![=~])"
+            + "|(?<![\\w\"$.])(\\w*(?:args|binds|bind_values))\\s*=(?![=~]).*(?:\\b\\2\\s*\\+|\\+\\s*\\2\\b)"
+            + "|\\\\\\w*info(?:\\.args|\\{\"args\"\\})).*)$";
+
+        #! the name of a method or function, or the operator in a map of operators
+        const Place = "^ {4}[\\w*].*?\\s(\\w+)\\(|^ +\"?([A-Z]+_[A-Z_]+)\"?: "
+            "|^ {8}(?!return|throw|if|for|while|push)\\*?[\\w<>:]+ (\\w+)\\((?!.*;$)";
+
+        #! a value that looks for a list, which sqlutil_list_argument() decides about
+        const Value = "(\\w+(?:\\[\\d\\])?) instanceof list<auto> \\? "
+            "sqlutil_list_argument\\(\\\\?info, \\w+, \\1(?:, err)?\\) : \\1";
+
+        #! statements that look for a list, or that add a number
+        const Checked = (
+            "^push \\w*info\\.args, " + Value + ";$",
+            "^\\w*info\\.args \\+= \\w*info\\.query_hash\\.(?:limit|offset)\\.toInt\\(\\);$",
+        );
+
+        #! the statements that add no value that can be a list, or that look for it before, with their number
+        const Known = {
+            "a list of arguments on purpose": {
+                "SqlUtil.qm sqlutil_expand_in_placeholders: info.args += in_vals;": 1,
+                "SqlUtil.qm sqlutil_expand_in_placeholders: info.args += binds;": 2,
+                "SqlUtil.qm OP_IN_SELECT: info.args += subargs;": 2,
+            },
+            "the arguments of a part of the query": {
+                "AbstractTable.qc getSelectJoinSqlIntern: info.args = join_info.args;": 1,
+                "AbstractTable.qc getSelectSqlStringIntern: \\info.args, subquery_column_map, opt, {} + (map "
+                    "{$1: True}, keys info.pseudo_column_map), into);": 1,
+                "AbstractTable.qc doSetOperationsIntern: \\info.args, opt);": 1,
+                "AbstractTable.qc getJoinColumnOperatorIntern: info.args = cinfo.args;": 1,
+                "AbstractTable.qc getWhereConditionIntern: info.args = ();": 1,
+            },
+            "a value after sqlutil_list_argument()": {
+                "AbstractTable.qc getExpressionArg: push info.args, arg instanceof list<auto> ? "
+                    "sqlutil_list_argument(info, NOTHING, arg, role == ER_Search ? \"WHERE-ERROR\" : "
+                    "\"EXPRESSION-ERROR\") : arg;": 1,
+                "AbstractTable.qc doWhereExpressionIntern: push info.args, we;": 1,
+                "AbstractTable.qc getUpdateSql: push qinfo.args, value;": 1,
+            },
+            "an array, or a collection of the values of \"in\", as one argument": {
+                "OracleSqlUtilBase.qm getInSql: info.args += bindOracleCollection(type, chunk);": 1,
+                "PgsqlSqlUtilBase.qm transformBulkBindArgs: push array_binds, {\"^pgtype^\": ntype + \"[]\", "
+                    "\"^value^\": prepareBulkArrayValues(i.value, ntype)};": 1,
+                "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push array_binds, {\"^pgtype^\": ntype + \"[]\", "
+                    "\"^value^\": prepareBulkArrayValues(i.value, ntype)};": 1,
+                "PgsqlSqlUtilBase.qm getWhereColumnComparisonIntern: push info.args, bindArrayValue(arg);": 1,
+            },
+            "a value after a check of its type": {
+                "OracleSqlUtilBase.qm getInSql: push info.args, v ?? NULL;": 1,
+                "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v0;": 1,
+                "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v1;": 1,
+                "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v;": 1,
+                "XdbcFirebirdSqlUtilBase.qm getExpressionArg: push info.args, arg.value;": 1,
+                "XdbcFirebirdSqlUtilBase.qm getExpressionArg: push info.args, arg;": 1,
+                "Sqlite3SqlUtil.qm OP_IN: push info.args, v;": 1,
+                "SqlUtil.qm sqlutil_expand_in_placeholders: push binds, v;": 1,
+            },
+            "a number that the caller converted": {
+                "PgsqlSqlUtilBase.qm readObjects: args += pos;": 1,
+                "OracleSqlUtilBase.qm doSelectOrderByWithOffsetSqlInternImpl: info.args += offset;": 2,
+                "OracleSqlUtilBase.qm doSelectOrderByWithOffsetSqlInternImpl: info.args += limit;": 2,
+                "OracleSqlUtilBase.qm doSelectForUpdateWithLimitSqlIntern: info.args += limit;": 1,
+                "OracleSqlUtilBase.qm doSelectForUpdateWithLimitSqlIntern: info.args += offset;": 1,
+            },
+            "rows and keys, or values that are checked before": {
+                "PgsqlSqlUtilBase.qm transformBulkBindArgs: push scalar_binds, i.value;": 1,
+                "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push scalar_binds, arg;": 1,
+                "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push scalar_binds, i.value;": 1,
+                "AbstractTable.qc selectDeleteOthersKeys: push args, v;": 1,
+                "AbstractTable.qc getUpsertSelectFirst: args = row{compare_sql.keys()}.values() + args;": 1,
+            },
+            "a string or a type and no value": {
+                "PgsqlSqlUtilBase.qm readObjects: args += key{$1}, cols;": 1,
+                "OracleSqlUtilBase.qm doReturningImpl: args += rh.type ?* c.qore_type ?* Type::String;": 1,
+                "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: unnest_args += \"%v\";": 1,
+                "PgsqlSqlUtilBase.qm doReturningImpl: args += rh.type ?* c.qore_type ?* Type::String;": 1,
+                "BulkInsertOperation.qc setupStaticRowValues: ret_args += h.key;": 1,
+            },
+            "arguments of an expression on Firebird": {
+                "XdbcFirebirdSqlUtilBase.qm min: args[i] = <FirebirdInferredValue>{\"value\": args[i]};": 1,
+                "XdbcFirebirdSqlUtilBase.qm OP_IN: args[1] = (args[1],);": 1,
+                "XdbcFirebirdSqlUtilBase.qm OP_IN: args[1] = map firebird_is_bound_value($1) ? "
+                    "<FirebirdInferredValue>{\"value\": $1} : $1, args[1];": 1,
+            },
+        };
+
+        const SourceDir = get_script_dir() + "/../../../../qlib";
+    }
+
+    constructor() : QUnit::Test("SqlUtilArgumentListGuard", "1.0", \ARGV) {
+        addTestCase("the pattern", \pattern());
+        addTestCase("the modules", \modules());
+
+        set_return_value(main());
+    }
+
+    #! returns True if a statement looks for a list in each value that it adds
+    private static bool isChecked(string statement) {
+        foreach string p in (Checked) {
+            if (regex(statement, p)) {
+                return True;
+            }
+        }
+        # a list of values with one value on each line
+        *string values = (statement =~ x/^\w*info\.args \+= \( (.*\);)$/)[0];
+        if (!values) {
+            return False;
+        }
+        while (values != ");") {
+            *list<*string> m = regex_extract(values, "^" + Value + ",? (.*)$");
+            if (!m) {
+                return False;
+            }
+            values = m[1];
+        }
+        return True;
+    }
+
+    #! returns the statements of a source that add arguments and do not look for a list, with their lines
+    private static hash<string, list<int>> getStatements(string source, string file) {
+        hash<string, list<int>> rv = {};
+        string place = "";
+        *string statement;
+        int start;
+        foreach string line in (source.split("\n")) {
+            line =~ s/#.*$//;
+            line =~ s/\s+$//;
+            if (exists statement) {
+                statement += " " + trim(line);
+            } else {
+                if (*list<*string> m = regex_extract(line, Place)) {
+                    place = m[0] ?? m[1] ?? m[2];
+                }
+                if (line !~ /args|binds|bind_values/) {
+                    continue;
+                }
+                statement = regex_extract(line, Start)[0];
+                if (!exists statement) {
+                    continue;
+                }
+                start = $# + 1;
+            }
+            if (statement =~ /[;{]$/) {
+                if (!SqlUtilArgumentListGuardTest::isChecked(statement)) {
+                    string key = sprintf("%s %s: %s", file, place, statement);
+                    rv{key} = (rv{key} ?? ()) + (start,);
+                }
+                remove statement;
+            }
+        }
+        return rv;
+    }
+
+    pattern() {
+        string checked = "arg[%d] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[%d]) : arg[%d]";
+        string first = sprintf(checked, 0, 0, 0);
+        string second = sprintf(checked, 1, 1, 1);
+        # each of these adds a value without a look for a list
+        foreach string source in (
+            "info.args += arg;", "qinfo.args += value; # comment", "    args += v;", "scalar_binds += arg;",
+            "binds+=v;", "map args += $1, l;", "info.args += arg[0]; # start",
+            "push info.args, arg;", "push info.args, arg[0];", "push qinfo.args, x;", "push args, arg;",
+            "push binds, arg;", "push info{\"args\"}, arg;", "info{\"args\"} += arg;",
+            "unshift info.args, arg;", "splice info.args, info.args.size(), 0, arg;",
+            "info.args = info.args + arg;", "info.args = (info.args, arg);", "args = args + arg;", "args = arg + args;",
+            "info.args[n] = arg;", "info.args[info.args.size()] = arg;", "args[n] = arg;",
+            "info.args += (v, w);", "info.args += (cond_value);", "info.args += (arg[0], arg[1]);",
+            "info.args +=\n    arg;", "addArg(\\info.args, arg);",
+            "push info.args, arg instanceof list<auto> ? arg[0] : arg;",
+            "push info.args, arg instanceof list<auto>\n    ? arg : arg;",
+            "push info.args, a instanceof list<auto> ? sqlutil_list_argument(info, cn, a) : b;",
+            "info.args += (\n    " + first + ", # start\n    arg[1],\n);",
+            "qinfo.args += (\n    " + first + ",\n    arg[1],\n);",
+            "info.args += (\n    arg[0],\n    " + second + ",\n);",
+            "info.args += (\n    " + first + " + arg[1],\n);",
+            sprintf("push info.args, %s; push info.args, arg;", first),
+        ) {
+            hash<string, list<int>> h = SqlUtilArgumentListGuardTest::getStatements("x();\n" + source, "x");
+            assertEq(((2,),), h.values(), source);
+        }
+        # these look for a list, or add no argument
+        foreach string source in (
+            "push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;",
+            "push info.args, arg instanceof list<auto>\n    ? sqlutil_list_argument(\\info, cn, arg)\n    : arg;",
+            "info.args += (\n    " + first + ", # start\n    " + second + ", # count\n);",
+            "info.args += info.query_hash.limit.toInt();", "# info.args += arg;", "sql += arg;", "x = info.args;",
+            "if (info.args == arg) {", "args = other_args;", "string s = \"args += v\";",
+        ) {
+            assertEq({}, SqlUtilArgumentListGuardTest::getStatements(source, "x"), source);
+        }
+        # a statement belongs to its method or operator
+        assertEq({
+            "x one: push info.args, v;": (2,),
+            "x two: push info.args, v;": (5, 6),
+            "x OP_X: push info.args, v;": (9,),
+        }, SqlUtilArgumentListGuardTest::getStatements("    string one(auto v) {\n        push info.args, v;\n    }\n"
+            "    private *hash<auto> two(auto v) {\n        push info.args, v;\n        push info.args, v;\n    }\n"
+            "        OP_X: (\n            push info.args, v;\n", "x"), "the place of a statement");
+    }
+
+    modules() {
+        Dir d();
+        assertTrue(d.chdir(SourceDir), "the source directory");
+        list<string> files = map SourceDir + "/" + $1, d.listFiles("(SqlUtil\\w*|SqlUtilBase)\\.qm$");
+        foreach string sub_dir in ("SqlUtil", "BulkSqlUtil", "DbDataProvider") {
+            Dir s();
+            if (s.chdir(SourceDir + "/" + sub_dir)) {
+                files += map SourceDir + "/" + sub_dir + "/" + $1, s.listFiles("\\.q[mc]$");
+            }
+        }
+        assertTrue(files.size() > 20, sprintf("%d files", files.size()));
+        hash<string, int> known = {};
+        map known += $1, Known.iterator();
+        list<string> found = ();
+        hash<string, int> number = {};
+        foreach string file in (files) {
+            hash<string, list<int>> statements = SqlUtilArgumentListGuardTest::getStatements(
+                ReadOnlyFile::readTextFile(file), basename(file));
+            foreach hash<auto> i in (statements.pairIterator()) {
+                number{i.key} = i.value.size();
+                if (i.value.size() > known{i.key}) {
+                    push found, sprintf("%s (lines %y)", i.key, i.value);
+                }
+            }
+        }
+        assertEq((), found, "a value is added without a look for a list; see sqlutil_list_argument()");
+        assertEq((), (map $1.key, known.pairIterator(), number{$1.key} < $1.value), "statements that are gone: update "
+            "Known");
+    }
+}

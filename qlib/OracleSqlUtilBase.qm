@@ -418,6 +418,12 @@ hash schema = (
       same name in another schema
       (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
 
+    @section oracle110 OracleSqlUtilBase v1.10
+    - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
+      @ref where_clauses_lists
+    - a list among the values of the \c "in" operator is refused wherever it is in the list of values
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+
     @section oracle19 OracleSqlUtilBase v1.9
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
       (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
@@ -4120,13 +4126,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             ),
             OP_SUBSTR: (
                 "code": string sub (reference<hash<QueryInfo>> info, string cn, softlist arg) {
-                    info.args += arg[0]; # start
                     if (!exists arg[1]) {
-                        info.args += arg[2]; # text
+                        info.args += (
+                            arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                            arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                        );
                         return sprintf("substr(%s,%v) = %v", cn);
                     }
-                    info.args += arg[1]; # count
-                    info.args += arg[2]; # text
+                    info.args += (
+                        arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                        arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                        arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                    );
                     return sprintf("substr(%s,%v,%v) = %v", cn);
                 },
             ),
@@ -4356,6 +4367,14 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         @throw MISSING-ORACLE-DRIVER the \c oracle driver is used without the \c oracle module
     */
     static *string getInSql(reference<hash<QueryInfo>> info, string exp, list<auto> l, string err) {
+        # a list is no value of the "in" operator, wherever it is in the list of values
+        foreach auto v in (l) {
+            if (v.typeCode() == NT_LIST) {
+                throw err, sprintf("the \"in\" operator: unexpected list element type: %s; only simple types are "
+                    "supported", v.fullType());
+            }
+        }
+
         # the first value that is not NULL gives the type of the values
         string type = "SYS.ODCIVARCHAR2LIST";
         foreach auto v in (l) {
@@ -6677,15 +6696,15 @@ group by p.index_name", schema.upr(), name.upr());
             if (!exists v0 || !exists v1) {
                 return;
             }
-            info.args += v0;
-            info.args += v1;
+            push info.args, v0;
+            push info.args, v1;
             return sprintf("%s between %s and %s", cn, bind, bind);
         }
         *date v = getDateBindValue(cast_type, op, arg);
         if (!exists v) {
             return;
         }
-        info.args += v;
+        push info.args, v;
         return sprintf("%s %s %s", cn, sql_op, bind);
     }
 
