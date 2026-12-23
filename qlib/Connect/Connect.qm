@@ -479,6 +479,9 @@ hash<string, hash<auto>> all = refl.discoverAll();
       time, and returns \c canceled after \c cancel(); before, the server could take
       the messages sent until then as the complete request, and no error was returned
       (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - @ref Connect::ConnectHandler "ConnectHandler" now returns HTTP 400 (\c invalid_argument) instead of HTTP 500
+      (\c internal) when request body deserialization fails or is refused by codec limits, without invoking the RPC
+      handler
 
     @section connect_v1_6 Connect Module Version 1.6
     - the data of a server stream on HTTP/2 and HTTP/3 that waits for the client is bounded by the minimum rate of its
