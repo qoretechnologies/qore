@@ -14646,30 +14646,38 @@ QoreIRValue QoreIRLowering::lowerSquareBrackets(const QoreValue& expr, std::stri
     return lowerExprOpOrInvoke(QoreIROpcode::ListIndexDynamic, expr, operands, op->loc, error);
 }
 
-bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
-    // a local variable of the function, definitely assigned where it is read, whose declared type is a list, a
-    // string or a binary object; a local variable that other code can reach (a closure-bound or top-level local, or
-    // one passed by reference) can be deleted by it, and getAnalysis() then reports it as not definitely assigned.
-    // A variable of such a type is without a value only before it is assigned and after it is the operand of delete
-    // or remove; the definite-assignment state is from a single forward pass of the parse, which does not see a
-    // delete or remove later in a loop body that leaves the variable without a value in the next iteration, so a
-    // variable that is ever deleted or removed does not qualify (qore#5665).  This step relies on the proof: it
-    // evaluates the selectors before it applies them to the sequence.  The other uses of the definite-assignment
-    // state (in-place append and push, compound assignment, the hoisted size) check the value at run time and fall
-    // back for no value, so they keep using it for a variable that is deleted elsewhere
-    // (examples/test/qore/security/sandbox-limits.qtest)
+bool QoreIRLowering::localAlwaysHasValue(const QoreValue& expr) const {
     const VarRefNode* var = dynamic_cast<const VarRefNode*>(expr.getInternalNode());
     if (!var || var->getType() != VT_LOCAL || !var->ref.id || var->ref.id->everDeleted()) {
         return false;
     }
-    QoreParseAnalysis analysis;
-    if (!getAnalysis(expr, analysis) || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
-        return false;
-    }
+    // operators that change a variable without a value and leave it without one (trim, chomp, =~ s///, pop, -= ...) set
+    // the state "definitely assigned" too, so only a parameter or a variable declared with an initial value qualifies
+    // (qore#9903)
     const QoreTypeInfo* type = var->ref.id->getTypeInfo();
-    if (QoreTypeInfo::parseReturns(type, NT_NOTHING) != QTI_NOT_EQUAL) {
+    QoreParseAnalysis analysis;
+    return var->ref.id->hasInitialValue() && !QoreTypeInfo::isReference(type)
+        && QoreTypeInfo::parseReturns(type, NT_NOTHING) == QTI_NOT_EQUAL
+        && getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+}
+
+bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
+    // a parameter or a local variable of the function declared with an initial value, definitely assigned where it is
+    // read, whose declared type is a list, a string or a binary object; a local variable that other code can reach (a
+    // closure-bound or top-level local, or one passed by reference) can be deleted by it, and getAnalysis() then
+    // reports it as not definitely assigned.
+    // A variable of such a type is without a value only before it is assigned and after it is the operand of delete
+    // or remove; the definite-assignment state is from a single forward pass of the parse, which does not see a
+    // delete or remove later in a loop body that leaves the variable without a value in the next iteration, so a
+    // variable that is ever deleted or removed does not qualify (qore#5665; see localAlwaysHasValue()).  This step
+    // relies on the proof: it evaluates the selectors before it applies them to the sequence.  The other uses of the
+    // definite-assignment state (in-place append and push, compound assignment, the hoisted size) check the value at
+    // run time and fall back for no value, so they keep using it for a variable that is deleted elsewhere
+    // (examples/test/qore/security/sandbox-limits.qtest)
+    if (!localAlwaysHasValue(expr)) {
         return false;
     }
+    const QoreTypeInfo* type = static_cast<const VarRefNode*>(expr.getInternalNode())->ref.id->getTypeInfo();
     // a complex list type (list<int>) is not identical to the plain list type, so it is checked by its kind
     return QoreTypeInfo::isListType(type)
         || QoreTypeInfo::parseReturns(type, NT_STRING) == QTI_IDENT

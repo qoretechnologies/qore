@@ -1,0 +1,190 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class ListSelectorWithoutValueTest
+
+#! qore#9903: a list of selectors with a range evaluates no selector if the variable has no value
+/** Operators that change a variable (trim, chomp, =~ s///, =~ tr///, pop, shift) leave a variable without a value as it
+    is, whatever its declared type.  The selectors were evaluated all the same, and a debug build aborted.
+*/
+class ListSelectorWithoutValueTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+our int calls = 0;
+int sub act(int v) { ++calls; return v; }
+
+auto sub never_assigned(bool set) { string s; return s[act(0)..act(1), act(2)]; }
+auto sub trimmed(bool set) { string s; if (set) { s = " abcd "; } trim s; return s[act(0)..act(1), act(2)]; }
+auto sub chomped(bool set) { string s; if (set) { s = "abcd\n"; } chomp s; return s[act(0)..act(1), act(2)]; }
+auto sub substituted(bool set) { string s; if (set) { s = "abcd"; } s =~ s/a/x/; return s[act(0)..act(1), act(2)]; }
+auto sub transliterated(bool set) {
+    string s;
+    if (set) {
+        s = "abcd";
+    }
+    s =~ tr/a/x/;
+    return s[act(0)..act(1), act(2)];
+}
+auto sub popped(bool set) {
+    list<int> l;
+    if (set) {
+        l = (1, 2, 3, 4);
+    }
+    pop l;
+    return l[act(0)..act(1), act(2)];
+}
+auto sub shifted(bool set) {
+    list<auto> l;
+    if (set) {
+        l = (1, "a", 3, 4);
+    }
+    shift l;
+    return l[act(0)..act(1), act(2)];
+}
+auto sub assigned_in_an_operand(bool set) {
+    bool b = set && (string s = "abcd");
+    return s[act(0)..act(1), act(2)];
+}
+auto sub assigned_later(bool set) { string s; s = "abcd"; return s[act(0)..act(1), act(2)]; }
+auto sub initial_value(bool set) { string s = "abcd"; return s[act(0)..act(1), act(2)]; }
+auto sub initial_value_trimmed(bool set) { string s = " abcd "; trim s; return s[act(0)..act(1), act(2)]; }
+auto sub initial_binary(bool set) { binary b = <00010203>; return b[act(0)..act(1), act(2)]; }
+auto sub initial_value_removed(bool set) {
+    string s = "abcd";
+    if (!set) {
+        remove s;
+    }
+    return s[act(0)..act(1), act(2)];
+}
+auto sub string_parameter(string s) { return s[act(0)..act(1), act(2)]; }
+auto sub parameter(bool set) { return string_parameter("abcd"); }
+auto sub element_parameter(list<int> l) { return l[act(0)..act(1), act(2)]; }
+auto sub list_parameter(bool set) { return element_parameter((1, 2, 3, 4)); }
+
+sub show(string name, code c) {
+    foreach bool set in ((True, False)) {
+        auto r;
+        # more than one call: a function that is not native yet can be so in the next call
+        for (int i = 0; i < 2; ++i) {
+            calls = 0;
+            try {
+                r = c(set);
+            } catch (hash<ExceptionInfo> ex) {
+                r = ex.err;
+            }
+        }
+        printf("%s %s: %y, %d selectors evaluated\n", name, set ? "with a value" : "without a value", r, calls);
+    }
+}
+
+show("never assigned", \never_assigned());
+show("trim", \trimmed());
+show("chomp", \chomped());
+show("substitution", \substituted());
+show("transliteration", \transliterated());
+show("pop", \popped());
+show("shift", \shifted());
+show("assigned in an operand", \assigned_in_an_operand());
+show("assigned later", \assigned_later());
+show("initial value", \initial_value());
+show("initial value, trim", \initial_value_trimmed());
+show("initial binary value", \initial_binary());
+show("initial value, removed", \initial_value_removed());
+show("string parameter", \parameter());
+show("list parameter", \list_parameter());
+';
+
+        const Expected = 'never assigned with a value: null, 0 selectors evaluated
+never assigned without a value: null, 0 selectors evaluated
+trim with a value: "abc", 3 selectors evaluated
+trim without a value: null, 0 selectors evaluated
+chomp with a value: "abc", 3 selectors evaluated
+chomp without a value: null, 0 selectors evaluated
+substitution with a value: "xbc", 3 selectors evaluated
+substitution without a value: null, 0 selectors evaluated
+transliteration with a value: "xbc", 3 selectors evaluated
+transliteration without a value: null, 0 selectors evaluated
+pop with a value: [1, 2, 3], 3 selectors evaluated
+pop without a value: null, 0 selectors evaluated
+shift with a value: ["a", 3, 4], 3 selectors evaluated
+shift without a value: null, 0 selectors evaluated
+assigned in an operand with a value: "abc", 3 selectors evaluated
+assigned in an operand without a value: null, 0 selectors evaluated
+assigned later with a value: "abc", 3 selectors evaluated
+assigned later without a value: "abc", 3 selectors evaluated
+initial value with a value: "abc", 3 selectors evaluated
+initial value without a value: "abc", 3 selectors evaluated
+initial value, trim with a value: "abc", 3 selectors evaluated
+initial value, trim without a value: "abc", 3 selectors evaluated
+initial binary value with a value: !!binary AAEC, 3 selectors evaluated
+initial binary value without a value: !!binary AAEC, 3 selectors evaluated
+initial value, removed with a value: "abc", 3 selectors evaluated
+initial value, removed without a value: null, 0 selectors evaluated
+string parameter with a value: "abc", 3 selectors evaluated
+string parameter without a value: "abc", 3 selectors evaluated
+list parameter with a value: [1, 2, 3], 3 selectors evaluated
+list parameter without a value: [1, 2, 3], 3 selectors evaluated
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("list-selector-without-value-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("ListSelectorWithoutValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/list-selector-without-value.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/list-selector-without-value-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

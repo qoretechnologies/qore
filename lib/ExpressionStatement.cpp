@@ -87,6 +87,15 @@ int ExpressionStatement::parseInitImpl(QoreParseContext& parse_context) {
 
         parse_context.typeInfo = nullptr;
         err = parse_init_value(exp, parse_context);
+        // a local variable that a statement of its own declares and assigns has a value in the statements after it; a
+        // declaration in a part of an expression may not be evaluated (x && (int y = 1))
+        const QoreAssignmentOperatorNode* assignment =
+            dynamic_cast<const QoreAssignmentOperatorNode*>(exp.getInternalNode());
+        const VarRefNode* var = assignment && assignment->getLeft().getType() == NT_VARREF
+            ? assignment->getLeft().get<const VarRefNode>() : nullptr;
+        if (var && var->isDecl() && var->getType() == VT_LOCAL && var->ref.id && !var->ref.id->isWeakAssigned()) {
+            var->ref.id->parseInitialValue();
+        }
     }
     //printd(5, "ExpressionStatement::parseInitImpl() this=%p exp=%p (%s) lvids=%d\n", this, exp, exp->getTypeName(),
     //  parse_context.lvids);
