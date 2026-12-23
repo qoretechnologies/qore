@@ -10915,7 +10915,9 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
         return -1;
     }
     if (!rc) {
-        rc = qore_publication_strict_reach(marked.all.data(), marked.all.size(), false, pub, desc);
+        // (not the values that stores recorded: they become private data, which need not be frozen, as the contents of a
+        // Queue)
+        rc = qore_publication_strict_reach(values, count, false, pub, desc);
     }
     if (!rc) {
         try {

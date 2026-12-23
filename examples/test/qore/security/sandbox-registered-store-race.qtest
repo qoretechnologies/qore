@@ -436,10 +436,14 @@ string sub program_parse() {
     storeOtherThreadQueueContentsTest() {
 %ifdef QoreDebug
         # a registration, one of a value that holds the Program, and a publication of the host
-        foreach string kind in ("registration", "nested", "publication") {
-            code reg = kind == "publication"
+        foreach string kind in ("registration", "nested", "publication", "strict publication", "in a Queue",
+                "publication in a Queue") {
+            code reg = kind =~ /publication/
                 ? sub (string key, auto obj) {
-                    SandboxManager::freezePublishedObjects(obj, ("StoreRaceHolder",));
+                    # a strict one does not require the values that a store puts in the private data of an object to
+                    # be frozen, before or after the store has ended
+                    SandboxManager::freezePublishedObjects(obj,
+                        kind =~ /strict/ ? ("StoreRaceHolder", "Program") : ("StoreRaceHolder",), kind =~ /strict/);
                 }
                 : \register();
             foreach bool with_code in ((True, False)) {
@@ -449,6 +453,13 @@ string sub program_parse() {
                 Program hp = hostProgram();
                 # also when the walk reaches the Program through a value that holds it
                 auto v = kind == "registration" ? hp : {"p": (hp,)};
+                if (kind =~ /Queue/) {
+                    # the first walk marks this Queue and does not read it: the check finds the Program in it, and the
+                    # walk that marks the Program then finds the value that the store recorded
+                    Queue holder();
+                    holder.push(hp);
+                    v = {"q": holder};
+                }
                 string name = sprintf("queue-contents-%s-%d", kind, with_code);
                 *string store;
                 hash<auto> r = registerDuringCall(name, v, sub () {
