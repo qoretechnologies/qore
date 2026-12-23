@@ -125,9 +125,15 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
         <tt>callback(auto msg, *hash&lt;auto&gt; headers)</tt>
         @param options optional subscription metadata (such as \c operation and \c channel_address)
 
-        @return a subscription handle to pass to @ref unsubscribe()
+        @return a subscription handle to pass to @ref unsubscribe(); an opaque string with a random part, unique to the
+        subscription
 
         @throw TRANSPORT-ERROR if the WebSocket connection cannot be established
+
+        @note The transport delivers every incoming message of the connection to every subscriber, also to code that the
+        transport was lent to.  Such code also shares the connection itself: it can send messages, disconnect the
+        transport, and use its client (see @ref getWebSocketClient()); give code that must not affect the other
+        subscribers a transport of its own, with its own client.
 
         @since AsyncApiDataProvider 1.3
     */
@@ -149,7 +155,8 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
         or @ref subscribe() calls can reuse it; call @ref disconnect() or destroy the transport to close the
         connection.
 
-        @param subscription the subscription handle returned by @ref subscribe()
+        @param subscription the subscription handle returned by @ref subscribe(); a value that is not the handle of an
+        active subscription is ignored
 
         @since AsyncApiDataProvider 1.3
     */
@@ -221,17 +228,23 @@ public class WebSocketTransport inherits AbstractAsyncApiTransport {
 # private namespace; not exported
 namespace Priv {
 class WebSocketTransportObserver inherits DataProvider::Observer {
+    private:internal {
+        #! The number of random bytes in a subscription ID
+        const SubscriptionIdBytes = 16;
+    }
+
     private {
         Mutex m();
         hash<string, code<nothing(auto, *hash<auto>)>> subscribers = {};
-        int next_sub_id = 0;
     }
 
     string addSubscriber(string channel, code<nothing(auto, *hash<auto>)> callback, *hash<auto> options) {
         m.lock();
         on_exit m.unlock();
 
-        string sub_id = sprintf("ws-sub-%d", ++next_sub_id);
+        # a random ID: the subscribers of a shared transport cannot work out each other's subscription
+        string sub_id = "ws-sub-" + get_random_bytes(SubscriptionIdBytes).toHex();
+        @assert(!subscribers.hasKey(sub_id));
         subscribers{sub_id} = callback;
         return sub_id;
     }
