@@ -548,7 +548,9 @@ public class AbstractTable inherits AbstractSqlUtilBase {
 
         #! Upsert option: select first, if the row is unchanged, do nothing, if it doesn't exist, insert, otherwise update
         /** with this option the row is selected, if it doesn't exist, an insert is made, and an update is made only if the
-            values are different; with this upsert strategy, the following row result codes are possible:
+            values are different. A present column with @c NOTHING binds as SQL NULL. Oracle also stores
+            the empty string as NULL. Changing between NULL and zero, false or a non-NULL empty string now
+            updates the row and can fire update triggers. The following row result codes are possible:
             - @ref UR_Inserted
             - @ref UR_Updated
             - @ref UR_Unchanged
@@ -11412,6 +11414,17 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             dkeys = map {$1: sprintf("stored%d", $#)}, updc;
             input_keys = map {$1: sprintf("input%d", $#)}, compare_sql.keys();
         }
+        # CHAR values can come back padded. SQLite stores ordinary text even for a declared CHAR column.
+        hash<string, bool> padded;
+        bool sqlite = ds.getDriverName() == "sqlite3";
+        bool oracle = ds.getDriverName() == "oracle";
+        if (!sqlite) {
+            foreach string key in (updc) {
+                if (columns{key}.native_type =~ /^(?:n?char|character|bpchar)(?:\([0-9]+\))?$/i) {
+                    padded{key} = True;
+                }
+            }
+        }
         return int sub (hash<auto> row) {
             list<auto> args = row.(cols.keys()).values();
             if (compare_sql) {
@@ -11430,16 +11443,43 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                 dkeys = getResultColumnKeys(dbrow, updc, "a select-first upsert");
             }
             # A driver may ask the same query to return converted input values alongside the stored columns.
-            hash<auto> expected = compare_sql ? (map {$1: input_keys{$1} ? dbrow{input_keys{$1}} : row{$1}}, updc)
-                : row{updc};
-            if ((map {$1: dbrow{dkeys{$1}}}, updc) == expected)
-                return UR_Unchanged;
-
-            #printf("dbrow: %y row{%y}: %y\n", dbrow, updc, row{updc});
-
-            tryUpdate(update_sql, row, cols, updc);
-            return UR_Updated;
+            foreach string key in (updc) {
+                auto input = input_keys{key} ? dbrow{input_keys{key}} : row{key};
+                # NOTHING binds as SQL NULL. Oracle also stores empty text as NULL.
+                if (!exists input || (oracle && input === "")) {
+                    input = NULL;
+                }
+                if (!sameUpsertValue(dbrow{dkeys{key}}, input, padded{key} ?? False, sqlite)) {
+                    tryUpdate(update_sql, row, cols, updc);
+                    return UR_Updated;
+                }
+            }
+            return UR_Unchanged;
         };
+    }
+
+    # Drivers can return a different numeric type or scale for the same value. Keep value comparison for
+    # these representations, but never let it coerce SQL NULL to zero, False or the empty string (#9802).
+    private:internal static bool sameUpsertValue(auto stored, auto input, bool padded, bool sqlite) {
+        if (stored === input) {
+            return True;
+        }
+        if (stored === NULL || input === NULL) {
+            return False;
+        }
+        # SQLite binds dates as timestamp text. A different or malformed value still needs an update.
+        if (sqlite && input.typeCode() == NT_DATE && stored.typeCode() == NT_STRING) {
+            try {
+                return date(stored) === input;
+            } catch (hash<ExceptionInfo> ex) {
+                return False;
+            }
+        }
+        if (padded && stored.typeCode() == NT_STRING && input.typeCode() == NT_STRING) {
+            stored =~ s/ +\z//;
+            input =~ s/ +\z//;
+        }
+        return stored == input;
     }
 
     #! Returns a closure that inserts a row unless a row with its upsert key exists

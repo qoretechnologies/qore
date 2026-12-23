@@ -1154,6 +1154,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     - @ref Schema::DataSchemaTableMigration::execute_with_report() preserves zero, false and empty strings,
       quarantines invalid conversions and verifies the stored values after backfill
       (<a href="https://github.com/qoretechnologies/qore/issues/9782">issue 9782</a>)
+    - @ref Schema::DataSchema no longer treats a NULL key in reference data as the version row of an owner
+      whose key is zero or an empty string
+      (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
 
     @section schema_v1_11_0 Schema Module v1.11.0
     - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
