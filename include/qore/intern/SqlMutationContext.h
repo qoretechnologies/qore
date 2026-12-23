@@ -152,6 +152,8 @@ struct QoreReceiverLocationView;
 
 //! the default error code raised when an observer rejects an operation
 #define SQL_MUTATION_REJECTED_ERR "SQL-MUTATION-REJECTED"
+//! the error code raised when an observer uses the transaction of the object that it observes in a way that it cannot
+#define SQL_MUTATION_OBSERVER_ERR "SQL-MUTATION-OBSERVER-ERROR"
 //! the error code raised for an invalid mutation declaration
 #define SQL_MUTATION_DECLARATION_ERR "SQL-MUTATION-DECLARATION-ERROR"
 

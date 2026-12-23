@@ -47,10 +47,12 @@ DatasourceActionHelper::~DatasourceActionHelper() {
                 ds.releaseLock();
             }
         } else {
-            bool keep_lock = qore_ds_private::get(ds)->keepLock();
+            qore_ds_private* priv = qore_ds_private::get(ds);
+            const bool end = priv->endObservedAction(new_transaction && cmd == DAH_NOCHANGE, xsink);
+            bool keep_lock = priv->keepLock();
 
             // FIXME: check connection aborted handling if exec could have been executed after connection reset
-            if (ds.wasConnectionAborted()) {
+            if (end || ds.wasConnectionAborted()) {
                 cmd = DAH_RELEASE;
             } else if (new_transaction) {
                 if (cmd == DAH_NOCHANGE && ds.isInTransaction() && keep_lock) {
@@ -109,16 +111,28 @@ int ManagedDatasource::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck 
 }
 
 void ManagedDatasource::cleanup(ExceptionSink *xsink) {
-    // this thread has the transaction lock
-    DsLocker al(*this);
-
-    // in a child process created with fork(), a connection opened by the parent is given up: its transaction
-    // belongs to the parent, so nothing is rolled back (the thread resource is being run, so it is not removed), and
-    // the lock acquired in the parent is released with it
-    forkCheckUnlocked(xsink, QoreDbiForkCheck::Discard, false);
-    if (lockTid() != q_gettid()) {
+    qore_ds_private* priv = qore_ds_private::get(*this);
+    if (QoreDsObserverCall::isNested(priv)) {
+        // a mutation observer cleans up the resources of its thread: the call that it observes rolls the transaction
+        // back and releases the lock when it ends
+        priv->observer_end = true;
+        priv->checkNotInObserver("throw_thread_resource_exceptions", xsink, true);
         return;
     }
+    {
+        DsLocker al(*this);
+
+        // in a child process created with fork(), a connection opened by the parent is given up: its transaction
+        // belongs to the parent, so nothing is rolled back (the thread resource is being run, so it is not removed),
+        // and the lock acquired in the parent is released with it
+        forkCheckUnlocked(xsink, QoreDbiForkCheck::Discard, false);
+        if (lockTid() != q_gettid()) {
+            return;
+        }
+    }
+
+    // this thread has the transaction lock; ds_lock is not held during the rollback, as in rollback(): a mutation
+    // observer that gets the outcome can use this object
 
     // the thread resource is registered whenever this thread acquires the connection, which a
     // prepared statement does when it is bound, with or without a transaction in progress; with no
@@ -131,12 +145,24 @@ void ManagedDatasource::cleanup(ExceptionSink *xsink) {
             "transaction; transaction will be automatically rolled back and the lock released", desc.c_str(),
             q_gettid());
         Datasource::rollback(xsink);
-        setTransactionStatus(false);
     }
+
+    priv->endObservedAction(false, xsink);
+
+    DsLocker al(*this);
+    setTransactionStatus(false);
     releaseLockIntern();
 }
 
 void ManagedDatasource::destructor(ExceptionSink* xsink) {
+    qore_ds_private* priv = qore_ds_private::get(*this);
+    if (QoreDsObserverCall::isNested(priv)) {
+        // the object is deleted in a mutation observer: the call that it observes holds a reference of the datasource,
+        // rolls the transaction back and releases the lock when it ends; the last reference closes the connection
+        priv->observer_end = true;
+        priv->checkNotInObserver("destructor", xsink, true);
+        return;
+    }
     // also for the connection values in use that the message below reads (qore#6142)
     DsLocker al(*this);
     // in a child process created with fork(), a connection or transaction lock of the parent is given up
@@ -353,6 +379,12 @@ int ManagedDatasource::startDBAction(ExceptionSink *xsink, bool &new_transaction
 }
 
 bool ManagedDatasource::endDBActionIntern(char cmd, bool new_transaction) {
+    if (cmd && QoreDsObserverCall::isNested(qore_ds_private::get(*this))) {
+        // the call that this thread's mutation observer observes holds the lock and the thread resource, and releases
+        // them when it ends (issue #8360)
+        assert(lockTid() == q_gettid());
+        return cmd != DAH_RELEASE;
+    }
     if (cmd == DAH_ACQUIRE) {
         // save thread resource if we just started a transaction
         if (new_transaction) {
@@ -361,14 +393,6 @@ bool ManagedDatasource::endDBActionIntern(char cmd, bool new_transaction) {
         }
     } else if (cmd) {
         assert(cmd == DAH_RELEASE);
-
-        if (lockTid() != q_gettid()) {
-            // a nested action of this thread (a statement that a mutation observer ran while this action was in
-            // progress) lost the connection and released the lock and the thread resource already: they are released
-            // once (issue #8360)
-            assert(wasConnectionAborted());
-            return false;
-        }
 
         // transaction is complete, remove the transaction thread resource
         //printd(5, "ManagedDatasource::endDBActionIntern() this: %p priv: %p remove_thread_resource()\n", this, qore_ds_private::get(*this));
@@ -397,6 +421,8 @@ int ManagedDatasource::getTransactionLockTimeout() const {
 }
 
 void ManagedDatasource::setAutoCommit(bool ac, ExceptionSink *xsink) {
+   if (qore_ds_private::get(*this)->checkNotInObserver("setAutoCommit", xsink))
+      return;
    DatasourceLockHelper dslh(*this, xsink, QoreDbiForkCheck::Defer);
    if (!dslh)
       return;
@@ -524,6 +550,8 @@ QoreHashNode* ManagedDatasource::describe(const QoreString* sql, const QoreListN
 }
 
 bool ManagedDatasource::beginTransaction(ExceptionSink *xsink) {
+   if (qore_ds_private::get(*this)->checkNotInObserver("beginTransaction", xsink))
+      return false;
    DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_ACQUIRE);
    if (!dbah)
       return false;
@@ -535,6 +563,8 @@ bool ManagedDatasource::beginTransaction(ExceptionSink *xsink) {
 }
 
 int ManagedDatasource::commit(ExceptionSink *xsink) {
+   if (qore_ds_private::get(*this)->checkNotInObserver("commit", xsink))
+      return -1;
    DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_RELEASE);
    if (!dbah)
       return -1;
@@ -543,6 +573,8 @@ int ManagedDatasource::commit(ExceptionSink *xsink) {
 }
 
 int ManagedDatasource::rollback(ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkNotInObserver("rollback", xsink))
+        return -1;
     DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_RELEASE);
     if (!dbah)
         return -1;
@@ -587,6 +619,18 @@ int ManagedDatasource::closeUnlocked(ExceptionSink *xsink) {
     const bool held = !remove_thread_resource(this);
 
     if (isOpen()) {
+        qore_ds_private* priv = qore_ds_private::get(*this);
+        if (priv->bulk_load_active) {
+            // this thread has the transaction lock; ds_lock is not held while a mutation observer that gets the end of
+            // the stream can use this object
+            unlockDs();
+            // a transaction that is open now is one of the caller and is reported below
+            const bool caller_tx = isInTransaction();
+            priv->abortBulkLoad();
+            priv->endObservedAction(getAutoCommit() && !caller_tx, xsink);
+            lockDs();
+        }
+
         const bool in_transaction = isInTransaction();
 
         if (in_transaction) {
@@ -596,7 +640,12 @@ int ManagedDatasource::closeUnlocked(ExceptionSink *xsink) {
                 QoreString desc;
                 q_ds_append_masked(desc, *this);
                 xsink->raiseException("DATASOURCE-TRANSACTION-EXCEPTION", "%s: Datasource closed while in a transaction; transaction will be automatically rolled back and the lock released", desc.c_str());
+                // this thread has the transaction lock; ds_lock is not held while a mutation observer that gets the
+                // outcome can use this object
+                unlockDs();
                 Datasource::rollback(xsink);
+                qore_ds_private::get(*this)->endObservedAction(false, xsink);
+                lockDs();
             }
             setTransactionStatus(false);
             rc = -1;
@@ -630,12 +679,17 @@ int ManagedDatasource::closeUnlocked(ExceptionSink *xsink) {
 }
 
 int ManagedDatasource::close(ExceptionSink *xsink) {
+   if (qore_ds_private::get(*this)->checkNotInObserver("close", xsink, true))
+      return -1;
    DsLocker al(*this);
    return closeUnlocked(xsink);
 }
 
 // closes and re-opens to reset a database connection
 int ManagedDatasource::reset(ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkNotInObserver("reset", xsink, true)) {
+        return -1;
+    }
     DsLocker al(*this);
     if (closeUnlocked(xsink))
         return -1;

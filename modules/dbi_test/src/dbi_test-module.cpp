@@ -714,6 +714,24 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
         xsink->raiseException("DBI-TEST-EXEC-ERROR", "injected exec failure");
         return QoreValue();
     }
+    // the server closed the idle connection: the driver connects again and executes the statement if no work of a
+    // transaction is lost
+    if (conn->faultIs("idle-drop")) {
+        conn->fault.clear();
+        const bool lost = ds->activeTransaction();
+        const bool begun = conn->tx_open && dbitest_has_begin(ds);
+        if (lost) {
+            xsink->raiseException("DBI-TEST-TRANSACTION-ERROR", "injected connection loss in a transaction");
+        }
+        ds->connectionLost(xsink);
+        conn->serverEnd(false);
+        if (lost) {
+            ds->connectionRecovered(xsink);
+            return QoreValue();
+        }
+        // the transaction is started again on the new connection
+        conn->tx_open = begun;
+    }
     if (conn->refused("executing a statement", xsink)) {
         return QoreValue();
     }
@@ -969,6 +987,11 @@ static int dbitest_bulk_load_rows(Datasource* ds, const QoreHashNode* rows, Exce
         xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "injected native bulk-load row failure");
         return -1;
     }
+    if (conn->faultIs("abort-on-bulk")) {
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss in a bulk load");
+        ds->connectionAborted(xsink);
+        return -1;
+    }
     if (conn->bulk_stream_started && ds->reportMutationStreamProgress(conn->bulk_consumed, xsink)) {
         return -1;
     }
@@ -1213,6 +1236,13 @@ static QoreHashNode* dbitest_stmt_describe(SQLStatement* stmt, ExceptionSink* xs
 }
 
 static bool dbitest_stmt_next(SQLStatement* stmt, ExceptionSink* xsink) {
+    Datasource* ds = stmt->getDatasource();
+    DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
+    if (conn && conn->faultIs("abort-on-next")) {
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while fetching");
+        ds->connectionAborted(xsink);
+        return false;
+    }
     DbiTestStmt* s = get_stmt(stmt);
     if (!s || s->row >= 2) {
         return false;

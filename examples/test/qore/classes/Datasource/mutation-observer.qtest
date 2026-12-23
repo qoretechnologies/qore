@@ -324,7 +324,7 @@ public class MutationObserverTest inherits QUnit::Test {
     }
 
     outcomeStateTest() {
-        # the transaction has ended when its outcome is reported, so a statement of the observer starts another one
+        # the transaction has ended when its outcome is reported
         Datasource ds = getDs();
         obs.watched = ds;
         # the observer and the datasource hold each other
@@ -343,18 +343,15 @@ public class MutationObserverTest inherits QUnit::Test {
         ds.setOption("fault", "");
         assertEq((False, False, False), obs.outcome_states);
         assertFalse(ds.inTransaction());
-        # the end of the reported transaction does not end the observer's own: the next statement continues it
+        # a statement of the observer starts another transaction, which is not continued by the next statement: it is
+        # rolled back (see mutation-observer-transaction.qtest)
         foreach code end in (\ds.commit(), \ds.rollback()) {
             ds.exec("insert into t values (4)");
             obs.outcome_writer = ds;
-            end();
+            assertThrows("SQL-MUTATION-OBSERVER-ERROR", "has been rolled back", end);
             obs.events = ();
             ds.select("select 1");
-            assertEq(True, obs.events[0].in_transaction, "the observer's transaction is open");
-            ds.rollback();
-            obs.events = ();
-            ds.select("select 1");
-            assertEq(False, obs.events[0].in_transaction, "it was ended by the rollback");
+            assertEq(False, obs.events[0].in_transaction, "the observer's transaction has ended");
             ds.rollback();
         }
     }

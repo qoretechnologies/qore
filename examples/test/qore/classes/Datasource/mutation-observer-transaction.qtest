@@ -1,0 +1,1012 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests that a mutation observer cannot start or end a transaction of the object that it observes, and that a
+# transaction that it leaves open is not continued by the next user of the connection
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class MutationObserverTransactionTest
+
+public class MutationObserverTransactionTest inherits QUnit::Test {
+    private {
+        #! "dbitesttx" starts its transactions with a begin method, "dbitest" has none
+        const Drivers = ("dbitest", "dbitesttx");
+        const Kinds = ("Datasource", "DatasourcePool");
+        const Error = "SQL-MUTATION-OBSERVER-ERROR";
+    }
+
+    constructor() : Test("MutationObserverTransactionTest", "1.0") {
+%ifndef NoDbiTest
+        foreach string driver in (Drivers) {
+            foreach string kind in (Kinds) {
+                string info = driver + ", " + kind;
+                addTestCase("a call by the observer at the end of a transaction: " + info, \outcomeCallTest(),
+                    (driver, kind));
+                addTestCase("a call by the observer of a statement: " + info, \statementCallTest(), (driver, kind));
+                addTestCase("a statement of the observer at the end of a transaction: " + info, \leftOpenTest(),
+                    (driver, kind));
+                addTestCase("the end of a transaction by the cleanup of a thread: " + info, \cleanupTest(),
+                    (driver, kind));
+                addTestCase("another object: " + info, \otherObjectTest(), (driver, kind));
+                addTestCase("a statement of the observer of a query: " + info, \queryTest(), (driver, kind));
+                addTestCase("the first statement of a transaction: " + info, \fenceTest(), (driver, kind));
+                addTestCase("the object is given up in the observer: " + info, \giveUpTest(), (driver, kind));
+                addTestCase("a connection lost in a call without an event: " + info, \silentLossTest(),
+                    (driver, kind));
+                addTestCase("a connection lost in a query of the observer: " + info, \lossAtOutcomeTest(),
+                    (driver, kind));
+                addTestCase("an exception at the start of a transaction: " + info, \beginErrorTest(), (driver, kind));
+                addTestCase("a reconnect that loses nothing: " + info, \reconnectTest(), (driver, kind));
+                addTestCase("recovery in the observer of a describe(): " + info, \describeTest(), (driver, kind));
+                addTestCase("statements of a transaction that is rolled back: " + info, \openStatementTest(),
+                    (driver, kind));
+            }
+            # a pool has no autocommit mode
+            addTestCase("autocommit mode: " + driver, \autocommitTest(), (driver,));
+            addTestCase("statement objects in autocommit mode: " + driver, \autocommitStatementTest(), (driver,));
+            addTestCase("the object is closed: " + driver, \closeTest(), (driver,));
+            addTestCase("a connection lost in a statement of the observer: " + driver, \ownLossTest(), (driver,));
+            addTestCase("recovery after the driver has connected again: " + driver, \reconnectedTest(), (driver,));
+            addTestCase("a bulk load and a lost connection: " + driver, \bulkLossTest(), (driver,));
+            addTestCase("a bulk load that is ended by close(): " + driver, \bulkCloseTest(), (driver,));
+            addTestCase("work of the observer after a loss in autocommit mode: " + driver, \autocommitLossTest(),
+                (driver,));
+            # for a pool, see also pool-release-once.qtest
+            addTestCase("a lost connection: " + driver, \lostTest(), (driver,));
+        }
+%else
+        addTestCase("skipped", sub () { testSkip("the dbitest module is not available"); });
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    setUp() {
+        Qore::DbiTest::take_committed();
+    }
+
+    #! Returns an object; each new connection has the fault
+    private AbstractDatasource getDs(string driver, string kind, string fault = "") {
+        hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        return kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+    }
+
+    #! Sets an observer that runs the code once, for the first event with the given code
+    private observe(AbstractDatasource ds, int event, code act) {
+        bool done = False;
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (!done && ev.event == event) {
+                done = True;
+                act();
+            }
+            return NOTHING;
+        }, SQL_MUTATION_MASK_ALL);
+    }
+
+    #! The calls that end a transaction
+    private hash<string, code> getEnds(AbstractDatasource ds) {
+        return {
+            "commit": sub () { ds.beginTransaction(); ds.exec("tx:1"); ds.commit(); },
+            "rollback": sub () { ds.beginTransaction(); ds.exec("tx:1"); ds.rollback(); },
+            "statement commit": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.beginTransaction();
+                stmt.exec();
+                stmt.commit();
+            },
+            "statement rollback": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.beginTransaction();
+                stmt.exec();
+                stmt.rollback();
+            },
+        };
+    }
+
+    #! The calls that an observer cannot make
+    private hash<string, code> getCalls(AbstractDatasource ds) {
+        return {
+            "beginTransaction": sub () { ds.beginTransaction(); },
+            "commit": sub () { ds.commit(); },
+            "rollback": sub () { ds.rollback(); },
+            "statement beginTransaction": sub () { (new SQLStatement(ds)).beginTransaction(); },
+            "statement commit": sub () { (new SQLStatement(ds)).commit(); },
+            "statement rollback": sub () { (new SQLStatement(ds)).rollback(); },
+        };
+    }
+
+    #! Returns the error codes of the exceptions that a call raises
+    private list<string> getErrs(code act) {
+        list<string> errs = ();
+        try {
+            act();
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                push errs, e.err;
+                e = e.next;
+            }
+        }
+        return errs;
+    }
+
+    #! Checks that the connection is free and that its next user, in another thread, stores only its own work
+    private checkNextUser(AbstractDatasource ds, string info) {
+        assertFalse(ds.currentThreadInTransaction(), info);
+        ds.clearMutationObserver();
+        Queue result();
+        background sub () {
+            try {
+                ds.beginTransaction();
+                ds.exec("tx:next");
+                ds.commit();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq("ok", result.get(30s), info);
+        assertEq(("tx:next",), Qore::DbiTest::take_committed(), info + ": the next user");
+    }
+
+    outcomeCallTest(string driver, string kind) {
+        foreach string end in (keys getEnds(getDs(driver, kind))) {
+            foreach string call in (keys getCalls(getDs(driver, kind))) {
+                AbstractDatasource ds = getDs(driver, kind);
+                string info = end + ", " + call;
+                observe(ds, SQL_MUTATION_EVENT_OUTCOME, getCalls(ds){call});
+                # the exception of the observer is raised after the transaction has ended
+                assertThrows(Error, "cannot call " + call.split(" ").last() + "\\(\\)", getEnds(ds){end}, NOTHING, info);
+                assertEq(end =~ /commit/ ? ("tx:1",) : (), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+            }
+        }
+    }
+
+    statementCallTest(string driver, string kind) {
+        foreach string call in (keys getCalls(getDs(driver, kind))) {
+            foreach int event in (SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC) {
+                AbstractDatasource ds = getDs(driver, kind);
+                string info = sprintf("event %d, %s", event, call);
+                ds.beginTransaction();
+                ds.exec("tx:1");
+                *string err;
+                code act = getCalls(ds){call};
+                observe(ds, event, sub () {
+                    try {
+                        act();
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                });
+                # the transaction and the lock or connection are still those of the thread
+                ds.exec("tx:2");
+                assertEq(Error, err, info);
+                assertTrue(ds.currentThreadInTransaction(), info);
+                assertEq((), Qore::DbiTest::take_committed(), info);
+                ds.commit();
+                assertEq(("tx:1", "tx:2"), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+            }
+        }
+    }
+
+    leftOpenTest(string driver, string kind) {
+        foreach string end in (keys getEnds(getDs(driver, kind))) {
+            AbstractDatasource ds = getDs(driver, kind);
+            hash<string, code> acts = {
+                "exec": sub () { ds.exec("tx:observer"); },
+                "statement": sub () { SQLStatement stmt(ds); stmt.prepare("tx:observer"); stmt.exec(); },
+            };
+            foreach hash<auto> act in (acts.pairIterator()) {
+                string info = end + ", " + act.key;
+                observe(ds, SQL_MUTATION_EVENT_OUTCOME, act.value);
+                assertThrows(Error, "has been rolled back", getEnds(ds){end}, NOTHING, info);
+                # the reported outcome stands, and the observer's statement is not stored
+                assertEq(end =~ /commit/ ? ("tx:1",) : (), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+            }
+            # a query starts no transaction
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () { ds.select("query"); });
+            getEnds(ds){end}();
+            assertEq(end =~ /commit/ ? ("tx:1",) : (), Qore::DbiTest::take_committed(), end + ", query");
+            checkNextUser(ds, end + ", query");
+        }
+    }
+
+    cleanupTest(string driver, string kind) {
+        # the transaction of a thread is rolled back when its resources are cleaned up
+        string cleanup_err = kind == "Datasource" ? "DATASOURCE-TRANSACTION-EXCEPTION"
+            : "DATASOURCEPOOL-LOCK-EXCEPTION";
+        hash<string, code> acts = {"nothing": sub () {}};
+        AbstractDatasource ds = getDs(driver, kind);
+        acts += {"exec": sub () { ds.exec("tx:observer"); }, "query": sub () { ds.select("query"); }};
+        foreach hash<auto> act in ((acts + getCalls(ds)).pairIterator()) {
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, act.value);
+            ds.exec("tx:1");
+            list<string> errs;
+            try {
+                throw_thread_resource_exceptions();
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertTrue(inlist(cleanup_err, errs), act.key + ": " + errs.join(", "));
+            assertEq(act.key != "nothing" && act.key != "query", inlist(Error, errs), act.key + ": " + errs.join(", "));
+            assertEq((), Qore::DbiTest::take_committed(), act.key);
+            checkNextUser(ds, act.key);
+        }
+    }
+
+    autocommitTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        ds.setAutoCommit(True);
+        observe(ds, SQL_MUTATION_EVENT_POST_EXEC, sub () { ds.exec("tx:observer"); });
+        ds.exec("tx:1");
+        assertEq(("tx:1", "tx:observer"), sort(Qore::DbiTest::take_committed()));
+        assertFalse(ds.currentThreadInTransaction());
+        # the closure of the observer holds the datasource
+        ds.clearMutationObserver();
+    }
+
+    lostTest(string driver) {
+        # the recovery code of an application can run in the observer when the connection has been lost
+        hash<string, list<string>> recoveries = {
+            "commit": ("commit",),
+            "rollback": ("rollback",),
+            "begin, commit": ("begin", "exec", "commit"),
+            "begin, rollback": ("begin", "exec", "rollback"),
+            # a transaction that the observer leaves open is rolled back, also after it ended another one
+            "begin": ("begin", "exec"),
+            "exec": ("exec",),
+            "begin, commit, begin": ("begin", "exec", "commit", "begin", "exec"),
+            "rollback, exec": ("rollback", "exec"),
+        };
+        foreach hash<auto> i in (recoveries.pairIterator()) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+            hash<string, code> steps = {
+                "begin": sub () { ds.beginTransaction(); },
+                "exec": sub () { ds.exec("tx:recovery"); },
+                "commit": sub () { ds.commit(); },
+                "rollback": sub () { ds.rollback(); },
+            };
+            *string err;
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () {
+                ds.setOption("fault", "");
+                try {
+                    foreach string step in (i.value) {
+                        steps{step}();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err + ": " + ex.desc;
+                }
+            });
+            ds.beginTransaction();
+            ds.exec("tx:1");
+            ds.setOption("fault", "abort-on-commit");
+            list<string> errs;
+            try {
+                ds.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    push errs, e.err;
+                    e = e.next;
+                }
+            }
+            assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", errs), i.key + ": " + errs.join(", "));
+            # a failed commit cannot be repeated alone (qore#9799)
+            assertEq(i.value == ("commit",) ? "DATASOURCE-COMMIT-ERROR" : NOTHING, (err =~ x/^([^:]+)/)[0], i.key);
+            assertEq(i.value.last() == "exec", inlist(Error, errs), i.key + ": " + errs.join(", "));
+            assertEq(inlist("exec", i.value) && inlist("commit", i.value) ? ("tx:recovery",) : (),
+                Qore::DbiTest::take_committed(), i.key);
+            # nor after the observer repeated the work and that was rolled back
+            # and only a commit of the observer replaces that of the application
+            bool lost_work = i.value.last() != "commit" || i.value == ("commit",);
+            assertEq(lost_work ? ("DATASOURCE-COMMIT-ERROR",) : (), getErrs(sub () { ds.commit(); }), i.key);
+            assertEq((), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+
+    #! a query outside a transaction keeps none, so it cannot continue one that the observer starts
+    queryTest(string driver, string kind) {
+        foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC)) {
+            AbstractDatasource ds = getDs(driver, kind);
+            hash<string, code> queries = {
+                "select": sub () { ds.select("q"); },
+                "selectRow": sub () { ds.selectRow("q"); },
+                "selectRows": sub () { ds.selectRows("q"); },
+            };
+            foreach hash<auto> i in (queries.pairIterator()) {
+                string info = sprintf("%s, event %d", i.key, event);
+                observe(ds, event, sub () { ds.exec("tx:observer"); });
+                assertEq((Error,), getErrs(i.value), info);
+                assertEq((), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+                # a query of the observer is no problem
+                observe(ds, event, sub () { ds.select("q"); });
+                assertEq((), getErrs(i.value), info);
+                checkNextUser(ds, info);
+                # in a transaction of the caller, the statement of the observer is part of it
+                ds.beginTransaction();
+                observe(ds, event, sub () { ds.exec("tx:observer"); });
+                assertEq((), getErrs(i.value), info);
+                assertTrue(ds.currentThreadInTransaction(), info);
+                ds.commit();
+                assertEq(("tx:observer",), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+            }
+        }
+    }
+
+    #! a write fence: the statement of the observer starts the transaction, and the statement that it observes continues it
+    fenceTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        hash<string, code> calls = {
+            "exec": sub () { ds.exec("tx:1"); },
+            "statement": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            observe(ds, SQL_MUTATION_EVENT_PRE_EXEC, sub () { ds.exec("tx:fence"); });
+            assertEq((), getErrs(i.value), i.key);
+            assertTrue(ds.currentThreadInTransaction(), i.key);
+            assertTrue(ds.inTransaction(), i.key);
+            assertEq((), Qore::DbiTest::take_committed(), i.key);
+            ds.commit();
+            assertEq(("tx:fence", "tx:1"), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+
+    #! the call that is observed rolls the transaction back and releases the connection when it ends
+    giveUpTest(string driver, string kind) {
+        foreach bool in_transaction in ((False, True)) {
+            foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC)) {
+                string info = sprintf("in a transaction: %y, event %d", in_transaction, event);
+                AbstractDatasource ds = getDs(driver, kind);
+                if (in_transaction) {
+                    ds.exec("tx:0");
+                }
+                *list<string> errs;
+                {
+                    # a statement object gives up its driver data with the connection
+                    observe(ds, event, sub () { getErrs(sub () { throw_thread_resource_exceptions(); }); });
+                    SQLStatement stmt(ds);
+                    stmt.prepare("tx:1");
+                    getErrs(sub () { stmt.exec(); });
+                    assertFalse(kind == "DatasourcePool" && stmt.active(), info);
+                }
+                getErrs(sub () { ds.rollback(); });
+                assertEq((), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info + ", statement");
+                if (event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                    # also if the statement is refused, so that there can be no transaction to roll back
+                    observe(ds, event, sub () { throw_thread_resource_exceptions(); throw "REFUSED"; });
+                    SQLStatement stmt(ds);
+                    stmt.prepare("tx:1");
+                    assertNeq((), getErrs(sub () { stmt.exec(); }), info);
+                    assertFalse(kind == "DatasourcePool" && stmt.active(), info);
+                    getErrs(sub () { ds.rollback(); });
+                    checkNextUser(ds, info + ", refused statement");
+                }
+                if (in_transaction) {
+                    ds.exec("tx:0");
+                }
+                observe(ds, event, sub () { errs = getErrs(sub () { throw_thread_resource_exceptions(); }); });
+                list<string> call_errs = getErrs(sub () { ds.exec("tx:1"); });
+                # a Datasource has no thread resource before the first call of a transaction has ended
+                bool has_resource = in_transaction || kind == "DatasourcePool";
+                assertEq(has_resource ? (Error,) : (), errs, info);
+                assertEq(has_resource ? (Error,) : (), call_errs, info);
+                if (!has_resource) {
+                    ds.rollback();
+                }
+                assertEq((), Qore::DbiTest::take_committed(), info);
+                checkNextUser(ds, info);
+
+                ds = getDs(driver, kind);
+                if (in_transaction) {
+                    ds.exec("tx:0");
+                }
+                remove errs;
+                observe(ds, event, sub () { errs = getErrs(sub () { delete ds; }); });
+                assertEq((Error,), getErrs(sub () { ds.exec("tx:1"); }), info);
+                assertEq((Error,), errs, info);
+                assertEq((), getErrs(sub () { throw_thread_resource_exceptions(); }), info);
+                assertEq((), Qore::DbiTest::take_committed(), info);
+            }
+        }
+    }
+
+    #! the object cannot be closed under the call that is observed
+    closeTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        hash<string, code> calls = {
+            "close": sub () { ds.close(); },
+            "reset": sub () { ds.reset(); },
+            "setAutoCommit": sub () { ds.setAutoCommit(True); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC,
+                SQL_MUTATION_EVENT_OUTCOME)) {
+                string info = sprintf("%s, event %d", i.key, event);
+                *list<string> errs;
+                observe(ds, event, sub () { errs = getErrs(i.value); });
+                ds.exec("tx:1");
+                ds.commit();
+                assertEq((Error,), errs, info);
+                assertEq(("tx:1",), Qore::DbiTest::take_committed(), info);
+                assertFalse(ds.getAutoCommit(), info);
+                checkNextUser(ds, info);
+            }
+        }
+        # the observer can use the object while close() rolls a transaction back
+        observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () { ds.select("q"); });
+        ds.exec("tx:1");
+        assertEq(("DATASOURCE-TRANSACTION-EXCEPTION",), getErrs(sub () { ds.close(); }));
+        assertEq((), Qore::DbiTest::take_committed());
+        checkNextUser(ds, "after close()");
+    }
+
+    #! the call that is observed does not go on with a transaction that is gone, also if the observer hides the error
+    ownLossTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        hash<string, code> calls = {
+            "exec": sub () { ds.exec("tx:1"); },
+            "select": sub () { ds.select("q"); },
+            "statement": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC,
+                SQL_MUTATION_EVENT_TX_BEGIN)) {
+                foreach string more in ("nothing", "query", "statement", "close") {
+                    foreach bool in_transaction in ((False, True)) {
+                        if (event == SQL_MUTATION_EVENT_TX_BEGIN && (in_transaction || i.key == "select")) {
+                            # no transaction begins
+                            continue;
+                        }
+                        string info = sprintf("%s, event %d, then %s, in a transaction: %y", i.key, event, more,
+                            in_transaction);
+                        if (in_transaction) {
+                            ds.exec("tx:0");
+                        }
+                        *list<string> errs;
+                        *list<string> close_errs;
+                        observe(ds, event, sub () {
+                            ds.setOption("fault", "abort-on-exec");
+                            errs = getErrs(sub () { ds.exec("tx:observer"); });
+                            ds.setOption("fault", "");
+                            if (more == "query") {
+                                ds.select("q");
+                            } else if (more == "statement") {
+                                ds.exec("tx:again");
+                            } else if (more == "close") {
+                                close_errs = getErrs(sub () { ds.close(); }) + getErrs(sub () { ds.reset(); });
+                            }
+                        });
+                        list<string> call_errs = getErrs(i.value);
+                        assertEq(("DBI-TEST-CONNECTION-ERROR",), errs, info);
+                        assertEq(more == "close" ? (Error, Error) : NOTHING, close_errs, info);
+                        assertTrue(inlist(Error, call_errs), info + ": " + call_errs.join(", "));
+                        assertEq((), Qore::DbiTest::take_committed(), info);
+                        checkNextUser(ds, info);
+                    }
+                }
+            }
+        }
+    }
+
+    #! a loss in a fetch or a bulk load belongs to that call, not to the next transaction of the connection
+    silentLossTest(string driver, string kind) {
+        hash<string, code> calls = {
+            "abort-on-next": sub (AbstractDatasource ds) {
+                SQLStatement stmt(ds);
+                stmt.prepare("query");
+                stmt.exec();
+                stmt.next();
+            },
+            "abort-on-bulk": sub (AbstractDatasource ds) {
+                ds.bulkLoadBegin("tx:t", ("a",));
+                ds.bulkLoadRows({"a": (1,)});
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            AbstractDatasource ds = getDs(driver, kind, i.key);
+            list<int> outcomes = ();
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+                if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                    push outcomes, ev.outcome;
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            code call = i.value;
+            assertEq(("DBI-TEST-CONNECTION-ERROR",), getErrs(sub () { call(ds); }), i.key);
+            assertEq((SQL_MUTATION_OUTCOME_LOST_CONNECTION,), outcomes, i.key);
+            assertFalse(ds.currentThreadInTransaction(), i.key);
+
+            # the observer of the loss can lose the connection again
+            *list<string> own_errs;
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () { own_errs = getErrs(sub () { call(ds); }); });
+            assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", getErrs(sub () { call(ds); })), i.key);
+            assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", own_errs), i.key);
+
+            # the write fence of the next transaction
+            observe(ds, SQL_MUTATION_EVENT_PRE_EXEC, sub () { ds.exec("tx:fence"); });
+            assertEq((), getErrs(sub () { ds.exec("tx:1"); ds.commit(); }), i.key);
+            assertEq(("tx:fence", "tx:1"), Qore::DbiTest::take_committed(), i.key);
+
+            # and the calls that an observer cannot make there
+            assertEq(1, getErrs(sub () { call(ds); }).size(), i.key);
+            *list<string> errs;
+            ds.exec("tx:1");
+            observe(ds, SQL_MUTATION_EVENT_POST_EXEC, sub () { errs = getErrs(sub () { ds.commit(); }); });
+            ds.exec("tx:2");
+            assertEq((Error,), errs, i.key);
+            assertEq((), Qore::DbiTest::take_committed(), i.key);
+            ds.commit();
+            assertEq(("tx:1", "tx:2"), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+
+    #! a driver connects again and executes the statement if the transaction has no work
+    reconnectTest(string driver, string kind) {
+        # the statement of the observer is the first one, or the second one of a transaction without work
+        foreach bool begin in ((False, True)) {
+            AbstractDatasource ds = getDs(driver, kind, "idle-drop");
+            string info = "begin: " + begin;
+            if (begin) {
+                ds.beginTransaction();
+            }
+            observe(ds, SQL_MUTATION_EVENT_PRE_EXEC, sub () { ds.exec("tx:fence"); });
+            assertEq((), getErrs(sub () { ds.exec("tx:1"); }), info);
+            assertEq((), Qore::DbiTest::take_committed(), info);
+            ds.commit();
+            assertEq(("tx:fence", "tx:1"), Qore::DbiTest::take_committed(), info);
+            checkNextUser(ds, info);
+        }
+        if (kind != "Datasource") {
+            # the fault cannot be set for a connection of a pool later
+            return;
+        }
+        # the statement that is reported is the first work of the transaction, and it is lost
+        Datasource ds = cast<Datasource>(getDs(driver, kind));
+        hash<string, code> calls = {
+            "exec": sub () { ds.exec("tx:1"); },
+            "statement": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+            },
+            "describe": sub () {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.describe();
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            observe(ds, SQL_MUTATION_EVENT_POST_EXEC, sub () {
+                ds.setOption("fault", "idle-drop");
+                ds.exec("tx:observer");
+            });
+            assertTrue(inlist(Error, getErrs(i.value)), i.key);
+            getErrs(sub () { ds.commit(); });
+            assertEq((), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+
+        # a query in a transaction can change data: it counts as work of the transaction while it is reported
+        ds.beginTransaction();
+        observe(ds, SQL_MUTATION_EVENT_POST_EXEC, sub () {
+            ds.setOption("fault", "idle-drop");
+            ds.exec("tx:observer");
+        });
+        assertTrue(inlist(Error, getErrs(sub () { ds.select("q"); })), "query");
+        assertEq((), Qore::DbiTest::take_committed(), "query");
+        checkNextUser(ds, "query");
+    }
+
+    #! the describe() of a driver that executes the statement for it
+    describeTest(string driver, string kind) {
+        foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC)) {
+            foreach bool recover in ((False, True)) {
+                string info = sprintf("event %d, recovery: %y", event, recover);
+                AbstractDatasource ds = getDs(driver, kind);
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                observe(ds, event, sub () {
+                    if (kind == "Datasource") {
+                        cast<Datasource>(ds).setOption("fault", "abort-on-exec");
+                        getErrs(sub () { ds.exec("tx:observer"); });
+                        cast<Datasource>(ds).setOption("fault", "");
+                        if (recover) {
+                            ds.exec("tx:recovery");
+                            ds.commit();
+                        }
+                    } else {
+                        getErrs(sub () { throw_thread_resource_exceptions(); });
+                    }
+                });
+                assertTrue(inlist(Error, getErrs(sub () { stmt.describe(); })), info);
+                assertEq(recover && kind == "Datasource" ? ("tx:recovery",) : (), Qore::DbiTest::take_committed(),
+                    info);
+                checkNextUser(ds, info);
+            }
+        }
+    }
+
+    #! a statement of the observer returns no results of a transaction that was rolled back
+    openStatementTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        SQLStatement stmt(ds);
+        hash<string, code> calls = {
+            "query": sub () { ds.select("q"); },
+            "commit": sub () { ds.beginTransaction(); ds.exec("tx:1"); ds.commit(); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            observe(ds, i.key == "query" ? SQL_MUTATION_EVENT_PRE_EXEC : SQL_MUTATION_EVENT_OUTCOME, sub () {
+                stmt.prepare("tx:observer");
+                stmt.exec();
+            });
+            assertTrue(inlist(Error, getErrs(i.value)), i.key);
+            assertFalse(stmt.active(), i.key);
+            assertEq(i.key == "commit" ? ("tx:1",) : (), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+
+    #! a statement object of the observer leaves nothing to roll back in autocommit mode
+    autocommitStatementTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        ds.setAutoCommit(True);
+        hash<string, code> calls = {
+            "exec": sub () { ds.exec("tx:1"); },
+            "select": sub () { ds.select("q"); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach int event in ((SQL_MUTATION_EVENT_PRE_EXEC, SQL_MUTATION_EVENT_POST_EXEC,
+                SQL_MUTATION_EVENT_OUTCOME)) {
+                if (i.key == "select" && event == SQL_MUTATION_EVENT_OUTCOME) {
+                    # not reported for a query
+                    continue;
+                }
+                foreach string sql in (("query", "tx:observer")) {
+                    string info = sprintf("%s, event %d, %s", i.key, event, sql);
+                    bool active;
+                    observe(ds, event, sub () {
+                        SQLStatement stmt(ds);
+                        stmt.prepare(sql);
+                        stmt.exec();
+                        active = stmt.active();
+                        stmt.close();
+                    });
+                    assertEq((), getErrs(i.value), info);
+                    assertTrue(active, info);
+                    list<string> stored = i.key == "exec" ? ("tx:1",) : ();
+                    if (sql == "tx:observer") {
+                        push stored, sql;
+                    }
+                    assertEq(sort(stored), sort(Qore::DbiTest::take_committed()), info);
+                    assertFalse(ds.currentThreadInTransaction(), info);
+                    assertFalse(ds.inTransaction(), info);
+                }
+            }
+        }
+        ds.clearMutationObserver();
+    }
+
+    #! the driver raises the loss of the transaction and connects again itself, so that the connection is open
+    reconnectedTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        hash<string, code> recoveries = {
+            "rollback": sub () { ds.rollback(); },
+            "repeat": sub () { ds.rollback(); ds.exec("tx:recovery"); ds.commit(); },
+        };
+        foreach hash<auto> i in (recoveries.pairIterator()) {
+            ds.exec("tx:1");
+            observe(ds, SQL_MUTATION_EVENT_POST_EXEC, i.value);
+            ds.setOption("fault", "idle-drop");
+            # the observer ended the transaction, so that the call leaves none
+            assertEq(("DBI-TEST-TRANSACTION-ERROR",), getErrs(sub () { ds.exec("tx:2"); }), i.key);
+            assertFalse(ds.currentThreadInTransaction(), i.key);
+            assertFalse(ds.inTransaction(), i.key);
+            assertEq(i.key == "repeat" ? ("tx:recovery",) : (), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+
+    #! a loss in a call of the observer is no event of the operation that was reported to it
+    lossAtOutcomeTest(string driver, string kind) {
+        hash<string, list<auto>> cases = {
+            "commit": ("abort-on-next", SQL_MUTATION_OUTCOME_COMMIT),
+            "ambiguous": ("abort-on-commit,abort-on-next", SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS),
+            "rollback": ("abort-on-next", SQL_MUTATION_OUTCOME_ROLLBACK),
+            "autocommit": ("abort-on-next", SQL_MUTATION_OUTCOME_COMMIT),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            if (i.key == "autocommit" && kind != "Datasource") {
+                continue;
+            }
+            AbstractDatasource ds = getDs(driver, kind, i.value[0]);
+            if (i.key == "autocommit") {
+                cast<Datasource>(ds).setAutoCommit(True);
+            }
+            list<auto> outcomes = ();
+            *list<string> errs;
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> ev) {
+                if (ev.event != SQL_MUTATION_EVENT_OUTCOME) {
+                    return;
+                }
+                push outcomes, ev.outcome;
+                if (outcomes.size() == 1) {
+                    errs = getErrs(sub () {
+                        SQLStatement stmt(ds);
+                        stmt.prepare("query");
+                        stmt.exec();
+                        stmt.next();
+                    });
+                }
+            }, SQL_MUTATION_MASK_ALL);
+            getErrs(sub () {
+                if (i.key == "autocommit") {
+                    ds.exec("tx:1");
+                    return;
+                }
+                ds.beginTransaction();
+                ds.exec("tx:1");
+                if (i.key == "rollback") {
+                    ds.rollback();
+                } else {
+                    ds.commit();
+                }
+            });
+            assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", errs), i.key);
+            assertEq((i.value[1],), outcomes, i.key);
+            Qore::DbiTest::take_committed();
+            if (i.key == "autocommit") {
+                cast<Datasource>(ds).clearMutationObserver();
+                assertFalse(ds.currentThreadInTransaction(), i.key);
+            } else {
+                getErrs(sub () { ds.rollback(); });
+                Qore::DbiTest::take_committed();
+                assertFalse(ds.currentThreadInTransaction(), i.key);
+                ds.clearMutationObserver();
+            }
+        }
+    }
+
+    beginErrorTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        observe(ds, SQL_MUTATION_EVENT_TX_BEGIN, sub () { throw "OBSERVER"; });
+        assertEq(("OBSERVER",), getErrs(sub () { ds.beginTransaction(); }));
+        # the event is a notification: the transaction has begun
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
+        checkNextUser(ds, "after rollback()");
+    }
+
+    #! the rows of a bulk load are work that is lost with the connection, whoever began the transaction
+    bulkLossTest(string driver) {
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+        code load = sub () {
+            ds.bulkLoadBegin("tx:bulk", ("a",));
+            try {
+                ds.bulkLoadRows({"a": (1,)});
+            } catch (hash<ExceptionInfo> ex) {
+                getErrs(sub () { ds.bulkLoadEnd(False); });
+                rethrow;
+            }
+            ds.bulkLoadEnd(True);
+        };
+        foreach bool begin in ((False, True)) {
+            string info = "begin: " + begin;
+            if (begin) {
+                ds.beginTransaction();
+            }
+            load();
+            ds.setOption("fault", "idle-drop");
+            assertEq(("DBI-TEST-TRANSACTION-ERROR",), getErrs(sub () { ds.exec("tx:1"); }), info);
+            ds.rollback();
+            assertEq((), Qore::DbiTest::take_committed(), info);
+
+            foreach int event in ((SQL_MUTATION_EVENT_STREAM_PROGRESS, SQL_MUTATION_EVENT_STREAM_END)) {
+                if (begin) {
+                    ds.beginTransaction();
+                }
+                *list<string> errs;
+                observe(ds, event, sub () {
+                    ds.setOption("fault", "idle-drop");
+                    errs = getErrs(sub () { ds.exec("tx:observer"); });
+                    ds.setOption("fault", "");
+                });
+                list<string> call_errs = getErrs(load);
+                assertTrue(exists errs, info + ", event " + event);
+                assertTrue(call_errs || errs, info + ", event " + event);
+                getErrs(sub () { ds.rollback(); });
+                assertEq((), Qore::DbiTest::take_committed(), info + ", event " + event);
+                ds.clearMutationObserver();
+            }
+        }
+        checkNextUser(ds, "after the bulk loads");
+
+        # a stream in a statement, after which the driver returns a result
+        observe(ds, SQL_MUTATION_EVENT_STREAM_END, sub () {
+            ds.setOption("fault", "abort-on-exec");
+            getErrs(sub () { ds.exec("tx:observer"); });
+            ds.setOption("fault", "");
+        });
+        assertTrue(inlist(Error, getErrs(sub () { ds.exec("dbitest-copy 10000"); })));
+        checkNextUser(ds, "after the copy");
+    }
+
+    #! the observer can use the object when close() ends a bulk load
+    bulkCloseTest(string driver) {
+        foreach bool autocommit in ((False, True)) {
+            foreach string act in (("query", "statement", "statement object")) {
+                if (act == "statement object" && !autocommit) {
+                    continue;
+                }
+                string info = sprintf("autocommit: %y, %s", autocommit, act);
+                Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+                ds.setAutoCommit(autocommit);
+                Counter done();
+                observe(ds, SQL_MUTATION_EVENT_STREAM_END, sub () {
+                    if (act == "query") {
+                        ds.select("q");
+                    } else if (act == "statement") {
+                        ds.exec("tx:observer");
+                    } else {
+                        SQLStatement stmt(ds);
+                        stmt.prepare("tx:observer");
+                        stmt.exec();
+                    }
+                    done.inc();
+                });
+                ds.bulkLoadBegin("tx:bulk", ("a",));
+                ds.bulkLoadRows({"a": (1,)});
+                list<string> errs = getErrs(sub () { ds.close(); });
+                assertEq(autocommit ? () : ("DATASOURCE-TRANSACTION-EXCEPTION",), errs, info);
+                assertEq(1, done.getCount(), info);
+                # in autocommit mode, the server of "dbitesttx" stores each block of rows itself
+                bool server_commits = autocommit && driver == "dbitesttx";
+                assertEq(server_commits, inlist("tx:bulk", Qore::DbiTest::take_committed()), info);
+                assertFalse(ds.currentThreadInTransaction(), info);
+                ds.setAutoCommit(False);
+                checkNextUser(ds, info);
+
+                if (act == "statement object") {
+                    continue;
+                }
+                # nor does the observer store the rows of a bulk load that is ended without success
+                foreach bool success in ((False, True)) {
+                    ds.setAutoCommit(autocommit);
+                    observe(ds, SQL_MUTATION_EVENT_STREAM_END, sub () {
+                        if (act == "query") {
+                            ds.select("q");
+                        } else {
+                            ds.exec("tx:observer");
+                        }
+                    });
+                    ds.bulkLoadBegin("tx:bulk", ("a",));
+                    ds.bulkLoadRows({"a": (1,)});
+                    ds.bulkLoadEnd(success);
+                    if (!autocommit) {
+                        if (success) {
+                            ds.commit();
+                        } else {
+                            ds.rollback();
+                        }
+                    }
+                    assertEq(success || server_commits, inlist("tx:bulk", Qore::DbiTest::take_committed()),
+                        info + ", success: " + success);
+                    ds.setAutoCommit(False);
+                    checkNextUser(ds, info + ", success: " + success);
+                }
+            }
+        }
+
+        # close() reports the work of the application's statement that it rolls back, with and without an observer
+        foreach bool observed in ((False, True)) {
+            string info = "observed: " + observed;
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+            ds.setAutoCommit(True);
+            SQLStatement stmt(ds);
+            stmt.prepare("tx:own");
+            stmt.exec();
+            if (observed) {
+                observe(ds, SQL_MUTATION_EVENT_STREAM_END, sub () { ds.select("q"); });
+            }
+            ds.bulkLoadBegin("tx:bulk", ("a",));
+            ds.bulkLoadRows({"a": (1,)});
+            assertEq(("DATASOURCE-TRANSACTION-EXCEPTION",), getErrs(sub () { ds.close(); }), info);
+            Qore::DbiTest::take_committed();
+            ds.setAutoCommit(False);
+            checkNextUser(ds, info);
+        }
+    }
+
+    #! in autocommit mode, what the observer does after the work of the observed call was lost is committed at once
+    autocommitLossTest(string driver) {
+        hash<string, list<auto>> calls = {
+            "exec": (SQL_MUTATION_EVENT_POST_EXEC, sub (Datasource ds) { ds.exec("tx:1"); }),
+            "copy": (SQL_MUTATION_EVENT_STREAM_END, sub (Datasource ds) { ds.exec("dbitest-copy 10000"); }),
+            "bulk load": (SQL_MUTATION_EVENT_STREAM_PROGRESS, sub (Datasource ds) {
+                ds.bulkLoadBegin("tx:bulk", ("a",));
+                on_exit ds.bulkLoadEnd(False);
+                ds.bulkLoadRows({"a": (1,)});
+            }),
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach string fault in (("abort-on-exec", "idle-drop")) {
+                string info = i.key + ", " + fault;
+                Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+                ds.setAutoCommit(True);
+                bool stored;
+                observe(ds, i.value[0], sub () {
+                    ds.setOption("fault", fault);
+                    if (fault == "abort-on-exec") {
+                        assertEq(("DBI-TEST-CONNECTION-ERROR",), getErrs(sub () { ds.exec("tx:lost"); }), info);
+                        ds.setOption("fault", "");
+                    }
+                    ds.exec("tx:audit");
+                    stored = inlist("tx:audit", Qore::DbiTest::take_committed());
+                });
+                list<string> errs = getErrs(sub () { call_function(i.value[1], ds); });
+                if (driver == "dbitesttx" && i.key == "exec" && fault == "idle-drop") {
+                    # the server has stored the statement itself, so the new connection has lost nothing
+                    assertEq((), errs, info);
+                } else {
+                    assertTrue(inlist(Error, errs), info + ": " + errs.join(", "));
+                }
+                assertTrue(stored, info);
+                assertEq((), Qore::DbiTest::take_committed(), info);
+                ds.setAutoCommit(False);
+                checkNextUser(ds, info);
+            }
+        }
+    }
+
+    otherObjectTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        AbstractDatasource audit = getDs(driver, kind);
+        # a copy shares the observer, but not the connection
+        foreach hash<auto> i in ({"another object": audit, "a copy": ds.copy()}.pairIterator()) {
+            AbstractDatasource other = i.value;
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () {
+                other.beginTransaction();
+                other.exec("tx:audit");
+                other.commit();
+            });
+            ds.beginTransaction();
+            ds.exec("tx:1");
+            ds.commit();
+            assertEq(("tx:1", "tx:audit"), Qore::DbiTest::take_committed(), i.key);
+            checkNextUser(ds, i.key);
+        }
+    }
+%endif
+}

@@ -332,6 +332,45 @@ observer callback.  An observer may therefore query the same datasource — for 
 current size — without recursing.  Suppressed operations execute normally; only the events are
 withheld.
 
+The callback runs in the middle of the call that raised the event (the outer call), which holds the transaction lock
+or the pool connection.  `QoreDsObserverCall` records this per thread and connection.  **Only the outer call releases
+what it holds**: an action that the observer makes on the same object ends without a release, whatever happened to the
+connection meanwhile (`QoreDsObserverCall::isNested()`), so the lock and the connection are released exactly once, and no
+other thread gets them before the outer call ends.
+
+- The observer can run queries and statements.  A statement at the `PRE_EXEC` event of a statement can start the
+  transaction, which the outer call continues (a write fence does this).
+- `beginTransaction()`, `commit()`, `rollback()` and `setAutoCommit()` raise `SQL-MUTATION-OBSERVER-ERROR` and change
+  nothing, unless the connection has been lost: recovery code can use the object then (qore#8226).  It gets the closed
+  connection opened again, and the outer call does not go on with it (`isInterrupted()`).
+- `close()` and `reset()` raise the error in every case.  If the observer deletes the object or cleans up the resources
+  of its thread, the error is raised as well, and the outer call ends the transaction and releases the connection
+  (`observer_end`).
+- If the connection is lost in the observer's own statement and the observer does not raise the exception, the outer
+  call raises `SQL-MUTATION-OBSERVER-ERROR`: its transaction is gone.  If the transaction has no work yet, nothing is
+  lost: the driver connects again and executes the statement, and the outer call goes on (`hasWork()`; a statement
+  whose execution is being reported and the rows of a bulk load count as work).
+- When the outer call ends (`endObservedAction()`), a transaction that nobody can continue is rolled back and
+  `SQL-MUTATION-OBSERVER-ERROR` is raised: one started when the end of a transaction was reported, in recovery code, or
+  at the events of a query that keeps no transaction.  Otherwise the next user of the connection would continue it.  The
+  reported outcome stands.  The statements of the connection are closed with it.  In autocommit mode there is nothing to
+  roll back: what a statement object of the observer did is committed, as every statement is.  If the library commits
+  for the driver, an observer does not commit the work of the outer call that is reported to it, such as the rows of a
+  bulk load: what it does at such an event is committed or discarded with that work.
+- A connection lost in a call that reports no event, such as a fetch, is reported when that call ends, so that the loss
+  is not taken for one of the next transaction.  If the driver connects again after it has raised the loss of a
+  transaction, the later `rollback()` of the application is reported as well, for a new `tx_id`.
+- No event is reported for a call that the observer makes, also not for a connection that it loses: a commit that has
+  been reported must not be followed by a loss of the same operation, which could be replayed
+  (`setMutationConnectionLost()`).
+- The state of a failed commit (qore#9799) belongs to the application: `dispatchMutationEvent()` leaves it as it was
+  before the event, unless the observer itself committed work.
+
+No internal lock of the object is held while the observer runs, also when a thread's cleanup or `close()` rolls a
+transaction back or `close()` ends a bulk load.
+
+An observer must not wait for another thread that needs the same connection.
+
 ### `hashdecl Qore::SQL::SqlMutationEventInfo`
 
 | key | type | meaning |
@@ -493,8 +532,7 @@ bypassing the public `Datasource` methods.
 Deterministic coverage of failover, commit ambiguity, driver exceptions, and stream boundaries
 requires a driver that can be made to fail on command.  `modules/dbi_test` provides one: a mock DBI
 driver registered as `dbitest`, with driver options selecting fault injection
-(`fail-on-exec`, `fail-on-commit`, `lost-connection-during-commit`, `abort-on-exec`,
-`abort-connection`) and a simulated bounded COPY stream.  It is a test artifact and is not installed
+(such as `exec`, `commit`, `abort-on-exec`, `abort-on-next`, `abort-on-commit` and `idle-drop`) and a simulated bounded COPY stream.  It is a test artifact and is not installed
 by default; `run_tests.sh` discovers `build/modules/*` automatically.
 
 Test matrix:
