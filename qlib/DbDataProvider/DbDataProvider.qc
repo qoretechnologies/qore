@@ -222,14 +222,11 @@ public class DbDataProvider inherits DbDataProviderBase {
         checkSqlOnConnection("the \"sql\" search option");
         AbstractDatasource ds = getDatabaseObject().getDatasource();
         bool in_trans = ds.currentThreadInTransaction();
-        on_error {
+        # a driver can have to execute the statement to describe it: nothing that it changes is kept (qore#9862); a
+        # transaction that the caller already has in progress stays the caller's
+        on_exit {
             if (!in_trans) {
                 ds.rollback();
-            }
-        }
-        on_success {
-            if (!in_trans) {
-                ds.commit();
             }
         }
 
