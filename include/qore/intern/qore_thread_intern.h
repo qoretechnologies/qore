@@ -2627,6 +2627,12 @@ private:
     bool applied = false;
 };
 
+//! Marks the current thread as ending: a thread start in the code that it still runs does not wait for the OS threads
+//! of the sandbox to be joined, as the thread itself is joined after that code (qore#9437)
+/** Called before the thread releases its slot of the sandbox's thread limit
+*/
+DLLLOCAL void qore_set_thread_ending();
+
 //! Counts an OS thread against the thread limit of the sandbox manager that governs it, until the thread is joined
 /** A thread stops counting against @ref QoreSandboxManager::setMaxThreads() when its work ends
     (QoreInheritedSandbox::releaseSlot()), which is before the OS thread is joined by a reaper, so threads that start

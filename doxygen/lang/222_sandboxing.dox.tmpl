@@ -5644,8 +5644,8 @@ sm.setMaxStackSize(1024 * 1024);
       \c THREAD-CREATION-FAILURE in the code that submits it; code that no sandbox governs is never refused
     - an idle worker keeps its slot until the pool releases it (see \c max_idle_threads and \c idle_release_timeout
       in @ref Qore::Thread::ThreadPool::constructor() "ThreadPool::constructor()"); a worker stops counting when it
-      leaves the pool, and the pool's own thread when the pool has stopped, before it runs the cancellation code of
-      the tasks still queued
+      leaves the pool, and the pool's own thread when the pool has stopped and the cancellation code of the tasks still
+      queued, which it runs, has ended; that can be after the stop has returned (see @ref threadpool_stop_waits)
 
     A pool that module code creates on behalf of sandboxed code, which a %Program without a sandbox manager of its own
     creates while a sandbox governs the calling code, counts its own thread (and the idle workers that it keeps) against

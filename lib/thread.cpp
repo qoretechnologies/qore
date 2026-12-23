@@ -20279,6 +20279,10 @@ QoreInheritedSandbox::~QoreInheritedSandbox() {
 //! joined, as the thread itself is joined after that code (qore#9437)
 static thread_local bool qore_thread_ending = false;
 
+void qore_set_thread_ending() {
+    qore_thread_ending = true;
+}
+
 bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m, ExceptionSink* xsink) {
     assert(!sm);
     try {

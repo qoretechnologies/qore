@@ -205,6 +205,9 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
     // (stopConfirm()); the wake-up takes pool locks, so this thread's lock is not held (the pool takes it while it
     // holds its own)
     unlock();
+    // code that the thread still runs when it no longer holds a slot does not wait for the threads of the sandbox to be
+    // joined, as it could wait for itself (qore#9437)
+    qore_set_thread_ending();
     releaseSlot();
     lock();
 
@@ -521,15 +524,24 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     sl.lock();
 
     // the workers have ended and released their own slots (ThreadPoolThread::releaseSlot()): release any slot reserved
-    // for a worker that was never started, and the slot of this thread, which only runs the cancellation code of
-    // queued tasks from now on
+    // for a worker that was never started, and the slot of this thread, unless it runs the cancellation code of queued
+    // tasks: it then holds its slot until that code has run, as a thread that waits for the OS threads of the sandbox
+    // that have ended relies on every thread that runs code holding a slot (qore#9437)
     if (reserved_sbx) {
         releaseWorkerSlotUnlocked(reserved_sbx);
         reserved_sbx = nullptr;
     }
+    // the manager whose slot this thread holds for the cancellations, with a reference, as the pool can be gone then
+    QoreSandboxManager* cancel_sbx = nullptr;
     if (sbx) {
-        qore_sandbox_manager_ops(sbx).releaseThreadSlotQuiet();
-        markSlotReleasedUnlocked(sbx);
+        if (q.empty()) {
+            qore_set_thread_ending();
+            qore_sandbox_manager_ops(sbx).releaseThreadSlotQuiet();
+            markSlotReleasedUnlocked(sbx);
+        } else {
+            sbx->ref();
+            cancel_sbx = sbx;
+        }
     }
     // the pools waiting for a slot are notified after the lock is released, when this object may already be gone, so
     // the managers are held by this thread
@@ -601,8 +613,17 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         // a cancellation request aimed at this thread (cancel_thread()) while it ran the callbacks of this task ends
         // them only, as a worker's ends with its task: it does not carry over to the next task's callbacks
         end_thread_cancellation();
+        if (cancel_sbx && &i == &q_copy.back()) {
+            // the last callback has run: the slot is released before the thread counter falls and the end of this
+            // thread's work is signaled, so the code that waits for either finds the slot free
+            qore_set_thread_ending();
+            qore_sandbox_manager_ops(cancel_sbx).releaseThreadSlot();
+            cancel_sbx->deref(nullptr);
+            cancel_sbx = nullptr;
+        }
         qore_counter_ops(thread_counter).dec();
     }
+    assert(!cancel_sbx);
 
     // the callback is handed over to a thread that waits for the end of this thread's work (it stops or destroys the
     // pool, see waitStopped()), which releases it: its release can run code of the callback's Program, which, at the
@@ -681,7 +702,9 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and the destructor return when the pool has stopped
     (its workers have ended), and @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" when its queued
     tasks have run and it has stopped; the pool's own thread then runs the cancel callbacks of the tasks that were
-    still queued, which can be after the stop has returned.  A pool with a task cancel callback
+    still queued, which can be after the stop has returned; if a sandbox limits the pool's own thread, it counts
+    against the thread limit until these callbacks have run (see @ref sandbox_resources).  A pool with a task cancel
+    callback
     (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") or a task error
     callback (@ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()") is waited
     for longer: its stops return only when its own thread has run the cancel callbacks of every canceled task, and the

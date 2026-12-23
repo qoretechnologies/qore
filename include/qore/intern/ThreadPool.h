@@ -713,7 +713,8 @@ protected:
         detach = false;        // detach flag
 
     //! The sandbox manager of the Program that created the pool, or nullptr if it has none
-    /** The pool's own thread holds a thread slot of this manager until the pool has stopped, and so does each idle
+    /** The pool's own thread holds a thread slot of this manager until the pool has stopped and the cancellation code
+        of its queued tasks, which this thread runs, has ended, and so does, until its thread ends, each idle
         worker that the pool starts for its \a minidle (addIdleWorker()), so the threads that the creator asks for
         count against the thread limit of its sandbox.  A worker that the pool starts for a queued task holds a slot of
         the sandbox manager of the code that submitted that task instead (ThreadTask::sandboxManager()), as the pool
