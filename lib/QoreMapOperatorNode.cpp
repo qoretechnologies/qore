@@ -191,7 +191,7 @@ int QoreMapOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_c
                 parse_context.typeInfo = QoreMapOperatorNode::setReturnTypeInfo(returnTypeInfo, expTypeInfo,
                     iteratorTypeInfo);
             } else {
-                // the result of a map over a single value has no declared type: it is the value of the mapped expression,
+                // the result of a map over a single value has no declared type: it is that of the mapped expression,
                 // no value if the source has none, or a list if the source is an iterator
                 parse_context.typeInfo = nullptr;
             }

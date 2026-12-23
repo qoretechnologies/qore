@@ -14789,6 +14789,11 @@ bool QoreIRLowering::localAlwaysHasValue(const QoreValue& expr) const {
         && getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
 }
 
+bool QoreIRLowering::sourceAlwaysHasValue(const QoreValue& expr) const {
+    return expr.isValue() || dynamic_cast<const QoreParseHashNode*>(expr.getInternalNode())
+        || localAlwaysHasValue(expr);
+}
+
 bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
     // a parameter or a local variable of the function declared with an initial value, definitely assigned where it is
     // read, whose declared type is a list, a string or a binary object; a local variable that other code can reach (a
@@ -24559,13 +24564,9 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     const QoreIterateOperatorNode* iterate_right =
         dynamic_cast<const QoreIterateOperatorNode*>(map->getRight().getInternalNode());
 
-    // For nested map/select operators, use returnTypeInfo which provides the definitive
-    // return type (set to iteratorTypeInfo for scalar inputs). This is more precise than
-    // getExprTypeInfo() which may return autoTypeInfo for the body expression.
-    // For nested map/select operators, use returnTypeInfo (via getMapReturnType) which
-    // provides the definitive return type — set to iteratorTypeInfo for scalar inputs.
-    // This is more precise than getExprTypeInfo() which may return autoTypeInfo.
-    // Walk the chain of nested maps to find the innermost concrete return type.
+    // For nested map/select operators, use returnTypeInfo (via getMapReturnType()): the list type of a map over a list
+    // or an iterator; a map over a single value has none.  This is more precise than getExprTypeInfo(), which may
+    // return autoTypeInfo.  Walk the chain of nested maps to find the innermost concrete return type.
     if (!list_type || list_type == autoTypeInfo) {
         const AbstractQoreNode* rhs = map->getRight().getInternalNode();
         while (rhs) {
@@ -24591,27 +24592,15 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         }
     }
 
-    // Only enter single-value path when we have positive evidence it's NOT a list or iterator:
-    // - elem_type must be null (no list element type extracted)
-    // - list_type must be non-null (we have type information)
-    // - parseReturns must confirm it's NOT a list
-    // - type must not be an iterator class (iterator objects produce lists at runtime)
-    // This guard prevents entering single-value path for unknown types (like method calls)
-    bool is_iterator = false;
-    if (list_type) {
-        const QoreClass* obj_class = QoreTypeInfo::getUniqueReturnClass(list_type);
-        if (obj_class && qore_class_private::parseCheckCompatibleClass(obj_class, QC_ABSTRACTITERATOR)) {
-            is_iterator = true;
-        }
-    }
-    if (!elem_type && list_type && !is_iterator && !QoreTypeInfo::parseReturns(list_type, NT_LIST)) {
+    // A source whose type cannot give a list or an object is a single value, for which the body runs once.  An object
+    // of any other type than an iterator class can be an iterator as well: the type object, a type with an iterator
+    // class among others (*ListIterator), and a class with a subclass that is an iterator; whether it is one is known
+    // only when the code runs, and the loop below finds out
+    if (!elem_type && QoreTypeInfo::returnsOnlySingleValues(list_type)) {
         QoreIRValue input_val = lowerExpression(map->getRight(), error);
         if (!input_val.isValid()) {
             return QoreIRValue();
         }
-        // a single value is the map's only element: $# is 0, as for a list of one element
-        // (QoreFunctionalMapSingleValueOperator, qore#5690)
-        QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
         // What uses the map's value releases it as a temporary of its own: the literal, the call or the operator that
         // it is an element, an argument or an operand of (see qore_ir_expr_is_temporary()).  The value of the expression
         // can be one that is read elsewhere too: the source ($1), a variable or a member, or what the optimizations put
@@ -24628,47 +24617,88 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             builder.getFunction()->setValueFacts(rv, QoreIRValueFacts());
             return rv;
         };
-        if (needs_context) {
-            // the value of the body, if used, is kept when its temporaries are released
-            QoreIRValue body_result = lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error,
-                [&]() -> QoreIRValue {
-                    // a value that is not used is a statement of its own (see design/temporary-lifetime.md)
+        auto lower_single_value = [&]() -> QoreIRValue {
+            // a single value is the map's only element: $# is 0, as for a list of one element
+            // (QoreFunctionalMapSingleValueOperator, qore#5690)
+            QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
+            auto lower_body = [&]() -> QoreIRValue {
+                // a value that is not used is a statement of its own (see design/temporary-lifetime.md)
+                if (!need_result) {
+                    builder.createPushTempMark(map->loc);
+                }
+                QoreIRValue value = need_result ? lowerElementExpression(map->getLeft(), map->loc, error)
+                    : lowerExpression(map->getLeft(), error);
+                if (!value.isValid()) {
                     if (!need_result) {
-                        builder.createPushTempMark(map->loc);
+                        builder.abandonTempScope();
                     }
-                    QoreIRValue value = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
-                    if (!value.isValid()) {
-                        if (!need_result) {
-                            builder.abandonTempScope();
-                        }
-                        return QoreIRValue();
-                    }
-                    if (!need_result) {
-                        createDiscardTemps(map->loc);
-                    }
-                    return value;
-                });
-            if (!body_result.isValid()) {
+                    return QoreIRValue();
+                }
+                if (!need_result) {
+                    createDiscardTemps(map->loc);
+                }
+                return value;
+            };
+            if (needs_context) {
+                // the value of the body, if used, is kept when its temporaries are released
+                return lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error, lower_body);
+            }
+            VirtualImplicitContext saved = virtual_implicit;
+            virtual_implicit.arg0 = input_val;
+            virtual_implicit.arg1 = QoreIRValue();
+            virtual_implicit.element = single_index;
+            virtual_implicit.active = true;
+            virtual_implicit.runtime = false;
+            QoreIRValue value = lower_body();
+            virtual_implicit = saved;
+            return value;
+        };
+        // the declared type does not tell that the source has a value: a variable that is not assigned or that was
+        // removed has none, whatever its type; so do the results of other operators and members
+        if (sourceAlwaysHasValue(map->getRight())) {
+            QoreIRValue value = lower_single_value();
+            if (!value.isValid()) {
                 return QoreIRValue();
             }
-            return need_result ? own_value(body_result) : builder.createConstNothing(map->loc)->result;
+            return need_result ? own_value(value) : builder.createConstNothing(map->loc)->result;
         }
-        VirtualImplicitContext saved = virtual_implicit;
-        virtual_implicit.arg0 = input_val;
-        virtual_implicit.arg1 = QoreIRValue();
-        virtual_implicit.element = single_index;
-        virtual_implicit.active = true;
-        virtual_implicit.runtime = false;
-        if (!need_result) {
-            builder.createPushTempMark(map->loc);
+
+        // if the source has no value, the body does not run, and the map gives no value
+        QoreIRBasicBlock* value_block = createBlock("map.single.value");
+        QoreIRBasicBlock* nothing_block = createBlock("map.single.nothing");
+        QoreIRBasicBlock* merge_block = createBlock("map.single.merge");
+        if (!value_block || !nothing_block || !merge_block) {
+            error = "IR builder failed to create blocks for map";
+            return QoreIRValue();
         }
-        QoreIRValue expr_result = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
-        virtual_implicit = saved;
+        QoreIRValue no_value = builder.createConstNothing(map->loc)->result;
+        QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard, input_val, no_value, map->loc)->result;
+        builder.createBranchIf(is_nothing, nothing_block, value_block, map->loc);
+
+        builder.setBlock(value_block);
+        QoreIRValue value = lower_single_value();
+        if (!value.isValid()) {
+            return QoreIRValue();
+        }
+        if (need_result) {
+            value = own_value(value);
+        }
+        QoreIRBasicBlock* value_exit_block = builder.getBlock();
+        builder.createBranch(merge_block, map->loc);
+
+        builder.setBlock(nothing_block);
+        QoreIRValue nothing_result = builder.createConstNothing(map->loc)->result;
+        builder.createBranch(merge_block, map->loc);
+
+        setJoinBlock(merge_block);
         if (!need_result) {
-            createDiscardTemps(map->loc);
             return builder.createConstNothing(map->loc)->result;
         }
-        return expr_result.isValid() ? own_value(expr_result) : expr_result;
+        std::vector<QoreIRPhiIncoming> incoming = {
+            {value, value_exit_block},
+            {nothing_result, nothing_block},
+        };
+        return builder.createPhi(incoming, map->loc)->result;
     }
 
     bool use_direct_index = false;

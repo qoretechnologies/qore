@@ -319,6 +319,10 @@ public:
         is never deleted or removed: any other variable can be without a value whatever its declared type (qore#9903)
     */
     bool localAlwaysHasValue(const QoreValue& expr) const;
+
+    //! Returns true if the source of a functional operator surely has a value: a value, a hash literal or a local
+    //! variable (see localAlwaysHasValue())
+    bool sourceAlwaysHasValue(const QoreValue& expr) const;
     //! Returns true if a bound of a range operator can evaluate to NOTHING
     bool rangeBoundMayBeNothing(const QoreValue& expr) const;
     //! A list of selectors with ranges (seq[a..b, c]) that a foreach statement or a functional or streaming
