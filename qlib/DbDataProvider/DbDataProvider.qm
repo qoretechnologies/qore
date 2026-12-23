@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -550,6 +550,11 @@ mv.doRequest({"concurrent": True});
 
     @section dbdataprovider_relnotes Release Notes
 
+    @subsection dbdataprovider_v2_12 DbDataProvider v2.12
+    - describing the records of the \c sql search option no longer commits: if the thread had no transaction in
+      progress, it is rolled back, so that a statement that a driver executes to describe it changes nothing
+      (<a href="https://github.com/qoretechnologies/qore/issues/9862">issue 9862</a>)
+
     @subsection dbdataprovider_v2_11 DbDataProvider v2.11
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
@@ -561,9 +566,6 @@ mv.doRequest({"concurrent": True});
       (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and a table provider uses
       the database object of its table's connection without an owner (see @ref sandbox_lent_ownership); the module
       requires SqlUtil 3.18
-    - describing the records of the \c sql search option no longer commits: if the thread had no transaction in
-      progress, it is rolled back, so that a statement that a driver executes to describe it changes nothing
-      (<a href="https://github.com/qoretechnologies/qore/issues/9862">issue 9862</a>)
 
     @subsection dbdataprovider_v2_10 DbDataProvider v2.10
     - the \c datasource option of the data providers is declared sensitive, as a connection string holds the password
