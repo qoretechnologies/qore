@@ -681,11 +681,12 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         # the request that failed has no stream: the active streams are those of other requests
         if (getActiveStreamCount() && !isClosed()) {
             setCloseReason(sprintf("a request could not be submitted (%s: %s), and the streams in progress were "
-                "completed first", ex.err, ex.desc));
+                "completed first", ex.err, log_get_masked_exception_desc(ex)));
             self.setDraining();
             return;
         }
-        setCloseReason(sprintf("a request could not be submitted: %s: %s", ex.err, ex.desc));
+        setCloseReason(sprintf("a request could not be submitted: %s: %s", ex.err,
+            log_get_masked_exception_desc(ex)));
         self.setClosed();
     }
 
@@ -965,7 +966,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         if (getPollOperation().isClosed()) {
             *hash<auto> err = getPollOperation().getError();
             setCloseReason(err
-                ? sprintf("its I/O operation closed: %s: %s", err.err, err.desc)
+                ? sprintf("its I/O operation closed: %s: %s", err.err, log_get_masked_exception_desc(err))
                 : "its I/O operation closed");
             self.setClosed();
         }

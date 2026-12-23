@@ -291,7 +291,74 @@ class HttpClientSubmitFailureTest inherits QUnit::Test {
         }
         addTestCase("a connection that cannot be submitted again is closed with its reason masked",
             \resubmitMaskedTest());
+        addTestCase("a connection whose I/O operation failed is closed with its reason masked",
+            \opFailedMaskedTest());
+        addTestCase("the HTTP/1.1 candidate of a race that cannot be submitted is closed with its reason masked",
+            \h1LegMaskedTest());
         set_return_value(main());
+    }
+
+    #! The HTTP/1.1 candidate that a race starts when the server refuses HTTP/2 cannot be submitted; the error has a
+    #! URL with a password
+    h1LegMaskedTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("auto");
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        CloseLogAppender app();
+        Logger logger("h1-leg", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        mgr.setLogger(logger);
+        string url = server.getUrl();
+        string secret = "SECRETPW9668L";
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1",
+            "desc": sprintf("refused for https://user:%s@example.com/x", secret)});
+        # the caller gets the error of the submission as it was raised
+        assertThrows(SubmitFailManager::SubmitError, \mgr.request(), (url, "GET", "/"));
+        assertTrue(mgr.rulesDone(), "premise: the HTTP/1.1 candidate's submission was refused");
+        list<HttpClientConnection> h1 = mgr.getMade("h1");
+        assertEq(1, h1.size(), "premise: one HTTP/1.1 candidate");
+        checkMaskedClose(mgr, app, h1[0], "^it could not be submitted to the I/O controller: "
+            + SubmitFailManager::SubmitError + ": ", secret);
+    }
+
+    #! The I/O operation of a pooled connection completes with an error that has a URL with a password
+    /** The completion is given to the manager as the controller gives it; the manager closes the connection before
+        it reads its state
+    */
+    opFailedMaskedTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("h1");
+        on_exit mgr.closeAll();
+        CloseLogAppender app();
+        Logger logger("op-failed", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        mgr.setLogger(logger);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "premise: the request is answered");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "premise: the connection is pooled");
+        HttpClientConnection conn = in_pool[0];
+        string secret = "SECRETPW9668F";
+        # the I/O thread wakes the request before it ends the pass of the response: the completion is given after
+        # that pass, when the connection waits for the next response (as the controller gives it)
+        waitIoPass(conn);
+        mgr.handleConnectionResult(key, conn, <SocketPollResultInfo>{
+            "sock": conn.getSocket(),
+            "spop": conn.getPollOperation(),
+            "ex": <ExceptionInfo>{
+                "err": "TEST-OP-ERROR",
+                "desc": sprintf("failed for https://user:%s@example.com/x", secret),
+            },
+        });
+        checkMaskedClose(mgr, app, conn, "^its I/O operation failed: TEST-OP-ERROR: ", secret);
+        assertEq((), mgr.getPooled(key), "the connection left the pool");
     }
 
     #! Waits until the I/O thread of the socket of a connection has ended the pass that it is in
@@ -308,6 +375,22 @@ class HttpClientSubmitFailureTest inherits QUnit::Test {
             });
         hash<SocketPollResultInfo> r = q.get(GuardMs);
         assertEq(NOTHING, r.ex, "premise: the barrier completes");
+    }
+
+    #! Checks the close of a connection whose reason must not have the secret: recorded, given and logged
+    private checkMaskedClose(SubmitFailManager mgr, CloseLogAppender app, HttpClientConnection conn, string rx,
+            string secret) {
+        int id = conn.getConnectionId();
+        list<hash<auto>> closes = (select mgr.getStats().recent_closes, $1.connection_id == id) ?? ();
+        assertEq(1, closes.size(), "the close of the connection is recorded once");
+        assertRegex(rx, closes[0].reason, "the recorded reason of the close");
+        assertEq(-1, closes[0].reason.find(secret), "no password in the recorded reason: " + closes[0].reason);
+        *string info_reason = conn.getConnectionInfo().close_reason;
+        assertRegex(rx, info_reason ?? "", "the reason of the connection");
+        assertEq(-1, (info_reason ?? "").find(secret), "no password in the reason of the connection");
+        string log = app.msgs.join("\n");
+        assertTrue(log =~ /closing .* connection/, "premise: the close is logged");
+        assertEq(-1, log.find(secret), "no password in the log");
     }
 
     #! The connection of a request cannot be submitted again when its I/O operation completes; the error of the

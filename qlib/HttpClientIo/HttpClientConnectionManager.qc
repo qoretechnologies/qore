@@ -6682,7 +6682,8 @@ printf("%d connection(s) migrated\n", migrated);
             h1conn.setManagerContext(self, key);
             submitConnectionToController(key, h1conn);
         } catch (hash<ExceptionInfo> ex) {
-            recordClose(h1conn, sprintf("it could not be submitted to the I/O controller: %s: %s", ex.err, ex.desc));
+            recordClose(h1conn, sprintf("it could not be submitted to the I/O controller: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex)));
             try { h1conn.close(); } catch () {}
             rethrow;
         }
@@ -9542,7 +9543,8 @@ printf("%d connection(s) migrated\n", migrated);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err, result.ex.desc));
+            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
+                log_get_masked_exception_desc(result.ex)));
             try {
                 conn.close();
             } catch (hash<ExceptionInfo> ex) {
@@ -9569,7 +9571,7 @@ printf("%d connection(s) migrated\n", migrated);
             }
             log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
             recordClose(conn, op_err
-                ? sprintf("its I/O operation closed: %s: %s", op_err.err, op_err.desc)
+                ? sprintf("its I/O operation closed: %s: %s", op_err.err, log_get_masked_exception_desc(op_err))
                 : "its I/O operation closed");
             # Close the connection to notify pending streams — their
             # Promises are rejected so threads in f.get() wake up
@@ -9600,7 +9602,8 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
                 conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
-            recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err, ex.desc));
+            recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex)));
             try { conn.close(); } catch () {}
             removeConnectionFromPool(key, conn);
             return;

@@ -352,6 +352,13 @@ if (state == HttpClientConnectionState::Draining) {
       @ref HttpClientIo::HttpClientConnectionManager::getStats() "HttpClientConnectionManager::getStats()") gives the
       description of the error masked as its log message does
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - the reasons of the close of a connection that give the error of a failed I/O operation, of a failed submission
+      of a candidate of a protocol race or of a request, or of an operation that closed or cannot go on reading give
+      its description masked as the log messages of the manager do, in
+      @ref HttpClientIo::HttpClientConnectionManager::getStats() "HttpClientConnectionManager::getStats()", in
+      @ref HttpClientIo::HttpClientConnection::getConnectionInfo() "HttpClientConnection::getConnectionInfo()" and
+      in the debug log of the manager; the errors that the callers get are unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection httpclientio_v1_15 Version 1.15
     - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in
