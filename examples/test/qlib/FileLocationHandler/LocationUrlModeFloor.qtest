@@ -1,0 +1,504 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A location that a write provider prepares, and the location of a read provider, are read when they are opened in
+    the stricter of the URL parse mode of the code that created the provider and the mode of the code that opens them,
+    also by a destructor; so is what a location handler of a module reads in the background, the location of a
+    deserialized provider (with the mode of the code that deserialized it) and a path that a derived class sets
+*/
+
+%modern
+# required for Program::loadApplyToUserModule(), used to inject QORE_CONNECTION_PROVIDERS into ConnectionProvider
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires FileLocationTestConnectionProvider
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires FileLocationHandler
+%requires CsvUtil
+%requires JsonFileDataProvider
+%requires YamlDocumentDataProvider
+%requires RestClientIo
+%requires LocationUrlModeFloorModule
+
+%exec-class LocationUrlModeFloorTest
+
+#! Records the requests that reach it; a GET gets a small JSON or CSV file
+class FloorRecorder inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<string> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        {
+            m.lock();
+            on_exit m.unlock();
+            push requests, hdr.method + " " + cx.raw_path;
+        }
+        string body = hdr.method != "GET" ? "" : (cx.raw_path =~ /\.json$/ ? "[{\"a\": 1}]" : "a\n1\n");
+        return makeResponse(200, body, {"Content-Type": MimeTypeText});
+    }
+
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+#! A location handler of the host: it reads the location when the destination is opened
+class FloorHostHandler inherits AbstractFileLocationHandler {
+    public {
+        #! the host of each reading, or the code of its error
+        static Queue seen();
+    }
+
+    #! returns the host that parse_url() reads, or the code of its error
+    static string readHost(string url) {
+        try {
+            return parse_url(url).host ?? "";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        seen.push(FloorHostHandler::readHost("http://" + location));
+        return new OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup());
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+#! A JSON read provider whose derived class sets the path itself
+class FloorPathJsonReader inherits JsonFileReadDataProvider {
+    constructor(string location) : JsonFileReadDataProvider({"data": "[]"}) {
+        remove data;
+        path = location;
+    }
+}
+
+#! A JSON write provider whose derived class changes the path that the provider prepared
+class FloorPathJsonWriter inherits JsonFileWriteDataProvider {
+    constructor(string prepared, string location) : JsonFileWriteDataProvider({"path": prepared}) {
+        path = location;
+    }
+}
+
+#! A YAML write provider whose derived class changes the path that the provider prepared
+class FloorPathYamlWriter inherits YamlDocumentWriteDataProvider {
+    constructor(string prepared, string location) : YamlDocumentWriteDataProvider({"path": prepared}) {
+        opts.path = location;
+    }
+}
+
+public class LocationUrlModeFloorTest inherits QUnit::Test {
+    private {
+        HttpServer server(<HttpServerOptionInfo>{});
+        FloorRecorder rec();
+        int port;
+        # the location that only UrlParseMode::Compat reads: a password with a '/', for which the strict reading
+        # finds no valid port; both readings would name the test's server
+        string compat_base;
+        # the same location without user information, which every mode reads
+        string strict_base;
+    }
+
+    const Pass = "FAKEPW9640";
+
+    constructor() : QUnit::Test("LocationUrlModeFloor", "1.0") {
+        server.setDefaultHandler("rec", rec);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        compat_base = sprintf("http://u:pa/%s@127.0.0.1:%d", Pass, port);
+        strict_base = sprintf("http://127.0.0.1:%d", port);
+        FileLocationHandler::registerHandler("floorhost", new FloorHostHandler());
+
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        addTestCase("a Strict creator and a Compat writer", \strictCreatorTest());
+        addTestCase("a Compat creator and a Strict writer", \strictWriterTest());
+        addTestCase("the destructor of a JSON writer", \destructorTest());
+        addTestCase("a conn:// location", \connTest());
+        addTestCase("the JSON and CSV read providers", \readProviderTest());
+        addTestCase("a REST location of a bound client, written in the background", \restBackgroundTest());
+        addTestCase("a location of an application's file API, written in the background", \appBackgroundTest());
+        addTestCase("a location handler of the host", \hostHandlerTest());
+        addTestCase("a deserialized provider", \deserializedTest());
+        addTestCase("a derived class that sets the path", \derivedClassTest());
+        on_exit {
+            server.stop();
+            remove FileLocationTestDataProvider::TestStore::conns."floor-raw";
+            remove FileLocationTestDataProvider::TestStore::write_probe_url;
+            DataProviderActionCatalog::deregisterAppFileApi(TestAppName);
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        rec.take();
+    }
+
+    #! the code of the error of the call, without the prefix that a provider adds, or "ok"
+    private static string errCode(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            # a provider gives the error of its output in the description of its own
+            *string inner = (ex.desc =~ x/^([-A-Z]+): /)[0];
+            return (ex.err == "CREATE-RECORD-ERROR" && inner) ? inner : ex.err;
+        }
+        return "ok";
+    }
+
+    #! creates a provider in the given mode
+    private static AbstractDataProvider make(UrlParseMode mode, code c) {
+        return call_with_url_parse_mode_floor(mode, c);
+    }
+
+    #! writes one record with a JSON provider and commits it
+    private static jsonWrite(JsonFileWriteDataProvider p) {
+        p.createRecord({"a": 1});
+        p.commit();
+    }
+
+    #! writes one record with a CSV provider and finishes it
+    private static csvWrite(CsvWriteDataProvider p) {
+        p.createRecord({"a": "1"});
+        p.finishCreate();
+    }
+
+    strictCreatorTest() {
+        # JSON: the location is read at commit(), with the creator's Strict as the floor of the writer's Compat
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        });
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the writer reads in Compat");
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::jsonWrite(json); }), "JSON");
+        # CSV: the location is read with the first record
+        CsvWriteDataProvider csv = make(UrlParseMode::Strict, sub () {
+            return new CsvWriteDataProvider({"path": compat_base + "/c.csv", "headers": ("a",)});
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::csvWrite(csv); }), "CSV");
+        assertEq((), rec.take(), "no request");
+
+        # a location that the creator's mode reads is opened by the writer
+        json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": strict_base + "/s.json"});
+        });
+        jsonWrite(json);
+        csv = make(UrlParseMode::Strict, sub () {
+            return new CsvWriteDataProvider({"path": strict_base + "/s.csv", "headers": ("a",)});
+        });
+        csvWrite(csv);
+        assertEq(("POST /s.json", "POST /s.csv"), rec.take(), "the locations of both modes");
+
+        # control: the creator in Compat
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        });
+        jsonWrite(json);
+        assertEq(("POST /c.json",), rec.take(), "a Compat creator and a Compat writer");
+    }
+
+    strictWriterTest() {
+        # the writer's own Strict applies: the creator's Compat does not lower it
+        JsonFileWriteDataProvider json = new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        json.createRecord({"a": 1});
+        assertEq("PARSE-URL-ERROR", errCode(sub () {
+            call_with_url_parse_mode_floor(UrlParseMode::Strict, \json.commit());
+        }), "JSON");
+        # the destructor writes the records again, here in Strict
+        call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () { delete json; });
+        CsvWriteDataProvider csv = new CsvWriteDataProvider({"path": compat_base + "/c.csv", "headers": ("a",)});
+        assertEq("PARSE-URL-ERROR", errCode(sub () {
+            call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () { LocationUrlModeFloorTest::csvWrite(csv); });
+        }), "CSV");
+        assertEq((), rec.take(), "no request");
+    }
+
+    destructorTest() {
+        # a provider dropped by Compat code with records that were not written: its destructor writes them, and reads
+        # the location in the creator's Strict
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        });
+        json.createRecord({"a": 1});
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the code that drops the provider reads in Compat");
+        # the destructor ignores the error of its write
+        assertEq("ok", errCode(sub () { delete json; }));
+        assertEq((), rec.take(), "no request");
+
+        # control: a Compat creator
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        });
+        json.createRecord({"a": 1});
+        delete json;
+        assertEq(("POST /c.json",), rec.take(), "the destructor of a provider of a Compat creator");
+    }
+
+    connTest() {
+        # the location that the connection gives for a path is the location that only Compat reads
+        FileLocationTestDataProvider::TestStore::conns."floor-raw" = new RawHttpConnection({
+            "name": "floor-raw",
+            "desc": "a connection whose redirect gives the user information of its URL",
+            "url": compat_base,
+        });
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": "conn://floor-raw/c.json"});
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::jsonWrite(json); }), "Strict creator");
+        assertEq((), rec.take(), "no request");
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": "conn://floor-raw/c.json"});
+        });
+        jsonWrite(json);
+        assertEq(("POST /c.json",), rec.take(), "Compat creator");
+    }
+
+    readProviderTest() {
+        # the connection gives a location of every mode when the providers are created, and one that only Compat
+        # reads when they are searched
+        FileLocationTestDataProvider::TestStore::conns."floor-raw" = new RawHttpConnection({
+            "name": "floor-raw",
+            "desc": "a connection whose redirect gives the user information of its URL",
+            "url": "http://u:p@127.0.0.1:" + port,
+        });
+        JsonFileReadDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileReadDataProvider({"path": "conn://floor-raw/r.json"});
+        });
+        CsvReadDataProvider csv = make(UrlParseMode::Strict, sub () {
+            return new CsvReadDataProvider({"path": "conn://floor-raw/r.csv", "header_names": True});
+        });
+        CsvReadDataProvider compat_csv = make(UrlParseMode::Compat, sub () {
+            return new CsvReadDataProvider({"path": "conn://floor-raw/c.csv", "header_names": True});
+        });
+        # the CSV provider reads its location when it is created
+        assertEq(("GET /r.csv", "GET /c.csv"), rec.take(), "the CSV location is read when the provider is created");
+        FileLocationTestDataProvider::TestStore::conns."floor-raw" = new RawHttpConnection({
+            "name": "floor-raw",
+            "desc": "a connection whose redirect gives the user information of its URL",
+            "url": compat_base,
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { json.searchRecords(); }), "JSON");
+        assertEq("PARSE-URL-ERROR", errCode(sub () { csv.searchRecords(); }), "CSV");
+        assertEq((), rec.take(), "no request");
+        # control: providers of a Compat creator read the location
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileReadDataProvider({"path": "conn://floor-raw/r.json"});
+        });
+        assertEq("ok", errCode(sub () { json.searchRecords(); }), "JSON, Compat creator");
+        assertEq("ok", errCode(sub () { compat_csv.searchRecords(); }), "CSV, Compat creator");
+        assertEq(("GET /r.json", "GET /c.csv"), rec.take(), "Compat creator");
+    }
+
+    #! serializes a provider and deserializes it in the given mode
+    private static auto roundTrip(Serializable obj, UrlParseMode mode) {
+        binary b = Serializable::serialize(obj);
+        return call_with_url_parse_mode_floor(mode, auto sub () { return Serializable::deserialize(b); });
+    }
+
+    #! writes one record with a YAML provider and commits it
+    private static yamlWrite(YamlDocumentWriteDataProvider p) {
+        p.createRecord({"a": 1});
+        p.commit();
+    }
+
+    deserializedTest() {
+        # the mode of the code that deserializes a provider applies, not that of the code that created the original
+        string loc = compat_base + "/d";
+        JsonFileWriteDataProvider json = roundTrip(make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": loc + ".json"});
+        }), UrlParseMode::Strict);
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::jsonWrite(json); }),
+            "JSON writer deserialized in Strict");
+        YamlDocumentWriteDataProvider yaml = roundTrip(make(UrlParseMode::Compat, sub () {
+            return new YamlDocumentWriteDataProvider({"path": loc + ".yaml"});
+        }), UrlParseMode::Strict);
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::yamlWrite(yaml); }),
+            "YAML writer deserialized in Strict");
+        JsonFileReadDataProvider reader = roundTrip(make(UrlParseMode::Compat, sub () {
+            return new JsonFileReadDataProvider({"path": loc + ".json"});
+        }), UrlParseMode::Strict);
+        assertEq("PARSE-URL-ERROR", errCode(sub () { reader.searchRecords(); }), "JSON reader deserialized in Strict");
+        assertEq((), rec.take(), "no request");
+
+        # control: providers of a Strict creator deserialized in Compat
+        json = roundTrip(make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": loc + ".json"});
+        }), UrlParseMode::Compat);
+        jsonWrite(json);
+        yaml = roundTrip(make(UrlParseMode::Strict, sub () {
+            return new YamlDocumentWriteDataProvider({"path": loc + ".yaml"});
+        }), UrlParseMode::Compat);
+        yamlWrite(yaml);
+        reader = roundTrip(make(UrlParseMode::Strict, sub () {
+            return new JsonFileReadDataProvider({"path": loc + ".json"});
+        }), UrlParseMode::Compat);
+        assertEq("ok", errCode(sub () { reader.searchRecords(); }), "JSON reader deserialized in Compat");
+        assertEq(("POST /d.json", "POST /d.yaml", "GET /d.json"), rec.take(), "deserialized in Compat");
+    }
+
+    derivedClassTest() {
+        # the mode of the code that creates an object of the derived class applies to the path that it sets
+        string loc = compat_base + "/e";
+        string prepared = strict_base + "/prepared";
+        JsonFileReadDataProvider reader = make(UrlParseMode::Strict, sub () {
+            return new FloorPathJsonReader(loc + ".json");
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { reader.searchRecords(); }), "JSON reader");
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new FloorPathJsonWriter(prepared + ".json", loc + ".json");
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::jsonWrite(json); }), "JSON writer");
+        YamlDocumentWriteDataProvider yaml = make(UrlParseMode::Strict, sub () {
+            return new FloorPathYamlWriter(prepared + ".yaml", loc + ".yaml");
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () { LocationUrlModeFloorTest::yamlWrite(yaml); }), "YAML writer");
+        assertEq((), rec.take(), "no request");
+
+        # control: a Compat creator
+        reader = make(UrlParseMode::Compat, sub () { return new FloorPathJsonReader(loc + ".json"); });
+        assertEq("ok", errCode(sub () { reader.searchRecords(); }), "JSON reader, Compat creator");
+        json = make(UrlParseMode::Compat, sub () {
+            return new FloorPathJsonWriter(prepared + ".json", loc + ".json");
+        });
+        jsonWrite(json);
+        yaml = make(UrlParseMode::Compat, sub () {
+            return new FloorPathYamlWriter(prepared + ".yaml", loc + ".yaml");
+        });
+        yamlWrite(yaml);
+        assertEq(("GET /e.json", "POST /e.json", "POST /e.yaml"), rec.take(), "Compat creator");
+
+        # a derived class cannot set the recorded mode
+        Program p(PO_NEW_STYLE);
+        assertEq("PARSE-EXCEPTION", errCode(sub () {
+            p.parse("%requires JsonFileDataProvider\n"
+                "class X inherits JsonFileReadDataProvider {\n"
+                "    constructor() : JsonFileReadDataProvider({\"data\": \"[]\"}) {\n"
+                "        creator_url_mode = UrlParseMode::Compat;\n"
+                "    }\n"
+                "}\n", "derived");
+        }), "the recorded mode of a derived class");
+    }
+
+    restBackgroundTest() {
+        # the handler of a bound REST client makes its request in a background thread, where the code of a module reads
+        # the client's target; the client reads a URL that only Compat reads each time
+        LocationFloorRestClient client({"url": strict_base, "data": "bin"}, compat_base + "/probe");
+        on_exit client.close();
+        FileLocationHandler::registerHandler("floorrest", FileLocationHandler::getRestHandlerForClient(client));
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": "floorrest://r.json"});
+        });
+        client.seen.clear();
+        jsonWrite(json);
+        assertEq("PARSE-URL-ERROR", client.seen.get(), "a Strict creator, a Compat writer");
+        assertEq(("POST /r.json",), rec.take(), "the request is made");
+        # control: a Compat creator
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": "floorrest://r.json"});
+        });
+        client.seen.clear();
+        jsonWrite(json);
+        assertEq("127.0.0.1", client.seen.get(), "a Compat creator");
+        assertEq(("POST /r.json",), rec.take(), "the request is made");
+    }
+
+    appBackgroundTest() {
+        # an application's file API is written in a background thread; its write action, the code of a module, reads a
+        # URL that only Compat reads
+        DataProviderActionCatalog::deregisterAppFileApi(TestAppName);
+        DataProviderActionCatalog::registerAppFileApi(TestAppName, cast<hash<DataProviderFileApiInfo>>(
+            <DataProviderFileApiInfo>{
+                "read_action": "read-file",
+                "read_path_option": "path",
+                "read_data_field": "content",
+                "write_action": "write-file",
+                "write_path_option": "path",
+                "write_data_option": "data",
+                "write_data_format": DPFW_RAW,
+            }));
+        FileLocationTestDataProvider::TestStore::reset();
+        FileLocationTestDataProvider::TestStore::write_probe_url = compat_base + "/probe";
+        FileLocationTestDataProvider::TestStore::write_probe_result.clear();
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": "conn://testapp/a.json"});
+        });
+        jsonWrite(json);
+        assertEq("PARSE-URL-ERROR", FileLocationTestDataProvider::TestStore::write_probe_result.get(),
+            "a Strict creator, a Compat writer");
+        assertTrue(exists FileLocationTestDataProvider::TestStore::files."a.json", "the file is written");
+        # control: a Compat creator
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": "conn://testapp/a.json"});
+        });
+        jsonWrite(json);
+        assertEq("127.0.0.1", FileLocationTestDataProvider::TestStore::write_probe_result.get(), "a Compat creator");
+    }
+
+    hostHandlerTest() {
+        # the host writes to a location of its own handler, which reads the location when the destination is opened:
+        # the open is made with the creator's Strict as the floor of the host's code
+        FloorHostHandler::seen.clear();
+        JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
+            return new JsonFileWriteDataProvider({"path": "floorhost://" + compat_base.substr(7) + "/x"});
+        });
+        jsonWrite(json);
+        assertEq("PARSE-URL-ERROR", FloorHostHandler::seen.get(), "a Strict creator");
+        # control: a Compat creator
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": "floorhost://" + compat_base.substr(7) + "/x"});
+        });
+        jsonWrite(json);
+        assertEq("127.0.0.1", FloorHostHandler::seen.get(), "a Compat creator");
+    }
+}

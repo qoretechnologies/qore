@@ -97,6 +97,10 @@ module JsonFileDataProvider {
     - After a failed write to a location, the receiver of the data gets an error, not a partial output as complete data
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
     - \c commit() waits until the output is complete and raises its errors
+    - the \c path of @ref JsonFileDataProvider::JsonFileReadDataProvider "JsonFileReadDataProvider" is read at each
+      search, and that of a write provider that was deserialized or whose path a derived class changed when it is
+      written, with the @ref url_parse_modes "URL parse mode" of the code that created or deserialized the provider as
+      a floor
 
     @subsection jsonfiledataprovider_v1_0 JsonFileDataProvider v1.0
     - initial release

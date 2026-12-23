@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.7";
+    version = "3.9";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,12 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 */
 /** @page filelocationhandler_relnotes Release Notes
 
+
+    @section filelocationhandler_v3_9 FileLocationHandler v3.9
+    - a destination that @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()
+      "prepareOutputStreamForLocation()" prepares is opened, and a location that a handler of this module writes in a
+      background thread is read, with the @ref url_parse_modes "URL parse mode" of the code that prepared or opened it
+      as a floor
 
     @section filelocationhandler_v3_7 FileLocationHandler v3.7
     - an HTTP and a REST location take their origin, their path and their user information from one reading of the

@@ -136,10 +136,22 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         string encoding_errors;
     }
 
+    private:internal {
+        #! The URL parse mode of the code that created or deserialized the provider
+        /** Each search reads @ref path in at least this mode; it is not serialized, and a derived class cannot set it
+        */
+        transient UrlParseMode creator_url_mode = get_url_parse_mode();
+    }
+
     #! Creates the provider from constructor options
     /** @param options provider options as a generic hash; one of <tt>path</tt>, <tt>stream</tt>, or <tt>data</tt> must be provided
 
         @throw JSON-FILE-READ-ERROR if no input source is provided or conflicting options are given
+
+        @note With \c path, each search reads the location in the stricter of the
+        @ref url_parse_modes "URL parse mode" of the code that creates the provider and the mode of the code that
+        searches it (see @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()"); a
+        deserialized provider has the mode of the code that deserialized it in place of that of its creator
     */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("JSON-FILE-READ-ERROR", ConstructorOptions, options);
@@ -232,7 +244,10 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         if (exists stream) {
             is = stream;
         } else {
-            is = FileLocationHandler::getBinaryStreamFromLocation(path);
+            # the location is read as the creator reads it, or in the stricter mode of the code that searches
+            is = call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
+                return FileLocationHandler::getBinaryStreamFromLocation(path);
+            });
         }
         StreamReader reader(is, encoding, encoding_errors);
         *string content = reader.readString(-1);

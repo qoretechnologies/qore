@@ -239,6 +239,8 @@ module CsvUtil {
       untouched, and code that relied on the constructor to make or empty the file must call \c finishCreate(). The output
       is opened with the access of the code that created the provider, also if the provider was lent
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - the \c path option of @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" is read at each search with the
+      @ref url_parse_modes "URL parse mode" of the code that created the provider as a floor
 
     @section csvutil_v1_15 Version 1.15
     - the @ref csvutil_bom "CSV readers" use the line iterator to skip exactly one leading UTF-8 byte order mark

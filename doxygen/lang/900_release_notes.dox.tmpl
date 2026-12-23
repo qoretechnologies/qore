@@ -3915,6 +3915,8 @@
       - write providers can bind and check a destination without opening it (see @ref filelocationhandler_v3_6)
       - one reading of the URL gives the origin, the path and the user information of an HTTP or REST location
         (see @ref filelocationhandler_v3_7; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      - a destination that is opened later is read with the URL parse mode of the code that prepared it as a floor
+        (see @ref filelocationhandler_v3_9)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
