@@ -229,6 +229,13 @@ public:
         return send_queue ? send_queue->size() : 0;
     }
 
+    //! Returns the size in bytes of the frames currently queued for sending, control frames included
+    /** The data that was taken from the queue for the current write is not included, as in getSendQueueSize()
+    */
+    DLLLOCAL int64 getSendQueueBytes() const {
+        return send_queue_bytes.load(std::memory_order_relaxed);
+    }
+
     //! Returns the WebSocket close reason; can be called from any thread (reads under @ref error_lock)
     DLLLOCAL std::string getCloseReason() const;
 
@@ -494,6 +501,7 @@ private:
     QoreObject* recv_queue_obj;             //!< ref'd QoreObject wrapping recv_queue (for DGC)
     Queue* send_queue;                      //!< ref'd, for dequeuing frames to send
     QoreObject* send_queue_obj;             //!< ref'd QoreObject wrapping send_queue (for DGC)
+    std::atomic<int64> send_queue_bytes{0}; //!< the size in bytes of the frames in send_queue
 
     WebSocketFrameDecoder decoder;          //!< stateful frame decoder
     WebSocketFrameReassembler reassembler;  //!< fragment reassembler
@@ -704,6 +712,9 @@ private:
         @param xsink exception sink
     */
     DLLLOCAL void pushRecvCloseFrame(uint16_t code, const char* reason, ExceptionSink* xsink);
+
+    //! Adds an encoded frame to send_queue and its size to send_queue_bytes; takes the reference
+    DLLLOCAL void pushSendFrame(BinaryNode* frame, ExceptionSink* xsink);
 
     //! Drains send_queue and concatenates into pending_send
     /** @param xsink exception sink

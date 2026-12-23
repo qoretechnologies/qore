@@ -4773,6 +4773,9 @@
         @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
         @ref WebSocketHandler::WebSocketHandler::stopOne() "WebSocketHandler::stopOne()" take a close code and a
         reason (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
+      - the \c max_queue_bytes option limits the bytes queued for a client on HTTP/1.1 that does not read fast enough
+        (see @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
       - see @ref websockethandler_v2_13, @ref websockethandler_v2_12, @ref websockethandler_v2_11,
         @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 

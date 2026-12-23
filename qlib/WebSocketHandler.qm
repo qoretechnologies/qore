@@ -161,6 +161,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       and close timeouts) are read with the methods of the handler, such as
       @ref WebSocketHandler::WebSocketHandler::getMaxMessageSize() "WebSocketHandler::getMaxMessageSize()", so that an
       override in a subclass applies over HTTP/1.1, HTTP/2 and HTTP/3
+    - added the \c max_queue_bytes handler option and
+      @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()", which limit the bytes queued for
+      a client on HTTP/1.1 that does not read fast enough
+      (<a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
+    - once a client has been dropped because its queue reached \c max_queue_size, a send on its connection raises a
+      \c WEBSOCKET-CLOSING-ERROR exception, as after any other close; it discarded the message without an error
 
     @section websockethandler_v2_12 Version 2.12
     - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
@@ -952,11 +958,32 @@ public class WebSocketConnection {
     */
     private bool dropIfQueueFull() {
         int limit = handler.getMaxQueueSize();
-        if (!limit || getOutboundQueueSize() < limit) {
+        # the send of a message on a connection that is closing raises an exception
+        if (!limit || isClosing() || getOutboundQueueSize() < limit) {
             return False;
         }
-        handler.logWarn("WebSocket connection outbound queue reached the limit (%d frames); dropping the slow "
-            "client to protect server memory", limit);
+        dropSlowClient(limit, "frames");
+        return True;
+    }
+
+    #! Drops the connection if the frames queued for a slow client on HTTP/1.1 have reached the handler's limit in bytes
+    /** An HTTP/2 or HTTP/3 stream has a send buffer with a limit of its own; see @ref streamSendOrDrop()
+
+        @return @ref True if the connection was dropped; the caller must then skip sending
+    */
+    private:internal bool dropIfQueueBytesFull() {
+        int limit = handler.getMaxQueueBytes();
+        if (!limit || !async_ws_poll_op || isClosing() || async_ws_poll_op.getSendQueueBytes() < limit) {
+            return False;
+        }
+        dropSlowClient(limit, "bytes");
+        return True;
+    }
+
+    #! Drops the connection of a client that does not read fast enough
+    private:internal dropSlowClient(int limit, string unit) {
+        handler.logWarn("WebSocket connection outbound queue reached the limit (%d %s); dropping the slow client to "
+            "protect server memory", limit, unit);
         try {
             # the client does not read its messages, so they are discarded rather than delivered first
             forceStop();
@@ -964,7 +991,6 @@ public class WebSocketConnection {
             handler.logError("error dropping overflowing WebSocket connection: %s",
                 log_get_masked_exception_string(ex));
         }
-        return True;
     }
 
     #! Returns the number of frames currently queued for sending on the async send path (0 if not async)
@@ -1252,7 +1278,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     sendEncoded(binary msg) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         sendFrame(msg);
@@ -1281,7 +1307,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     send(data msg) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
@@ -1299,7 +1325,7 @@ public class WebSocketConnection {
         client's close frame was answered): no data frame may follow a close frame (RFC 6455 section 5.5.1)
     */
     send(data msg, int op, bool fin) {
-        if (dropIfQueueFull()) {
+        if (dropIfQueueFull() || dropIfQueueBytesFull()) {
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
@@ -3331,6 +3357,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             "asyncapi_channel",
             "validator",
             "max_queue_size",
+            "max_queue_bytes",
             "idle_timeout",
             "close_timeout",
             "send_timeout",
@@ -3375,6 +3402,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
 
         #! maximum per-connection outbound frame queue before the connection is dropped (0 = unlimited)
         int max_queue_size = 0;
+
+        #! maximum size in bytes of the frames queued for a client on HTTP/1.1 before it is dropped (0 = unlimited)
+        int max_queue_bytes = 0;
 
         #! idle timeout in seconds: a connection with no inbound activity for this interval is closed (0 = disabled)
         int idle_timeout = 0;
@@ -3489,6 +3519,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           client that stays below the minimum rate runs out of credit and is disconnected, the closer to the rate the
           later: after a full credit of 10 minutes, at half of the rate in 20 minutes.  A client that shows no
           progress for 10 minutes is disconnected even if it is reading a very large receive buffer very slowly.
+        - \c max_queue_size: the maximum number of messages queued for a client on HTTP/1.1; a send that finds this
+          number queued disconnects the client; if this option is set, a client on HTTP/2 or HTTP/3 is disconnected
+          when the send buffer of its stream is full (default: 0 = unlimited; since WebSocketHandler 2.8)
+        - \c max_queue_bytes: the maximum size in bytes of the messages queued for a client on HTTP/1.1; a send that
+          finds this size queued disconnects the client, see @ref setMaxQueueBytes() (default: 0 = unlimited; since
+          WebSocketHandler 2.13)
         - \c close_timeout: a relative date/time value giving how long a close started by the server (with
           @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()", when the server or a
           listener stops, on an idle timeout, or on a protocol error) waits for the client's close frame once the
@@ -3622,6 +3658,16 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                             h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_queue_size = int(h.value);
+                    break;
+                }
+                case "max_queue_bytes": {
+                    if (!h.value.intp() || int(h.value) < 0) {
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s is not a non-negative "
+                            "integer giving the maximum size in bytes of the messages queued for a client on "
+                            "HTTP/1.1 (0 = unlimited)", h.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(h.value));
+                    }
+                    max_queue_bytes = int(h.value);
                     break;
                 }
                 case "idle_timeout": {
@@ -4815,6 +4861,51 @@ handler.setCloseTimeout(2s);
                 size);
         }
         max_queue_size = size;
+    }
+
+    #! Returns the maximum size in bytes of the messages queued for a client on HTTP/1.1 (0 = unlimited)
+    /** @see @ref setMaxQueueBytes()
+
+        @since %WebSocketHandler 2.13
+    */
+    int getMaxQueueBytes() {
+        return max_queue_bytes;
+    }
+
+    #! Sets the maximum size in bytes of the messages queued for a client on HTTP/1.1 (0 = unlimited)
+    /** A client that does not read fast enough is disconnected when a message is sent and at least this size is queued.
+        That send returns without an error and its message is discarded with those in the queue, so that
+        @ref sendAll() goes on to the other clients; a later send on the connection raises a
+        \c WEBSOCKET-CLOSING-ERROR exception.
+
+        The size is checked before a message is queued, so the queue can exceed the limit by one message.  The data
+        that the server took from the queue for the current write is not included: a client can use the memory of about
+        twice the limit and two messages.
+
+        On HTTP/2 and HTTP/3 this limit does not apply: each stream has a send buffer with a fixed limit, and a send
+        waits while the buffer is full, for at most the send timeout (see the \c send_timeout and \c max_queue_size
+        options of the constructor).
+
+        @par Example:
+        @code{.py}
+# a client may have up to 16 MiB of unread messages
+WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
+        @endcode
+
+        @param size the maximum size in bytes; \c 0 disables the limit
+
+        @throw WEBSOCKETHANDLER-OPTION-ERROR the value is negative
+
+        @see @ref setMaxQueueSize() for a limit of the number of messages
+
+        @since %WebSocketHandler 2.13
+    */
+    setMaxQueueBytes(softint size) {
+        if (size < 0) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("max_queue_bytes value %y is not a non-negative integer",
+                size);
+        }
+        max_queue_bytes = size;
     }
 
     #! returns the idle timeout in seconds: a connection idle for this interval is closed (0 = disabled)

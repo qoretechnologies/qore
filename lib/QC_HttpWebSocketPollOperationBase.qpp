@@ -669,7 +669,7 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
                         false  // server->client: no masking
                     )
                 );
-                send_queue->push(xsink, pong.release());
+                pushSendFrame(pong.release(), xsink);
                 if (*xsink) {
                     return;
                 }
@@ -866,6 +866,16 @@ void HttpWebSocketPollOperationPriv::pushRecvCloseFrame(uint16_t code, const cha
     last_recv_activity_ms = monotonicMs();
 }
 
+void HttpWebSocketPollOperationPriv::pushSendFrame(BinaryNode* frame, ExceptionSink* xsink) {
+    // the size is added first, so that the I/O thread never takes a frame whose size is not included yet
+    int64 size = static_cast<int64>(frame->size());
+    send_queue_bytes.fetch_add(size, std::memory_order_relaxed);
+    send_queue->push(xsink, frame);
+    if (*xsink) {
+        send_queue_bytes.fetch_sub(size, std::memory_order_relaxed);
+    }
+}
+
 void HttpWebSocketPollOperationPriv::queueSendText(const QoreStringNode* text, ExceptionSink* xsink) {
     // a text message is UTF-8 (RFC 6455 section 5.6): a string in another encoding is converted (qore#6775)
     TempEncodingHelper utf8(text, QCS_UTF8, xsink);
@@ -876,7 +886,7 @@ void HttpWebSocketPollOperationPriv::queueSendText(const QoreStringNode* text, E
         WebSocketFrameEncoder::encode(WSOP_TEXT,
             utf8->c_str(), utf8->size(), true, false)
     );
-    send_queue->push(xsink, frame.release());
+    pushSendFrame(frame.release(), xsink);
 }
 
 void HttpWebSocketPollOperationPriv::queueSendBinary(const BinaryNode* data, ExceptionSink* xsink) {
@@ -884,7 +894,7 @@ void HttpWebSocketPollOperationPriv::queueSendBinary(const BinaryNode* data, Exc
         WebSocketFrameEncoder::encode(WSOP_BINARY,
             data->getPtr(), data->size(), true, false)
     );
-    send_queue->push(xsink, frame.release());
+    pushSendFrame(frame.release(), xsink);
 }
 
 void HttpWebSocketPollOperationPriv::queueSendPing(const BinaryNode* data, ExceptionSink* xsink) {
@@ -894,7 +904,7 @@ void HttpWebSocketPollOperationPriv::queueSendPing(const BinaryNode* data, Excep
             data ? data->size() : 0,
             true, false)
     );
-    send_queue->push(xsink, frame.release());
+    pushSendFrame(frame.release(), xsink);
 }
 
 void HttpWebSocketPollOperationPriv::queueSendClose(uint16_t code, const char* reason,
@@ -915,7 +925,7 @@ void HttpWebSocketPollOperationPriv::queueSendClose(uint16_t code, const char* r
     SimpleRefHolder<BinaryNode> frame(
         WebSocketFrameEncoder::encodeClose(code, reason, false)
     );
-    send_queue->push(xsink, frame.release());
+    pushSendFrame(frame.release(), xsink);
     if (!*xsink) {
         setWsStateValue(WsState::CLOSING);
     }
@@ -943,7 +953,7 @@ QoreValue HttpWebSocketPollOperationPriv::getReceivedFrame(ExceptionSink* xsink)
 }
 
 void HttpWebSocketPollOperationPriv::queueSendRawFrame(const BinaryNode* data, ExceptionSink* xsink) {
-    send_queue->push(xsink, data->refSelf());
+    pushSendFrame(static_cast<BinaryNode*>(data->refSelf()), xsink);
 }
 
 void HttpWebSocketPollOperationPriv::setFrameCallback(ResolvedCallReferenceNode* cb, ExceptionSink* xsink) {
@@ -995,6 +1005,7 @@ void HttpWebSocketPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {
         if (val.getType() == NT_BINARY) {
             const BinaryNode* bin = val.get<const BinaryNode>();
             if (bin && bin->size() > 0) {
+                send_queue_bytes.fetch_sub(static_cast<int64>(bin->size()), std::memory_order_relaxed);
                 // each entry is one encoded frame; the opcode is in the low bits of its first byte.  No data frame
                 // follows a close frame (RFC 6455 section 5.5.1): a data frame queued by another thread after the
                 // close frame was queued is dropped
@@ -1694,6 +1705,18 @@ int HttpWebSocketPollOperationBase::getSendTimeout() [flags=RET_VALUE_ONLY] {
 */
 int HttpWebSocketPollOperationBase::getSendQueueSize() [flags=RET_VALUE_ONLY] {
     return priv->getSendQueueSize();
+}
+
+//! Returns the size in bytes of the pre-encoded frames currently queued for sending
+/** @return the size of the queued outbound frames, control frames included; the data that was taken from the queue for
+    the current write is not included; used to enforce a limit on the memory that a slow client can use
+
+    @see getSendQueueSize()
+
+    @since %Qore 3.0
+*/
+int HttpWebSocketPollOperationBase::getSendQueueBytes() [flags=RET_VALUE_ONLY] {
+    return priv->getSendQueueBytes();
 }
 
 //! Sets the idle timeout in milliseconds; the connection is closed if no inbound activity is seen for this interval

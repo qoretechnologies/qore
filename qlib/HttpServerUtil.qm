@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.16";
+    version = "1.17";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -516,6 +516,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_17 HttpServerUtil 1.17
+    - added @ref HttpServer::HttpWebSocketPollOperationHandle::getSendQueueBytes()
+      "HttpWebSocketPollOperationHandle::getSendQueueBytes()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
 
     @section httputil1_16 HttpServerUtil 1.16
     - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
@@ -11495,6 +11500,13 @@ public final class HttpWebSocketPollOperationHandle {
     #! Returns the size of the send queue
     int getSendQueueSize() {
         return op.getSendQueueSize();
+    }
+
+    #! Returns the size in bytes of the frames in the send queue
+    /** @since %HttpServerUtil 1.16
+    */
+    int getSendQueueBytes() {
+        return op.getSendQueueBytes();
     }
 
     #! Returns True if the connection failed

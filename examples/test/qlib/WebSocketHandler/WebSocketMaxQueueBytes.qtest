@@ -1,0 +1,520 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket sends to clients that read slowly or not at all, on HTTP/1.1, HTTP/2 and HTTP/3
+
+/*  WebSocketMaxQueueBytes.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#9878: the maximum size in bytes of the messages queued for a client on HTTP/1.1
+    (WebSocketHandler::setMaxQueueBytes()).  The number of bytes sent in each case is bounded, so that a case fails
+    without using much memory if the limit does not work.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketMaxQueueBytesTest
+
+#! the size of each message
+const Size = 100000;
+
+#! the limit in the cases that have one: ten messages
+const Limit = 10 * Size;
+
+#! the most messages sent to a client that does not read: more than the limit and the socket buffers hold together
+const MaxCount = 400;
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+const Route = "/ws";
+
+#! a connection that records whether and when it was dropped
+class QueueWsConnection inherits WebSocketConnection {
+    public {
+        #! gets True when the client's first message has arrived, so that sends go straight to the transport
+        Queue ready();
+        #! gets True when connectionClosed() is called
+        Queue closed();
+        #! the number of sends that returned without an error
+        int sent = 0;
+        #! the number of sends that had returned when the connection was dropped
+        *int dropped_at;
+    }
+
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        ready.push(True);
+    }
+
+    connectionClosed() {
+        closed.push(True);
+    }
+
+    forceStop() {
+        if (!exists dropped_at) {
+            dropped_at = sent;
+        }
+        WebSocketConnection::forceStop();
+    }
+
+    #! Sends messages with the given call until one raises an exception, at most \a max; returns the exception's code
+    *string sendUntilError(code<nothing()> send_one, int max) {
+        while (sent < max) {
+            try {
+                send_one();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            ++sent;
+        }
+        return NOTHING;
+    }
+}
+
+class QueueWsHandler inherits WebSocketHandler {
+    public {
+        #! the connections, in the order in which they were made
+        Queue connections();
+        #! the warnings logged
+        Queue warnings();
+    }
+
+    constructor(*int max_queue_bytes, *hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+        if (exists max_queue_bytes) {
+            setMaxQueueBytes(max_queue_bytes);
+        }
+    }
+
+    logWarn(string fmt) {
+        warnings.push(vsprintf(fmt, argv));
+    }
+
+    private WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        QueueWsConnection rv(self);
+        connections.push(rv);
+        return rv;
+    }
+}
+
+#! an HTTP/2 or HTTP/3 stream whose send buffer is full: it records how a frame was sent
+class FullStreamContext inherits AsyncSocketIo::AbstractStreamContext {
+    public {
+        string protocol;
+        #! the calls made to send a frame
+        list<string> calls();
+    }
+
+    constructor(string protocol) {
+        self.protocol = protocol;
+    }
+
+    string getProtocol() {
+        return protocol;
+    }
+
+    int getStreamId() {
+        return 1;
+    }
+
+    Socket getSocket() {
+        return new Socket();
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    sendData(binary data, bool end_stream = False) {
+        push calls, "send";
+    }
+
+    sendDataWithTimeout(binary data, timeout timeout_ms, bool end_stream = False) {
+        push calls, "wait";
+    }
+
+    bool trySendData(binary data, bool end_stream = False) {
+        push calls, "try";
+        return False;
+    }
+
+    *binary readData(int max_bytes = 0) {
+        return NOTHING;
+    }
+}
+
+#! a connection on a stream, without a transport
+class StreamWsConnection inherits QueueWsConnection {
+    constructor(WebSocketHandler handler, FullStreamContext ctx) : QueueWsConnection(handler) {
+        setStreamContext(ctx);
+        enableDirectSend();
+    }
+
+    forceStop() {
+        dropped_at = sent;
+    }
+}
+
+class WebSocketMaxQueueBytesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("WebSocketMaxQueueBytes", "1.0") {
+        addTestCase("the limit is 0 by default, and a negative one is refused", \testSetLimit());
+        addTestCase("send(): a client that does not read is dropped at the limit", \testLimitReached(), "send");
+        addTestCase("send() of a frame: a client that does not read is dropped at the limit", \testLimitReached(),
+            "frame");
+        addTestCase("sendEncoded(): a client that does not read is dropped at the limit", \testLimitReached(),
+            "encoded");
+        addTestCase("max_queue_size: a client that does not read is dropped at the limit", \testLimitReached(),
+            ("send", True));
+        addTestCase("a send after stop() raises at the limit too, and the messages sent before it arrive",
+            \testClosing());
+        addTestCase("max_queue_size: a send after stop() raises at the limit too", \testClosing(), True);
+        addTestCase("sendAll(): only the client that does not read is dropped", \testSendAll());
+        addTestCase("one message larger than the limit is delivered", \testLargeMessage());
+        addTestCase("a control frame in the queue counts with its own size", \testControlFrame());
+        addTestCase("0 = no limit: a client that reads late gets every message", \testNoLimit());
+        addTestCase("a client that reads late, below the limit, gets every message", \testBelowLimit());
+        addTestCase("a slow client that stays below the limit is kept, however much it gets in total",
+            \testSlowClient());
+        foreach string protocol in (("http2", "http3")) {
+            addTestCase(protocol + ": a full stream is waited for, as without a limit", \testFullStream(), protocol);
+        }
+        foreach string ver in (("2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: more than the limit arrives", ver), \testStreamDelivery(), ver);
+        }
+        set_return_value(main());
+    }
+
+    testSetLimit() {
+        QueueWsHandler h();
+        assertEq(0, h.getMaxQueueBytes(), "no limit by default");
+        h.setMaxQueueBytes(Limit);
+        assertEq(Limit, h.getMaxQueueBytes());
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "negative", \h.setMaxQueueBytes(), -1);
+        assertEq(Limit, new QueueWsHandler(NOTHING, {"max_queue_bytes": Limit}).getMaxQueueBytes(), "the option");
+        foreach auto value in ((-1, "x")) {
+            assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "max_queue_bytes", sub () {
+                new QueueWsHandler(NOTHING, {"max_queue_bytes": value});
+            });
+        }
+        assertEq(Limit, h.getMaxQueueBytes(), "a refused value changes nothing");
+        h.setMaxQueueBytes(0);
+        assertEq(0, h.getMaxQueueBytes(), "0 removes the limit");
+    }
+
+    #! The send that finds the limit reached drops the client and returns; the next one raises an exception
+    testLimitReached(string how, bool count_limit = False) {
+        QueueWsHandler h = count_limit
+            ? new QueueWsHandler(NOTHING, {"max_queue_size": 10})
+            : new QueueWsHandler(Limit);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+
+        string msg = strmul("x", Size);
+        binary encoded = ws_encode_message(msg);
+        code<nothing()> send_one;
+        switch (how) {
+            case "send":
+                send_one = sub () { conn.send(msg); };
+                break;
+            case "frame":
+                send_one = sub () { conn.send(msg, WSOP_Text, True); };
+                break;
+            case "encoded":
+                send_one = sub () { conn.sendEncoded(encoded); };
+                break;
+        }
+        *string err = conn.sendUntilError(send_one, MaxCount);
+        assertEq("WEBSOCKET-CLOSING-ERROR", err, "a send after the one that dropped the client raises an exception");
+        assertTrue(conn.sent > 10, "the client is not dropped before the limit is reached");
+        # dropped_at sends had returned before the one that dropped the client, which returned as well
+        assertEq(conn.sent - 1, conn.dropped_at, "the send that dropped the client returned without an error");
+        assertTrue(conn.closed.get(HangGuard), "connectionClosed() is called");
+        assertRegex(count_limit ? "limit \\(10 frames\\)" : sprintf("limit \\(%d bytes\\)", Limit), h.warnings.get(HangGuard), "the drop is logged");
+        assertTrue(h.warnings.empty(), "the drop is logged once");
+
+        # the server goes on with other clients
+        Socket client2 = connectSocket(server);
+        on_exit client2.close();
+        QueueWsConnection conn2 = waitReady(h, client2);
+        conn2.send("after");
+        assertEq("after", readMessage(client2));
+    }
+
+    #! On a connection that is closing, the limit neither hides the error of a send nor discards the queued messages
+    /** This is also the state after a drop, until the transport is closed
+    */
+    testClosing(bool count_limit = False) {
+        QueueWsHandler h(0);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        # more than the socket buffers hold, so that messages stay queued
+        int count = 200;
+        assertNothing(conn.sendUntilError(sub () { conn.send(message(conn.sent)); }, count));
+        if (count_limit) {
+            h.setMaxQueueSize(1);
+        } else {
+            h.setMaxQueueBytes(1);
+        }
+        conn.stop();
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("WEBSOCKET-CLOSING-ERROR", \conn.sendEncoded(), ws_encode_message("late"));
+        }
+        assertNothing(conn.dropped_at, "the closing connection is not dropped");
+        int ok = 0;
+        while (ok < count && readMessage(client) == message(ok)) {
+            ++ok;
+        }
+        assertEq(count, ok, "every message sent before stop() arrives");
+    }
+
+    testSendAll() {
+        QueueWsHandler h(Limit);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket unread = connectSocket(server);
+        on_exit unread.close();
+        QueueWsConnection conn = waitReady(h, unread);
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn2 = waitReady(h, client);
+
+        string msg = strmul("x", Size);
+        int count = 0;
+        # the other client reads each message before the next one is sent
+        while (!exists conn.dropped_at && count < MaxCount) {
+            h.sendAll(msg);
+            ++count;
+            if (readMessage(client) != msg) {
+                fail(sprintf("message %d did not arrive whole", count));
+            }
+        }
+        assertTrue(exists conn.dropped_at, "the client that does not read is dropped");
+        assertTrue(conn.closed.get(HangGuard), "connectionClosed() is called");
+        h.sendAll("after");
+        assertEq("after", readMessage(client), "the broadcast goes on to the other client");
+        assertNothing(conn2.dropped_at);
+    }
+
+    #! The limit is checked before a message is queued, so one message can be larger
+    testLargeMessage() {
+        QueueWsHandler h(1);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        string msg = strmul("x", Size);
+        conn.send(msg);
+        assertTrue(readMessage(client) == msg, "the message arrives whole");
+        assertNothing(conn.dropped_at);
+    }
+
+    #! A PONG waits behind a large message that is being written: only the PONG is queued
+    testControlFrame() {
+        QueueWsHandler h(Limit);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        # more than the socket buffers hold, so that the write goes on until the client reads
+        string msg = strmul("x", MaxCount * Size);
+        conn.send(msg);
+        # the server has started the write when it answers the client: each message is read after the one before
+        for (int i = 0; i < 3; ++i) {
+            client.send(ws_encode_message("ping", WSOP_Ping, True));
+            client.send(ws_encode_message("next", WSOP_Text, True));
+            conn.ready.get(HangGuard);
+        }
+        assertTrue(conn.getOutboundQueueSize() > 0, "an answer to a PING is queued");
+        conn.send("after");
+        assertNothing(conn.dropped_at, "the client is not dropped");
+        assertTrue(readMessage(client) == msg, "the large message arrives whole");
+        assertEq("after", readMessage(client));
+    }
+
+    testNoLimit() {
+        # four times the limit of the other cases
+        checkLateReader(new QueueWsHandler(0), 40);
+        checkLateReader(new QueueWsHandler(), 40);
+    }
+
+    testBelowLimit() {
+        # the messages' frames have a header each, so ten messages are more than the limit
+        checkLateReader(new QueueWsHandler(Limit), 9);
+    }
+
+    #! Sends messages while the client does not read, then reads them all
+    private checkLateReader(QueueWsHandler h, int count) {
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        *string err = conn.sendUntilError(sub () { conn.send(message(conn.sent)); }, count);
+        assertNothing(err, "no send raises an exception");
+        assertNothing(conn.dropped_at, "the client is not dropped");
+        int ok = 0;
+        while (ok < count && readMessage(client) == message(ok)) {
+            ++ok;
+        }
+        assertEq(count, ok, "every message arrives whole and in order");
+    }
+
+    testSlowClient() {
+        QueueWsHandler h(Limit);
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        # the client is always behind by up to nine messages; in total it gets nine times the limit
+        int ok = 0;
+        for (int round = 0; round < 10; ++round) {
+            assertNothing(conn.sendUntilError(sub () { conn.send(message(conn.sent)); }, conn.sent + 9));
+            while (ok < conn.sent && readMessage(client) == message(ok)) {
+                ++ok;
+            }
+        }
+        assertEq(90, ok, "every message arrives whole and in order");
+        assertNothing(conn.dropped_at, "the client is not dropped");
+        assertTrue(h.warnings.empty());
+    }
+
+    #! The limit does not apply to an HTTP/2 or HTTP/3 stream, which has a send buffer with a limit of its own
+    testFullStream(string protocol) {
+        foreach int limit in ((0, 1)) {
+            FullStreamContext ctx(protocol);
+            StreamWsConnection conn(new QueueWsHandler(limit), ctx);
+            for (int i = 0; i < 3; ++i) {
+                conn.sendEncoded(ws_encode_message(message(i)));
+            }
+            assertEq(("wait", "wait", "wait"), ctx.calls, sprintf("limit %d: each send waits for the stream", limit));
+            assertNothing(conn.dropped_at, sprintf("limit %d: the client is not dropped", limit));
+        }
+        # control: the limit of the number of messages does not wait
+        FullStreamContext ctx(protocol);
+        StreamWsConnection conn(new QueueWsHandler(1, {"max_queue_size": 1}), ctx);
+        conn.sendEncoded(ws_encode_message(message(0)));
+        assertEq(("try",), ctx.calls);
+        assertEq(0, conn.dropped_at, "max_queue_size drops the client of a full stream");
+    }
+
+    testStreamDelivery(string ver) {
+        # each message is larger than the limit, and all together are larger than the stream's send buffer
+        QueueWsHandler h(1);
+        HttpServer server = startServer(h, True);
+        on_exit server.stop();
+        Queue received();
+        WebSocketClient client(sub (*data msg) { received.push(msg); }, {
+            "url": sprintf("wss://127.0.0.1:%d%s", server.getListeners().firstValue().port, Route),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+        });
+        client.connect();
+        on_exit client.disconnect();
+        client.send("ready");
+        QueueWsConnection conn = h.connections.get(HangGuard);
+        conn.ready.get(HangGuard);
+        assertNothing(conn.sendUntilError(sub () { conn.send(message(conn.sent)); }, 30), "no send raises");
+        int ok = 0;
+        while (ok < 30 && received.get(HangGuard) == message(ok)) {
+            ++ok;
+        }
+        assertEq(30, ok, "every message arrives whole and in order");
+        assertNothing(conn.dropped_at, "the client is not dropped");
+    }
+
+    #! Returns message \a i: its number, then filler up to the size of each message
+    private static string message(int i) {
+        return sprintf("%08d", i) + strmul("x", Size - 8);
+    }
+
+    private HttpServer startServer(QueueWsHandler h, bool tls = False) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        on_error server.stop();
+        server.setHandler("ws", Route, NOTHING, h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            opts += {
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "http_version": "auto",
+            };
+        }
+        server.addListener(opts);
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    #! Makes the opening handshake on a plain socket, which then reads only what a case reads from it
+    private Socket connectSocket(HttpServer server) {
+        string key = get_random_string(16).toBase64();
+        Socket s();
+        s.connect("127.0.0.1:" + server.getListeners().firstValue().port);
+        s.sendHTTPMessage("GET", Route, "1.1", {
+            "Host": "127.0.0.1",
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Key": key,
+            "Sec-WebSocket-Version": "13",
+        });
+        assertEq(101, s.readHTTPHeader(HangGuard).status_code);
+        return s;
+    }
+
+    #! Returns the server's side of the client's connection once it takes messages
+    private QueueWsConnection waitReady(QueueWsHandler h, Socket client) {
+        client.send(ws_encode_message("ready", WSOP_Text, True));
+        QueueWsConnection conn = h.connections.get(HangGuard);
+        conn.ready.get(HangGuard);
+        return conn;
+    }
+
+    #! Returns the client's next text message
+    private string readMessage(Socket client) {
+        while (True) {
+            hash<auto> msg = ws_read_message(client, HangGuard);
+            if (msg.op == WSOP_Text) {
+                return msg.msg;
+            }
+        }
+    }
+}
