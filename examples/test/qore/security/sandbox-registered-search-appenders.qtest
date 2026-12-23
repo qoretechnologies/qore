@@ -51,8 +51,10 @@ class BulkHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # read before the request is announced: the test changes it as soon as it knows of the request
+        bool wait = hold;
         entered.push(cx."header-info".http3 ? "3.0" : (cx."header-info".http2 ? "2.0" : "1.1"));
-        if (hold) {
+        if (wait) {
             release.get(HangGuard);
         }
         return makeResponse(200, "{\"errors\": false, \"items\": []}", {"Content-Type": "application/json"});
