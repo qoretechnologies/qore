@@ -6792,7 +6792,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
         if (unwind_temp_depth != SIZE_MAX) {
             size_t entry_temp_depth = std::max(entry.temp_scope_depth, unwind_temp_depth);
             if (entry_temp_depth < unwound_temp_depth) {
-                builder.createUnwindTemps(unwound_temp_depth, entry_temp_depth, unwind_loc);
+                builder.createUnwindTemps(unwound_temp_depth, entry_temp_depth, unwind_loc,
+                    getCurrentExceptionTarget());
                 unwound_temp_depth = entry_temp_depth;
             }
         }
@@ -7118,7 +7119,7 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
         exception_stack_restore.cutTo(entry);
     }
     if (unwind_temp_depth != SIZE_MAX && unwind_temp_depth < unwound_temp_depth) {
-        builder.createUnwindTemps(unwound_temp_depth, unwind_temp_depth, unwind_loc);
+        builder.createUnwindTemps(unwound_temp_depth, unwind_temp_depth, unwind_loc, getCurrentExceptionTarget());
     }
     return true;
 }
@@ -22086,7 +22087,12 @@ static QoreIRValue qore_ir_borrow_path_flag(QoreIRBuilder& builder, const QoreIR
 */
 static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const QoreIRBasicBlock* body_block,
         size_t body_block_count, QoreIRValue predicate_result, const QoreValue& expr, QoreIRValue element,
-        bool may_hold_object, bool immediate, QoreIRValue& predicate_value, const QoreProgramLocation* loc) {
+        bool may_hold_object, bool immediate, QoreIRValue& predicate_value, const QoreProgramLocation* loc,
+        QoreIRBasicBlock* handler) {
+    // a destructor that a release runs can raise an exception, which goes to the handler of the loop (qore#9915)
+    auto release = [&builder, loc, handler](QoreIRValue v) {
+        builder.createReleaseOwnedTemp(v, loc)->exception_target = handler;
+    };
     std::vector<QoreIRValue> derived;
     std::vector<QoreIRValue> reads;
     QoreIRPredicateBorrow kind = qore_ir_expr_borrow_kind(expr);
@@ -22102,7 +22108,7 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
         if (!immediate) {
             predicate_value = predicate_result;
         } else if (may_hold_object && predicate_result.id != element.id) {
-            builder.createReleaseOwnedTemp(predicate_result, loc);
+            release(predicate_result);
         }
         return rv;
     }
@@ -22115,13 +22121,13 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
     assert(!mixed || std::none_of(derived.begin(), derived.end(),
         [&predicate_result](const QoreIRValue& v) { return v.id == predicate_result.id; }));
     if (mixed && immediate) {
-        builder.createReleaseOwnedTemp(predicate_result, loc);
+        release(predicate_result);
     }
     for (const QoreIRValue& v : derived) {
-        builder.createReleaseOwnedTemp(v, loc);
+        release(v);
     }
     for (const QoreIRValue& read : reads) {
-        builder.createReleaseOwnedTemp(read, loc);
+        release(read);
         func->elidable_predicate_reads.insert(read.id);
     }
     if (mixed && !immediate) {
@@ -22136,7 +22142,7 @@ static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const Qo
             QoreIRBasicBlock* next_block = builder.createBlock("predicate.borrowed.next." + suffix);
             builder.createBranchIf(flag, release_block, next_block, loc);
             builder.setBlock(release_block);
-            builder.createReleaseOwnedTemp(predicate_result, loc);
+            release(predicate_result);
             builder.createBranch(next_block, loc);
             builder.setBlock(next_block);
         }
@@ -25210,7 +25216,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
                 QoreIRValue unused;
                 return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
                     select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
-                    true, unused, select->loc);
+                    true, unused, select->loc, getCurrentExceptionTarget());
             };
             predicate_bool = loop_ctx.isValid()
                 ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, select->loc, nullptr, error,
@@ -25246,7 +25252,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             QoreIRValue unused;
             predicate_bool = qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
                 select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
-                true, unused, select->loc);
+                true, unused, select->loc, getCurrentExceptionTarget());
         }
 
         // the blocks that the predicate created (a ternary, a short-circuit operator) come before the blocks after
@@ -25469,7 +25475,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
             select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())), true,
-            unused, select->loc);
+            unused, select->loc, getCurrentExceptionTarget());
     };
     QoreIRValue predicate_bool;
     if (predicate_needs_context) {
@@ -25688,8 +25694,13 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         QoreIRValue accum_val = accum_phi->result;
 
         // Check: index < size
-        QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
-            foldl->loc)->result;
+        auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size, foldl->loc);
+        // the accumulator's Phi releases the value of the element before, whose destructor can raise an exception: it
+        // goes to the handler of the fold from here, the first instruction that checks for it (qore#9915)
+        if (qore_ir_type_may_hold_object(getExprTypeInfo(foldl->getLeft()))) {
+            withExceptionTarget(at_end_inst);
+        }
+        QoreIRValue at_end = at_end_inst->result;
         builder.createBranchIf(at_end, exit_block, body_block, foldl->loc);
 
         // Body block: load element, evaluate fold expression
@@ -26015,8 +26026,12 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         auto* accum_phi = builder.createPhi({}, foldr->loc);
         QoreIRValue accum_val = accum_phi->result;
 
-        QoreIRValue at_end = builder.createBinaryOp(
-            QoreIROpcode::LtInt, index_val, zero, foldr->loc)->result;
+        auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::LtInt, index_val, zero, foldr->loc);
+        // see the header of a foldl over a list (qore#9915)
+        if (qore_ir_type_may_hold_object(getExprTypeInfo(foldr->getLeft()))) {
+            withExceptionTarget(at_end_inst);
+        }
+        QoreIRValue at_end = at_end_inst->result;
         builder.createBranchIf(at_end, exit_block, body_block, foldr->loc);
 
         builder.setBlock(body_block);
@@ -26432,7 +26447,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
                 ms->get(2), element_val,
                 qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
-                ms->loc);
+                ms->loc, getCurrentExceptionTarget());
         };
         auto lower_map = [&]() -> QoreIRValue {
             // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
@@ -26769,7 +26784,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
             ms->get(2), element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
-            ms->loc);
+            ms->loc, getCurrentExceptionTarget());
     };
     QoreIRValue appended_type_state;
     auto lower_map = [&]() -> QoreIRValue {
@@ -27481,7 +27496,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
                 hms->get(3), element_val,
                 qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
-                hms->loc);
+                hms->loc, getCurrentExceptionTarget());
         };
         QoreIRValue inserted_type_state;
         // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -27744,7 +27759,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
             hms->get(3), element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
-            hms->loc);
+            hms->loc, getCurrentExceptionTarget());
     };
     QoreIRValue inserted_type_state;
     // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -28238,7 +28253,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
-            pred_loc);
+            pred_loc, getCurrentExceptionTarget());
     };
 
     // the fold expression runs with (accumulator, element) as the implicit argument list also at run time only when
@@ -29906,7 +29921,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         QoreIRValue unused;
         return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
             qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
-            pred_loc);
+            pred_loc, getCurrentExceptionTarget());
     };
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())
@@ -30588,7 +30603,8 @@ void QoreIRLowering::releasePredicateValue(QoreIRValue value, const QoreValue& e
     if (!value.isValid() || value.id == element.id || !qore_ir_type_may_hold_object(getExprTypeInfo(expr))) {
         return;
     }
-    builder.createReleaseOwnedTemp(value, loc);
+    // a destructor can raise an exception, which goes to the handler of the loop (qore#9915)
+    withExceptionTarget(builder.createReleaseOwnedTemp(value, loc));
 }
 
 // documented in QoreIRLowering.h

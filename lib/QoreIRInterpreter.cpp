@@ -17264,6 +17264,15 @@ dispatch_folded_step_host:
                     }
                 } else {
                     result.discard(xsink);
+                    // a destructor of the unused result can raise an exception (qore#9915)
+                    if (xsink && *xsink) [[unlikely]] {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
                 }
                 ++ip;
                 break;
@@ -20770,10 +20779,16 @@ load_local_done:
                     }
                     markParentLocalStoreDirty(local_inst);
                     // a destructor of the value replaced raises its exception at the store, which goes to the store's
-                    // handler, as the other paths of the store take it (#6244); an instruction after it without a
-                    // handler of its own would otherwise take it out of the frame
-                    if (release_raised && branchToExceptionTarget(inst)) {
-                        break;
+                    // handler, or leaves the frame if it has none, as the other paths of the store take it (#6244); an
+                    // instruction after it, such as an on_exit statement that the function does not reach, would run
+                    // otherwise (qore#9915)
+                    if (release_raised) [[unlikely]] {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
                     }
                     ++ip;
                     break;
@@ -22618,7 +22633,6 @@ load_local_done:
                 // destructor-raised exceptions propagate.  If no sentinel is
                 // present (malformed IR), falls back to a full drain rather
                 // than looping forever.
-                bool raised = xsink && *xsink;
                 // the scope's mark is the innermost one at the end of nearly every statement: when no temp is held by
                 // a weak-reference load or borrowed and there is no cleanup log, the temps are released without the
                 // search for the mark and the bookkeeping of those that the general drain makes (qore#6541)
@@ -22646,7 +22660,10 @@ load_local_done:
                 // without tying lifetime to source lines, because a single
                 // expression can span multiple lines.
                 ephemeral_weak_ref_slots.clear();
-                if (!raised && xsink && *xsink) {
+                // an exception that a release before the end of the statement raised, such as that of the list of a map
+                // statement or of the exception that a catch block caught, leaves the statement here as well, as in
+                // native code (qore#9915)
+                if (xsink && *xsink) {
                     // the debugger's exception event of the statement is made where the exception reaches a
                     // handler of the frame (LandingPad, CatchException) or leaves it (unwindForException()), once
                     // per exception and frame (dbgReportException(), #5795, #5828)
@@ -22711,11 +22728,13 @@ load_local_done:
                     // that the handler's return raised: the reference that the branch to the exception target kept
                     // for it (see exceptionBranchTempScope()) is released with it (#5992)
                     frame.locals_slot_cache.releaseHeldReturn(v, xsink);
+                    // a release that runs only on the normal path of a try block has the handler of the block
+                    const bool leaves = inst->operands.size() > 1 || (inst->exception_target && !(xsink && *xsink));
                     v.discard(xsink);
-                    // the release of a fused pipeline's stage input (a second operand) runs on the normal path only:
-                    // an exception that a destructor raises leaves the pipeline there, as it leaves the AST
-                    // interpreter's functional map iterator
-                    if (inst->operands.size() > 1 && xsink && *xsink) {
+                    // the release of a fused pipeline's stage input (a second operand) and of the value of a predicate
+                    // run on the normal path only: an exception that a destructor raises leaves the pipeline there, as
+                    // it leaves the AST interpreter's functional map iterator
+                    if (leaves && xsink && *xsink) {
                         if (branchToExceptionTarget(inst)) {
                             break;
                         }
@@ -22845,7 +22864,18 @@ load_local_done:
                 // time the branch is taken.  See design/ir-loop-jump-temp-scope.md.  no_throw=false so a temp
                 // destructor exception propagates; fallback_to_nearest=false and keep_mark=false so only this
                 // exact scope is drained and its mark removed.
+                const bool raised = xsink && *xsink;
                 cleanupToTempScope(inst->temp_scope_id, false, false, false);
+                // an exception that a destructor raises ends the jump, such as a continue out of a switch statement
+                // whose value is released (qore#9915)
+                if (!raised && xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
