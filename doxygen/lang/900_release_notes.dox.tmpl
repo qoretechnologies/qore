@@ -4905,11 +4905,14 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
+      host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
+      @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
     - threads that change one list or hash only through @ref weak_assignment_operator "weak references" to it no longer
       corrupt it or crash the process, as such changes are serialized with each other, except in a
       @ref sandbox_registered_objects "registered object or closure"
       (<a href="https://github.com/qoretechnologies/qore/issues/9641">issue 9641</a>)
-
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

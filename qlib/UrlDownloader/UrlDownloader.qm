@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,10 @@ try {
     @endcode
 
     @section urldownloader_relnotes Release Notes
+
+    @subsection urldownloader_v1_2 UrlDownloader v1.2
+    - security behaviour change: a non-empty \c proxy option such as \c "0" is no longer ignored by a truth test when
+      creating the connection manager (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
 
     @subsection urldownloader_v1_1 UrlDownloader v1.1
     - @ref UrlDownloader::UrlDownloadOptions "UrlDownloadOptions" accepts the standard TLS client options of

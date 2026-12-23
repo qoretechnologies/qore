@@ -252,6 +252,8 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_10 Version 1.10
+    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
+      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
     - the token signer of a client also gets the \c url of the token request, and can return no value, so that the
       request is sent without the header; see
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
@@ -7718,8 +7720,14 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (opts.logger instanceof LoggerInterface) {
                 mgr_opts.logger = cast<LoggerInterface>(opts.logger);
             }
-            if (opts.proxy) {
-                mgr_opts.proxy_url = opts.proxy;
+            if (exists opts.proxy) {
+                if (opts.proxy.typeCode() != NT_STRING) {
+                    throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                        opts.proxy.type());
+                }
+                if (opts.proxy.val()) {
+                    mgr_opts.proxy_url = opts.proxy;
+                }
             }
             if (exists opts.max_redirects) {
                 mgr_opts.max_redirects = opts.max_redirects;
