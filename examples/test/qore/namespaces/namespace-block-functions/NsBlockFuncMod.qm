@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# NsBlockFuncMod.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+# a user module that declares one namespace in several blocks, each with a function of the same name, and a function
+# of that name in the module's root namespace (namespace-block-functions.qtest)
+
+module NsBlockFuncMod {
+    version = "1.0";
+    desc = "namespace blocks with functions of the same name";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace NsBlockFuncMod {
+    public int sub f() { return 1; }
+    public namespace Inner { public int sub f() { return 11; } }
+}
+
+public namespace NsBlockFuncMod {
+    public int sub f(int x) { return 2 + x; }
+    public namespace Inner { public int sub f(int x) { return 12 + x; } }
+}
+
+public namespace NsBlockFuncMod {
+    public int sub f(string x) { return 3; }
+}

@@ -1,0 +1,276 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# namespace-block-functions.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A namespace can be declared in several blocks, each with functions of the same name as functions of other namespaces
+# and of the root namespace; the blocks are merged into one namespace (qore#9784).  An unqualified call finds the
+# function that it found in Qore 3.0.0.  A namespace block that is refused, and a block with a declaration that is
+# refused, report their errors, and the code after them is still parsed: its own errors are reported too, and the
+# error of a refused namespace names it.  The same holds for blocks given in several parse calls, after a rollback,
+# and in a user module.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/namespace-block-functions"
+%requires QUnit
+
+%exec-class NamespaceBlockFunctionsTest
+
+class NamespaceBlockFunctionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("NamespaceBlockFunctionsTest", "1.0") {
+        addTestCase("a namespace in several blocks with functions of the same name", \mergedBlocksTest());
+        addTestCase("nested namespaces in several blocks", \nestedBlocksTest());
+        addTestCase("unqualified calls of functions of several namespaces", \unqualifiedCallTest());
+        addTestCase("a refused namespace block", \refusedNamespaceTest());
+        addTestCase("a block with a refused declaration", \refusedDeclarationTest());
+        addTestCase("namespace blocks with a syntax error", \syntaxErrorTest());
+        addTestCase("a block of a namespace whose function exists already", \existingFunctionTest());
+        addTestCase("blocks given in several parse calls and after a rollback", \pendingParseTest());
+        addTestCase("a user module with a namespace in several blocks", \moduleTest());
+        set_return_value(main());
+    }
+
+    #! returns the descriptions of the parse errors of \a src, in the order in which they are reported
+    private static list<string> parseErrors(string src, string label) {
+        Program p(PO_NEW_STYLE);
+        list<string> rv = ();
+        try {
+            p.parse(src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                push rv, e.desc;
+            }
+        }
+        return rv;
+    }
+
+    #! asserts that one of \a errors matches \a rx
+    private assertError(list<string> errors, string rx, string label) {
+        assertTrue((select errors, regex($1, rx)).size() > 0, sprintf("%s: %y in %y", label, rx, errors));
+    }
+
+    mergedBlocksTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace A { public int sub f() { return 1; } } "
+            "namespace A { public int sub f(int x) { return 2 + x; } } "
+            "int sub f(string x) { return 3; } "
+            "namespace A { public int sub f(string x) { return 4; } } "
+            "namespace B { public int sub f() { return 5; } } "
+            "namespace A { public int sub g() { return f(\"x\") + B::f(); } } "
+            "list<int> sub get() { return (A::f(), A::f(1), f(\"x\"), A::f(\"x\"), B::f(), A::g()); }", "merged");
+        assertEq((1, 3, 3, 4, 5, 9), p.callFunction("get"));
+    }
+
+    nestedBlocksTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace A { namespace C { public int sub f() { return 1; } } public class K {} } "
+            "namespace A { namespace C { public int sub f(int x) { return 2; } } } "
+            "namespace A { namespace C { namespace D { public int sub f() { return 3; } } } } "
+            "namespace A { namespace C { namespace D { public int sub f(int x) { return 4; } } } } "
+            "int sub f(string x) { return 5; } "
+            "list<int> sub get() { return (A::C::f(), A::C::f(1), A::C::D::f(), A::C::D::f(1), f(\"x\")); }",
+            "nested");
+        assertEq((1, 2, 3, 4, 5), p.callFunction("get"));
+    }
+
+    #! an unqualified call finds the function that it found in Qore 3.0.0 (also checked by parser/issue-55.qtest)
+    unqualifiedCallTest() {
+        # functions of the same name in namespaces of the same depth
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace A { public string sub f() { return \"A\"; } } "
+            "namespace B { public string sub f() { return \"B\"; } } "
+            "string sub get() { return f(); }", "same-depth");
+        assertEq("B", p.callFunction("get"));
+
+        # a function of a nested namespace, whose variant takes the argument of the call
+        p = new Program(PO_NEW_STYLE);
+        p.parse("namespace A { public string sub i(string s) { return \"A::i\"; } } "
+            "namespace B { namespace C { public string sub i(int x) { return \"B::C::i\"; } } } "
+            "string sub get() { return i(1); }", "nested-depth");
+        assertEq("B::C::i", p.callFunction("get"));
+
+        # functions of nested namespaces of one namespace: the namespace declared first
+        p = new Program(PO_NEW_STYLE);
+        p.parse("namespace A { namespace C { public string sub f() { return \"C\"; } } "
+            "namespace B { public string sub f() { return \"B\"; } } "
+            "namespace Z { public string sub f() { return \"Z\"; } } } "
+            "string sub get() { return f(); }", "nested-siblings");
+        assertEq("C", p.callFunction("get"));
+
+        # a block of a namespace merged after a block of another namespace: the merged function
+        p = new Program(PO_NEW_STYLE);
+        p.parse("namespace A { public string sub f() { return \"A\"; } } "
+            "namespace B { public string sub f() { return \"B\"; } } "
+            "namespace A { public string sub f(int x) { return \"A1\"; } } "
+            "list<string> sub get() { return (f(), f(1)); }", "merged-last");
+        assertEq(("A", "A1"), p.callFunction("get"));
+    }
+
+    refusedNamespaceTest() {
+        list<string> errors = parseErrors("class X {} "
+            "namespace X { public int sub f() { return 1; } } "
+            "namespace Y { public int sub f(int x) { return 2; } } "
+            "int sub f(string x) { return 3; } "
+            "namespace Y { public int sub f(string x) { return 4; } } "
+            "namespace Z { public int sub h() { return 5; } } "
+            "class X2 {} namespace X2 { public int sub h() { return 6; } } "
+            "int sub call() { return h() + f(\"x\"); } "
+            "class Late {} class Late {}", "refused-ns");
+        assertError(errors, "namespace name 'X' collides with class 'X'", "refused namespace");
+        assertError(errors, "namespace name 'X2' collides with class 'X2'", "second refused namespace");
+        # the functions of the refused namespaces are not found, the others are: no other error
+        assertEq(3, errors.size(), sprintf("%y", errors));
+        assertError(errors, "class 'Late' already exists", "code after the refused namespace");
+
+        # a refused namespace with a nested namespace in two blocks, the first without a function: the functions of
+        # the second block are given to the first; later declarations of the same name in the same parse call
+        hash<string, string> merged_rows = {
+            "nested block merged into a block with a constant":
+                "class A2 {} namespace A2 { namespace B { const X = 1; } "
+                "namespace B { public int sub k4f() { return 1; } } } "
+                "int sub k4f() { return 2; } int sub call() { return k4f(); }",
+            "nested block merged into a block with a class, later functions in several namespaces":
+                "class A2 {} namespace A2 { namespace B { class Q {} } "
+                "namespace B { public int sub k4f() { return 1; } } } "
+                "namespace C { public int sub k4f() { return 3; } namespace D { public int sub k4f() { return 4; } } } "
+                "int sub call() { return k4f(); }",
+            "refused namespace nested in a namespace":
+                "namespace Z { class A2 {} namespace A2 { namespace B { const X = 1; } "
+                "namespace B { public int sub k4f() { return 1; } } } } "
+                "int sub k4f() { return 2; } int sub call() { return k4f(); }",
+        };
+        foreach hash<auto> row in (merged_rows.pairIterator()) {
+            errors = parseErrors(row.value, "refused-merged");
+            assertEq(1, errors.size(), row.key + sprintf(": %y", errors));
+            assertError(errors, "namespace name 'A2' collides with class 'A2'", row.key);
+        }
+    }
+
+    refusedDeclarationTest() {
+        list<string> errors = parseErrors("namespace A { namespace C { public int sub f() { return 1; } } "
+            "public class B {} public class B {} } "
+            "namespace A { namespace C { public int sub f(int x) { return 2; } } } "
+            "int sub f(string x) { return 3; } "
+            "namespace A { public class B2 {} public class B2 {} } "
+            "class Late {} class Late {}", "refused-decl");
+        assertError(errors, "'B'", "duplicate class B");
+        assertError(errors, "'B2'", "duplicate class B2 after the merge");
+        assertError(errors, "class 'Late' already exists", "code after the refused declarations");
+    }
+
+    syntaxErrorTest() {
+        # nested blocks with functions in a block that has a syntax error, then functions of the same names
+        list<list<string>> rows = (
+            ("namespace Outer { namespace Inner { public int sub f() { return 1; } } int ; } ; "
+                "public int sub f(int x) { return 2; }", "unexpected ';'"),
+            ("namespace Outer { namespace Inner { public int sub f() { return 1; } } "
+                "namespace In2 { public int sub g() { return 1; } } ) ; "
+                "int sub f(int x) { return 2; } int sub g(int x) { return 2; }", "unexpected '\\)'"),
+            ("namespace Outer { namespace Inner { namespace Deep { public int sub f() { return 1; } } } int ; } ; "
+                "public int sub f(int x) { return 2; }", "unexpected ';'"),
+        );
+        int i = 0;
+        foreach list<string> row in (rows) {
+            string label = sprintf("syntax error %d", ++i);
+            list<string> errors = parseErrors(row[0], label);
+            assertEq(1, errors.size(), sprintf("%s: %y", label, errors));
+            assertError(errors, row[1], label);
+        }
+        # the parse call with the error is rolled back; the names are declared again in the next one
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE, True);
+        try {
+            p.parse("namespace Outer { namespace Inner { public int sub f() { return 1; } } int ; } ; "
+                "public int sub f(int x) { return 2; }", "syntax-error-then-call");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err, "the syntax error");
+        }
+        p.parse("namespace Outer { namespace Inner { public int sub f() { return 1; } } } "
+            "public int sub f(int x) { return 2; } int sub call() { return f(5) + Outer::Inner::f(); }", "call");
+        assertEq(3, p.callFunction("call"), "the functions declared again after the syntax error");
+    }
+
+    existingFunctionTest() {
+        string f = "fuuuuuuuuuuuuuuuuuuuuuuuuuuuuu";
+        string err = "variant " + f + "\\(int x\\) cannot be added to an existing function";
+        # a function committed in an earlier parse call, then a block with a variant of it and later declarations
+        list<hash<auto>> rows = (
+            {"label": "new variant", "srcs": (
+                "namespace A { public int sub " + f + "() { return 1; } }",
+                "namespace A { public int sub " + f + "(int x) { return 2; } } int sub get() { return " + f
+                    + "(1); }"),
+            "error": err},
+            {"label": "new variant and other declarations", "srcs": (
+                "namespace A { public int sub " + f + "() { return 1; } }",
+                "namespace A { public int sub " + f + "(int x) { return 2; } } namespace B { public int sub " + f
+                    + "(string x) { return 3; } } int sub fuuuuuuuuuuuuuuuuuuuuuuuuuuuuv() { return 4; } "
+                    "int sub get() { return " + f + "(1) + fuuuuuuuuuuuuuuuuuuuuuuuuuuuuv(); }"),
+            "error": err},
+            {"label": "nested block and a function of its parent", "srcs": (
+                "namespace O { namespace C { public int sub " + f + "() { return 1; } } }",
+                "namespace O { namespace C { public int sub " + f + "(int x) { return 2; } } public int sub " + f
+                    + "(string x) { return 3; } } int sub get() { return " + f + "(\"a\"); }"),
+            "error": err},
+            {"label": "both blocks in one parse call", "srcs": (
+                "namespace A { public int sub " + f + "() { return 1; } } namespace A { public int sub " + f
+                    + "(int x) { return 2; } } int sub get() { return " + f + "(1); }",),
+            "result": 2},
+        );
+        foreach hash<auto> row in (rows) {
+            Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE, True);
+            try {
+                foreach string src in (row.srcs) {
+                    p.parse(src, row.label + " " + $#);
+                }
+                assertEq(row.result, p.callFunction("get"), row.label);
+            } catch (hash<ExceptionInfo> ex) {
+                assertNothing(row.result, sprintf("%s: %s: %s", row.label, ex.err, ex.desc));
+                assertRegex(row.error, ex.desc, row.label);
+            }
+        }
+        # a variant of a system function in a block of its namespace, with and without later declarations
+        foreach string src in ("namespace Qore { public int sub get_object_unique_hash(int a, int b, int c, int d) "
+                "{ return 2; } } namespace B { public int sub get_object_unique_hash(string x, string y, string z) "
+                "{ return 3; } } int sub zz() { return 4; } int sub get() { return zz(); }",
+                "namespace Qore { int sub get_object_unique_hash(int a, int b, int c, int d) { return 2; } } "
+                "int sub get() { return get_object_unique_hash(1, 2, 3, 4); }") {
+            list<string> errors = parseErrors(src, "system function " + $#);
+            assertEq(1, errors.size(), sprintf("system function %d: %y", $#, errors));
+            assertError(errors, "variant get_object_unique_hash\\(int a, int b, int c, int d\\) cannot be added "
+                "to an existing function", "system function " + $#);
+        }
+    }
+
+    pendingParseTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE, True);
+        p.parsePending("namespace A { public int sub f() { return 1; } }", "pending-1");
+        p.parsePending("namespace A { public int sub f(int x) { return 2; } }", "pending-2");
+        p.parsePending("int sub f(string x) { return 3; }", "pending-3");
+        p.parseCommit();
+        p.parsePending("namespace A { public int sub g() { return 4; } } "
+            "namespace B { public int sub f() { return 5; } }", "pending-4");
+        p.parseCommit();
+        # a parse that fails is rolled back, and the names that it declared can be declared again
+        try {
+            p.parsePending("namespace C { public int sub f() { return 6; } } class XC {} namespace XC {} "
+                "namespace C { public int sub f(int x) { return 7; } }", "pending-fail");
+            p.parseCommit();
+            assertTrue(False, "the parse that declares a namespace with the name of a class fails");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err);
+        }
+        p.parse("namespace C { public int sub f() { return 8; } } "
+            "namespace C { public int sub f(int x) { return 9; } } "
+            "list<int> sub get() { return (A::f(), A::f(1), f(\"x\"), A::g(), B::f(), C::f(), C::f(1)); }",
+            "after-rollback");
+        assertEq((1, 2, 3, 4, 5, 8, 9), p.callFunction("get"));
+    }
+
+    moduleTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("NsBlockFuncMod");
+        p.parse("int sub f(string x) { return 4; } "
+            "list<int> sub get() { return (NsBlockFuncMod::f(), NsBlockFuncMod::f(1), NsBlockFuncMod::f(\"x\"), "
+            "NsBlockFuncMod::Inner::f(), NsBlockFuncMod::Inner::f(1), f(\"x\")); }", "module");
+        assertEq((1, 3, 3, 11, 13, 4), p.callFunction("get"));
+    }
+}

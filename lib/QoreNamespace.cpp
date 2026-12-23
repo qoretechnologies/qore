@@ -723,6 +723,11 @@ qore_ns_private::~qore_ns_private() {
     // the namespace of a module is purged when the module is deleted, before the types are freed; one destroyed
     // afterwards with content (by its C++ static destructor) would release Qore values after their types
     assert(!module_owned || !qore_types_deleted.load(std::memory_order_acquire) || isReleased());
+    // a namespace block destroyed without being added (refused, or deleted by the parser's error recovery): the pending
+    // function map refers to none of its functions from now on (qore#9784)
+    if (pend_func_root && !getRoot()) {
+        pend_func_root->parseReleaseFunctions(*this);
+    }
     purge();
 
     // Clean up typedef entries
@@ -5996,6 +6001,81 @@ void qore_ns_private::addGlobalVars(gvlist_t& pend_gvlist) {
 }
 */
 
+// finds the function \a name of the tree of \a ns at the lowest depth, the one declared last at the same depth
+static void parse_find_pending_function(qore_ns_private& ns, const char* name, FunctionEntry*& best) {
+    FunctionEntry* fe = ns.func_list.findNode(name);
+    if (fe && (!best || ns.depth < best->getNamespace()->depth
+            || (ns.depth == best->getNamespace()->depth && fe->getDeclSeq() > best->getDeclSeq()))) {
+        best = fe;
+    }
+    for (nsmap_t::iterator i = ns.nsl.nsmap.begin(), e = ns.nsl.nsmap.end(); i != e; ++i) {
+        parse_find_pending_function(*qore_ns_private::get(*i->second), name, best);
+    }
+}
+
+// removes the entries of the pending function map that give a function of the tree of \a ns; their names are added
+// to \a names
+static void parse_release_pending_functions(fmap_t& pend_fmap, const qore_ns_private& ns,
+        std::vector<std::string>& names) {
+    for (fl_map_t::const_iterator i = ns.func_list.begin(), e = ns.func_list.end(); i != e; ++i) {
+        fmap_t::iterator fi = pend_fmap.find(i->first);
+        if (fi == pend_fmap.end()) {
+            continue;
+        }
+        if (fi->second.obj == i->second) {
+            names.push_back(i->first);
+            pend_fmap.erase(fi);
+        } else {
+            // an entry of another function whose key is the name of this one
+            pend_fmap.rekeyReleased(i->second);
+        }
+    }
+    for (nsmap_t::const_iterator i = ns.nsl.nsmap.begin(), e = ns.nsl.nsmap.end(); i != e; ++i) {
+        parse_release_pending_functions(pend_fmap, *qore_ns_private::get(*i->second), names);
+    }
+}
+
+// removes the entries of the pending function map that give a function of the tree of \a ns; allocates no memory
+static void parse_drop_pending_functions(fmap_t& pend_fmap, const qore_ns_private& ns) noexcept {
+    for (fl_map_t::const_iterator i = ns.func_list.begin(), e = ns.func_list.end(); i != e; ++i) {
+        fmap_t::iterator fi = pend_fmap.find(i->first);
+        if (fi == pend_fmap.end()) {
+            continue;
+        }
+        if (fi->second.obj == i->second) {
+            pend_fmap.erase(fi);
+        } else {
+            pend_fmap.rekeyReleased(i->second);
+        }
+    }
+    for (nsmap_t::const_iterator i = ns.nsl.nsmap.begin(), e = ns.nsl.nsmap.end(); i != e; ++i) {
+        parse_drop_pending_functions(pend_fmap, *qore_ns_private::get(*i->second));
+    }
+}
+
+void qore_root_ns_private::parseReleaseFunctions(const qore_ns_private& ns) noexcept {
+    std::vector<std::string> names;
+    try {
+        parse_release_pending_functions(pend_fmap, ns, names);
+    } catch (std::bad_alloc&) {
+        // the entries are removed in any case; no other function is given their names
+        parse_drop_pending_functions(pend_fmap, ns);
+        return;
+    }
+    for (const std::string& name : names) {
+        FunctionEntry* best = nullptr;
+        parse_find_pending_function(*this, name.c_str(), best);
+        if (!best) {
+            continue;
+        }
+        // as in addPendingVariantIntern(): only if the committed map has no function of the name at a lower depth
+        fmap_t::iterator i = fmap.find(best->getName());
+        if (i == fmap.end() || i->second.depth() > best->getNamespace()->depth) {
+            pend_fmap.update(best->getName(), best);
+        }
+    }
+}
+
 qore_ns_private* qore_ns_private::parseAddNamespace(QoreNamespace* nns) {
     std::unique_ptr<QoreNamespace> nnsh(nns);
 
@@ -6012,7 +6092,7 @@ qore_ns_private* qore_ns_private::parseAddNamespace(QoreNamespace* nns) {
 
     // raise an exception if namespace collides with an object name
     if (classList.find(nns->getName())) {
-        parse_error(*nns->priv->loc, "namespace name '%s' collides with class '%s'", ns->getName(), ns->getName());
+        parse_error(*nns->priv->loc, "namespace name '%s' collides with class '%s'", nns->getName(), nns->getName());
         return nullptr;
     }
 
@@ -7349,7 +7429,23 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     // assimilate hashdecls
     hashDeclList.assimilate(pns->hashDeclList, *this, &pending_hashdecl_names);
 
-    // assimilate pending functions
+    // a block in no tree whose functions the pending function map indexed gives them to this namespace: if it is in no
+    // tree either, it releases the entries when it is destroyed without being added (qore#9784)
+    if (pns->pend_func_root && !getRoot()) {
+        pend_func_root = pns->pend_func_root;
+    }
+
+    // assimilate pending functions; a function of the block that this namespace has is merged into the function of
+    // this namespace, which the pending function map refers to from now on (qore#9784)
+    {
+        qore_root_ns_private* rpriv = getRootNS()->rpriv;
+        for (fl_map_t::const_iterator i = pns->func_list.begin(), e = pns->func_list.end(); i != e; ++i) {
+            FunctionEntry* keep = func_list.findNode(i->first);
+            if (keep) {
+                rpriv->parseFunctionMerged(i->second, keep);
+            }
+        }
+    }
     func_list.assimilate(pns->func_list, this, &pending_func_names);
 
     // Drop enum value namespaces for imported duplicate public enums before
@@ -7474,6 +7570,11 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
 
     // assimilate target namespace list
     nsl.parseAssimilate(pns->nsl, this, &pending_ns_names);
+
+    // nothing of the block is left: its functions and namespaces were moved or merged above, so the pending function
+    // map refers to no entry of it (qore#9784)
+    assert(pns->func_list.empty());
+    assert(pns->nsl.nsmap.empty());
 
     // delete source namespace
     //printd(5, "qore_ns_private::parseAssimilate() %p '%s': ASSIMILATED %p '%s' deleting %p '%s'\n", this, name.c_str(), pns, pns->name.c_str(), ans, ans->getName());
