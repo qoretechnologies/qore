@@ -232,6 +232,7 @@ string sub register(string key) {
         addTestCase("Http3ServerPollOperation: deleted session queue", \h3ServerDeletedSessionQueueTest());
         addTestCase("Http3ServerPollOperation: deleted stream queue", \h3ServerDeletedStreamQueueTest());
         addTestCase("Http3ServerPollOperation: queue registered during a check", \h3ServerQueueDuringCheckTest());
+        addTestCase("Http3ServerPollOperation: queue being replaced", \h3ServerQueueBeingReplacedTest());
         addTestCase("HttpWebSocketPollOperationBase: frame callback", \wsServerCallbackTest());
 
         # the callers and creators that stay refused
@@ -552,8 +553,8 @@ string sub register(string key) {
     }
 
     #! the operation stores the object of a new queue before it registers the queue (qore#9678)
-    /** The object is stored after the check has read the operation's members, so only the values that the operation gives
-        the check have it.
+    /** The object is stored after the check has read the operation's members, so only the values that the operation
+        gives the check have it.
     */
     h3ServerQueueDuringCheckTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -578,8 +579,10 @@ string sub register(string key) {
         *hash<ExceptionInfo> err;
         bool started;
         int rc;
+        # the times that the check read the operation
+        int reads = 0;
         code hook = sub (object obj) {
-            if (started || !(obj instanceof Http3ServerPollOperation)) {
+            if (!(obj instanceof Http3ServerPollOperation) || ++reads > 1) {
                 return;
             }
             started = True;
@@ -604,11 +607,54 @@ string sub register(string key) {
             assertRefused(req.op, label + ": stored during the check");
             assertTrue(started, label + ": the check read the members first");
             assertEq(0, rc, label + ": the object is stored");
+            assertEq(1, reads, label + ": the operation gave the object, no second read of the members did");
         }
         assertNothing(err);
         assertRefused(req.op, label + ": registered");
         q.clear();
         assertAccepted(req.op, label + ": without values");
+    }
+
+    #! the values of a queue count until another one has replaced it, also when its object is replaced already
+    h3ServerQueueBeingReplacedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Queue old();
+        old.push(closure());
+        req.op.registerStreamQueue(req.session_id, 0, old);
+        assertRefused(req.op, "the old queue");
+        Queue q();
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        {
+            call_function("dbg_http_hold_at", "h3-queue-object-stored", reached, release, req.op);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    req.op.registerStreamQueue(req.session_id, 0, q);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            }();
+            # run in reverse order: the thread ends also if an assertion fails
+            on_exit done.waitForZero();
+            on_exit call_function("dbg_http_hold_clear");
+            on_exit release.dec();
+            assertEq(0, reached.waitForZero(HangGuard), "the object of the new queue is stored");
+            # the members have the object of the new queue only; the old one is still registered with its value, which
+            # the check cannot reach then
+            string k = key();
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "cannot be checked", \set_app_registry(),
+                (k, capture(req.op)));
+            assertNothing(get_app_registry(k), "not registered");
+        }
+        assertNothing(err);
+        assertAccepted(req.op, "the new queue has replaced the old one");
     }
 
     wsServerCallbackTest() {
