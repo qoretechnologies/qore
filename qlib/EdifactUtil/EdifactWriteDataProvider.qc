@@ -27,6 +27,9 @@
 public namespace EdifactUtil {
     #! EDIFACT write data provider
     /** Provides a data provider interface for writing EDIFACT messages.
+
+        File options are checked at construction. The first record or finishCreate() opens the destination
+        and reports any open error. Discarding an unused provider leaves existing contents intact.
     */
     public class EdifactWriteDataProvider inherits DataProvider::AbstractDataProvider {
         public {
@@ -99,29 +102,33 @@ public namespace EdifactUtil {
             #! The writer
             EdifactAbstractWriter m_writer;
 
-            #! Options
-            *hash<auto> m_opts;
+            #! The checked output destination
+            ProviderOutputStream output;
 
-            #! File path
-            *string m_path;
         }
 
         #! Creates the data provider
         constructor(string path, *hash<auto> opts) {
-            m_opts = opts;
-            m_path = path;
-            m_writer = new EdifactFileWriter(path, opts);
+            initOutput(path, opts);
         }
 
         #! Creates the data provider from a hash
         constructor(*hash<auto> opts) {
-            m_opts = opts;
-            if (opts.path) {
-                m_path = opts.path;
-                m_writer = new EdifactFileWriter(opts.path, opts);
-            } else {
+            if (!opts.path) {
                 throw "EDIFACT-WRITE-ERROR", "'path' must be provided";
             }
+            initOutput(opts.path, opts);
+        }
+
+        private:internal initOutput(string path, *hash<auto> opts) {
+            check_creator_file_access("the path of an EDIFACT file writer");
+            output = new ProviderOutputStream(path, opts.file_flags ?? (O_CREAT | O_WRONLY | O_TRUNC), 0644);
+            m_writer = new EdifactWriter(output, opts);
+        }
+
+        private auto finishCreateImpl() {
+            # more records can follow
+            output.finish(True);
         }
 
         #! Returns the data provider name
@@ -137,6 +144,7 @@ public namespace EdifactUtil {
         #! Creates a record (writes a segment)
         *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
             if (rec.tag && rec.elements) {
+                output.start();
                 m_writer.writeSegment(rec.tag, rec.elements);
             } else {
                 throw "EDIFACT-WRITE-ERROR", "record must have 'tag' and 'elements' keys";

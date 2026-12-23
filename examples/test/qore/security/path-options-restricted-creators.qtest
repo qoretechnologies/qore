@@ -12,6 +12,7 @@
 %requires DataProvider
 %requires NdjsonDataProvider
 %requires YamlDocumentDataProvider
+%requires JsonFileDataProvider
 %requires CsvUtil
 %requires FixedLengthUtil
 %requires EdifactUtil
@@ -40,6 +41,7 @@ class PathOptionsRestrictedCreatorsTest inherits QUnit::Test {
 %requires DataProvider
 %requires NdjsonDataProvider
 %requires YamlDocumentDataProvider
+%requires JsonFileDataProvider
 %requires CsvUtil
 %requires FixedLengthUtil
 %requires EdifactUtil
@@ -57,6 +59,9 @@ class TestFtpPoller inherits FtpPoller {
     constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts) {}
     singleFileEvent(hash<FtpPollerFileEventInfo> event) {}
     postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {}
+}
+object sub makeProvider(string cls, *softlist<auto> args) {
+    return create_object_args(cls, args);
 }
 # creates the object with the given arguments and uses it
 string sub create(string cls, *softlist<auto> args, string op) {
@@ -79,6 +84,7 @@ string sub use(object o, string op) {
     switch (op) {
         case \"register\": o.registerPackage(\"/etc\", {\"name\": \"m\"}); break;
         case \"search\": o.searchRecords(); break;
+        case \"finish\": o.finishCreate(); break;
         case \"create\": o.createRecord({\"tag\": \"PID\", \"fields\": (\"a\",)}); break;
     }
     return \"ok\";
@@ -125,13 +131,20 @@ string sub err(hash<ExceptionInfo> ex) {
             "yaml document read": ("YamlDocumentDataProvider::YamlDocumentReadDataProvider", ({"path": input},),
                 "search", True),
             "csv read": ("CsvUtil::CsvReadDataProvider", (input,), "search", True),
-            "csv write": ("CsvUtil::CsvWriteDataProvider", (out,), "none", False),
+            "csv write": ("CsvUtil::CsvWriteDataProvider", (out,), "finish", True),
+            "csv location": ("CsvUtil::CsvWriteDataProvider", ({"path": out},), "finish", True),
+            "json location": ("JsonFileDataProvider::JsonFileWriteDataProvider", ({"path": out},), "finish", True),
+            "yaml location": ("YamlDocumentDataProvider::YamlDocumentWriteDataProvider", ({"path": out},),
+                "finish", True),
             "fixed-length read": ("FixedLengthUtil::FixedLengthReadDataProvider",
                 (input, {"r": {"a": {"length": 1, "type": "string"}}}), "none", False),
             "fixed-length write": ("FixedLengthUtil::FixedLengthWriteDataProvider",
-                (out, {"r": {"a": {"length": 1, "type": "string"}}}), "none", False),
+                (out, {"r": {"a": {"length": 1, "type": "string"}}}), "finish", True),
+            "fixed-length location": ("FixedLengthUtil::FixedLengthWriteDataProvider",
+                ({"path": out, "spec": {"r": {"a": {"length": 1, "type": "string"}}}},), "finish", True),
             "edifact read": ("EdifactUtil::EdifactReadDataProvider", (input,), "none", False),
-            "edifact write": ("EdifactUtil::EdifactWriteDataProvider", (out,), "none", False),
+            "edifact write": ("EdifactUtil::EdifactWriteDataProvider", (out,), "finish", True),
+            "edifact location": ("EdifactUtil::EdifactWriteDataProvider", ({"path": out},), "finish", True),
             "edifact schema": ("EdifactUtil::EdifactSchemaDataProvider", ({"release": "D96A", "dir": tmp.path},),
                 "none", False),
             "hl7v2 read": ("Hl7v2Util::Hl7v2ReadDataProvider", ({"path": input},), "none", False),
@@ -165,6 +178,21 @@ string sub err(hash<ExceptionInfo> ex) {
             string cls = i.value[0];
             list<auto> args = i.value[1];
             string op = i.value[2];
+            if (op == "finish" || op == "create") {
+                assertEq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("create", cls, args, "none"),
+                    "constructor " + desc);
+                Program restricted = getProgram("sandbox", mode);
+                # the CSV, fixed-length and EDIFACT providers check the path when they are created
+                string err;
+                try {
+                    object provider = restricted.callFunction("makeProvider", cls, args);
+                    err = getProgram("host", mode).callFunction("lent", provider, op);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("FILESYSTEM-ACCESS-DENIED", err, "sandbox provider lent to host " + desc);
+                assertFalse(is_file(out), "sandbox provider, nothing written " + desc);
+            }
             assertEq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("create", cls, args, op),
                 "nofs " + desc);
             assertFalse(is_file(out), "nofs, nothing written " + desc);

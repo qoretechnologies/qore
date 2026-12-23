@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler
+%requires(reexport) FileLocationHandler >= 3.6
 %requires json
 %requires Util
 
@@ -34,7 +34,7 @@
 module JsonFileDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing standard JSON file read/write support and data provider integration";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -89,6 +89,14 @@ module JsonFileDataProvider {
     @endcode
 
     @section jsonfiledataprovider_relnotes Release Notes
+
+    @subsection jsonfiledataprovider_v1_1 JsonFileDataProvider v1.1
+    - The write provider resolves a relative output path when it is created, so that a later change of the current
+      directory cannot redirect the write
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - After a failed write to a location, the receiver of the data gets an error, not a partial output as complete data
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - \c commit() waits until the output is complete and raises its errors
 
     @subsection jsonfiledataprovider_v1_0 JsonFileDataProvider v1.0
     - initial release

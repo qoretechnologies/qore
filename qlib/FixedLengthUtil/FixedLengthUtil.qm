@@ -27,14 +27,14 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler
+%requires(reexport) FileLocationHandler >= 3.6
 
 %modern
 
 module FixedLengthUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc    = "user module for working with files with fixed length lines";
     author  = "Jiri Vaclavik <jiri.vaclavik@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -142,6 +142,15 @@ module FixedLengthUtil {
 */
 /** @page fixedlengthutil_relnotes Release Notes
 
+
+    @section fixedlengthutil_v1_8 Version 1.8
+    - A write provider opens its output with the first record or with \c finishCreate(), which also makes the file of an
+      empty result, and no longer when it is created: inspecting or discarding a provider leaves the destination
+      untouched, and code that relied on the constructor to make or empty the file must call \c finishCreate(). The output
+      is opened with the access of the code that created the provider, also if the provider was lent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - The write provider completes its output with \c finishCreate(): a location that is not a local file takes no more
+      records then (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 
     @section fixedlengthutil_v1_7 Version 1.7
     - the constructors of @ref FixedLengthUtil::FixedLengthFileIterator "FixedLengthFileIterator" and

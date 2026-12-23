@@ -159,6 +159,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     private {
         #! Provider options
         hash<YamlDocumentWriteDataProviderOptions> opts;
+        *code<OutputStreamWrapper()> opener;
 
         #! Internal buffer for YAML content
         string buffer = "";
@@ -178,6 +179,9 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "provide one or the other, not both";
         }
         opts = options;
+        if (opts.path) {
+            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
+        }
     }
 
     #! Creates the provider from untyped options
@@ -186,6 +190,9 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         if (exists opts.path && exists opts.stream) {
             throw "YAML-WRITE-OPTION-ERROR", "options `path` and `stream` are mutually exclusive; "
                 "provide one or the other, not both";
+        }
+        if (opts.path) {
+            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
         }
     }
 
@@ -247,12 +254,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     commit() {
         binary data = getData();
         if (opts.path) {
-            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(opts.path);
-            on_exit {
-                os.close();
-                os.waitForIo();
-            }
-            os.write(data);
+            ProviderOutputStream::writeAll(opener(), data);
         } else if (opts.stream) {
             opts.stream.write(data);
         }

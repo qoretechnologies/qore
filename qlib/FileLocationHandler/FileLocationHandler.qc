@@ -999,6 +999,27 @@ public class AbstractFileLocationHandler {
         return AbstractFileLocationHandler::callMaskedIntern(location, path, c);
     }
 
+    #! Binds an expanded local path while keeping the masking of both the location and the path at open
+    /** @param location the location string without the scheme and options
+        @param open_file the code that opens the path
+        @param check_policy whether the file-system policy in force must allow the path now
+    */
+    private static code<OutputStreamWrapper()> prepareMaskedOutput(string location, code open_file,
+            bool check_policy) {
+        string given = AbstractFileLocationHandler::callMasked(location, string sub (string p) { return p; });
+        string path = absolute_path(given) || !given ? given : getcwd2() + DirSep + given;
+        if (check_policy) {
+            AbstractFileLocationHandler::callMaskedIntern(location, path, sub (string p) {
+                check_output_file_policy(p);
+            });
+        }
+        return OutputStreamWrapper sub () {
+            return AbstractFileLocationHandler::callMaskedIntern(location, path, OutputStreamWrapper sub (string p) {
+                return open_output_file(p, given, open_file);
+            });
+        };
+    }
+
     #! Refuses a location or path that cannot be used as a file path: one with a NUL character or one that is not
     #! valid in its encoding
     /** The file classes would give such a path in an escaped form in their error, which cannot be masked, so it is
@@ -1892,6 +1913,53 @@ getHandlerNames
     static OutputStreamWrapper getOutputStreamForLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, False);
         return info.handler.getOutputStream(info.scheme, info.location, info.opts);
+    }
+
+    #! Checks output options and the creator's access now and returns code to open that destination later
+    /** Local environment variables and relative paths are resolved once, before the provider can be lent.
+
+        The code that is returned gives no more access than getOutputStreamForLocation(): the caller of this method is
+        checked as there, and the policies of the sandboxes that govern the caller of this method and the code that
+        opens the destination apply when it is opened.
+
+        @param location the location to write
+        @param local if given, it is set to whether the location is a local file; the file-system policy in force must
+        then allow such a file already now, and the parse options of the code that opens the destination are not
+        checked again, as those of the caller of this method have been checked
+
+        @return code that opens the location when it is called, as getOutputStreamForLocation() does
+
+        @throw FILESYSTEM-ACCESS-DENIED \a local was given, and the policy in force does not allow the local file
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+        @throw PERMISSION-DENIED the calling code is restricted from a functional domain of the location's handler
+
+        @note This method is for library code that implements write providers; see
+        @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream". Library code that uses a location that
+        its caller gives calls checkCallerLocation() first, as this method does not refuse the code that a lent object
+        was lent to
+
+        @since FileLocationHandler 3.6
+    */
+    static code<OutputStreamWrapper()> prepareOutputStreamForLocation(string location, *reference<bool> local) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, False);
+        bool is_local = info.handler instanceof FileLocationHandlerFile;
+        bool check_policy = exists local;
+        if (check_policy) {
+            local = is_local;
+        }
+        if (is_local) {
+            return cast<FileLocationHandlerFile>(info.handler).prepareFileOutput(info.location, info.opts,
+                check_policy);
+        }
+        int domains = info.handler.getCallerDomains(info.scheme, info.opts);
+        check_creator_domain_access(domains, "the output location");
+        return OutputStreamWrapper sub () {
+            *FileLocationCallerExemption exemption;
+            if (check_policy && domains) {
+                exemption = new FileLocationCallerExemption(info.handler, info.scheme, domains);
+            }
+            return info.handler.getOutputStream(info.scheme, info.location, info.opts);
+        };
     }
 
     #! Returns a list of all handler names

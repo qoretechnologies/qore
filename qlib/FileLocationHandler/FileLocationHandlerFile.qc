@@ -271,10 +271,24 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         - Supports environment variable substitution in \a location
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return AbstractFileLocationHandler::callMasked(location, OutputStreamWrapper sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, FileLocationHandlerFile::fileOpener(opts));
+    }
+
+    #! Returns the same opener with environment substitution done at provider construction
+    /** The caller and the options are checked as in getOutputStream()
+    */
+    code<OutputStreamWrapper()> prepareFileOutput(string location, *hash<auto> opts, bool check_policy = False) {
+        check_creator_file_access("the output file location");
+        opts = FileLocationHandler::checkOptions("file://" + location, self, opts, False, False, False);
+        return AbstractFileLocationHandler::prepareMaskedOutput(location, FileLocationHandlerFile::fileOpener(opts),
+            check_policy);
+    }
+
+    private static code<OutputStreamWrapper(string)> fileOpener(*hash<auto> opts) {
+        return OutputStreamWrapper sub (string path) {
             return new OutputStreamWrapper(new FileOutputStream(path, opts.append,
                 opts.file_permissions ?? DefaultFilePermissions, opts.encoding), new WaitGroup());
-        });
+        };
     }
 
     #! Gets supported read options
