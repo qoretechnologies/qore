@@ -483,9 +483,6 @@ run_locked_component() (
         if [ -n "$manifest_input_file" ]; then
             rm -f "$manifest_input_file"
         fi
-        if [ -n "$compile_plan_file" ]; then
-            rm -f "$compile_plan_file"
-        fi
     }
     trap cleanup_locked_component EXIT
     trap 'exit 1' HUP INT TERM
@@ -497,7 +494,8 @@ run_locked_component() (
     # Starting the source-order helper separately for each answer makes a large
     # group rescan every member depfile several times for one tiny rebuild.
     if have_source_order && [ -n "$component_selector" ]; then
-        compile_plan_file=$(mktemp "${TMPDIR:-/tmp}/qore-qo-compile-plan.XXXXXX")
+        compile_plan_file=$QORE_QCC_LOCKED_PLAN
+        unset QORE_QCC_LOCKED_PLAN
         # The plan fails with 76 when the component key no longer names a
         # component, which is a graph transition rather than a bad argument, so
         # its status is propagated instead of being flattened to a generic
@@ -789,6 +787,7 @@ with_component_lock() {
         QORE_QCC_COMPONENT_KEY="$component_key" \
         QORE_QCC_COMPONENT_SIZE="$component_size" \
         QORE_QCC_COMPONENT_LOCK="$component_lock" \
+        QORE_QCC_LOCKED_PLAN="$attempt_plan" \
         QORE_QCC_LOCKED_COMPONENT=1 \
             "$QORE_QCC_QORE_EXECUTABLE" "$lock_tool" "$component_lock" \
             "$this_script" "$output" "$source" "$single_script" "$@"
@@ -798,29 +797,20 @@ with_component_lock() {
     QORE_QCC_COMPONENT_KEY="$component_key" \
     QORE_QCC_COMPONENT_SIZE="$component_size" \
     QORE_QCC_COMPONENT_LOCK="$component_lock" \
+    QORE_QCC_LOCKED_PLAN="$attempt_plan" \
     QORE_QCC_LOCKED_COMPONENT=1 \
         "$lock_tool" "$component_lock" "$this_script" \
         "$output" "$source" "$single_script" "$@"
 }
 
-#! Makes the component current, rebuilding the whole component at most once more.
-#  The single rebuild is not a convergence loop.  It answers one of exactly two
-#  conditions, which are deliberately reported apart because they have nothing in
-#  common but their timing:
-#
-#    75  an agent outside the build mutated a member source while qcc was
-#        reading it, which no amount of analysis can order;
-#    76  the build's own dependency graph moved between planning and
-#        publication, so the compile may have used a preload the current graph
-#        would not have chosen.  Identity is re-resolved from the current graph
-#        before the retry, because everything resolved from the superseded one
-#        -- key, size, lock -- may now name a different unit of work.
-#
-#  Neither is retried more than once: a second occurrence means the input is
-#  changing faster than the build can read it, and repeating the compile would
-#  only make correctness depend on winning a race.
+#! Makes the component current. Source edits (75) get one retry. A graph
+#  transition (76) can happen once per neighbour writing its depfile. Keep
+#  retrying until the same source inputs and graph are rejected twice (#9854).
 build_component() {
-    attempt=1
+    source_changes=0
+    previous_sources=
+    rejected_plans=
+    attempt_plan=
     while :; do
         if [ "$component_size" -gt 1 ]; then
             build_group_batch
@@ -832,10 +822,13 @@ build_component() {
             rc=$?
         fi
         if [ "$rc" -eq 0 ]; then
-            # `$?` after a completed `if` is the status of the compound command,
-            # which is 0 whenever an unmatched condition ran no branch -- so the
-            # build status has to be captured in an else branch, never read back
-            # after the `if` that tested it.
+            # Keep the locked compile plan until we have handled its status.
+            # Sampling the graph after unlocking could see a later change.
+            if [ -n "$component_selector" ] && [ -z "$attempt_plan" ]; then
+                attempt_plan=$(mktemp "${TMPDIR:-/tmp}/qore-qo-compile-plan.XXXXXX") || return 1
+                trap 'rm -f "$attempt_plan"' EXIT
+                trap 'exit 1' HUP INT TERM
+            fi
             if with_component_lock "$@"; then
                 rc=0
             else
@@ -848,31 +841,66 @@ build_component() {
         if [ "$rc" -ne 75 ] && [ "$rc" -ne 76 ]; then
             return "$rc"
         fi
-        if [ "$attempt" -ge 2 ]; then
-            if [ "$rc" -eq 75 ]; then
-                echo "$0: inputs of component $component_key moved during its" \
-                    "rebuild; the sources are being changed by something other" \
-                    "than this build" >&2
-            else
-                echo "$0: the dependency graph moved again while component" \
-                    "$component_key was rebuilt; the build's own depfiles are not" \
-                    "stable for the duration of a compile" >&2
+        plan=
+        if [ -s "$attempt_plan" ]; then
+            plan=$(awk -F '\t' '
+                $1 == "source-token" { source = $2 }
+                $1 == "graph-generation" { print source ":" $2; exit }
+            ' "$attempt_plan") || return 1
+        fi
+
+        # A generator can also edit the member between locked attempts.
+        # Compare rejected plans for this singleton (a larger component
+        # goes to the batch above). A missing plan gives no new evidence.
+        if [ -n "$plan" ]; then
+            sources=${plan%%:*}
+            if [ -n "$previous_sources" ] && [ "$sources" != "$previous_sources" ]; then
+                source_changes=$((source_changes + 1))
             fi
+            previous_sources=$sources
+        fi
+        if [ "$rc" -eq 75 ]; then
+            # This edit happened after the plan. Do not count it a second
+            # time when the next plan sees the edited member.
+            source_changes=$((source_changes + 1))
+            previous_sources=
+        fi
+        if [ "$source_changes" -gt 1 ]; then
+            echo "$0: inputs of component $component_key moved during its" \
+                "rebuild; the sources are being changed by something other" \
+                "than this build" >&2
             return 1
         fi
         if [ "$rc" -eq 75 ]; then
             echo "$0: inputs of component $component_key moved during compilation;" \
                 "rebuilding the component once"
         else
+            # A vanished key can also give 76 at lock or plan resolution,
+            # before a compile plan exists. Track those transitions separately.
+            if [ -z "$plan" ]; then
+                graph=$(run_source_order --scc-graph-generation "$context_file") || return 1
+                plan="unresolved:$graph"
+            fi
+            case "$rejected_plans" in
+                *"|$component_key:$plan|"*)
+                    echo "$0: repeated dependency graph transition for component" \
+                        "$component_key with the same inputs ($plan); depfiles are unstable" >&2
+                    return 1
+                    ;;
+            esac
+            rejected_plans="$rejected_plans|$component_key:$plan|"
             echo "$0: the dependency graph changed while component $component_key" \
-                "was compiled; re-resolving its identity and rebuilding it once"
+                "was compiled; re-resolving its identity and rebuilding it"
             # The loop head re-checks the member count and re-resolves the lock
             # from whatever this reports, so a component that gained members in
             # the transition is handed to the shared parse rather than compiled
             # as a singleton it no longer is.
             resolve_component_live || return 1
         fi
-        attempt=$((attempt + 1))
+        # The next lock query can fail before writing another plan.
+        if [ -n "$attempt_plan" ]; then
+            : > "$attempt_plan"
+        fi
     done
 }
 

@@ -154,15 +154,26 @@ qore-qo-source-order --scc-publish --expect SOURCE_TOKEN \
 |!Exit|!Meaning|!Response
 |0|Published|—
 |75|A member source moved away from `--expect`|An agent outside the build edited it. Rebuild the component once; a second occurrence is reported as external interference
-|76|The graph moved away from `--expect-graph`, or the key no longer resolves|The build's own doing. Re-resolve identity from the current graph and rebuild once; never blame anything outside the build
+|76|The graph moved away from `--expect-graph`, or the key no longer resolves|Resolve the component again and retry while the rejected plans are distinct
 |1|Anything else, including an incomplete artifact set|Real failure
 
 Source movement is checked before the graph, so a build whose sources really were
 edited is never told to look at its own scheduler instead.
 
-Neither 75 nor 76 is retried more than once. A second occurrence means the input
-is changing faster than the build can read it, and repeating the compile would
-only make correctness depend on winning a race.
+Several neighbours can each write a depfile while the same component is
+being compiled (#9854). On exit 76 the driver remembers the component key,
+source token and graph generation of the rejected plan. It reads them from
+the locked attempt because another depfile may already have changed the graph
+by the time the lock is released. If the key disappeared before planning,
+the driver tracks the key and observed graph generation separately.
+
+A second rejection of the same combination reports unstable depfiles.
+Returning to an earlier graph is harmless if publication now succeeds.
+Graph changes leave the one retry for source edits available. The driver
+also compares the member source tokens of successive rejected plans so
+that a generator editing the source between attempts cannot keep a cycle
+going indefinitely. Exit 75 charges the same allowance and clears the
+previous token to avoid counting the same edit twice.
 
 ## One group, one scheduler
 
@@ -1641,8 +1652,8 @@ the poll was working around — while `File::lockBlocking()` is available everyw
 A POSIX shell cannot hold an fcntl lock, so `qore-qo-lock LOCKFILE COMMAND...` holds it for as
 long as `COMMAND` runs, and each helper runs its critical section by re-executing itself under
 it. `qore-qo-batch-bootstrap` re-execs whole; `qore-qo-incremental` re-execs one locked attempt
-and keeps its retry loop outside the lock, where it belongs — a 75 or a 76 is answered by
-re-resolving the component's identity, which must happen on the next graph, not this one.
+and keeps its retry loop outside the lock so it can resolve the component's identity
+again on the new graph after exit 76.
 
 Two details are load-bearing:
 
