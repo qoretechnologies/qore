@@ -34,7 +34,7 @@ module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -227,6 +227,12 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_2 ConnectDataProvider Module Version 1.2
+    - @ref ConnectDataProvider::ConnectConnection "ConnectConnection" can be created from a configuration hash, as the
+      other connection classes; without this constructor a stored \c connect:// or \c connects:// connection could not
+      be loaded (\c RUNTIME-OVERLOAD-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9836">issue 9836</a>)
 
     @subsection connectdataprovider_v1_1 ConnectDataProvider Module Version 1.1
     - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
