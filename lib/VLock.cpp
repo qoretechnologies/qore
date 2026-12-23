@@ -44,6 +44,7 @@
 #include <vector>
 
 struct qore_obj_notification_s {
+    //! referenced from the time that the write is noted until all the notifications have run
     QoreObject* obj;
     std::string member;
 
@@ -54,8 +55,11 @@ typedef std::vector<qore_obj_notification_s> qore_notify_list_t;
 
 struct qore_avl_private {
     qore_notify_list_t *notify_list;
-    // A detached parent can disappear during a native callback. Only handoffs pin notification receivers.
-    bool pinned = false;
+    //! the notifications that were noted before a lock handoff: a store that is made again does not note them again
+    size_t handed_off = 0;
+    //! the notifications dropped for a store that is made again; they are not run, and their receivers are released
+    //! with the others, after the lock
+    qore_notify_list_t dropped;
     //! the records of the writes of members of objects watched by data breakpoints that the lvalue made, for the other
     //! Programs, made when the lock is released, after the values are stored (qore#5565); their objects are compared
     //! by address only, never dereferenced
@@ -72,16 +76,6 @@ struct qore_avl_private {
             }
         }
         data_watch_notes->push_back(note);
-    }
-
-    DLLLOCAL void pin() {
-        if (pinned || !notify_list) {
-            return;
-        }
-        for (const auto& notification : *notify_list) {
-            notification.obj->refSelf();
-        }
-        pinned = true;
     }
 
     DLLLOCAL qore_avl_private() : notify_list(0) {
@@ -104,9 +98,23 @@ struct qore_avl_private {
         }
 
         notify_list->push_back(qore_obj_notification_s(obj, mem));
-        if (pinned) {
-            obj->refSelf();
+        // the caller holds the object, which it has just written: once the lock is released, a notification of another
+        // receiver, a native callback, or another thread can release the last other reference to it
+        obj->refSelf();
+    }
+
+    //! drops the notifications noted since the last lock handoff; releases nothing, as the lock is held
+    DLLLOCAL void drop() {
+        if (!notify_list || notify_list->size() == handed_off) {
+            return;
         }
+        // the usual case allocates nothing
+        if (!handed_off && dropped.empty()) {
+            dropped.swap(*notify_list);
+            return;
+        }
+        dropped.insert(dropped.end(), notify_list->begin() + handed_off, notify_list->end());
+        notify_list->erase(notify_list->begin() + handed_off, notify_list->end());
     }
 };
 
@@ -115,8 +123,8 @@ struct qore_avl_private {
 class LValueLockHandoffHelper {
 public:
     DLLLOCAL explicit LValueLockHandoffHelper(AutoVLock& lock) : lock(lock), notifications(lock.priv) {
-        if (notifications) {
-            notifications->pin();
+        if (notifications && notifications->notify_list) {
+            notifications->handed_off = notifications->notify_list->size();
         }
         lock.priv = nullptr;
     }
@@ -168,11 +176,13 @@ AutoVLock::~AutoVLock() {
             //printd(5, "posting notification to object %p, member %s\n", i->obj, i->member.c_str());
             qore_object_ops(i->obj).execMemberNotification(i->member.c_str(), &xsink2);
         }
-        // Keep a detached parent alive through its notification, even if the native callback erased it.
-        if (priv->pinned) {
-            for (const auto& notification : *priv->notify_list) {
-                notification.obj->deref(&xsink2);
-            }
+        // the receivers are released when all of them have been notified (see add()): a receiver that a notification
+        // removed from its container is notified as well, and destroyed here
+        for (const auto& notification : *priv->notify_list) {
+            notification.obj->deref(&xsink2);
+        }
+        for (const auto& notification : priv->dropped) {
+            notification.obj->deref(&xsink2);
         }
         xsink->assimilate(xsink2);
     }
@@ -248,8 +258,8 @@ void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const DataWatchPend
 }
 
 void qore_auto_vlock_ops::dropMemberNotificationsImpl(AutoVLock* b) {
-    if (b->priv && b->priv->notify_list && !b->priv->pinned) {
-        b->priv->notify_list->clear();
+    if (b->priv) {
+        b->priv->drop();
     }
 }
 
