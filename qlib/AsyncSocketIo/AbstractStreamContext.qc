@@ -277,6 +277,26 @@ public class AbstractStreamContext {
         sendData(data, end_stream);
     }
 
+    #! Sends data, waiting for a full send buffer at most until the given time
+    /** Unlike with @ref sendDataWithTimeout(), the wait is not extended when the peer takes some of the data, so that
+        a caller that sends to several peers (a broadcast) can give all of them the same end of the wait.  The send is
+        tried at least once, also after this time.
+
+        The default implementation calls @ref sendDataWithTimeout() with the time left
+
+        @param data the binary payload to send
+        @param deadline_us the end of the wait as a time of the monotonic clock in microseconds (see
+        @ref Qore::clock_get_monotonic_us())
+        @param end_stream if @ref True, signals end of stream after this data
+
+        @throw STREAM-SEND-TIMEOUT the send buffer had no room before this time; the data was not sent
+
+        @since AsyncSocketIo 3.3
+    */
+    sendDataUntil(binary data, int deadline_us, bool end_stream = False) {
+        sendDataWithTimeout(data, max(1, (deadline_us - clock_get_monotonic_us() + 999) / 1000), end_stream);
+    }
+
     #! Returns @ref True if the error of a send means that nothing more can be sent on an HTTP/2 or HTTP/3 stream
     /** The stream or its connection has ended, usually because the peer is gone; this is a normal end of a stream and
         not an error of the sender.  All users of streams share this rule:

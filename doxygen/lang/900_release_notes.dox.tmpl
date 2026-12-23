@@ -712,8 +712,8 @@
 
     @par WebSocket Send Timeout and Minimum Transfer Rate
     The \c send_timeout of @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" bounds the time in which a client
-    takes no data, and a client that stays below the new \c send_min_rate (default: 1 KiB/s; 0 disables it) is
-    disconnected, allowing for the steps in which TCP shows a slow client's progress
+    takes no data; a client below the new \c send_min_rate (default: 1 KiB/s; 0 disables it), or that cannot take a
+    @ref WebSocketHandler::WebSocketHandler::sendAll() "broadcast" within the \c send_timeout, is disconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
 
     @par Library Code Does Not Use the Terminal for Code That Is Restricted From It

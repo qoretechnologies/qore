@@ -186,6 +186,34 @@ public class Http2StreamContext inherits AbstractStreamContext {
         @since AsyncSocketIo 1.0
     */
     sendDataWithTimeout(binary data, timeout timeout_ms, bool end_stream = False) {
+        sendDataBounded(data, timeout_ms, 0, end_stream);
+    }
+
+    #! Sends data on the stream, waiting for a full send buffer at most until the given time
+    /** See @ref AbstractStreamContext::sendDataUntil()
+
+        @param data the binary payload to send
+        @param deadline_us the end of the wait as a time of the monotonic clock in microseconds
+        @param end_stream if @ref True, signals end of stream after this data
+
+        @throw STREAM-SEND-TIMEOUT the send buffer had no room before this time, or the stream ended with its send
+        buffer full; the data was not sent
+
+        @note other exceptions are thrown as by @ref sendDataWithTimeout()
+
+        @since AsyncSocketIo 3.3
+    */
+    sendDataUntil(binary data, int deadline_us, bool end_stream = False) {
+        sendDataBounded(data, 0, deadline_us, end_stream);
+    }
+
+    #! Sends data on the stream for @ref sendDataWithTimeout() and @ref sendDataUntil()
+    /** @param data the binary payload to send
+        @param timeout_ms the maximum time without progress in milliseconds; not limited if not positive
+        @param deadline_us the end of the wait on the monotonic clock in microseconds, or 0 for none
+        @param end_stream if @ref True, signals end of stream after this data
+    */
+    private:internal sendDataBounded(binary data, int timeout_ms, int deadline_us, bool end_stream) {
         checkWebSocketDataFrame(data);
         # the wait is bounded by the timeout of STALLED time, not of total time: a large message that the peer takes
         # slowly (a loaded host) makes progress all the while (issue #7252, as on the client: #6968).  The deadline
@@ -254,6 +282,14 @@ public class Http2StreamContext inherits AbstractStreamContext {
                     }
                     wait_ms = wait_ms < 0 ? rate_check_ms : min(wait_ms, rate_check_ms);
                 }
+            }
+            if (deadline_us) {
+                int left_ms = (deadline_us - clock_get_monotonic_us() + 999) / 1000;
+                if (left_ms <= 0) {
+                    throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the send buffer had no room before the end "
+                        "of the wait; %d bytes were not sent", stream_id, data.size());
+                }
+                wait_ms = wait_ms < 0 ? left_ms : min(wait_ms, left_ms);
             }
             # 0: drained, 1: timed out, -1: the stream has no data buffered any more (sent or closed); the send is
             # made again in each case; a stream that has ended and still refuses it will never take it

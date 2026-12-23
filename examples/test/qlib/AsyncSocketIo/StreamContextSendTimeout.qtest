@@ -138,6 +138,8 @@ class FullBufferSocket inherits Socket {
 class StreamContextSendTimeoutTest inherits QUnit::Test {
     constructor() : Test("StreamContextSendTimeoutTest", "1.0") {
         addTestCase("the errors that mean the end of a stream", \streamEndErrorTest());
+        addTestCase("HTTP/2: the end of a wait does not move", \untilTest(), 2);
+        addTestCase("HTTP/3: the end of a wait does not move", \untilTest(), 3);
         addTestCase("HTTP/2: a send on a stream whose connection has ended", \h2ConnectionEndedTest());
         addTestCase("HTTP/2: a full buffer is waited for", \h2WaitTest());
         addTestCase("HTTP/2: a buffer that does not drain in time raises STREAM-SEND-TIMEOUT", \h2TimeoutTest());
@@ -416,6 +418,33 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         }
     }
 
+    #! returns a context for the given protocol
+    private AbstractStreamContext getContext(FullBufferSocket sock, int ver) {
+        return ver == 2
+            ? new Http2StreamContext(sock, 1, new Queue(), True)
+            : new Http3StreamContext(sock, 1, 0, NOTHING, new Queue(), True);
+    }
+
+    #! a peer that takes some of the data all the time does not extend a wait with a fixed end (qore#9743)
+    untilTest(int ver) {
+        FullBufferSocket sock(-1);
+        sock.progress_reads = 1000000;
+        AbstractStreamContext ctx = getContext(sock, ver);
+        assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (<01>, clock_get_monotonic_us() + 50000));
+        checkWaits(sock.drain_waits, NOTHING, 50);
+        # the send is tried once after the end of the wait
+        sock.drain_waits = ();
+        assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (<01>, 1));
+        assertEq((), sock.drain_waits, "there is no wait after its end");
+        sock.full_sends = 0;
+        ctx.sendDataUntil(<02>, 1);
+        assertEq((<02>,), sock.sent, "data that has room is sent after the end of the wait");
+        sock.full_sends = 2;
+        ctx.sendDataUntil(<03>, clock_get_monotonic_us() + 60000000);
+        assertEq((<02>, <03>), sock.sent, "the data is sent when there is room");
+        checkWaits(sock.drain_waits, 2, 60000);
+    }
+
     #! the errors of a connection that is gone are reported as the end of the stream, as on HTTP/3 (qore#9743)
     h2ConnectionEndedTest() {
         foreach string err in (("HTTP2-ERROR", "SOCKET-NOT-OPEN", "SOCKET-CLOSED")) {
@@ -430,6 +459,7 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
             assertThrows("HTTP2-STREAM-CLOSED", \ctx.trySendData(), <01>);
             assertThrows("HTTP2-STREAM-CLOSED", \ctx.sendData(), <01>);
             assertThrows("HTTP2-STREAM-CLOSED", \ctx.sendDataWithTimeout(), (<01>, 10s));
+            assertThrows("HTTP2-STREAM-CLOSED", \ctx.sendDataUntil(), (<01>, 1));
             assertEq((), sock.sent, "nothing is sent");
         }
         FullBufferSocket sock(0);
