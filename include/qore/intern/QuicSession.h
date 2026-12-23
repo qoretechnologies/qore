@@ -292,6 +292,9 @@ struct QuicStreamingBodyData {
     uint64_t written = 0;
     //! true once the content is longer or shorter than declared: the stream is reset instead of ended (qore#7212)
     bool length_error = false;
+    //! true once this side reset/cancelled the stream via cancelStream(): further writes and trailers are refused
+    //! until streamCloseCallback() erases the entry (qore#9829)
+    bool locally_cancelled = false;
 };
 
 class qore_socket_private;
@@ -1159,7 +1162,8 @@ public:
     */
     DLLLOCAL void watchResponseSend(int64_t stream_id) {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
-        if (isClosed() || isClosedStreamLocked(stream_id) || peer_reset_streams_.count(stream_id)) {
+        if (isClosed() || isClosedStreamLocked(stream_id) || peer_reset_streams_.count(stream_id)
+                || locally_cancelled_streams_.count(stream_id)) {
             response_send_results_.emplace_back(stream_id, false);
             return;
         }
@@ -2630,6 +2634,13 @@ private:
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, uint64_t> peer_reset_streams_;
+
+    //! Stream IDs reset/cancelled by this side via cancelStream() (qore#9829)
+    /** Outlives streaming_body_data_ (which streamCloseCallback() erases) so later writes/trailers still report
+        QUIC-STREAM-CLOSED even if the peer's answer to our cancel populated peer_reset_streams_; removed in
+        releaseStream() and streamCloseCallback() alongside peer_reset_streams_.  Protected by mtx_.
+    */
+    std::unordered_set<int64_t> locally_cancelled_streams_;
 
     //! Stream IDs reset/stop-sent by the peer, awaiting one-shot reporting
     /** Pushed alongside @ref peer_reset_streams_ in recordPeerStreamReset(), on server sessions only; drained by

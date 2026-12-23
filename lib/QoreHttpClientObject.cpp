@@ -9913,6 +9913,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.connect_timeout_ms = client_snapshot.connect_timeout_ms;
     opts.request_timeout_ms = client_snapshot.timeout;
     opts.idle_timeout_ms = 60000;
+    opts.max_response_body_size = client_snapshot.max_response_body_size;
     opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
     opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
@@ -9986,11 +9987,128 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
 
     ReferenceHolder<QoreHashNode> ans(xsink);
     int code = 0;
-    int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
+    bool got_headers = false;
+    bool got_end_stream = false;
+    bool is_chunked_response = false;
+    std::string resp_content_encoding;
+    std::string resp_content_type;
+    bool chunk_charset_set = false;
+    QoreHttpBodyCharset chunk_charset;
+    SimpleRefHolder<BinaryNode> accumulated_body;
+    StreamedBodyDecoder body_decoder;
+    ReferenceHolder<QoreHashNode> resp_trailers(xsink);
+
+    auto deliver_chunk = [&] (QoreValue chunk) -> int {
+        QoreValue cb_data;
+        if ((resp_content_encoding.empty() || body_decoder.active()) && chunk.getType() == NT_BINARY) {
+            const BinaryNode* bin = chunk.get<const BinaryNode>();
+            if (!chunk_charset_set) {
+                chunk_charset = qore_get_http_body_charset(
+                    resp_content_type.empty() ? nullptr : resp_content_type.c_str(),
+                    bin->getPtr(), bin->size(), getAssumedHttpEncoding());
+                chunk_charset_set = true;
+            } else {
+                chunk_charset.bom_len = 0;
+            }
+            if (chunk_charset.enc && chunk_charset.bom_len <= bin->size()) {
+                cb_data = new QoreStringNode(
+                    static_cast<const char*>(bin->getPtr()) + chunk_charset.bom_len,
+                    bin->size() - chunk_charset.bom_len, chunk_charset.enc);
+            } else {
+                cb_data = chunk.refSelf();
+            }
+        } else {
+            cb_data = chunk.refSelf();
+        }
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+        cb_arg->setKeyValue("data", cb_data, xsink);
+        cb_arg->setKeyValue("chunked", true, xsink);
+        args->push(cb_arg.release(), xsink);
+        ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+        return *xsink ? -1 : 0;
+    };
+    StreamedBodyDecoder::sink_t decoded_sink = [&] (const char* buf, size_t len) -> int {
+        SimpleRefHolder<BinaryNode> bin(new BinaryNode());
+        bin->append(buf, len);
+        return deliver_chunk(*bin);
+    };
+    auto finish_recv_callback_non101 = [&] (QoreValue trailers_val) -> int {
+        if (body_decoder.active()) {
+            if (body_decoder.finish(decoded_sink, xsink)) {
+                return -1;
+            }
+        }
+        if (accumulated_body && accumulated_body->size()) {
+            bool ignore_encoding = false;
+            qore_uncompress_to_string_max_t dec =
+                get_decoder_for_content_encoding(resp_content_encoding.c_str(), ignore_encoding);
+            QoreValue cb_data;
+            const char* body_ct = resp_content_type.empty() ? nullptr : resp_content_type.c_str();
+            if (dec && !ignore_encoding) {
+                qore_uncompress_to_binary_max_t bin_dec =
+                    get_binary_decoder_for_content_encoding(resp_content_encoding.c_str(), xsink);
+                SimpleRefHolder<BinaryNode> decoded(bin_dec && !*xsink
+                    ? bin_dec(*accumulated_body, client_snapshot.max_response_body_size, xsink) : nullptr);
+                if (*xsink) {
+                    convert_response_body_limit_error(client_snapshot.max_response_body_size, xsink);
+                    return -1;
+                }
+                cb_data = qore_decode_http_response_body(body_ct,
+                    decoded ? *decoded : *accumulated_body, getAssumedHttpEncoding(), xsink);
+            } else if (resp_content_encoding.empty()) {
+                cb_data = qore_decode_http_response_body(body_ct, *accumulated_body,
+                    getAssumedHttpEncoding(), xsink);
+            } else {
+                cb_data = accumulated_body.release();
+            }
+            if (*xsink) {
+                return -1;
+            }
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+            ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+            cb_arg->setKeyValue("data", cb_data, xsink);
+            cb_arg->setKeyValue("chunked", false, xsink);
+            args->push(cb_arg.release(), xsink);
+            ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
+        cb_arg->setKeyValue("hdr", trailers_val.getType() == NT_HASH
+            && !trailers_val.get<const QoreHashNode>()->empty() ? trailers_val.refSelf() : QoreValue(), xsink);
+        cb_arg->setKeyValue("send_aborted", false, xsink);
+        if (obj) {
+            cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
+        }
+        args->push(cb_arg.release(), xsink);
+        ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
+        return *xsink ? -1 : 0;
+    };
+
+    int64_t ch_start_us = q_get_monotonic_us();
+    int64_t deadline_us = timeout_ms > 0 ? ch_start_us + static_cast<int64_t>(timeout_ms) * 1000 : 0;
     while (true) {
+        int recv_timeout_ms = timeout_ms;
+        if (deadline_us > 0) {
+            int64_t remaining_us = deadline_us - q_get_monotonic_us();
+            if (remaining_us <= 0) {
+                if (event_sink) {
+                    event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                        channel->getPhaseState());
+                }
+                channel->close();
+                xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
+                return nullptr;
+            }
+            recv_timeout_ms = static_cast<int>((remaining_us + 999) / 1000);
+        }
         bool timed_out = false;
         bool has_value = false;
-        ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value), xsink);
+        ValueHolder rv(channel->recv(recv_timeout_ms, xsink, timed_out, has_value), xsink);
         if (*xsink) {
             channel->close();
             return nullptr;
@@ -10006,10 +10124,13 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             return nullptr;
         }
         if (!has_value) {
-            xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
-                "connection closed before WebSocket Upgrade response received");
-            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
-            return nullptr;
+            if (!got_headers) {
+                xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
+                    "connection closed before WebSocket Upgrade response received");
+                qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+                return nullptr;
+            }
+            break;
         }
         if (rv->getType() != NT_HASH) {
             continue;
@@ -10032,43 +10153,154 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         }
 
         QoreValue sc_val = h->getKeyValue("status_code");
-        if (sc_val.isNullOrNothing()) {
-            continue;
-        }
-
-        ans = transformConnMgrResponse(h, xsink);
-        if (*xsink) {
-            channel->close();
-            return nullptr;
-        }
-        code = static_cast<int>(sc_val.getAsBigInt());
-
-        if (info) {
-            set_body_content_type_info(xsink, **ans, *info);
+        if (!got_headers && !sc_val.isNullOrNothing()) {
+            ans = transformConnMgrResponse(h, xsink);
             if (*xsink) {
                 channel->close();
                 return nullptr;
             }
-            info->setKeyValue("response-headers", ans->refSelf(), xsink);
-            if (*xsink) {
-                channel->close();
-                return nullptr;
+            code = static_cast<int>(sc_val.getAsBigInt());
+            got_headers = true;
+
+            if (code != 101) {
+                if (processContentType(xsink, **ans)) {
+                    channel->close();
+                    return nullptr;
+                }
             }
-            QoreValue raw_hdrs = h->getKeyValue("headers_raw");
-            if (raw_hdrs.getType() == NT_HASH) {
-                info->setKeyValue("response-headers-raw", raw_hdrs.refSelf(), xsink);
+
+            if (info) {
+                set_body_content_type_info(xsink, **ans, *info);
+                if (*xsink) {
+                    channel->close();
+                    return nullptr;
+                }
+                // Copy for non-101 so ans stays unique when setting "body" / "trailers" below (qore#9858)
+                info->setKeyValue("response-headers", code == 101 ? ans->refSelf() : ans->copy(), xsink);
+                if (*xsink) {
+                    channel->close();
+                    return nullptr;
+                }
+                QoreValue raw_hdrs = h->getKeyValue("headers_raw");
+                if (raw_hdrs.getType() == NT_HASH) {
+                    info->setKeyValue("response-headers-raw", raw_hdrs.refSelf(), xsink);
+                    if (*xsink) {
+                        channel->close();
+                        return nullptr;
+                    }
+                }
+                setConnMgrResponseUri(info, h, xsink);
                 if (*xsink) {
                     channel->close();
                     return nullptr;
                 }
             }
-            setConnMgrResponseUri(info, h, xsink);
-            if (*xsink) {
-                channel->close();
-                return nullptr;
+
+            // Status 101 switches protocols immediately: no HTTP body follows.
+            // Any other status is a normal HTTP response whose body must be read to end_stream (RFC 9110 §7.8,
+            // qore#9858).
+            if (code == 101) {
+                break;
+            }
+
+            {
+                std::optional<std::string> te = get_string_header_value(xsink, **ans, "transfer-encoding", true);
+                if (te && qore_ascii_strcasestr(te->c_str(), "chunked")) {
+                    is_chunked_response = true;
+                }
+                if (*xsink) {
+                    xsink->clear();
+                }
+                std::optional<std::string> ce = get_string_header_value(xsink, **ans, "content-encoding");
+                if (ce && !ce->empty() && qore_ascii_strcasecmp(ce->c_str(), "identity")) {
+                    resp_content_encoding = *ce;
+                }
+                if (*xsink) {
+                    xsink->clear();
+                }
+                QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
+                if (ct.getType() != NT_STRING) {
+                    ct = ans->getKeyValue("content-type");
+                }
+                resp_content_type = getBodyContentType(**ans, ct);
+                bool is_event_stream = false;
+                std::optional<std::string> ct_str = get_string_header_value(xsink, **ans, "content-type", true);
+                if (*xsink) {
+                    xsink->clear();
+                }
+                if (ct_str && qore_ascii_strcasestr(ct_str->c_str(), "text/event-stream")) {
+                    is_event_stream = true;
+                }
+                if (!recv_callback || (!is_chunked_response && !is_event_stream)) {
+                    accumulated_body = new BinaryNode();
+                }
+                if (recv_callback && !accumulated_body && !client_snapshot.encoding_passthru
+                        && body_decoder.init(resp_content_encoding, xsink)) {
+                    channel->close();
+                    return nullptr;
+                }
+            }
+
+            if (recv_callback) {
+                ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
+                    ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
+                if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
+                        *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+                    channel->close();
+                    return nullptr;
+                }
+            }
+            // Fall through: headers, body, and end_stream may arrive in the same channel event.
+        }
+
+        if (!got_headers) {
+            continue;
+        }
+
+        QoreValue body_val = h->getKeyValue("body");
+        if (!body_val.isNullOrNothing()) {
+            if (accumulated_body) {
+                if (body_val.getType() == NT_BINARY) {
+                    const BinaryNode* bin = body_val.get<const BinaryNode>();
+                    accumulated_body->append(bin->getPtr(), bin->size());
+                } else if (body_val.getType() == NT_STRING) {
+                    QoreStringValueHelper str(body_val);
+                    accumulated_body->append(str->c_str(), str->size());
+                }
+                if (client_snapshot.max_response_body_size > 0
+                        && static_cast<int64>(accumulated_body->size()) > client_snapshot.max_response_body_size) {
+                    xsink->raiseException("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "the response body "
+                        "of at least %lld bytes exceeds the maximum response body size of %lld bytes",
+                        static_cast<long long>(accumulated_body->size()),
+                        static_cast<long long>(client_snapshot.max_response_body_size));
+                    channel->close();
+                    return nullptr;
+                }
+            } else if (recv_callback) {
+                int rc = body_decoder.active()
+                    ? body_decoder.decode(body_val, decoded_sink, xsink)
+                    : deliver_chunk(body_val);
+                if (rc) {
+                    channel->close();
+                    return nullptr;
+                }
             }
         }
-        break;
+
+        QoreValue end_val = h->getKeyValue("end_stream");
+        if (end_val.getAsBool()) {
+            got_end_stream = true;
+            QoreValue tv = h->getKeyValue("trailers");
+            if (recv_callback) {
+                if (finish_recv_callback_non101(tv)) {
+                    channel->close();
+                    return nullptr;
+                }
+            } else if (tv.getType() == NT_HASH && !tv.get<const QoreHashNode>()->empty()) {
+                resp_trailers = tv.get<const QoreHashNode>()->hashRefSelf();
+            }
+            break;
+        }
     }
 
     channel->close();
@@ -10083,17 +10315,69 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         if (adoptH1SocketIntoMsock(h1, true, xsink)) {
             return nullptr;
         }
+        if (recv_callback) {
+            // the header given to the callback, without the fields at its top level if the option is off (qore#6811)
+            ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
+                ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
+            if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
+                    *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+                return nullptr;
+            }
+            return nullptr;
+        }
+        last_url_protocol = request_target ? 1 : 0;
+        return ans.release();
     }
 
     if (recv_callback) {
-        // the header given to the callback, without the fields at its top level if the option is off (qore#6811)
-        ReferenceHolder<QoreHashNode> cb_hdr(http_fields_at_top_level.load(std::memory_order_relaxed)
-            ? ans->hashRefSelf() : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
-        if (msock->socket->priv->runHeaderCallback(xsink, "HTTPClient", mname,
-                *recv_callback, nullptr, *cb_hdr, copy_info_for_callback(info, xsink), false, obj)) {
+        if (!got_end_stream) {
+            if (finish_recv_callback_non101(QoreValue())) {
+                return nullptr;
+            }
+        }
+        last_url_protocol = request_target ? 1 : 0;
+        return nullptr;
+    }
+
+    if (accumulated_body && accumulated_body->size()) {
+        qore_uncompress_to_string_max_t dec = nullptr;
+        const char* content_encoding = normalizeContentEncoding(xsink, **ans, false, dec);
+        if (*xsink) {
             return nullptr;
         }
-        return nullptr;
+        QoreValue ct = ans->getKeyValue("_qore_orig_content_type");
+        if (ct.getType() != NT_STRING) {
+            ct = ans->getKeyValue("content-type");
+        }
+        std::string content_type = getBodyContentType(**ans, ct);
+        QoreValue processed = process_binary_body(*accumulated_body,
+            content_type.empty() ? nullptr : content_type.c_str(),
+            getAssumedHttpEncoding(), content_encoding, client_snapshot.encoding_passthru,
+            client_snapshot.max_response_body_size, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        QoreValue body_node = processed ? processed : QoreValue(accumulated_body.release());
+        ans->setKeyValue("body", body_node, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        if (info) {
+            QoreValue bv = ans->getKeyValue("body");
+            if (!bv.isNullOrNothing()) {
+                info->setKeyValue("response-body", bv.refSelf(), xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
+            }
+        }
+    }
+
+    if (resp_trailers) {
+        ans->setKeyValue("trailers", resp_trailers.release(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
     }
 
     if (!client_snapshot.error_passthru && !*xsink && (code < 100 || code >= 300)) {

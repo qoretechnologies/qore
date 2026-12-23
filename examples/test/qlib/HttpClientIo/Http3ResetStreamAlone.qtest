@@ -300,7 +300,7 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             sprintf("%s: the server has acknowledged everything that the client sent", what));
         hash<auto> rec = streamRecords(s);
         foreach string key in (("streams", "open_bidi_streams", "released_open_streams", "stop_sending_streams",
-                "completed_streams", "body_data", "streaming_body_data")) {
+                "locally_cancelled_streams", "completed_streams", "body_data", "streaming_body_data")) {
             assertEq(0, rec{key}, sprintf("%s: the session has no %s record", what, key));
         }
         assertEq(resets, rec.peer_reset_streams, sprintf("%s: the session has %d reset records", what, resets));

@@ -6492,6 +6492,14 @@ int qore_socket_object_private::flushHttp2PendingDataForAsyncPoll(ExceptionSink*
     return h2 ? h2->sendPendingData(0, xsink) : 0;
 }
 
+int qore_socket_object_private::flushHttp2PendingDataNonBlocking(ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2 || !h2->wantWrite()) {
+        return 0;
+    }
+    return h2->sendPendingData(0, xsink);
+}
+
 int QoreSocketObject::submitHttp2Ping(ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("Socket", "submitHttp2Ping", xsink);
     if (*xsink) {

@@ -4220,6 +4220,19 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         return -1;
     }
 
+    // Check locally_cancelled BEFORE peer_reset_streams_ so a peer's response to our cancelStream() does not flip
+    // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET (qore#9829).
+    auto it = streaming_body_data_.find(stream_id);
+    if (locally_cancelled_streams_.count(stream_id)
+            || (it != streaming_body_data_.end() && it->second.locally_cancelled)) {
+        if (closed_.load(std::memory_order_acquire) || isClosed()) {
+            return sendOnClosedConnection(stream_id, xsink);
+        }
+        xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send trailers on stream %" PRId64 ": the stream is closed",
+            stream_id);
+        return -1;
+    }
+
     // trailers are sent on the stream as its data is, so a stream that the peer reset or stopped reading reports it
     // as sendStreamData() does: QUIC-STREAM-RESET for a reset with an error, QUIC-STREAM-CLOSED for a stream that
     // the peer closed for sending without an error, as with STOP_SENDING(H3_NO_ERROR) after its complete response
@@ -4242,7 +4255,6 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
 
     // Signal EOF on the streaming body data so the data reader callback
     // returns 0 bytes with EOF flag, then submit trailers
-    auto it = streaming_body_data_.find(stream_id);
     if (it != streaming_body_data_.end()) {
         it->second.eof = true;
         // Resume the data reader if it was deferred, so it can signal EOF
@@ -4573,6 +4585,19 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
                                  bool end_stream, ExceptionSink* xsink, bool ignore_limit) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
+    // Check locally_cancelled BEFORE peer_reset_streams_ so a peer's response to our cancelStream() does not flip
+    // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET, and so further writes end immediately instead of
+    // staging data or re-entering send-rate tracking (qore#9829).
+    auto it = streaming_body_data_.find(stream_id);
+    if (locally_cancelled_streams_.count(stream_id)
+            || (it != streaming_body_data_.end() && it->second.locally_cancelled)) {
+        // The close of the connection wins over a stream reset/cancel (qore#8432).
+        if (len && (closed_.load(std::memory_order_acquire) || isClosed())) {
+            return sendOnClosedConnection(stream_id, xsink);
+        }
+        return sendOnClosedStream(stream_id, len, end_stream, xsink);
+    }
+
     // If the peer reset the stream with an error (RESET_STREAM, or a close carrying an application error code),
     // surface a typed exception rather than silently appending to a staging buffer that nghttp3 will discard —
     // this is what lets producer loops break out of an otherwise infinite send.  The standalone
@@ -4603,7 +4628,6 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         }
     }
 
-    auto it = streaming_body_data_.find(stream_id);
     if (it == streaming_body_data_.end()) {
         ASYNC_IO_TRACE("QuicSession::sendStreamData NOT_FOUND session=%lld stream_id=%lld\n",
             (long long)getSessionId(), (long long)stream_id);
@@ -4819,8 +4843,8 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         auto it = streaming_body_data_.find(stream_id);
-        if (it == streaming_body_data_.end()) {
-            return -1;  // stream not found
+        if (it == streaming_body_data_.end() || it->second.locally_cancelled) {
+            return -1;  // stream not found or cancelled locally (qore#9829)
         }
         const QuicStreamingBodyData& sbd = it->second;
         // a stream with its own limit is drained when the data it refused last fits, as sendStreamData() then takes
@@ -4845,7 +4869,8 @@ int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
     // waitForStreamDrain(): their data records stay until the session is deleted, as the connection's close closes no
     // stream (ngtcp2 calls no stream close callback for it), so a stream whose close the peer's close overtook (its
     // answer to a reset was not sent before the peer closed the connection) still had its record (qore#8066)
-    if (it == streaming_body_data_.end() || closed_.load(std::memory_order_acquire) || isClosed()) {
+    if (it == streaming_body_data_.end() || it->second.locally_cancelled
+            || closed_.load(std::memory_order_acquire) || isClosed()) {
         return -1;
     }
     int64_t acked = static_cast<int64_t>(it->second.acked_total);
@@ -4859,7 +4884,8 @@ int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
 int QuicSession::streamSendFlushed(int64_t stream_id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
-    if (it == streaming_body_data_.end() || closed_.load(std::memory_order_acquire)) {
+    if (it == streaming_body_data_.end() || it->second.locally_cancelled
+            || closed_.load(std::memory_order_acquire) || isClosed()) {
         return 0;
     }
     // the data handed to nghttp3 stays in sent_bufs until the peer acknowledges it: data moved there can still be
@@ -5967,6 +5993,7 @@ void QuicSession::removeClosedStream(int64_t stream_id) {
 void QuicSession::releaseStream(int64_t stream_id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     peer_reset_streams_.erase(stream_id);
+    locally_cancelled_streams_.erase(stream_id);
     // a reset can still arrive while ngtcp2 has the stream open (a client's RESET_STREAM answering this server's
     // STOP_SENDING, for example): its record is released when ngtcp2 closes the stream
     if (open_bidi_streams_.count(stream_id)) {
@@ -6641,7 +6668,22 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     // Do NOT erase body_data_ here: nghttp3 may still hold nghttp3_vec pointers
     // into the body data buffer from h3ReadDataCallback().  Cleanup happens in
     // streamCloseCallback() after nghttp3_conn_close_stream() releases all
-    // internal references.
+    // internal references.  Record the stream as locally cancelled (in
+    // locally_cancelled_streams_ only while ngtcp2 still has the stream open so
+    // cancelling an already-closed stream never leaks a record, and on
+    // streaming_body_data_) so further sends/trailers are refused immediately
+    // with QUIC-STREAM-CLOSED and drain waiters wake up (qore#9829).
+    if (open_bidi_streams_.count(stream_id)) {
+        locally_cancelled_streams_.insert(stream_id);
+    }
+    {
+        auto sbit = streaming_body_data_.find(stream_id);
+        if (sbit != streaming_body_data_.end()) {
+            sbit->second.locally_cancelled = true;
+        }
+    }
+    endSendRateWaitUnlocked(stream_id);
+    notifyStreamDrain();
 
     ASYNC_IO_TRACE("QuicSession::cancelStream ERASE session=%lld stream_id=%lld app_error=%llu\n",
         (long long)getSessionId(), (long long)stream_id,
@@ -6678,6 +6720,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("released_open_streams", released_open_streams_.size());
     set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
+    set("locally_cancelled_streams", locally_cancelled_streams_.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports_.size());
     set("response_send_watches", response_send_watches_.size());
     set("response_send_results", response_send_results_.size());
@@ -7009,9 +7052,16 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         uint64_t reset_code = app_error_code;
         if (!session->is_server_) {
             auto sit = session->streams_.find(stream_id);
-            if (sit != session->streams_.end() && sit->second->peer_reset_received) {
-                reset_code = sit->second->peer_reset_error_code;
-                peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+            if (sit != session->streams_.end()) {
+                if (sit->second->peer_reset_received) {
+                    reset_code = sit->second->peer_reset_error_code;
+                    peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+                } else if (sit->second->fin_received) {
+                    // RFC 9114 section 4.1: clients must not discard complete responses as a result of having their
+                    // request terminated abruptly (e.g., server STOP_SENDING with an error code such as
+                    // H3_REQUEST_CANCELLED before sending a complete response with FIN; issue #9821)
+                    peer_reset = false;
+                }
             }
         }
 
@@ -7077,6 +7127,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             // the application released the stream before ngtcp2 closed it: a reset that arrived since is not needed
             if (session->released_open_streams_.erase(stream_id)) {
                 session->peer_reset_streams_.erase(stream_id);
+                session->locally_cancelled_streams_.erase(stream_id);
             }
         }
 
