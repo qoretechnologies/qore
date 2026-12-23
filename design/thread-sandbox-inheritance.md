@@ -98,18 +98,22 @@ threads a module starts with `q_start_thread()` on the sandboxed code's behalf â
 the sandbox. The thread that enters the sandboxed Program from outside is not counted, and neither are the async
 I/O threads, which do not inherit the sandbox.
 
-The threads of a `ThreadPool` do not inherit a sandbox either, but they count against the sandbox of the Program that
-created the pool (the Program running the constructor), if it has one: the pool takes a reference to that Program's
-`QoreSandboxManager` when it is created (keeping it if the Program later gets another manager), its own thread holds a
-slot from construction until the pool has stopped (the constructor raises `THREAD-CREATION-FAILURE` if none is free),
-and each worker holds one of its thread slots while it is in the pool, also while idle. The slots are taken and
-released under the pool's lock: a slot is taken before a worker is started, and released when a worker leaves the pool
-(idle release, `done()` not requeuing it) or when the pool stops, so the slots held are always the pool's workers, and
-a worker that is still exiting never holds one. When no slot is free, queued tasks wait for one of the pool's busy
+The threads of a `ThreadPool` do not inherit a sandbox either, but they count against a sandbox: the pool's own thread
+and the idle workers that it keeps for `min_idle_threads` against the sandbox of the Program that created the pool (the
+Program running the constructor), if it has one (the pool takes a reference to that Program's `QoreSandboxManager` when
+it is created, keeping it if the Program later gets another manager; its own thread holds a slot from construction
+until the pool has stopped, and the constructor raises `THREAD-CREATION-FAILURE` if none is free), and a worker that the
+pool starts for a queued task against the sandbox of the code that submitted that task (`ThreadTask::sandboxManager()`,
+captured by `ThreadPool::submit()` with `qore_capture_receiver_caller_sandbox()`, which leaves out the provenance of the
+pool object: a pool that sandboxed code created first is not charged to that code for the host's tasks, qore#9437). A
+worker holds its slot, and the OS-thread charge of the same manager, from its start until its thread ends: the worker
+releases the slot itself (`ThreadPoolThread::releaseSlot()`) without any lock, before the pool counts it as stopped, and
+wakes the pools waiting for a slot. A slot is taken under the pool's lock before a worker is started. When no slot is free, queued tasks wait for one of the pool's busy
 workers or for a slot that another thread of the sandbox releases (see below), and idle workers beyond the limit
 (`min_idle_threads`) are not started. A pool with no worker could not run a queued task, so `submit()` reserves the
-slot of the first worker in the submitting thread when the pool has none, raising `THREAD-CREATION-FAILURE` there if
-the sandbox has no free slot. A pool created by a Program without a sandbox manager serves every caller and is not
+slot of the first worker, of the submitter's sandbox, in the submitting thread when the pool has none, raising
+`THREAD-CREATION-FAILURE` there if that sandbox has no free slot; code that no sandbox governs reserves nothing and is
+never refused. A pool created by a Program without a sandbox manager serves every caller and is not
 limited; a module's Program inherits the manager of the Program that loads the module first
 (`inherit_module_sandbox_manager()`), so a pool that the code of a module first loaded by sandboxed code creates is
 counted (qore#5635; test: `examples/test/qore/security/thread-pool-thread-limit.qtest`).

@@ -2627,6 +2627,59 @@ private:
     bool applied = false;
 };
 
+//! Counts an OS thread against the thread limit of the sandbox manager that governs it, until the thread is joined
+/** A thread stops counting against @ref QoreSandboxManager::setMaxThreads() when its work ends
+    (QoreInheritedSandbox::releaseSlot()), which is before the OS thread is joined by a reaper, so threads that start
+    and end quickly can exist in much larger numbers than the limit.  This count ends when the thread is joined, and
+    is the one that bounds the OS threads (qore#9437).  Moves with the thread: the thread function takes it from the
+    ThreadArg or the QoreInheritedSandbox, and hands it to the reaper, which destroys it after the join.
+*/
+class QoreOsThreadCharge {
+public:
+    DLLLOCAL QoreOsThreadCharge() = default;
+    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm) {
+        o.sm = nullptr;
+    }
+    DLLLOCAL QoreOsThreadCharge& operator=(QoreOsThreadCharge&& o) noexcept {
+        if (this != &o) {
+            reset();
+            sm = o.sm;
+            o.sm = nullptr;
+        }
+        return *this;
+    }
+    DLLLOCAL ~QoreOsThreadCharge() {
+        reset();
+    }
+
+    //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
+    //! joined yet
+    /** @return 0 for OK, -1 if the wait was cancelled or interrupted, or if the memory for the count could not be
+        allocated (\c MEMORY-ALLOCATION-ERROR); an exception was raised and nothing was counted
+    */
+    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
+
+    //! Counts an OS thread of \a m (referenced) without waiting
+    /** @return true if the thread is counted, false if the limit is reached (no exception is raised) or if the memory
+        for the count could not be allocated (\c MEMORY-ALLOCATION-ERROR is raised in \a xsink); nothing was counted
+        then
+    */
+    DLLLOCAL bool tryCharge(QoreSandboxManager* m, ExceptionSink* xsink);
+
+    //! Stops counting the thread
+    DLLLOCAL void reset();
+
+    DLLLOCAL explicit operator bool() const {
+        return sm != nullptr;
+    }
+
+    DLLLOCAL QoreOsThreadCharge(const QoreOsThreadCharge&) = delete;
+    DLLLOCAL QoreOsThreadCharge& operator=(const QoreOsThreadCharge&) = delete;
+
+private:
+    QoreSandboxManager* sm = nullptr;
+};
+
 //! The sandbox that a new thread inherits from the code that starts it
 /** Captured in the starting thread by the \c background operator and q_start_thread(), and applied in the new thread
     for its whole life with QoreInheritedSandboxHelper.  The sandbox governs the new thread as the outermost caller
@@ -2655,6 +2708,11 @@ public:
     */
     DLLLOCAL void releaseSlot();
 
+    //! Takes the count of the OS thread, which the thread function keeps until the thread is joined (qore#9437)
+    DLLLOCAL QoreOsThreadCharge takeOsCharge() {
+        return std::move(os_charge);
+    }
+
     DLLLOCAL QoreInheritedSandbox(const QoreInheritedSandbox&) = delete;
     DLLLOCAL QoreInheritedSandbox& operator=(const QoreInheritedSandbox&) = delete;
 
@@ -2665,8 +2723,19 @@ private:
     //! The manager the thread is counted against (referenced), or nullptr
     QoreSandboxManager* counted = nullptr;
 
+    //! The count of the OS thread against the limit of the manager, until the thread function takes it
+    QoreOsThreadCharge os_charge;
+
     DLLLOCAL QoreInheritedSandbox() = default;
 };
+
+//! Starts a thread like q_start_thread(), and counts it against the thread limit of \a os_sm until it is joined
+/** For a worker of a pool that the sandbox \a os_sm governs: the pool counts the worker in its slots itself, and the
+    OS thread is bounded by the same limit (qore#9437).  \a os_charge is the count of the new OS thread, which the
+    thread takes over if it is started (it is left as it was if not), or nullptr
+*/
+DLLLOCAL int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
+        QoreOsThreadCharge* os_charge);
 
 //! Finds the Program whose code called the running code: the caller Program (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
@@ -2945,6 +3014,13 @@ DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
 DLLLOCAL bool qore_dbg_wait_thread_finish_held(int timeout_ms);
 //! Releases a thread that qore_dbg_hold_next_thread_tls_exit() holds, if it is held (qore#6433)
 DLLLOCAL void qore_dbg_release_thread_finish_hold();
+//! Holds the thread reaper for up to \a ms milliseconds where it is about to release the OS-thread count of the next
+//! thread that it has joined (qore#9437)
+DLLLOCAL void qore_dbg_hold_next_reaper_release(int ms);
+//! Waits until the reaper is held by qore_dbg_hold_next_reaper_release(); returns false on timeout
+DLLLOCAL bool qore_dbg_wait_reaper_release_held(int timeout_ms);
+//! Releases the reaper that qore_dbg_hold_next_reaper_release() holds, if it is held, and returns when it continued
+DLLLOCAL void qore_dbg_release_reaper_release_hold();
 //! Waits until the background thread count (thread_counter) is at most \a count; returns false on timeout
 /** A thread leaves the count when it has been joined (qore#6412), so a test can tell when a thread was joined
     (qore#6433)

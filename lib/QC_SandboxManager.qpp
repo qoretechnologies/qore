@@ -1014,12 +1014,17 @@ SandboxManager::copy() {
     @ref Qore::parallel_foreach() "parallel_foreach()", and the threads that module code starts for the sandboxed code,
     also for a Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot start threads
     itself (see @ref sandbox_po_threads).  The threads of a @ref Qore::Thread::ThreadPool "ThreadPool" (its own thread
-    and its workers, also idle ones) count against the limit of the sandbox of the Program that created the pool.  The
-    thread that calls into the sandbox, the threads of the async I/O controller and the threads of a pool created by a
-    Program without a sandbox manager are not counted.
+    and its workers, also idle ones) count against the limit of the sandbox of the Program that created the pool; a
+    pool that module code creates on behalf of the sandboxed code, as the code of a module that has no sandbox manager
+    of its own does, counts against the limit of the sandbox that governs the code calling into the module, for the
+    whole life of the pool (code that submits tasks to it later does not change that sandbox).  Code that runs under
+    a composition of sandboxes (see @ref Qore::SandboxManager::callGovernedComposed() "callGovernedComposed()") counts
+    its threads against the limit of each of them.  The thread that calls into the sandbox and the threads of the async I/O controller are not counted.
 
-    Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it; a thread stops
-    counting when its work ends.  Lowering the limit does not affect threads already running.
+    Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it.  A thread stops
+    counting when its work ends and, for a thread that Qore joins later, when it has been joined, so that the
+    operating system threads of a sandbox, not only its running ones, stay within the limit.  Lowering the limit does
+    not affect threads already running.
 
     @param max_threads the maximum number of threads; 0 or a negative value means no limit, which is the default
 

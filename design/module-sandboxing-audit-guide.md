@@ -2178,8 +2178,10 @@ Program can therefore cause concurrent execution through module code. What bound
   interrupts, cancellation scope and the thread limit (see
   [thread-sandbox-inheritance.md](thread-sandbox-inheritance.md)).
 - `SandboxManager::setMaxThreads()` bounds how many threads are started on behalf of sandboxed code. A sandbox has no
-  thread limit unless the host sets one, so hosts that run sandboxed code must set it. The threads of a `ThreadPool`
-  count against the sandbox of the Program that created the pool; a module's Program has the sandbox of the Program
+  thread limit unless the host sets one, so hosts that run sandboxed code must set it. The own thread
+  of a `ThreadPool` and its idle workers count against the sandbox of the Program that created the pool, the workers
+  that it starts for a task against the sandbox of the code that submitted the task (never the sandbox of a creator
+  that happened to touch a shared pool first); a module's Program has the sandbox of the Program
   that loaded the module first, so the pools of a module first loaded by sandboxed code are counted, while a pool
   created by a Program without a sandbox manager (for example a module first loaded by trusted code) serves every
   caller and is not limited.

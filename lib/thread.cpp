@@ -221,6 +221,12 @@ static QoreDbgFinishHold* dbg_finish_hold = new QoreDbgFinishHold;
 static QoreNeverDestroyed<QoreForkStdMutex> dbg_finish_hold_fork_handler(dbg_finish_hold->m, QFLR_LEAF,
     "dbg_finish_hold", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{&dbg_finish_hold->cv});
 
+//! The hold of the thread reaper where it releases the OS-thread count of a thread that it has joined (qore#9437); it
+//! uses the hold_ms, held, released and armed members only
+static QoreDbgFinishHold* dbg_reaper_hold = new QoreDbgFinishHold;
+static QoreNeverDestroyed<QoreForkStdMutex> dbg_reaper_hold_fork_handler(dbg_reaper_hold->m, QFLR_LEAF,
+    "dbg_reaper_hold", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{&dbg_reaper_hold->cv});
+
 //! Releases a held finishing thread when the static objects of this file are destroyed (issue #6405)
 /** Declared before thread_counter, so that it is destroyed after it: a thread that exit() left finishing then uses
     the destroyed counter, as it did when exit() ran the static destructors under it.  It waits a moment for the
@@ -20204,6 +20210,11 @@ int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInhe
         }
         sm->ref();
         sbx->counted = sm;
+        // the OS thread counts until it is joined (qore#9437); waits for the threads of the sandbox that have ended
+        // and are not joined yet; the destructor releases the slot if this fails
+        if (sbx->os_charge.charge(sm, xsink)) {
+            return -1;
+        }
     }
     rv = std::move(sbx);
     return 0;
@@ -20211,6 +20222,66 @@ int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInhe
 
 QoreInheritedSandbox::~QoreInheritedSandbox() {
     releaseSlot();
+}
+
+//! true in a thread that is ending: the code that it still runs (its teardown) starts no wait for other threads to be
+//! joined, as the thread itself is joined after that code (qore#9437)
+static thread_local bool qore_thread_ending = false;
+
+bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m, ExceptionSink* xsink) {
+    assert(!sm);
+    try {
+        if (!qore_sandbox_manager_ops(m).tryChargeOsThread()) {
+            return false;
+        }
+    } catch (const std::bad_alloc&) {
+        // the count's entry could not be allocated, and nothing was counted: the start fails with a Qore exception,
+        // and the caller releases what it took for the thread on its error path (qore#9437)
+        qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
+        return false;
+    }
+    m->ref();
+    sm = m;
+    return true;
+}
+
+int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink) {
+    assert(!sm);
+    if (qore_thread_ending) {
+        // the thread keeps its own count until it is joined, which happens after this code: a wait for the count to
+        // fall could wait for this very thread (qore#9437)
+        if (!tryCharge(m, xsink)) {
+            if (*xsink) {
+                return -1;
+            }
+            xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: the OS threads of the sandbox "
+                "that have not been joined yet fill its thread limit, and a thread that is ending cannot wait for "
+                "them to be joined");
+            return -1;
+        }
+        return 0;
+    }
+    try {
+        if (qore_sandbox_manager_ops(m).chargeOsThread(xsink)) {
+            return -1;
+        }
+    } catch (const std::bad_alloc&) {
+        // as in tryCharge(): nothing was counted
+        qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
+        return -1;
+    }
+    m->ref();
+    sm = m;
+    return 0;
+}
+
+void QoreOsThreadCharge::reset() {
+    if (sm) {
+        QoreSandboxManager* m = sm;
+        sm = nullptr;
+        qore_sandbox_manager_ops(m).releaseOsThread();
+        m->deref(nullptr);
+    }
 }
 
 void QoreInheritedSandbox::releaseSlot() {
@@ -24066,6 +24137,53 @@ void qore_dbg_release_thread_finish_hold() {
     qore_dbg_release_finishing_hold();
 }
 
+void qore_dbg_hold_next_reaper_release(int ms) {
+    std::lock_guard<std::mutex> l(dbg_reaper_hold->m);
+    dbg_reaper_hold->hold_ms = ms;
+    dbg_reaper_hold->released = false;
+    dbg_reaper_hold->armed.store(ms > 0, std::memory_order_release);
+}
+
+bool qore_dbg_wait_reaper_release_held(int timeout_ms) {
+    std::unique_lock<std::mutex> l(dbg_reaper_hold->m);
+    return dbg_reaper_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_reaper_hold->held; });
+}
+
+void qore_dbg_release_reaper_release_hold() {
+    std::unique_lock<std::mutex> l(dbg_reaper_hold->m);
+    // a hold that the reaper has not taken yet is disarmed
+    dbg_reaper_hold->hold_ms = 0;
+    dbg_reaper_hold->armed.store(false, std::memory_order_release);
+    dbg_reaper_hold->released = true;
+    dbg_reaper_hold->cv.notify_all();
+    dbg_reaper_hold->cv.wait(l, [] () { return !dbg_reaper_hold->held; });
+}
+
+//! Holds the reaper, if a hold is armed, where it is about to release the count of a joined thread: the caller must
+//! hold no lock there, so that the code that the test runs meanwhile can take every lock (qore#9437)
+static void qore_dbg_hold_reaper_release() {
+    if (!dbg_reaper_hold->armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(dbg_reaper_hold->m);
+    int ms = dbg_reaper_hold->hold_ms;
+    if (ms <= 0) {
+        return;
+    }
+    dbg_reaper_hold->hold_ms = 0;
+    dbg_reaper_hold->armed.store(false, std::memory_order_release);
+    dbg_reaper_hold->held = true;
+    dbg_reaper_hold->cv.notify_all();
+    dbg_reaper_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_reaper_hold->released; });
+    if (!dbg_reaper_hold->released) {
+        // the test fails on this output
+        fputs("qore-dbg: a reaper release hold ended by its timeout\n", stderr);
+    }
+    dbg_reaper_hold->held = false;
+    dbg_reaper_hold->cv.notify_all();
+}
+
 bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms) {
     return !qore_counter_ops(thread_counter).waitForCountAtMost(count, timeout_ms);
 }
@@ -24378,6 +24496,10 @@ struct ThreadArg {
     //! of the starting code (\ref QTF_NO_SANDBOX_INHERIT): then QCO_UNKNOWN (qore#8257)
     QoreChainOrigin chain_origin;
 
+    //! the count of the OS thread against the limit of the sandbox of the pool that starts it, until it is joined
+    //! (qore#9437); the thread moves it to the reaper, which destroys the ThreadArg after the join
+    QoreOsThreadCharge os_charge;
+
     DLLLOCAL ThreadArg(q_thread_t n_f, void* a, int n_tid, int n_flags = QTF_NONE,
             std::unique_ptr<QoreInheritedSandbox>&& n_sandbox = std::unique_ptr<QoreInheritedSandbox>())
             : f(n_f), arg(a), tid(n_tid), flags(n_flags), sandbox(std::move(n_sandbox)),
@@ -24470,8 +24592,8 @@ public:
     /** The reaper joins the thread, so that its thread-local destructors have run, and then leaves thread_counter
         for it (issue #6412); a caller for which this returns false detaches itself and leaves thread_counter itself.
     */
-    bool completeCounted() {
-        CountedThread* t = new (std::nothrow) CountedThread{pthread_self(), nullptr};
+    bool completeCounted(QoreOsThreadCharge& os_charge) {
+        CountedThread* t = new (std::nothrow) CountedThread{pthread_self(), nullptr, {}};
         if (!t) {
             return false;
         }
@@ -24487,6 +24609,8 @@ public:
             counted_head = t;
         }
         counted_tail = t;
+        // the reaper releases the count after joining the thread
+        t->os_charge = std::move(os_charge);
         condition.signal();
         return true;
     }
@@ -24645,6 +24769,8 @@ private:
     struct CountedThread {
         pthread_t native_id;
         CountedThread* next;
+        //! the count of the OS thread against its sandbox's limit, released after the join (qore#9437)
+        QoreOsThreadCharge os_charge;
     };
 
     QoreThreadLock mutex;
@@ -24787,6 +24913,16 @@ private:
                     fprintf(stderr, "qore: cannot join completed native thread: %s\n", strerror(rc));
                     abort();
                 }
+                // The count of the OS thread against its sandbox's limit is released here, without the mutex: the
+                // release takes the lock of every thread pool that waits for a slot of the sandbox, and a pool that
+                // starts a worker holds its own lock when it takes the mutex of the reaper (ensureStarted()), so
+                // releasing with the mutex held is a lock cycle (qore#9437).  The order of the locks is: the lock
+                // of a thread pool, then the mutex of the reaper; the mutex of the reaper is never held while
+                // another lock is taken, and the OS-thread table's lock is a leaf
+#ifdef DEBUG
+                qore_dbg_hold_reaper_release();
+#endif
+                t.reset();
                 qore_counter_ops(thread_counter).dec();
                 // a thread has ended and its resources are free: a callback worker may start again (qore#7834)
                 qore_async_io_worker_start_possible();
@@ -24857,9 +24993,9 @@ bool qore_dbg_wait_thread_reapers_named(int timeout_ms) {
     thread's thread-local destructors and its exit from the C library (issue #6412).  If the reaper does not run, the
     thread detaches itself and leaves thread_counter now, as before.
 */
-static void q_finish_counted_thread() {
+static void q_finish_counted_thread(QoreOsThreadCharge& os_charge) {
     qore_thread_counter_share = 0;
-    if (!external_thread_reaper.completeCounted()) {
+    if (!external_thread_reaper.completeCounted(os_charge)) {
         pthread_detach(pthread_self());
         qore_counter_ops(thread_counter).dec();
     }
@@ -24942,10 +25078,17 @@ namespace {
 
         QoreThreadCleanupGuard thread_cleanup;
 
+        // the count of this OS thread against the limit of its sandbox, which the reaper releases after joining the
+        // thread (qore#9437)
+        QoreOsThreadCharge os_charge(std::move(ta->os_charge));
+
         {
             // the sandbox of the starting code governs everything this thread runs, including its teardown; the
             // ThreadArg of an external-lifecycle thread outlives the thread, so it is taken from it here
             std::unique_ptr<QoreInheritedSandbox> sandbox(std::move(ta->sandbox));
+            if (sandbox) {
+                os_charge = sandbox->takeOsCharge();
+            }
             QoreInheritedSandboxHelper sandbox_helper(sandbox ? &sandbox->ctx : nullptr);
             // the run-time parse options of the starting code also govern everything this thread runs, including
             // its teardown (qore#6208)
@@ -24965,6 +25108,7 @@ namespace {
                 // the thread function has returned; everything from here on is teardown
                 end_thread_cancellation(true);
                 // the thread's work has ended: it stops counting against the sandbox's thread limit
+                qore_thread_ending = true;
                 if (sandbox) {
                     sandbox->releaseSlot();
                 }
@@ -25026,11 +25170,17 @@ namespace {
         // which handles per-thread state cleanup automatically.  Explicit
         // OPENSSL_thread_stop() acquires OpenSSL's global lock and can cause
         // contention with concurrent TLS handshakes (e.g. QUIC/ngtcp2).
+#ifdef DEBUG
+        // a pool thread is held before its join like a background thread, to test that its OS-thread count stays
+        // until the join
+        qore_dbg_arm_thread_tls_hold();
+#endif
         if (ta_flags & QTF_EXTERNAL_LIFECYCLE) {
-            // the reaper releases the count once it has joined this thread
+            // the reaper releases the count once it has joined this thread, and with it the count of the OS thread
+            ta->os_charge = std::move(os_charge);
             external_thread_reaper.complete(ta);
         } else {
-            q_finish_counted_thread();
+            q_finish_counted_thread(os_charge);
         }
         return nullptr;
     }
@@ -25054,10 +25204,17 @@ namespace {
 
         QoreThreadCleanupGuard thread_cleanup;
 
+        // the count of this OS thread against the limit of its sandbox, which the reaper releases after joining the
+        // thread (qore#9437)
+        QoreOsThreadCharge os_charge;
+
         {
             // the sandbox of the starting code governs everything this thread runs, including its teardown; it is
             // taken from btp because btp is deleted before the thread's data
             std::unique_ptr<QoreInheritedSandbox> sandbox(std::move(btp->sandbox));
+            if (sandbox) {
+                os_charge = sandbox->takeOsCharge();
+            }
             QoreInheritedSandboxHelper sandbox_helper(sandbox ? &sandbox->ctx : nullptr);
             // the thread runs with the run-time parse options of the starting code, including the restrictions that
             // apply to it, for everything it runs: its Program's thread entry handler and initialization, the
@@ -25227,6 +25384,7 @@ namespace {
 
                 // the thread's work has ended: it stops counting against the sandbox's thread limit before the
                 // Program sees it end
+                qore_thread_ending = true;
                 if (sandbox) {
                     sandbox->releaseSlot();
                 }
@@ -25283,7 +25441,7 @@ namespace {
 #endif
         // NOTE: do not call OPENSSL_thread_stop() here — returning from the
         // thread function triggers TLS destructors automatically (see above).
-        q_finish_counted_thread();
+        q_finish_counted_thread(os_charge);
         return nullptr;
     }
 }
@@ -25687,6 +25845,10 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
 }
 
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
+    return q_start_thread_charged(xsink, f, arg, flags, nullptr);
+}
+
+int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags, QoreOsThreadCharge* os_charge) {
     // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
     // and the sandbox state can be torn down by libc exit() (qore#8294)
     if (q_thread_refused_at_exit()) {
@@ -25719,6 +25881,11 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
     }
 
     ThreadArg* ta = new ThreadArg(f, arg, tid, flags, std::move(sandbox));
+    // a thread that serves a sandbox (a worker of its pool) counts against the sandbox's limit until it is joined
+    // (qore#9437): the thread takes the count over, and the reaper releases it after the join
+    if (os_charge) {
+        ta->os_charge = std::move(*os_charge);
+    }
 
     if (flags & QTF_EXTERNAL_LIFECYCLE) {
         tp_thread_counter.inc();
