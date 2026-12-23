@@ -126,15 +126,15 @@ printf("state: %y\n", st.state);
     @section aguireleasenotes Release Notes
 
     @subsection agui_1_2 AgUi 1.2
+    - register the \c agui and \c aguis schemes of @ref AgUi::AgUiConnection at module initialization,
+      which now requires the \c PROCESS_CONTROL domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
     - forwarded \c headers, \c timeout, \c connect_timeout, \c sensitive_headers, \c http_version, and
       \c username/\c password in @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and removed unsupported HTTP options from
       @ref AgUi::AgUiConnection "AgUiConnection"
       (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @subsection agui_1_1 AgUi 1.1
-    - register the \c agui and \c aguis schemes of @ref AgUi::AgUiConnection at module initialization,
-      which now requires the \c PROCESS_CONTROL domain
-      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
     - fixed a bug where the \c proxy option on @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and
       @ref AgUi::AgUiConnection "AgUiConnection" was ignored instead of being forwarded to
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"

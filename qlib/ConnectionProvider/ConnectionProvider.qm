@@ -417,6 +417,8 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_17 ConnectionProvider 3.17
+    - load the modules for \c agui, \c aguis and \c s3compatibles on demand
+      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
     - a string \c headers option is shown (in the information and the safe options of a connection) as it is read by
       @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": the file or URL of a placeholder is
       not read and an expression with \c %EVAL= is not run to show it, and such an option is redacted as a whole
@@ -432,8 +434,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       scheme, including JSON-RPC, YAML-RPC I/O, MongoDB SRV, A2A, Azure OpenAI, Connect, DataStream I/O, IMAP,
       ONE Record, OpenSearch and Vertex AI, and omits four unregistered aliases
       (<a href="https://github.com/qoretechnologies/qore/issues/9837">issue 9837</a>)
-    - load the modules for \c agui, \c aguis and \c s3compatibles on demand
-      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
 
     @section connectionprovider_3_15 ConnectionProvider 3.15
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
